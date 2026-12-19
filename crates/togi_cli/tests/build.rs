@@ -988,3 +988,96 @@ fn build_preserve_multi_module_imports_jsx_and_mode_switch_cleans_stale() {
     "stale .js must be removed when switching back to preserve"
   );
 }
+
+/// Every regular file under `dir`, as sorted `/` paths relative to it.
+fn files_under(dir: &Path) -> Vec<String> {
+  fn walk(base: &Path, current: &Path, out: &mut Vec<String>) {
+    for entry in fs::read_dir(current).unwrap().filter_map(Result::ok) {
+      let path = entry.path();
+      if path.is_dir() {
+        walk(base, &path, out);
+      } else {
+        out.push(
+          path
+            .strip_prefix(base)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/"),
+        );
+      }
+    }
+  }
+  let mut out = Vec::new();
+  walk(dir, dir, &mut out);
+  out.sort();
+  out
+}
+
+#[test]
+fn single_file_out_dir_contains_modules_imported_from_above_the_entry() {
+  let dir = root("out-dir-parent-import");
+  write(&dir, "x.tg", "export fn helper() -> Int = 41\n");
+  write(
+    &dir,
+    "app/main.tg",
+    "import { helper } from '../x.tg'\nconsole.log(helper() + 1)\n",
+  );
+  let sources = files_under(&dir);
+  let out_dir = dir.join("out/dist");
+  let build = |entry: &str| {
+    Command::new(bin())
+      .arg("build")
+      .arg(dir.join(entry))
+      .arg("--out-dir")
+      .arg(&out_dir)
+      .output()
+      .unwrap()
+  };
+
+  let output = build("app/main.tg");
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  // The layout mirrors the sources from their common ancestor, so the
+  // module above the entry lands inside --out-dir, not beside it.
+  assert_eq!(files_under(&out_dir), [
+    "app/main.d.ts",
+    "app/main.js",
+    "app/main.js.map",
+    "x.d.ts",
+    "x.js",
+    "x.js.map",
+  ]);
+  assert_eq!(
+    files_under(&dir.join("out")).len(),
+    6,
+    "nothing beside dist/"
+  );
+  let node = Command::new("node")
+    .arg(out_dir.join("app/main.js"))
+    .output()
+    .unwrap();
+  assert_eq!(String::from_utf8_lossy(&node.stdout), "42\n");
+
+  // A failing build removes its stale outputs, again only inside --out-dir.
+  write(&dir, "out/x.js", "keep me\n");
+  write(
+    &dir,
+    "app/main.tg",
+    "import { helper } from '../x.tg'\nconsole.log(nope)\n",
+  );
+  let output = build("app/main.tg");
+  assert_eq!(output.status.code(), Some(1));
+  assert_eq!(files_under(&dir.join("out")), ["x.js"]);
+  assert_eq!(
+    fs::read_to_string(dir.join("out/x.js")).unwrap(),
+    "keep me\n"
+  );
+  fs::remove_file(dir.join("out/x.js")).unwrap();
+  let mut remaining = files_under(&dir);
+  remaining.retain(|path| !path.starts_with("out/"));
+  assert_eq!(remaining, sources, "the sources are untouched");
+  let _ = fs::remove_dir_all(&dir);
+}

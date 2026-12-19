@@ -5,6 +5,7 @@ use std::{
 
 use crate::{
   json::{DiagSink, report_build_gate},
+  paths::{common_ancestor, normalize_path},
   workspace::{load_package_dir, remove_stale_output, single_package, write_output},
 };
 
@@ -105,25 +106,41 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
   let sorted_ids = &loaded.file_ids;
   let package = loaded.package;
   let db = &loaded.db;
-  let out_dir = out_dir.map_or_else(
+  let rels: Vec<&str> = sorted_files.iter().map(|disk| disk.rel.as_str()).collect();
+  let layout_dir = out_dir.map_or_else(
+    // In place: every output sits beside its own source.
     || {
       file
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     },
-    Path::to_path_buf,
+    |out_dir| single_file_layout_dir(out_dir, &entry.dir, &rels),
   );
-  let outputs: Vec<(PathBuf, PathBuf, PathBuf)> = sorted_files
+  let outputs: Vec<(PathBuf, PathBuf, PathBuf)> = rels
     .iter()
-    .map(|disk| {
-      let rel_path = Path::new(&disk.rel);
+    .map(|rel| {
+      let rel_path = Path::new(rel);
       (
-        out_dir.join(rel_path.with_extension("js")),
-        out_dir.join(rel_path.with_extension("js.map")),
-        out_dir.join(rel_path.with_extension("d.ts")),
+        normalize_path(&layout_dir.join(rel_path.with_extension("js"))),
+        normalize_path(&layout_dir.join(rel_path.with_extension("js.map"))),
+        normalize_path(&layout_dir.join(rel_path.with_extension("d.ts"))),
       )
     })
     .collect();
+  if let Some(out_dir) = out_dir {
+    let out_root = normalize_path(out_dir);
+    if let Some((js_path, ..)) = outputs
+      .iter()
+      .find(|(js_path, ..)| !js_path.starts_with(&out_root))
+    {
+      eprintln!(
+        "error: internal error: output {} is outside --out-dir {}",
+        js_path.display(),
+        out_dir.display()
+      );
+      return ExitCode::from(2);
+    }
+  }
   let mut sink = DiagSink::new(json);
   if report_build_gate(db, package, sorted_files, sorted_ids, &entry.dir, &mut sink) {
     for (js_path, map_path, dts_path) in &outputs {
@@ -153,6 +170,27 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
   }
   sink.finish();
   ExitCode::SUCCESS
+}
+
+/// Where the entry directory's outputs go under an explicit `--out-dir`.
+///
+/// Package-relative paths are relative to the entry's directory, so a
+/// module the entry reaches through `../` has a path that leaves it, and
+/// joining that onto `out_dir` would write outside the output directory.
+/// The outputs instead mirror the sources from the deepest directory
+/// that holds all of them: the entry directory's outputs move down by
+/// its path below that directory, and every `../` stays inside
+/// `out_dir`. With no module outside the entry directory this is
+/// `out_dir` itself.
+fn single_file_layout_dir(out_dir: &Path, entry_dir: &Path, rels: &[&str]) -> PathBuf {
+  let sources: Vec<PathBuf> = rels
+    .iter()
+    .map(|rel| normalize_path(&entry_dir.join(rel)))
+    .collect();
+  let root = common_ancestor(&sources);
+  entry_dir
+    .strip_prefix(&root)
+    .map_or_else(|_| out_dir.to_path_buf(), |below| out_dir.join(below))
 }
 
 fn write_emitted_file(

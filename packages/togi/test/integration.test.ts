@@ -44,6 +44,20 @@ describe.skipIf(!hasRealBin)('real togi binary', () => {
     expect(result.dts).toContain('export')
   })
 
+  it('compiles a file that imports a module from above its directory', () => {
+    const nested = writeTempProject({
+      'app/main.tg': 'import { helper } from \'../shared.tg\'\n\nconsole.log(helper())\n',
+      'main.tg': 'export fn decoy() -> Int = 0\n',
+      'shared.tg': 'import { decoy } from \'./main.tg\'\n\nexport fn helper() -> Int = decoy() + 1\n',
+    })
+    const mainPath = path.join(nested, 'app', 'main.tg')
+    const result = compileFile(mainPath, { togiBin: bin })
+    expect(result.code).toContain('from \'../shared.js\'')
+    expect(result.code).toContain('helper()')
+    expect(result.map.sources).toEqual([mainPath])
+    expect(result.dts).not.toContain('decoy')
+  })
+
   it('emits declarations for the imported module', () => {
     const result = compileFile(path.join(project, 'math.tg'), { togiBin: bin })
     expect(result.dts).toContain('add')

@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 import { isMissingBinaryError, resolveTogiBinary, TogiCompileError } from './binary'
@@ -132,6 +132,38 @@ export const prepareSource = (filePath: string): PreparedSource => {
 }
 
 /**
+ * The directory under `outDir` that holds the entry's outputs.
+ *
+ * That is `outDir` itself unless the entry imports a module from above
+ * its own directory: `togi build --out-dir` then mirrors the sources
+ * from their common ancestor, which moves the entry's outputs into a
+ * subdirectory. The entry's source map is the one whose `sources` names
+ * the entry file alone (other modules are listed by a path relative to
+ * the entry), so it is found by that.
+ */
+const entryOutputDir = (outDir: string, sourcePath: string): string => {
+  const { base, name: stem } = path.parse(sourcePath)
+  const mapNames = new Set([`${stem}.js.map`, `${stem}.jsx.map`])
+  const candidates = readdirSync(outDir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && mapNames.has(entry.name))
+    .map(entry => entry.parentPath)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b))
+  for (const dir of candidates) {
+    for (const mapName of mapNames) {
+      try {
+        const map: unknown = JSON.parse(readFileSync(path.join(dir, mapName), 'utf8'))
+        const sources = (map as { sources?: unknown }).sources
+        if (Array.isArray(sources) && sources.length === 1 && sources[0] === base) {
+          return dir
+        }
+      }
+      catch {}
+    }
+  }
+  return outDir
+}
+
+/**
  * Compiles one `.tg` / `.tgx` file by invoking `togi build` into a
  * temporary directory (removed before returning) and reading back the
  * emitted JavaScript, source map, and declarations.
@@ -178,8 +210,9 @@ export const compileFileViaBinary = (
       )
     }
     const stem = path.parse(sourcePath).name
+    const entryDir = entryOutputDir(outDir, sourcePath)
     const readOutputFile = (name: string): string => {
-      const outputPath = path.join(outDir, name)
+      const outputPath = path.join(entryDir, name)
       try {
         return readFileSync(outputPath, 'utf8')
       }
@@ -192,9 +225,9 @@ export const compileFileViaBinary = (
     }
     // `togi build` writes `.jsx` (not `.js`) for `"jsx": "preserve"`
     // projects; check `.js` first, then fall back to `.jsx`.
-    const extension: '.js' | '.jsx' = existsSync(path.join(outDir, `${stem}.js`))
+    const extension: '.js' | '.jsx' = existsSync(path.join(entryDir, `${stem}.js`))
       ? '.js'
-      : existsSync(path.join(outDir, `${stem}.jsx`))
+      : existsSync(path.join(entryDir, `${stem}.jsx`))
         ? '.jsx'
         : '.js'
     const code = stripSourceMappingUrl(readOutputFile(`${stem}${extension}`))
