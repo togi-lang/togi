@@ -134,7 +134,7 @@ describe('resolveTogiBinary', () => {
   })
 
   it('discovers a workspace target binary walking up from cwd', () => {
-    const root = writeTempProject({})
+    const root = writeTempProject({ 'Cargo.toml': '[workspace]\nmembers = ["./crates/togi_cli"]\n' })
     mkdirSync(path.join(root, 'target', 'debug'), { recursive: true })
     writeFileSync(path.join(root, 'target', 'debug', 'togi'), '')
     const nested = path.join(root, 'packages', 'app')
@@ -146,6 +146,19 @@ describe('resolveTogiBinary', () => {
     expect(resolveTogiBinary({ cwd: nested })).toBe(
       path.join(root, 'target', 'release', 'togi'),
     )
+  })
+
+  it('ignores a target binary outside a togi workspace', () => {
+    vi.stubEnv('TOGI_BIN', '')
+    const projects: Record<string, string>[] = [{}, { 'Cargo.toml': '[package]\nname = "unrelated"\n' }]
+    for (const files of projects) {
+      const root = writeTempProject(files)
+      mkdirSync(path.join(root, 'target', 'debug'), { recursive: true })
+      writeFileSync(path.join(root, 'target', 'debug', 'togi'), '')
+      const nested = path.join(root, 'packages', 'app')
+      mkdirSync(nested, { recursive: true })
+      expect(resolveTogiBinary({ cwd: nested })).toBe('togi')
+    }
   })
 
   it('falls back to togi on PATH', () => {

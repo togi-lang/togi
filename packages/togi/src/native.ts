@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-import { TogiCompileError } from './binary'
+import { isTogiWorkspace, TogiCompileError } from './binary'
 import { compileFileViaBinary, parseSourceMap, prepareSource, stripSourceMappingUrl } from './compile'
 
 /** The shape of the optional `togi_napi` addon module. */
@@ -60,9 +60,11 @@ const firstExisting = (candidates: string[]): string | undefined =>
   candidates.find(candidate => existsSync(candidate))
 
 const workspaceAddonIn = (dir: string): string | undefined =>
-  firstExisting(['release', 'debug'].map(profile =>
-    path.join(dir, 'target', profile, 'togi_napi.node'),
-  ))
+  isTogiWorkspace(dir)
+    ? firstExisting(['release', 'debug'].map(profile =>
+        path.join(dir, 'target', profile, 'togi_napi.node'),
+      ))
+    : undefined
 
 const workspaceAddonFrom = (starts: string[]): string | undefined => {
   const seen = new Set<string>()
@@ -83,7 +85,7 @@ const workspaceAddonFrom = (starts: string[]): string | undefined => {
 
 /**
  * Finds the optional `togi_napi` addon: `$TOGI_NAPI_PATH` when set, else
- * `togi_napi.node` beside this package, else a workspace
+ * `togi_napi.node` beside this package, else a togi workspace's
  * `target/{release,debug}/togi_napi.node` walking up from the working
  * directory, `options.fromDir`, and this package.
  */

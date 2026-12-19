@@ -3,7 +3,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const binaryFileName = () =>
@@ -22,7 +22,22 @@ const ancestorsOf = (start) => {
   }
 }
 
+// A `target/` directory counts only inside a togi checkout: the directory
+// must hold the workspace `Cargo.toml` that lists the `togi_cli` crate. An
+// unrelated `target/sumu` above the cwd is never run.
+const isTogiWorkspace = (dir) => {
+  try {
+    return /\btogi_cli\b/.test(readFileSync(path.join(dir, 'Cargo.toml'), 'utf8'))
+  }
+  catch {
+    return false
+  }
+}
+
 const workspaceBinaryIn = (dir) => {
+  if (!isTogiWorkspace(dir)) {
+    return undefined
+  }
   for (const profile of ['release', 'debug']) {
     const candidate = path.join(dir, 'target', profile, binaryFileName())
     if (existsSync(candidate)) {

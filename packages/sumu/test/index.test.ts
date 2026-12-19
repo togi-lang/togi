@@ -22,9 +22,12 @@ const realBin = (fromEnv !== undefined && fromEnv !== '' && existsSync(fromEnv))
 
 const tempDirs: string[] = []
 
-const makeWorkspace = (profile?: 'debug' | 'release'): string => {
+const makeWorkspace = (profile?: 'debug' | 'release', cargoToml = '[workspace]\nmembers = ["./crates/togi_cli"]\n'): string => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sumu-resolve-'))
   tempDirs.push(dir)
+  if (cargoToml !== '') {
+    writeFileSync(path.join(dir, 'Cargo.toml'), cargoToml)
+  }
   if (profile !== undefined) {
     const binDir = path.join(dir, 'target', profile)
     mkdirSync(binDir, { recursive: true })
@@ -69,6 +72,13 @@ describe('sumu', () => {
     expect(resolveSumuBinary({ cwd: nested, sumuBin: '' })).toBe(
       path.join(dir, 'target', 'debug', binaryName),
     )
+  })
+
+  it('ignores a target binary outside a togi workspace', () => {
+    for (const cargoToml of ['', '[package]\nname = "unrelated"\n']) {
+      const dir = makeWorkspace('debug', cargoToml)
+      expect(resolveSumuBinary({ cwd: dir, sumuBin: '' })).toBe('sumu')
+    }
   })
 
   it('prefers release over debug in a workspace', () => {

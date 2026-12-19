@@ -87,4 +87,18 @@ describe('native addon hook', () => {
     vi.stubEnv('TOGI_NAPI_PATH', stub)
     expect(resolveNativeAddonPath()).toBe(stub)
   })
+
+  it('finds a workspace addon only inside a togi workspace', () => {
+    vi.stubEnv('TOGI_NAPI_PATH', '')
+    const plain = writeTempProject({ 'target/debug/togi_napi.node': '' })
+    expect(resolveNativeAddonPath({ cwd: plain })).toBeUndefined()
+
+    const workspace = writeTempProject({
+      'Cargo.toml': '[workspace]\nmembers = ["./crates/togi_cli"]\n',
+      'target/debug/togi_napi.node': '',
+    })
+    expect(resolveNativeAddonPath({ cwd: workspace })).toBe(
+      path.join(workspace, 'target', 'debug', 'togi_napi.node'),
+    )
+  })
 })

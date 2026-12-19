@@ -1,7 +1,7 @@
 import path from 'node:path'
 import process from 'node:process'
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 /** Name of the sumu tooling package. */
 export const name = '@togi-lang/sumu' as const
@@ -32,7 +32,25 @@ const ancestorsOf = (start: string): string[] => {
   }
 }
 
+/**
+ * Whether `dir` is the root of a togi checkout: it holds the workspace
+ * `Cargo.toml` that lists the `togi_cli` crate. Only such a directory's
+ * `target/` is searched, so an unrelated `target/` above the working
+ * directory is never run or loaded.
+ */
+const isTogiWorkspace = (dir: string): boolean => {
+  try {
+    return /\btogi_cli\b/.test(readFileSync(path.join(dir, 'Cargo.toml'), 'utf8'))
+  }
+  catch {
+    return false
+  }
+}
+
 const workspaceBinaryIn = (dir: string): string | undefined => {
+  if (!isTogiWorkspace(dir)) {
+    return undefined
+  }
   for (const profile of ['release', 'debug']) {
     const candidate = path.join(dir, 'target', profile, binaryFileName())
     if (existsSync(candidate)) {
@@ -44,7 +62,8 @@ const workspaceBinaryIn = (dir: string): string | undefined => {
 
 /**
  * Finds the `sumu` binary: `options.sumuBin`, then `$SUMU_BIN`, then a
- * workspace `target/release/sumu` or `target/debug/sumu` walking up from
+ * togi workspace's `target/release/sumu` or `target/debug/sumu` (a
+ * directory whose `Cargo.toml` lists `togi_cli`) walking up from
  * `options.cwd` (default `process.cwd()`) and `options.fromDir`, and
  * finally bare `sumu` for lookup on `PATH`.
  */

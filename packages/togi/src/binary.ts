@@ -1,7 +1,7 @@
 import path from 'node:path'
 import process from 'node:process'
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 /** Name of the togi CLI package. */
 export const name = '@togi-lang/togi' as const
@@ -64,7 +64,25 @@ const ancestorsOf = (start: string): string[] => {
   }
 }
 
+/**
+ * Whether `dir` is the root of a togi checkout: it holds the workspace
+ * `Cargo.toml` that lists the `togi_cli` crate. Only such a directory's
+ * `target/` is searched, so an unrelated `target/` above the working
+ * directory is never run or loaded.
+ */
+export const isTogiWorkspace = (dir: string): boolean => {
+  try {
+    return /\btogi_cli\b/.test(readFileSync(path.join(dir, 'Cargo.toml'), 'utf8'))
+  }
+  catch {
+    return false
+  }
+}
+
 const workspaceBinaryIn = (dir: string): string | undefined => {
+  if (!isTogiWorkspace(dir)) {
+    return undefined
+  }
   for (const profile of ['release', 'debug']) {
     const candidate = path.join(dir, 'target', profile, binaryFileName())
     if (existsSync(candidate)) {
@@ -76,7 +94,8 @@ const workspaceBinaryIn = (dir: string): string | undefined => {
 
 /**
  * Finds the `togi` binary: `options.togiBin`, then `$TOGI_BIN`, then a
- * workspace `target/release/togi` or `target/debug/togi` walking up from
+ * togi workspace's `target/release/togi` or `target/debug/togi` (see
+ * {@link isTogiWorkspace}) walking up from
  * `options.cwd` (default `process.cwd()`) and `options.fromDir`, and
  * finally bare `togi` for lookup on `PATH`.
  */

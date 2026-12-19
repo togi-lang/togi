@@ -7,7 +7,9 @@ its own and has no runtime dependencies.
 
 The binary is found from, in order: the `togiBin` option, `$TOGI_BIN`, a
 workspace `target/release/togi` or `target/debug/togi` walking up from
-the working directory, or `togi` on `PATH`.
+the working directory, or `togi` on `PATH`. A `target/` directory counts
+only in a togi checkout, that is, beside the workspace `Cargo.toml` that
+lists the `togi_cli` crate.
 
 ## Programmatic API
 
@@ -31,7 +33,7 @@ compiler diagnostics, exit code, and a machine-readable `code`
 ## Optional native addon
 
 When a `togi_napi` native addon is present — `$TOGI_NAPI_PATH`, a
-`togi_napi.node` beside this package, or a workspace
+`togi_napi.node` beside this package, or a togi workspace's
 `target/{release,debug}/togi_napi.node` — `compileFile` uses it
 in-process through one long-lived `Compiler` instance instead of
 spawning the binary. Setting `togiBin` or `$TOGI_BIN` always selects

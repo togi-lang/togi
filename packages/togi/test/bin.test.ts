@@ -59,6 +59,22 @@ describe.skipIf(process.platform === 'win32')('bin/togi.mjs on PATH as togi', ()
     expect(result.stdout).toBe('real togi --version\n')
   })
 
+  it('does not run a target/ binary found above the cwd outside a togi workspace', () => {
+    const project = makeProject()
+    const planted = path.join(project.dir, 'target', 'debug')
+    mkdirSync(planted, { recursive: true })
+    writeFileSync(path.join(planted, 'togi'), '#!/bin/sh\necho "planted"\n')
+    chmodSync(path.join(planted, 'togi'), 0o755)
+    const nested = path.join(project.dir, 'a', 'b')
+    mkdirSync(nested, { recursive: true })
+    const result = run({ binDir: project.binDir, dir: nested }, [])
+    expect(result.status).toBe(127)
+    expect(result.stdout).toBe('')
+
+    writeFileSync(path.join(project.dir, 'Cargo.toml'), '[workspace]\nmembers = ["./crates/togi_cli"]\n')
+    expect(run({ binDir: project.binDir, dir: nested }, []).stdout).toBe('planted\n')
+  })
+
   it('skips wrappers listed in TOGI_WRAPPER_SKIP', () => {
     const project = makeProject()
     const otherDir = path.join(project.dir, 'other')
