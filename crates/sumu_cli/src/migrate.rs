@@ -156,7 +156,7 @@ pub fn migrate(args: &[String]) -> ExitCode {
   for file in &files {
     match migrate_file(file, canonical, name, &options, grit_rule.as_ref(), check) {
       Ok(MigrateOutcome::Clean) => {},
-      Ok(MigrateOutcome::Differs) => differs = true,
+      Ok(MigrateOutcome::Differs | MigrateOutcome::Refused) => differs = true,
       Ok(MigrateOutcome::IoError) => io_error = true,
       Err(code) => return code,
     }
@@ -173,6 +173,8 @@ pub fn migrate(args: &[String]) -> ExitCode {
 enum MigrateOutcome {
   Clean,
   Differs,
+  /// The rewrite would not parse; the file was left as it was.
+  Refused,
   IoError,
 }
 
@@ -207,6 +209,16 @@ fn migrate_file(
   };
   if !result.changed {
     Ok(MigrateOutcome::Clean)
+  } else if let Some(diagnostic) =
+    sumu_migrate::syntax_regression(&file.to_string_lossy(), &source, &result.output, kind)
+  {
+    eprintln!(
+      "error: {}: migration '{canonical}' would produce code that does not parse; file left \
+       unchanged. The first syntax error in the rewritten text:",
+      file.display()
+    );
+    eprintln!("{diagnostic}");
+    Ok(MigrateOutcome::Refused)
   } else if check {
     eprintln!(
       "error: {} needs migration '{}' ({} edit(s))",

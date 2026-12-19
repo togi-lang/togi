@@ -368,3 +368,33 @@ fn migrate_grit_nested_call_arguments_keep_paren_balance() {
   }
   let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn migrate_refuses_a_rewrite_that_does_not_parse() {
+  let dir = temp_dir("grit-refuse");
+  let rule_file = dir.join("unwrap.grit");
+  // `$x` captures across the statement start: `let v = foo`.
+  write(&rule_file, "`$x.unwrap()` => `unwrap($x)`\n");
+  let file = dir.join("main.tg");
+  let source = "fn load(foo: Option<Int>) -> Int {\n  let v = foo.unwrap()\n  v\n}\n";
+  write(&file, source);
+  let rule_arg = rule_file.to_string_lossy().into_owned();
+  let file_arg = file.to_string_lossy().into_owned();
+
+  for args in [vec!["migrate", rule_arg.as_str(), file_arg.as_str()], vec![
+    "migrate",
+    "--check",
+    rule_arg.as_str(),
+    file_arg.as_str(),
+  ]] {
+    let output = sumu().args(&args).output().expect("run sumu migrate");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+      stderr.contains("would produce code that does not parse"),
+      "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&file).expect("read back"), source);
+  }
+  let _ = fs::remove_dir_all(&dir);
+}

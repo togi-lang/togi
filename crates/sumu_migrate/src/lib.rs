@@ -63,6 +63,28 @@ pub struct MigrationResult {
   pub edits: usize,
 }
 
+/// Checks that a migration did not break the syntax of `source`.
+///
+/// Rewrites work on text and tokens, so a rule can produce code that no
+/// longer parses (a metavariable that captured across a statement
+/// boundary, for example). Returns the first syntax diagnostic of
+/// `output`, rendered against `path`, when `output` has more syntax
+/// diagnostics than `source` had; `None` when the migration is safe to
+/// write. A source that already had diagnostics may keep them or lose
+/// them (the quote migration removes one per string).
+#[must_use]
+pub fn syntax_regression(path: &str, source: &str, output: &str, kind: FileKind) -> Option<String> {
+  let before = togi_syntax::parse(source, kind).diagnostics().len();
+  let parsed = togi_syntax::parse(output, kind);
+  let after = parsed.diagnostics();
+  if after.len() <= before {
+    return None;
+  }
+  after
+    .first()
+    .map(|diagnostic| diagnostic.render(path, output))
+}
+
 /// A built-in migration descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {

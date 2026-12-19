@@ -5,6 +5,7 @@ use super::{
   apply_migration_with_options,
   available_migrations,
   name,
+  syntax_regression,
 };
 
 fn opts(from: &str, to: &str) -> MigrationOptions {
@@ -99,4 +100,36 @@ fn redundant_closure_is_replaced_by_callee() {
 #[test]
 fn unknown_migration_is_none() {
   assert!(apply_migration("nope", "let x = 1\n", FileKind::Tg).is_none());
+}
+
+#[test]
+fn syntax_regression_flags_output_that_no_longer_parses() {
+  let source = "fn f(foo: Option<Int>) -> Int {\n  let v = foo.unwrap()\n  v\n}\n";
+  let broken = "fn f(foo: Option<Int>) -> Int {\n  unwrap(let v = foo)\n  v\n}\n";
+  let rendered = syntax_regression("a.tg", source, broken, FileKind::Tg).expect("a regression");
+  assert!(rendered.contains("a.tg:2:"), "{rendered}");
+
+  let renamed = "fn f(bar: Option<Int>) -> Int {\n  let v = bar.unwrap()\n  v\n}\n";
+  assert_eq!(
+    syntax_regression("a.tg", source, renamed, FileKind::Tg),
+    None
+  );
+}
+
+#[test]
+fn syntax_regression_allows_a_migration_that_removes_diagnostics() {
+  // A double-quoted string is a syntax diagnostic; the quote migration
+  // removes it, and must not be refused for the input's own errors.
+  let source = "fn f() -> String = \"hi\"\n";
+  let output = apply_migration("double-quotes-to-single", source, FileKind::Tg)
+    .expect("known migration")
+    .output;
+  assert_eq!(
+    syntax_regression("a.tg", source, &output, FileKind::Tg),
+    None
+  );
+  assert_eq!(
+    syntax_regression("a.tg", source, source, FileKind::Tg),
+    None
+  );
 }
