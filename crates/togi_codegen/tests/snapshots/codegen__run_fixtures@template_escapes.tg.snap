@@ -1,0 +1,36 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "// Interpolated strings lower to JavaScript template literals. The text\n// between interpolations is data: a backslash, a backtick and `${` in it\n// must reach the output as those characters, never as template syntax.\nlet x = 1\nconsole.log('$\\{x + 41} {x}')\nconsole.log('a\\\\b {x}')\nconsole.log('tick ` tick {x}')\nconsole.log('path C:\\\\new\\\\table {x}')\nconsole.log('dollar $ brace \\{ {x} $')\nconsole.log(JSON.stringify('cr\\r\\nlf {x}'))\nconsole.log(JSON.stringify('tab\\t quote\\' {x}'))\n"
+input_file: crates/togi_codegen/tests/fixtures/run/template_escapes.tg
+---
+## JavaScript
+
+const x = 1;
+console.log(`\${x + 41} ${x}`);
+console.log(`a\\b ${x}`);
+console.log(`tick \` tick ${x}`);
+console.log(`path C:\\new\\table ${x}`);
+console.log(`dollar $ brace { ${x} $`);
+console.log(JSON.stringify(`cr\r
+lf ${x}`));
+console.log(JSON.stringify(`tab	 quote' ${x}`));
+//# sourceMappingURL=template_escapes.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+${x + 41} 1
+a\b 1
+tick ` tick 1
+path C:\new\table 1
+dollar $ brace { 1 $
+"cr\r\nlf 1"
+"tab\t quote' 1"
+```
+
+stderr:
+```
+```

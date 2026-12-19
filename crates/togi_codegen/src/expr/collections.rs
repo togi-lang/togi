@@ -301,10 +301,13 @@ impl<'a> Emitter<'a> {
     let mut lowered_quasis = ArenaVec::new_in(&self.builder);
     let count = quasis.len();
     for (index, quasi) in quasis.iter().enumerate() {
+      // `quasi` is the decoded text; `raw` is printed verbatim between
+      // the backticks, so it must be re-escaped as template source.
+      let raw = template_raw(quasi);
       let element = TemplateElement::new(
         span,
         TemplateElementValue {
-          raw: self.alloc(quasi).into(),
+          raw: self.alloc(&raw).into(),
           cooked: Some(self.alloc(quasi).into()),
         },
         index + 1 == count,
@@ -514,5 +517,41 @@ impl<'a> Emitter<'a> {
     self.pop_scope();
     self.contract_fn_name = saved_fn_name;
     self.ident_expr(span, &temp)
+  }
+}
+
+/// Re-escapes decoded template text as JavaScript template source.
+///
+/// A backslash, a backtick and `${` would otherwise be read as an escape,
+/// the end of the literal and a substitution. A carriage return is
+/// escaped too, because template source normalizes `\r\n` and `\r` to
+/// `\n`.
+fn template_raw(text: &str) -> String {
+  let mut raw = String::with_capacity(text.len());
+  let mut chars = text.chars().peekable();
+  while let Some(ch) = chars.next() {
+    match ch {
+      '\\' => raw.push_str("\\\\"),
+      '`' => raw.push_str("\\`"),
+      '\r' => raw.push_str("\\r"),
+      '$' if chars.peek() == Some(&'{') => raw.push_str("\\$"),
+      _ => raw.push(ch),
+    }
+  }
+  raw
+}
+
+#[cfg(test)]
+mod tests {
+  use super::template_raw;
+
+  #[test]
+  fn template_raw_escapes_template_syntax() {
+    assert_eq!(template_raw("plain text"), "plain text");
+    assert_eq!(template_raw("a\\b"), "a\\\\b");
+    assert_eq!(template_raw("tick ` tick"), "tick \\` tick");
+    assert_eq!(template_raw("${x}"), "\\${x}");
+    assert_eq!(template_raw("$ {x} $"), "$ {x} $");
+    assert_eq!(template_raw("a\r\nb"), "a\\r\nb");
   }
 }

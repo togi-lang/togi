@@ -1,0 +1,11 @@
+// Interpolated strings lower to JavaScript template literals. The text
+// between interpolations is data: a backslash, a backtick and `${` in it
+// must reach the output as those characters, never as template syntax.
+let x = 1
+console.log('$\{x + 41} {x}')
+console.log('a\\b {x}')
+console.log('tick ` tick {x}')
+console.log('path C:\\new\\table {x}')
+console.log('dollar $ brace \{ {x} $')
+console.log(JSON.stringify('cr\r\nlf {x}'))
+console.log(JSON.stringify('tab\t quote\' {x}'))
