@@ -3,7 +3,8 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const binaryFileName = () =>
   process.platform === 'win32' ? 'sumu.exe' : 'sumu'
@@ -31,9 +32,55 @@ const workspaceBinaryIn = (dir) => {
   return undefined
 }
 
-// Mirrors `resolveSumuBinary` in ../src/index.ts: $SUMU_BIN, then a
+const realpathOrSelf = (file) => {
+  try {
+    return realpathSync(file)
+  }
+  catch {
+    return file
+  }
+}
+
+// Package managers put this wrapper on PATH as `sumu` (`node_modules/.bin`),
+// ahead of any real binary, so a bare `sumu` lookup would run the wrapper
+// again, without end. The wrapper therefore searches PATH itself and skips
+// its own file. Wrappers already tried travel in $SUMU_WRAPPER_SKIP, so two
+// installed copies cannot hand off to each other either.
+const skipEnv = 'SUMU_WRAPPER_SKIP'
+const skipped = new Set([
+  realpathOrSelf(fileURLToPath(import.meta.url)),
+  ...(process.env[skipEnv] ?? '').split(path.delimiter).filter(entry => entry !== ''),
+])
+
+const isExecutableFile = (file) => {
+  try {
+    if (!statSync(file).isFile()) {
+      return false
+    }
+    accessSync(file, constants.X_OK)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+const binaryOnPath = () => {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (dir === '') {
+      continue
+    }
+    const candidate = path.join(dir, binaryFileName())
+    if (isExecutableFile(candidate) && !skipped.has(realpathOrSelf(candidate))) {
+      return candidate
+    }
+  }
+  return undefined
+}
+
+// Follows `resolveSumuBinary` in ../src/index.ts: $SUMU_BIN, then a
 // workspace `target/{release,debug}/sumu` walking up from the cwd, then
-// bare `sumu` for lookup on PATH.
+// the first `sumu` on PATH that is not this wrapper.
 const resolveSumuBinary = () => {
   const fromEnv = process.env.SUMU_BIN
   if (fromEnv !== undefined && fromEnv !== '') {
@@ -45,11 +92,20 @@ const resolveSumuBinary = () => {
       return found
     }
   }
-  return 'sumu'
+  return binaryOnPath()
 }
 
 const bin = resolveSumuBinary()
-const child = spawn(bin, process.argv.slice(2), { stdio: 'inherit' })
+if (bin === undefined) {
+  console.error('sumu: no sumu binary found on PATH')
+  console.error('sumu: install sumu, build it in this workspace, or set SUMU_BIN')
+  process.exit(127)
+}
+
+const child = spawn(bin, process.argv.slice(2), {
+  env: { ...process.env, [skipEnv]: [...skipped].join(path.delimiter) },
+  stdio: 'inherit',
+})
 
 child.on('error', (error) => {
   console.error(`sumu: cannot run ${bin}: ${error.message}`)

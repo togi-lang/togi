@@ -3,7 +3,8 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const binaryFileName = () =>
   process.platform === 'win32' ? 'togi.exe' : 'togi'
@@ -31,9 +32,55 @@ const workspaceBinaryIn = (dir) => {
   return undefined
 }
 
-// Mirrors `resolveTogiBinary` in ../src/binary.ts: $TOGI_BIN, then a
+const realpathOrSelf = (file) => {
+  try {
+    return realpathSync(file)
+  }
+  catch {
+    return file
+  }
+}
+
+// Package managers put this wrapper on PATH as `togi` (`node_modules/.bin`),
+// ahead of any real binary, so a bare `togi` lookup would run the wrapper
+// again, without end. The wrapper therefore searches PATH itself and skips
+// its own file. Wrappers already tried travel in $TOGI_WRAPPER_SKIP, so two
+// installed copies cannot hand off to each other either.
+const skipEnv = 'TOGI_WRAPPER_SKIP'
+const skipped = new Set([
+  realpathOrSelf(fileURLToPath(import.meta.url)),
+  ...(process.env[skipEnv] ?? '').split(path.delimiter).filter(entry => entry !== ''),
+])
+
+const isExecutableFile = (file) => {
+  try {
+    if (!statSync(file).isFile()) {
+      return false
+    }
+    accessSync(file, constants.X_OK)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+const binaryOnPath = () => {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (dir === '') {
+      continue
+    }
+    const candidate = path.join(dir, binaryFileName())
+    if (isExecutableFile(candidate) && !skipped.has(realpathOrSelf(candidate))) {
+      return candidate
+    }
+  }
+  return undefined
+}
+
+// Follows `resolveTogiBinary` in ../src/binary.ts: $TOGI_BIN, then a
 // workspace `target/{release,debug}/togi` walking up from the cwd, then
-// bare `togi` for lookup on PATH.
+// the first `togi` on PATH that is not this wrapper.
 const resolveTogiBinary = () => {
   const fromEnv = process.env.TOGI_BIN
   if (fromEnv !== undefined && fromEnv !== '') {
@@ -45,11 +92,20 @@ const resolveTogiBinary = () => {
       return found
     }
   }
-  return 'togi'
+  return binaryOnPath()
 }
 
 const bin = resolveTogiBinary()
-const child = spawn(bin, process.argv.slice(2), { stdio: 'inherit' })
+if (bin === undefined) {
+  console.error('togi: no togi binary found on PATH')
+  console.error('togi: install togi, build it in this workspace, or set TOGI_BIN')
+  process.exit(127)
+}
+
+const child = spawn(bin, process.argv.slice(2), {
+  env: { ...process.env, [skipEnv]: [...skipped].join(path.delimiter) },
+  stdio: 'inherit',
+})
 
 child.on('error', (error) => {
   console.error(`togi: cannot run ${bin}: ${error.message}`)
