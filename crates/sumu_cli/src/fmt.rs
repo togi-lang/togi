@@ -203,7 +203,7 @@ fn format_file(file: &Path, check: bool) -> FileOutcome {
   } else if check {
     eprintln!("error: {} is not formatted", file.display());
     FileOutcome::Differs
-  } else if let Err(error) = fs::write(file, &formatted) {
+  } else if let Err(error) = crate::atomic::replace_file(file, &formatted) {
     eprintln!("error: cannot write {}: {error}", file.display());
     FileOutcome::IoError
   } else {

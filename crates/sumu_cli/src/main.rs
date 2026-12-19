@@ -89,6 +89,7 @@ fn lsp(args: &[String]) -> ExitCode {
   }
 }
 
+mod atomic;
 mod compiler;
 mod fmt;
 mod lint;

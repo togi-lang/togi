@@ -215,7 +215,7 @@ fn migrate_file(
       result.edits
     );
     Ok(MigrateOutcome::Differs)
-  } else if let Err(error) = fs::write(file, &result.output) {
+  } else if let Err(error) = crate::atomic::replace_file(file, &result.output) {
     eprintln!("error: cannot write {}: {error}", file.display());
     Ok(MigrateOutcome::IoError)
   } else {
