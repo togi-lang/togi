@@ -148,8 +148,13 @@ impl Solver for Z3Solver {
     // deadlock the child (it blocks writing, never exits).
     let stdout_reader = child.stdout.take().map(spawn_reader);
     let stderr_reader = child.stderr.take().map(spawn_reader);
+    // A solver may answer and exit before it has read the whole
+    // script (an early error, or a verdict that needs no more input).
+    // Writing to it then fails with a broken pipe; its output is still
+    // the answer, so only other write errors make it unavailable.
     if let Some(stdin) = child.stdin.as_mut()
       && let Err(error) = stdin.write_all(smt.as_bytes())
+      && error.kind() != std::io::ErrorKind::BrokenPipe
     {
       let _ = child.kill();
       let _ = child.wait();

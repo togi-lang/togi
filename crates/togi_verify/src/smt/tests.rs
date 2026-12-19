@@ -317,6 +317,29 @@ fn z3_captures_stderr_and_passes_timeout() {
   assert!(args.contains("-T:2"), "{args}");
 }
 
+/// A solver that answers and exits without reading its input closes the
+/// pipe the script is written to. Its answer still counts: only a
+/// solver that cannot be started is `Unavailable`.
+#[test]
+#[cfg(unix)]
+fn z3_that_exits_without_reading_stdin_keeps_its_answer() {
+  // Larger than a pipe buffer, so the write is still in flight when the
+  // solver exits and fails with a broken pipe every time.
+  let script = "; padding\n".repeat(200_000);
+  let fake = fake_z3(
+    "#!/bin/sh\necho sat\necho '(model (define-fun x () Int 0))'\n",
+    "no-stdin",
+  );
+  let solver = Z3Solver {
+    bin: Some(fake),
+    timeout: std::time::Duration::from_secs(5),
+  };
+  match solver.check(&script) {
+    SolverResult::Sat(model) => assert!(model.contains("define-fun x"), "{model}"),
+    other => panic!("expected Sat from a solver that ignores stdin, got {other:?}"),
+  }
+}
+
 #[test]
 fn real_z3_proves_inc_and_accepts_helper_requires() {
   let source = "#[requires(x > 0)]\n#[ensures(result > x)]\nfn inc(x: Int) -> Int = x + 1\n";
