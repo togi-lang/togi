@@ -37,6 +37,7 @@
               nodejs
               pnpm
               just
+              cargo-nextest
               z3
               lean4
             ];
