@@ -47,7 +47,10 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache-shared-key: rust-workspace
-      - run: cargo test --workspace
+      - uses: taiki-e/install-action@nextest
+      # nextest runs test binaries in parallel (cargo test runs them one
+      # after another). It does not run doc tests; the workspace has none.
+      - run: cargo nextest run --workspace
 
   js:
     runs-on: ubuntu-latest
