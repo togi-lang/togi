@@ -129,9 +129,13 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
     .collect();
   if let Some(out_dir) = out_dir {
     let out_root = normalize_path(out_dir);
+    // `--out-dir .` normalizes to `.`, which no relative output path
+    // starts with (`main.js`, not `./main.js`); the current directory
+    // contains every output by construction.
+    let is_current_dir = out_root == Path::new(".");
     if let Some((js_path, ..)) = outputs
       .iter()
-      .find(|(js_path, ..)| !js_path.starts_with(&out_root))
+      .find(|(js_path, ..)| !is_current_dir && !js_path.starts_with(&out_root))
     {
       eprintln!(
         "error: internal error: output {} is outside --out-dir {}",

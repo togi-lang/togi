@@ -1081,3 +1081,29 @@ fn single_file_out_dir_contains_modules_imported_from_above_the_entry() {
   assert_eq!(remaining, sources, "the sources are untouched");
   let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn single_file_out_dir_dot_writes_into_the_current_directory() {
+  let dir = root("out-dir-dot");
+  write(&dir, "main.tg", "console.log(1)\n");
+  let output = Command::new(bin())
+    .arg("build")
+    .arg(dir.join("main.tg"))
+    .arg("--out-dir")
+    .arg(".")
+    .current_dir(&dir)
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(files_under(&dir), [
+    "main.d.ts",
+    "main.js",
+    "main.js.map",
+    "main.tg"
+  ]);
+  let _ = fs::remove_dir_all(&dir);
+}
