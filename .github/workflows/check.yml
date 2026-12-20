@@ -16,8 +16,10 @@ env:
 
 jobs:
   # fmt, clippy, and test are independent: run them as parallel jobs so
-  # wall-clock is the slowest one instead of their sum. clippy and test
-  # share one cache key; fmt needs no cache at all.
+  # wall-clock is the slowest one instead of their sum. Each job keeps
+  # its own cargo cache key: clippy and test write different artifacts
+  # into target/, so a shared key makes each job restore the other's
+  # (mostly unusable) cache. fmt needs no cache at all.
   rust-fmt:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -35,8 +37,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          cache-shared-key: rust-workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   rust-test:
@@ -45,8 +45,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          cache-shared-key: rust-workspace
       - uses: taiki-e/install-action@nextest
       # nextest runs test binaries in parallel (cargo test runs them one
       # after another). It does not run doc tests; the workspace has none.
