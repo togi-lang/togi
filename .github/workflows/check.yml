@@ -26,7 +26,7 @@ jobs:
       # Installs the pinned toolchain and components from rust-toolchain.toml.
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          cache: "false"
+          cache: 'false'
       - run: cargo fmt --all --check
 
   rust-clippy:
