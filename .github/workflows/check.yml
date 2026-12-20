@@ -15,14 +15,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust:
+  # fmt, clippy, and test are independent: run them as parallel jobs so
+  # wall-clock is the slowest one instead of their sum. clippy and test
+  # share one cache key; fmt needs no cache at all.
+  rust-fmt:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       # Installs the pinned toolchain and components from rust-toolchain.toml.
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: "false"
       - run: cargo fmt --all --check
+
+  rust-clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-shared-key: rust-workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  rust-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-shared-key: rust-workspace
       - run: cargo test --workspace
 
   js:
