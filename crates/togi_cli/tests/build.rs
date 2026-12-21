@@ -1177,3 +1177,145 @@ fn single_file_out_dir_dot_writes_into_the_current_directory() {
   ]);
   let _ = fs::remove_dir_all(&dir);
 }
+
+/// `togi build <args>` run in `cwd`: the exit code and stderr.
+#[cfg(unix)]
+fn build_in(args: &[&str], cwd: &Path) -> (i32, String) {
+  let output = Command::new(bin())
+    .current_dir(cwd)
+    .arg("build")
+    .args(args)
+    .output()
+    .unwrap();
+  (
+    output.status.code().unwrap_or(-1),
+    String::from_utf8_lossy(&output.stderr).into_owned(),
+  )
+}
+
+#[cfg(unix)]
+#[test]
+fn package_build_refuses_symlinks_in_the_output_tree() {
+  use std::os::unix::fs::symlink;
+
+  let dir = root("output-symlinks");
+  let outside = dir.join("outside");
+  fs::create_dir_all(&outside).unwrap();
+  let ok = "console.log(1)\n";
+  let broken = "let x: Int = 'no'\n";
+
+  // A link where an output file goes: the write must not follow it.
+  let file_link = dir.join("file-link");
+  write(&file_link, "package.json", "{ \"name\": \"a\" }\n");
+  write(&file_link, "src/main.tg", ok);
+  write(&outside, "victim.txt", "KEEP\n");
+  fs::create_dir_all(file_link.join("dist")).unwrap();
+  symlink(outside.join("victim.txt"), file_link.join("dist/main.js")).unwrap();
+  let (code, stderr) = build_in(&["."], &file_link);
+  assert_eq!(code, 2, "a linked output file must be refused: {stderr}");
+  assert!(stderr.contains("is a symbolic link"), "{stderr}");
+  assert_eq!(
+    fs::read_to_string(outside.join("victim.txt")).unwrap(),
+    "KEEP\n"
+  );
+
+  // A link where an output directory goes: neither writes nor stale
+  // removals may pass through it.
+  let dir_link = dir.join("dir-link");
+  write(&dir_link, "package.json", "{ \"name\": \"b\" }\n");
+  write(&dir_link, "src/sub/mod.tg", ok);
+  write(&outside, "sub/mod.js", "KEEP\n");
+  fs::create_dir_all(dir_link.join("dist")).unwrap();
+  symlink(outside.join("sub"), dir_link.join("dist/sub")).unwrap();
+  for source in [ok, broken] {
+    write(&dir_link, "src/sub/mod.tg", source);
+    let (code, stderr) = build_in(&["."], &dir_link);
+    assert_eq!(
+      code, 2,
+      "a linked output directory must be refused: {stderr}"
+    );
+    assert!(stderr.contains("is a symbolic link"), "{stderr}");
+    assert_eq!(
+      fs::read_to_string(outside.join("sub/mod.js")).unwrap(),
+      "KEEP\n"
+    );
+    assert_eq!(files_under(&outside.join("sub")), ["mod.js"]);
+  }
+
+  // The default `dist` belongs to the package and may not be a link.
+  let dist_link = dir.join("dist-link");
+  write(&dist_link, "package.json", "{ \"name\": \"c\" }\n");
+  write(&dist_link, "src/main.tg", ok);
+  fs::create_dir_all(outside.join("dist")).unwrap();
+  symlink(outside.join("dist"), dist_link.join("dist")).unwrap();
+  let (code, stderr) = build_in(&["."], &dist_link);
+  assert_eq!(code, 2, "a linked default dist must be refused: {stderr}");
+  assert_eq!(files_under(&outside.join("dist")), Vec::<String>::new());
+
+  // An explicit `--out-dir` is the caller's choice, link or not.
+  let explicit = outside.join("explicit");
+  fs::create_dir_all(&explicit).unwrap();
+  symlink(&explicit, dist_link.join("chosen")).unwrap();
+  let (code, stderr) = build_in(&[".", "--out-dir", "chosen"], &dist_link);
+  assert_eq!(code, 0, "an explicit linked --out-dir must build: {stderr}");
+  assert!(explicit.join("main.js").exists());
+
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn single_file_build_refuses_symlinks_in_the_output_tree() {
+  use std::os::unix::fs::symlink;
+
+  let dir = root("output-symlinks-single");
+  let outside = dir.join("outside");
+  write(&outside, "victim.txt", "KEEP\n");
+  fs::create_dir_all(outside.join("sub")).unwrap();
+  let ok = "console.log(1)\n";
+  let broken = "let x: Int = 'no'\n";
+
+  // Single file, in place: the output beside the source is checked.
+  let single = dir.join("single");
+  write(&single, "x.tg", ok);
+  symlink(outside.join("victim.txt"), single.join("x.js")).unwrap();
+  let (code, stderr) = build_in(&["x.tg"], &single);
+  assert_eq!(
+    code, 2,
+    "a linked in-place output must be refused: {stderr}"
+  );
+  assert_eq!(
+    fs::read_to_string(outside.join("victim.txt")).unwrap(),
+    "KEEP\n"
+  );
+  // A failed build removes the stale link itself, never its target.
+  write(&single, "x.tg", broken);
+  let (code, _) = build_in(&["x.tg"], &single);
+  assert_eq!(code, 1);
+  assert!(fs::symlink_metadata(single.join("x.js")).is_err());
+  assert_eq!(
+    fs::read_to_string(outside.join("victim.txt")).unwrap(),
+    "KEEP\n"
+  );
+
+  // Single file with `--out-dir .`: outputs are relative to the
+  // current directory, and links below it are still refused.
+  let dot = dir.join("dot");
+  write(&dot, "src/y.tg", ok);
+  write(&dot, "main.tg", "import './src/y.tg'\n");
+  symlink(outside.join("sub"), dot.join("out")).unwrap();
+  let (code, stderr) = build_in(&["main.tg", "--out-dir", "."], &dot);
+  assert_eq!(code, 0, "{stderr}");
+  fs::remove_file(dot.join("src/y.js")).unwrap();
+  symlink(outside.join("victim.txt"), dot.join("src/y.js")).unwrap();
+  let (code, stderr) = build_in(&["main.tg", "--out-dir", "."], &dot);
+  assert_eq!(
+    code, 2,
+    "a link under --out-dir . must be refused: {stderr}"
+  );
+  assert_eq!(
+    fs::read_to_string(outside.join("victim.txt")).unwrap(),
+    "KEEP\n"
+  );
+  let _ = fs::remove_dir_all(&dir);
+}

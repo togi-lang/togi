@@ -6,7 +6,7 @@ use std::{
 use crate::{
   json::{DiagSink, report_build_gate},
   paths::{common_ancestor, normalize_path},
-  workspace::{load_package_dir, remove_stale_output, single_package, write_output},
+  workspace::{load_package_dir, remove_stale_output_below, single_package, write_output_below},
 };
 
 /// Compile the file or package at `path`; see `togi build --help`.
@@ -30,35 +30,14 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
     file_ids,
   } = &loaded;
   let out_root = out_dir.map_or_else(|| dir.join("dist"), Path::to_path_buf);
+  let guard = package_guard_root(dir, out_dir);
   if let Err(code) = crate::lockfile::verify_lockfile(db, *package, file_ids) {
     return code;
   }
   let mut sink = DiagSink::new(json);
   if report_build_gate(db, *package, files, file_ids, dir, &mut sink) {
-    if let Err(error) = remove_stale_output(&out_root.join("package.json")) {
-      eprintln!(
-        "error: cannot remove stale output {}: {error}",
-        out_root.join("package.json").display()
-      );
-      return ExitCode::from(2);
-    }
-    for disk in files {
-      let rel_path = Path::new(&disk.rel);
-      for stale in [
-        out_root.join(rel_path.with_extension("js")),
-        out_root.join(rel_path.with_extension("js.map")),
-        out_root.join(rel_path.with_extension("jsx")),
-        out_root.join(rel_path.with_extension("jsx.map")),
-        out_root.join(rel_path.with_extension("d.ts")),
-      ] {
-        if let Err(error) = remove_stale_output(&stale) {
-          eprintln!(
-            "error: cannot remove stale output {}: {error}",
-            stale.display()
-          );
-          return ExitCode::from(2);
-        }
-      }
+    if let Err(code) = remove_stale_package_outputs(guard, &out_root, files) {
+      return code;
     }
     sink.finish();
     return ExitCode::FAILURE;
@@ -85,12 +64,12 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
     };
     let rel_path = Path::new(&disk.rel);
     let js_path = out_root.join(rel_path.with_extension(ext));
-    if let Err(error) = write_output(&js_path, &code) {
+    if let Err(error) = write_output_below(guard, &js_path, &code) {
       crate::report::print_error(format!("cannot write {}", js_path.display()), error);
       return ExitCode::from(2);
     }
     let map_path = out_root.join(rel_path.with_extension(format!("{ext}.map")));
-    if let Err(error) = write_output(&map_path, &source_map) {
+    if let Err(error) = write_output_below(guard, &map_path, &source_map) {
       crate::report::print_error(format!("cannot write {}", map_path.display()), error);
       return ExitCode::from(2);
     }
@@ -108,12 +87,13 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
       return ExitCode::from(2);
     };
     let dts_path = out_root.join(rel_path.with_extension("d.ts"));
-    if let Err(error) = write_output(&dts_path, &declarations) {
+    if let Err(error) = write_output_below(guard, &dts_path, &declarations) {
       crate::report::print_error(format!("cannot write {}", dts_path.display()), error);
       return ExitCode::from(2);
     }
   }
-  if let Err(code) = write_side_effects_manifest(&out_root, &effectful_modules, files.len()) {
+  if let Err(code) = write_side_effects_manifest(guard, &out_root, &effectful_modules, files.len())
+  {
     return code;
   }
   if let Err(code) = crate::lockfile::record_lockfile(db, *package, file_ids) {
@@ -128,6 +108,7 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
 /// top-level code, `true` when every module does, else the list of
 /// modules that do (relative to the output directory).
 fn write_side_effects_manifest(
+  guard: &Path,
   out_root: &Path,
   effectful_modules: &[String],
   total_modules: usize,
@@ -149,7 +130,7 @@ fn write_side_effects_manifest(
     serde_json::to_string(&side_effects).unwrap_or_else(|_| "true".to_owned())
   );
   let manifest_path = out_root.join("package.json");
-  write_output(&manifest_path, &manifest).map_err(|error| {
+  write_output_below(guard, &manifest_path, &manifest).map_err(|error| {
     crate::report::print_error(format!("cannot write {}", manifest_path.display()), error);
     ExitCode::from(2)
   })
@@ -185,6 +166,8 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
       )
     })
     .collect();
+  let guard_dir = out_dir.map(normalize_path);
+  let guard = guard_dir.as_deref();
   if let Some(out_dir) = out_dir {
     let out_root = normalize_path(out_dir);
     // `--out-dir .` normalizes to `.`, which no relative output path
@@ -212,7 +195,7 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
       let jsx_path = js_path.with_extension("jsx");
       let jsx_map_path = js_path.with_extension("jsx.map");
       for stale in [js_path, map_path, &jsx_path, &jsx_map_path, dts_path] {
-        if let Err(error) = remove_stale_output(stale) {
+        if let Err(error) = remove_stale_output_below(guard_root(guard, stale), stale) {
           eprintln!(
             "error: cannot remove stale output {}: {error}",
             stale.display()
@@ -224,12 +207,12 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
     sink.finish();
     return ExitCode::FAILURE;
   }
-  for ((disk, file_id), (js_path, map_path, dts_path)) in
+  for ((disk, file_id), (js_path, _map_path, dts_path)) in
     sorted_files.iter().zip(sorted_ids).zip(&outputs)
   {
-    if let Err(code) = write_emitted_file(
-      db, package, *file_id, &disk.rel, js_path, map_path, dts_path,
-    ) {
+    if let Err(code) =
+      write_emitted_file(db, package, *file_id, &disk.rel, guard, js_path, dts_path)
+    {
       return code;
     }
   }
@@ -261,13 +244,55 @@ fn single_file_layout_dir(out_dir: &Path, entry_dir: &Path, rels: &[&str]) -> Pa
     .map_or_else(|_| out_dir.to_path_buf(), |below| out_dir.join(below))
 }
 
+/// Remove what an earlier successful build of these files left behind.
+fn remove_stale_package_outputs(
+  guard: &Path,
+  out_root: &Path,
+  files: &[crate::workspace::DiskFile],
+) -> Result<(), ExitCode> {
+  let mut stale_outputs = vec![out_root.join("package.json")];
+  for disk in files {
+    let rel_path = Path::new(&disk.rel);
+    for ext in ["js", "js.map", "jsx", "jsx.map", "d.ts"] {
+      stale_outputs.push(out_root.join(rel_path.with_extension(ext)));
+    }
+  }
+  for stale in stale_outputs {
+    if let Err(error) = remove_stale_output_below(guard, &stale) {
+      eprintln!(
+        "error: cannot remove stale output {}: {error}",
+        stale.display()
+      );
+      return Err(ExitCode::from(2));
+    }
+  }
+  Ok(())
+}
+
+/// The directory below which a package build refuses symbolic links.
+///
+/// An explicit `--out-dir` is the caller's choice and may itself be a
+/// link; the default `dist` belongs to the package and may not.
+fn package_guard_root<'a>(dir: &'a Path, out_dir: Option<&'a Path>) -> &'a Path {
+  out_dir.unwrap_or(dir)
+}
+
+/// The directory below which a single-file build refuses symbolic
+/// links for `output`.
+///
+/// That is the explicit `--out-dir`, else (in place) the directory
+/// `output` sits in, which leaves only the file itself to check.
+fn guard_root<'a>(guard: Option<&'a Path>, output: &'a Path) -> &'a Path {
+  guard.or_else(|| output.parent()).unwrap_or(output)
+}
+
 fn write_emitted_file(
   db: &togi_db::Database,
   package: togi_db::Package,
   file_id: togi_db::SourceFile,
   rel: &str,
+  guard: Option<&Path>,
   js_path: &Path,
-  _map_path: &Path,
   dts_path: &Path,
 ) -> Result<(), ExitCode> {
   let emitted = togi_codegen::emit_js(db, package, file_id);
@@ -282,12 +307,12 @@ fn write_emitted_file(
     ));
     return Err(ExitCode::from(2));
   };
-  if let Err(error) = write_output(js_path, &code) {
+  if let Err(error) = write_output_below(guard_root(guard, js_path), js_path, &code) {
     crate::report::print_error(format!("cannot write {}", js_path.display()), error);
     return Err(ExitCode::from(2));
   }
   if let Some(source_map) = emitted.source_map
-    && let Err(error) = write_output(map_path, &source_map)
+    && let Err(error) = write_output_below(guard_root(guard, map_path), map_path, &source_map)
   {
     crate::report::print_error(format!("cannot write {}", map_path.display()), error);
     return Err(ExitCode::from(2));
@@ -303,7 +328,7 @@ fn write_emitted_file(
     ));
     return Err(ExitCode::from(2));
   };
-  if let Err(error) = write_output(dts_path, &declarations) {
+  if let Err(error) = write_output_below(guard_root(guard, dts_path), dts_path, &declarations) {
     crate::report::print_error(format!("cannot write {}", dts_path.display()), error);
     return Err(ExitCode::from(2));
   }

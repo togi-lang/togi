@@ -103,6 +103,81 @@ pub fn write_output(path: &Path, contents: &str) -> Result<(), std::io::Error> {
   fs::write(path, contents)
 }
 
+/// Fail when a path component below `root` is a symbolic link.
+///
+/// Every component strictly below `root` is checked, down to and
+/// including `last`.
+///
+/// Build outputs are written with plain `fs::write` and stale ones
+/// removed with `fs::remove_file`, both of which follow links in the
+/// directory part of a path (and `fs::write` in the file name too). A
+/// link planted in the output tree would otherwise send the write, or
+/// the removal, to wherever it points. `root` itself is the caller's
+/// choice and may be a link. A component that does not exist yet ends
+/// the walk: everything below it is created by the build.
+fn refuse_symlink_below(root: &Path, last: &Path) -> Result<(), std::io::Error> {
+  let (mut current, below) = match last.strip_prefix(root) {
+    Ok(below) => (root.to_path_buf(), below),
+    // `--out-dir .` yields outputs like `main.js`, which `.` is not a
+    // prefix of: a relative path is walked from the current directory.
+    Err(_) if last.is_relative() => (PathBuf::new(), last),
+    // Not below `root` at all: only the final component can be judged.
+    Err(_) => match (last.parent(), last.file_name()) {
+      (Some(parent), Some(name)) => (parent.to_path_buf(), Path::new(name)),
+      _ => return Ok(()),
+    },
+  };
+  for component in below.components() {
+    current.push(component);
+    match fs::symlink_metadata(&current) {
+      Ok(metadata) if metadata.file_type().is_symlink() => {
+        return Err(std::io::Error::other(format!(
+          "{} is a symbolic link; refusing to follow it out of the output directory",
+          current.display()
+        )));
+      },
+      Ok(_) => {},
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+      Err(error) => return Err(error),
+    }
+  }
+  Ok(())
+}
+
+/// [`write_output`] for a build output below `root`.
+///
+/// Fails instead of writing through a symbolic link at or above `path`
+/// (below `root`).
+///
+/// # Errors
+///
+/// Returns an error when a component below `root` is a symbolic link,
+/// or on I/O problems.
+pub fn write_output_below(root: &Path, path: &Path, contents: &str) -> Result<(), std::io::Error> {
+  refuse_symlink_below(root, path)?;
+  write_output(path, contents)
+}
+
+/// [`remove_stale_output`] for a build output below `root`.
+///
+/// Fails instead of removing through a symbolic link in the directory
+/// part of `path` (below `root`). A link in the final position is
+/// itself the stale output and is removed, never followed.
+///
+/// # Errors
+///
+/// Returns an error when a directory component below `root` is a
+/// symbolic link, or on I/O problems.
+pub fn remove_stale_output_below(root: &Path, path: &Path) -> Result<(), std::io::Error> {
+  if let Some(parent) = path.parent()
+    && !parent.as_os_str().is_empty()
+    && parent != root
+  {
+    refuse_symlink_below(root, parent)?;
+  }
+  remove_stale_output(path)
+}
+
 /// Remove a stale output file, printing a note; missing files are fine.
 ///
 /// # Errors
