@@ -1153,6 +1153,69 @@ fn build_package_emits_computed_side_effects() {
 }
 
 #[test]
+fn package_build_refuses_an_out_dir_that_holds_the_package() {
+  // The emitted `package.json` (computed `sideEffects`) sits at the top
+  // of the output directory, and a failed build removes it as stale
+  // output. Neither may land on a source manifest: the package's own
+  // for `--out-dir .`, the enclosing workspace's for `--out-dir ..`.
+  let dir = root("out-dir-holds-package");
+  let workspace_manifest = "{ \"name\": \"workspace\", \"private\": true }\n";
+  let package_manifest = "{ \"name\": \"app\", \"scripts\": { \"build\": \"togi build .\" } }\n";
+  write(&dir, "package.json", workspace_manifest);
+  write(&dir, "app/package.json", package_manifest);
+  let app = dir.join("app");
+  let build = |source: &str, out_dir: &str| {
+    write(&dir, "app/src/main.tg", source);
+    let output = Command::new(bin())
+      .current_dir(&app)
+      .args(["build", ".", "--out-dir", out_dir])
+      .output()
+      .unwrap();
+    (
+      output.status.code().unwrap_or(-1),
+      String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+  };
+  let ok = "console.log(1)\n";
+  let broken = "let x: Int = 'no'\n";
+  for (source, out_dir) in [(ok, "."), (broken, "."), (ok, ".."), (broken, "..")] {
+    let (code, stderr) = build(source, out_dir);
+    assert_eq!(code, 2, "--out-dir {out_dir} must be refused: {stderr}");
+    assert!(
+      stderr.contains("contains the package directory"),
+      "--out-dir {out_dir} must say why: {stderr}"
+    );
+    assert_eq!(
+      fs::read_to_string(app.join("package.json")).unwrap(),
+      package_manifest,
+      "--out-dir {out_dir} must leave the package manifest alone"
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("package.json")).unwrap(),
+      workspace_manifest,
+      "--out-dir {out_dir} must leave the workspace manifest alone"
+    );
+    assert!(
+      !app.join("src/main.js").exists() && !dir.join("app/src/main.js").exists(),
+      "a refused build writes nothing"
+    );
+  }
+  // A directory inside the package is still a fine output directory.
+  let (code, stderr) = build(ok, "out");
+  assert_eq!(code, 0, "--out-dir out must build: {stderr}");
+  assert!(app.join("out/main.js").exists());
+  assert_eq!(
+    fs::read_to_string(app.join("out/package.json")).unwrap(),
+    "{\"sideEffects\":true}\n"
+  );
+  assert_eq!(
+    fs::read_to_string(app.join("package.json")).unwrap(),
+    package_manifest
+  );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn single_file_out_dir_dot_writes_into_the_current_directory() {
   let dir = root("out-dir-dot");
   write(&dir, "main.tg", "console.log(1)\n");

@@ -12,6 +12,17 @@ use crate::{
 /// Compile the file or package at `path`; see `togi build --help`.
 pub fn build(path: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode {
   if path.is_dir() {
+    if let Some(out_dir) = out_dir
+      && out_dir_holds_package(out_dir, path)
+    {
+      eprintln!(
+        "error: --out-dir {} contains the package directory {}: the emitted package.json would \
+         replace a source package.json",
+        out_dir.display(),
+        path.display()
+      );
+      return ExitCode::from(2);
+    }
     build_package_dir(path, out_dir, json)
   } else {
     build_single_file(path, out_dir, json)
@@ -121,6 +132,24 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
   }
   sink.finish();
   ExitCode::SUCCESS
+}
+
+/// Whether the package directory is `out_root` itself or lies inside it.
+///
+/// A package build writes its own `package.json` (the computed
+/// `sideEffects`) at the top of the output directory, and a failed
+/// build removes that file as stale output. With the package inside
+/// the output directory that path is a source manifest: the package's
+/// own for `--out-dir .`, an enclosing workspace's for `--out-dir ..`.
+/// Both sides are resolved first, so a relative or symlinked spelling
+/// of the same directory is recognized. An output directory that does
+/// not exist yet cannot hold the package.
+fn out_dir_holds_package(out_root: &Path, package_dir: &Path) -> bool {
+  let (Ok(out_root), Ok(package_dir)) = (out_root.canonicalize(), package_dir.canonicalize())
+  else {
+    return false;
+  };
+  package_dir.starts_with(out_root)
 }
 
 /// Write the emitted `package.json` carrying the computed
