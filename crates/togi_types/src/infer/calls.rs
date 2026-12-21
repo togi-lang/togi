@@ -166,6 +166,11 @@ impl Checker<'_> {
     // — JavaScript's optional trailing arguments may simply be absent.
     if let Some(Expr::Member { object, name }) = self.body.exprs.get(callee.index()).cloned() {
       let object_ty = self.infer(object, None);
+      if let Some((sig, fn_ty)) = self.namespace_function_binding(object, &name) {
+        self.expr_types.insert(callee, fn_ty.clone());
+        let context = ArgContext::from_signature(&sig, sig.name.clone());
+        return self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context));
+      }
       // The built-in `Ref<T>` methods are pure and allowed on an
       // immutable binding (that is the point of the cell): no
       // mutability or mutable-capture gate applies.

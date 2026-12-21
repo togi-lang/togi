@@ -27,6 +27,26 @@ fn check_with_lib_dts(lib: &str, main: &str) -> Vec<String> {
   diagnostics
 }
 
+fn check_package(files: &[(&str, &str)], entry: &str) -> Vec<String> {
+  let db = Database::default();
+  let source_files: Vec<SourceFile> = files
+    .iter()
+    .map(|(path, source)| {
+      SourceFile::new(&db, (*path).to_owned(), (*source).to_owned(), FileKind::Tg)
+    })
+    .collect();
+  let entry_file = source_files
+    .iter()
+    .copied()
+    .find(|file| file.path(&db) == entry)
+    .expect("entry file present");
+  let package = Package::new(&db, String::new(), source_files);
+  module_diagnostics(&db, package, entry_file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect()
+}
+
 #[test]
 fn propagate_in_a_plain_function_says_how_to_handle_it() {
   let diagnostics =
@@ -189,6 +209,166 @@ fn async_closure_fits_a_promise_returning_parameter() {
     diagnostics.iter().any(
       |d| d.contains("togi/type-mismatch") && d.contains("expected Promise<Int>, found String")
     ),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn namespace_call_to_pure_togi_function_has_no_js_effect_and_checks_types() {
+  let a = "export fn pure(x: Int) -> Int = x + 1\n";
+  let ok = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nexport fn run() -> Int = a.pure(1)\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(ok.is_empty(), "{ok:?}");
+
+  let bad = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nexport fn run() -> Int = a.pure('bad')\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(
+    bad
+      .iter()
+      .any(|d| d.contains("togi/type-mismatch") && d.contains("expected Int, found String")),
+    "{bad:?}"
+  );
+}
+
+#[test]
+fn namespace_call_propagates_declared_effect_without_js() {
+  let a = "\
+export effect Log {
+  fn log(msg: String) -> ()
+}
+export fn withLog(x: Int) -> Int with Log {
+  Log::log('tick')
+  x
+}
+";
+  let missing = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nexport fn run() -> Int = a.withLog(1)\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(
+    missing
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Log") && !d.contains("Js")),
+    "{missing:?}"
+  );
+
+  let declared = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nimport { Log } from './a.tg'\nexport fn run() -> Int with Log = a.withLog(1)\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(declared.is_empty(), "{declared:?}");
+}
+
+#[test]
+fn namespace_function_value_preserves_purity_and_types() {
+  let a = "export fn pure(x: Int) -> Int = x + 1\n";
+  let main = "\
+import * as a from './a.tg'
+export fn callViaLocal() -> Int {
+  let f = a.pure
+  f(1)
+}
+export fn mapViaValue(xs: Array<Int>) -> Array<Int> = xs.map(a.pure)
+";
+  let diagnostics = check_package(&[("a.tg", a), ("main.tg", main)], "main.tg");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn namespace_call_resolves_reexported_private_helper() {
+  let a = "\
+fn helper(x: Int) = x + 1
+fn noisyHelper(x: Int) {
+  console.log(x)
+  x
+}
+export { helper, noisyHelper }
+";
+  let ok = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nexport fn run() -> Int = a.helper(1)\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(ok.is_empty(), "{ok:?}");
+
+  let noisy = check_package(
+    &[
+      ("a.tg", a),
+      (
+        "main.tg",
+        "import * as a from './a.tg'\nexport fn run() -> Int = a.noisyHelper(1)\n",
+      ),
+    ],
+    "main.tg",
+  );
+  assert!(
+    noisy
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Js")),
+    "{noisy:?}"
+  );
+}
+
+#[test]
+fn local_binding_shadows_namespace_import() {
+  let a = "export fn pure(x: Int) -> Int = x + 1\n";
+  let main = "\
+import * as a from './a.tg'
+export fn run() -> String {
+  let a = { pure: (s: String) => s }
+  a.pure('ok')
+}
+";
+  let diagnostics = check_package(&[("a.tg", a), ("main.tg", main)], "main.tg");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn js_namespace_import_call_still_performs_js() {
+  let main = "\
+import * as jsMod from 'some-pkg'
+export fn run() -> () {
+  jsMod.foo()
+}
+";
+  let diagnostics = check_package(&[("main.tg", main)], "main.tg");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Js")),
     "{diagnostics:?}"
   );
 }

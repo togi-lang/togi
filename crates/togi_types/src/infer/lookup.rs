@@ -729,6 +729,33 @@ impl Checker<'_> {
     None
   }
 
+  /// The signature and instantiated function type of a namespace-
+  /// qualified imported togi function (`ns.exported`), if `object`
+  /// names an unshadowed namespace import whose export is a function
+  /// (including re-exports). Returns `None` for JavaScript/npm
+  /// namespaces, locally shadowed names, and non-function exports.
+  pub(super) fn namespace_function_binding(
+    &mut self,
+    object: ExprId,
+    name: &str,
+  ) -> Option<(crate::signatures::FnSignature, Type)> {
+    let Some(Expr::Name(namespace)) = self.body.exprs.get(object.index()) else {
+      return None;
+    };
+    let (sig, origin) = self.resolve_callee_signature(&[namespace.clone(), name.to_owned()])?;
+    let inferred_ret = if sig.return_type.is_some() {
+      None
+    } else {
+      origin.and_then(|(origin_file, item)| {
+        fn_return_type(self.db, self.package, origin_file, item)
+          .filter(|ret| !contains_unknown(ret))
+      })
+    };
+    let row = self.imported_row(&sig, origin);
+    let fn_ty = self.instantiate_signature(&sig, inferred_ret.as_ref(), row.as_ref(), None);
+    Some((sig, fn_ty))
+  }
+
   /// The row an imported callee performs: its declared row, else its
   /// inferred row from its origin module.
   pub(super) fn imported_row(

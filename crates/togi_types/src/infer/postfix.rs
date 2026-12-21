@@ -141,6 +141,9 @@ impl Checker<'_> {
       Expr::Break | Expr::Continue => (Type::never(), true),
       Expr::Member { object, name } => {
         let object_ty = self.infer(*object, None);
+        if let Some((_, fn_ty)) = self.namespace_function_binding(*object, name) {
+          return Some((fn_ty, false));
+        }
         // Access prefers a field over a same-named method; a method
         // with no field twin is a bound function value.
         if let Some(ty) = self.member_method_value(id, *object, &object_ty, name) {
