@@ -701,6 +701,27 @@ fn check_json_diagnostic_with_related_carries_related_array() {
 }
 
 #[test]
+fn check_json_missing_effects_fix_is_a_suggestion() {
+  let dir = root("json-missing-effects");
+  write(
+    &dir,
+    "main.tg",
+    "export fn greet() -> () {\n  console.log('hi')\n}\n",
+  );
+  let (status, stdout, _stderr) = run(&dir, &["main.tg", "--json"]);
+  assert_eq!(status, 1, "--json check with missing effects must exit 1");
+  assert!(
+    stdout.contains("\"code\":\"togi/missing-effects\""),
+    "stdout must carry togi/missing-effects: {stdout}"
+  );
+  assert!(
+    stdout
+      .contains("\"fixes\":[{\"message\":\"declare the row `with Js`\",\"safety\":\"suggestion\","),
+    "the declare-the-row fix must be a suggestion, not exact: {stdout}"
+  );
+}
+
+#[test]
 fn check_strict_contracts_package_fails_unproven() {
   let dir = root("strictpkg");
   write(

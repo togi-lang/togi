@@ -216,7 +216,10 @@ pub fn infer_body_diagnostics(
         && let Some(performed) = &types.effect_row
       {
         // The fix writes the full inferred row (union with any
-        // declared row), sorted with the natives last.
+        // declared row), sorted with the natives last. It is only a
+        // suggestion: the other way to resolve the diagnostic is to
+        // remove the code that performs the effect, so a tool must not
+        // widen the signature without a reason (ADR-0038).
         let declared = item_signature(db, package, file, item).effects;
         let merged = declared.as_ref().map_or_else(
           || performed.clone(),
@@ -227,7 +230,7 @@ pub fn infer_body_diagnostics(
           let fix = item_map.effects.map_or_else(
             || {
               item_map.signature_tail.map(|tail| Fix {
-                safety: FixSafety::Exact,
+                safety: FixSafety::Suggestion,
                 message: format!("declare the row `with {row_text}`"),
                 edits: vec![TextEdit {
                   range: TextRange::empty(tail.end()),
@@ -237,7 +240,7 @@ pub fn infer_body_diagnostics(
             },
             |row_range| {
               Some(Fix {
-                safety: FixSafety::Exact,
+                safety: FixSafety::Suggestion,
                 message: format!("declare the row `with {row_text}`"),
                 edits: vec![TextEdit {
                   range: row_range,
