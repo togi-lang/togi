@@ -1,12 +1,10 @@
 use super::{
-  ArgRef,
   BTreeMap,
   BTreeSet,
   CallArg,
   Checker,
   ConstructorKind,
   DEPTH_EXCEEDED_CODE,
-  EffectRow,
   Expr,
   ExprId,
   FxHashSet,
@@ -87,6 +85,7 @@ impl Checker<'_> {
       return Type::unknown();
     };
     self.depth += 1;
+    let coercions = self.coercion_count();
     let (result, handled) = self.infer_inner(id, &expr, expected);
     self.depth -= 1;
     self.check_safe_int_literal(id, &expr);
@@ -101,7 +100,7 @@ impl Checker<'_> {
     // expected type performs `Js` here (the direct-call arm in
     // `apply_function` only sees calls on the extern itself).
     if let Some(expected_ty) = expected {
-      self.note_extern_fn_coercion(id, expected_ty, &result);
+      self.note_extern_fn_coercion(id, expected_ty, &result, coercions);
     }
     result
   }
@@ -734,16 +733,15 @@ impl Checker<'_> {
         // would be (unless an enclosing `handle` handles it), and its
         // attributes are checked against the component's props type
         // (see `jsx_props_fields`) when that type is known.
-        // Explain mode needs the tag's unresolved row, which keeps
-        // bound effect variables apart from the component's own effects.
-        let mut unresolved_row: Option<EffectRow> = None;
+        // The component's type in explain mode, for the origin edge.
+        let mut component_ty: Option<Type> = None;
         let (component_row, props, component_display) =
           if let togi_hir::JsxTag::Component(tag_expr) = tag {
             let tag_ty = self.infer(*tag_expr, None);
-            if self.explain {
-              unresolved_row = tag_ty.effect_row();
-            }
             let resolved = self.resolve(&tag_ty);
+            if self.explain {
+              component_ty = Some(Self::unresolved_function(&tag_ty, &resolved).clone());
+            }
             let row = resolved.effect_row();
             let props = self.jsx_props_fields(*tag_expr, &resolved);
             let display = self
@@ -842,19 +840,10 @@ impl Checker<'_> {
         }
         if let Some(row) = component_row {
           self.call_rows.insert(id, row.clone());
-          if self.explain
-            && let togi_hir::JsxTag::Component(tag_expr) = tag
+          if let togi_hir::JsxTag::Component(tag_expr) = tag
+            && let Some(component_ty) = &component_ty
           {
-            let values: Vec<ArgRef> = attributes
-              .iter()
-              .map(|attribute| ArgRef {
-                expr: attribute.value(),
-                named: None,
-                spread: false,
-              })
-              .collect();
-            let own = unresolved_row.as_ref().unwrap_or(&row);
-            self.trace_call(id, *tag_expr, own, &[], &values);
+            self.trace_component(id, *tag_expr, component_ty, attributes);
           }
           self.add_row(&row, id);
         }

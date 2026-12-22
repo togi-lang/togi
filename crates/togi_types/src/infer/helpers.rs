@@ -312,6 +312,9 @@ pub(super) struct EffectFrame {
   pub(super) performed_at: BTreeMap<DeclKey, ExprId>,
   /// Origin edges of this frame; empty outside explain mode.
   pub(super) edges: Vec<PendingEdge>,
+  /// How many of `edges` are coercions of a JavaScript value to a
+  /// function type.
+  pub(super) coercions: usize,
   /// Origin edges of the closures checked inside this frame, by closure
   /// expression. A snapshot of the frame covers them too.
   pub(super) closures: BTreeMap<ExprId, Vec<PendingEdge>>,

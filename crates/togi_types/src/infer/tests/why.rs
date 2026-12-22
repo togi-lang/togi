@@ -9,6 +9,8 @@ use super::super::{
   DEFAULT_MAX_CHAINS,
   EffectExplanation,
   EffectOriginKind,
+  EffectStep,
+  TextRange,
   explain_effect,
   infer_body,
 };
@@ -206,6 +208,45 @@ fn kind_names_are_stable() {
     "effect_var",
     "declared_row",
     "package_call",
+  ]);
+}
+
+#[test]
+fn each_kind_is_described() {
+  let described: Vec<String> = [
+    EffectOriginKind::Call,
+    EffectOriginKind::ExternCall,
+    EffectOriginKind::ExternNew,
+    EffectOriginKind::ExternWrite,
+    EffectOriginKind::Operation,
+    EffectOriginKind::Await,
+    EffectOriginKind::Callback,
+    EffectOriginKind::EffectVar,
+    EffectOriginKind::DeclaredRow,
+    EffectOriginKind::PackageCall,
+  ]
+  .into_iter()
+  .map(|kind| {
+    EffectStep {
+      file: "m.tg".to_owned(),
+      range: TextRange::default(),
+      kind,
+      target: "x".to_owned(),
+    }
+    .describe()
+  })
+  .collect();
+  assert_eq!(described, [
+    "calls `x`",
+    "extern call `x`",
+    "extern `new x`",
+    "extern write to `x`",
+    "performs operation `x`",
+    "`.await` on `x`",
+    "runs function value `x`",
+    "effect parameter through `x`",
+    "uses `x`, whose `with` row declares it",
+    "uses `@togi` package function `x`",
   ]);
 }
 
@@ -727,6 +768,11 @@ fn top_level_items_are_explained() {
   assert_eq!(module.render(&module.explain_item(item, None, true)), [
     "Js: extern_call console.log `console.log(1)`"
   ]);
+  let module = Module::new("let run: fn() -> () with Js = console.beep\n");
+  let item = togi_hir::module_item_tree(&module.db, module.file).items[0].id();
+  assert_eq!(module.render(&module.explain_item(item, None, true)), [
+    "Js: extern_call console.beep `console.beep`"
+  ]);
 }
 
 #[test]
@@ -1156,5 +1202,252 @@ fn effect_variables_of_different_functions_are_not_confused() {
   assert_eq!(all_chains(source, "g"), [
     "e: callback other `higher(other, cb)`",
     "e: effect_var cb `higher(other, cb)`",
+  ]);
+}
+
+#[test]
+fn a_javascript_value_used_as_a_function_is_an_origin() {
+  let source = "struct Runner { run: fn() -> () with Js }\n\
+                fn run(cb: fn(String) -> ()) {\n  cb('a')\n}\n\
+                fn apply<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+                fn pure_callback() {\n  run(console.log)\n}\n\
+                fn generic() {\n  apply(console.beep)\n}\n\
+                fn bound() {\n  let beep: fn() -> () with Js = console.beep\n}\n\
+                fn returned() -> fn() -> () with Js {\n  console.beep\n}\n\
+                fn field() {\n  let _ = Runner { run: console.beep }\n}\n\
+                fn caller() {\n  pure_callback()\n}\n\
+                fn beside() {\n  apply(console.beep)\n  console.log(9)\n}\n";
+  let module = Module::new(source);
+  assert_eq!(module.all_chains("pure_callback"), [
+    "Js: extern_call console.log `console.log`"
+  ]);
+  for symbol in ["generic", "bound", "returned", "field"] {
+    assert_eq!(
+      module.all_chains(symbol),
+      ["Js: extern_call console.beep `console.beep`"],
+      "{symbol}"
+    );
+  }
+  assert_eq!(module.all_chains("caller"), [
+    "Js: call pure_callback `pure_callback()` > extern_call console.log `console.log`"
+  ]);
+  assert_eq!(module.all_chains("beside"), [
+    "Js: extern_call console.beep `console.beep`",
+    "Js: extern_call console.log `console.log(9)`",
+  ]);
+}
+
+#[test]
+fn coerced_values_are_named_inside_composite_expressions() {
+  let source = "fn apply<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+                fn take(all: Array<fn(String) -> ()>) {}\n\
+                type Beep = fn() -> () with Js\n\
+                fn branch(flag: Bool) {\n  apply(if flag { console.beep } else { console.clear })\n}\n\
+                fn matched(flag: Bool) {\n  apply(match flag {\n    true => console.beep,\n    false => console.clear,\n  })\n}\n\
+                fn tuple() {\n  let pair: (Beep, Beep) = (console.beep, console.clear)\n}\n\
+                fn option() {\n  let beep: Option<fn() -> () with Js> = Some(console.beep)\n}\n\
+                fn variable() {\n  let all = [console.log]\n  take(all)\n}\n";
+  let module = Module::new(source);
+  for symbol in ["branch", "matched", "tuple"] {
+    assert_eq!(
+      module.all_chains(symbol),
+      [
+        "Js: extern_call console.beep `console.beep`",
+        "Js: extern_call console.clear `console.clear`",
+      ],
+      "{symbol}"
+    );
+  }
+  assert_eq!(module.all_chains("option"), [
+    "Js: extern_call console.beep `console.beep`"
+  ]);
+  assert_eq!(module.all_chains("variable"), ["Js: extern_call all `all`"]);
+}
+
+#[test]
+fn a_coerced_package_function_is_a_package_call() {
+  let source = "import * as pkg from 'dep-togi'\n\
+                fn run(cb: fn(String) -> ()) {\n  cb('a')\n}\n\
+                fn f() {\n  run(pkg.shout)\n}\n";
+  with_packages("coerced", source, |module| {
+    assert_eq!(module.all_chains("f"), [
+      "Js: package_call pkg.shout `pkg.shout`"
+    ]);
+  });
+}
+
+#[test]
+fn a_module_binding_shadows_a_package_namespace() {
+  let source = "import * as pkg from 'dep-togi'\n\
+                let pkg = window\n\
+                fn f() {\n  pkg.shout('a')\n}\n";
+  with_packages("shadowing", source, |module| {
+    assert_eq!(module.all_chains("f"), [
+      "Js: extern_call pkg.shout `pkg.shout('a')`"
+    ]);
+  });
+}
+
+#[test]
+fn a_handled_operation_is_not_listed_beside_an_unhandled_one() {
+  let source = "effect Log { fn log(message: String) -> () }\n\
+                fn f() {\n  handle log('handled') {\n    log(message) => (),\n  }\n  log('unhandled')\n}\n";
+  assert_eq!(all_chains(source, "f"), [
+    "Log: operation Log::log `log('unhandled')`"
+  ]);
+}
+
+#[test]
+fn equal_chains_are_listed_once() {
+  // Both arguments are `f`, and its declared row ends both chains.
+  let source = "fn both<a, b>(x: fn() -> () with a, y: fn() -> () with b) -> () with a + b {\n  x()\n  y()\n}\n\
+                fn f() -> () with Js {\n  both(f, f)\n}\n";
+  assert_eq!(all_chains(source, "f"), ["Js: declared_row f `both(f, f)`"]);
+  // Two methods of the same name on types of the same name.
+  let library = "export struct C { n: Int }\n\
+                 export fn C::inc(self) -> () with Js {\n  console.log(self.n)\n}\n";
+  let module = Module::with_modules(
+    &[("a.tg", library), ("b.tg", library)],
+    "import { C } from './a.tg'\n\
+     import { C as D } from './b.tg'\n\
+     fn both<a, b>(x: fn() -> () with a, y: fn() -> () with b) -> () with a + b {\n  x()\n  y()\n}\n\
+     fn f(c: C, d: D) {\n  both(c.inc, d.inc)\n}\n",
+  );
+  assert_eq!(module.all_chains("f"), [
+    "Js: m.tg: declared_row C::inc `both(c.inc, d.inc)`"
+  ]);
+}
+
+#[test]
+fn nested_calls_are_ordered_by_position() {
+  // The inner call is checked first.
+  let source = "fn inner() -> Int {\n  console.log(1)\n  1\n}\n\
+                fn outer(n: Int) {\n  console.log(n)\n}\n\
+                fn f() {\n  outer(inner())\n}\n";
+  assert_eq!(all_chains(source, "f"), [
+    "Js: call outer `outer(inner())` > extern_call console.log `console.log(n)`",
+    "Js: call inner `inner()` > extern_call console.log `console.log(1)`",
+  ]);
+}
+
+#[test]
+fn a_method_value_is_followed_and_a_field_is_not() {
+  let source = "struct Counter { n: Int }\n\
+                fn Counter::inc(self) {\n  console.log(self.n)\n}\n\
+                struct Hook { inc: fn() -> () with Js }\n\
+                fn Hook::inc(self) {\n  console.log(1)\n}\n\
+                fn run<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+                fn method(c: Counter) {\n  run(c.inc)\n}\n\
+                fn field(h: Hook) {\n  run(h.inc)\n}\n";
+  let module = Module::new(source);
+  assert_eq!(module.all_chains("method"), [
+    "Js: callback Counter::inc `run(c.inc)` > extern_call console.log `console.log(self.n)`"
+  ]);
+  assert_eq!(module.all_chains("field"), [
+    "Js: callback h.inc `run(h.inc)`"
+  ]);
+}
+
+#[test]
+fn a_closure_that_receives_the_callback_is_followed() {
+  let source = "fn apply<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+                fn logger() {\n  console.log(1)\n}\n\
+                fn pure() {}\n\
+                fn once() {\n  let k = (g) => apply(g)\n  k(logger)\n}\n\
+                fn twice() {\n  let k = (g) => apply(g)\n  k(logger)\n  k(pure)\n}\n";
+  let module = Module::new(source);
+  let expected = "Js: call k `k(logger)` > callback g `apply(g)`";
+  assert_eq!(module.all_chains("once"), [expected]);
+  assert_eq!(module.all_chains("twice"), [expected]);
+}
+
+#[test]
+fn an_alias_attributes_the_effect_to_its_argument() {
+  let source = "fn apply<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+                fn logger() {\n  console.log(1)\n}\n\
+                fn logger2() {\n  console.log(2)\n}\n\
+                fn pure() {}\n\
+                fn two() {\n  let a = apply\n  a(logger)\n  a(logger2)\n}\n\
+                fn mixed() {\n  let a = apply\n  a(logger)\n  a(pure)\n}\n";
+  let module = Module::new(source);
+  let first = "Js: callback logger `a(logger)` > extern_call console.log `console.log(1)`";
+  assert_eq!(module.all_chains("two"), [
+    first,
+    "Js: callback logger2 `a(logger2)` > extern_call console.log `console.log(2)`",
+  ]);
+  assert_eq!(module.all_chains("mixed"), [first]);
+}
+
+#[test]
+fn a_rigid_variable_of_a_function_value_stays_with_the_value() {
+  let source = "fn f<e>(cb: fn(fn() -> () with e) -> () with e, x: fn() -> () with e) -> () with e {\n  cb(x)\n}\n";
+  assert_eq!(all_chains(source, "f"), ["e: effect_var cb `cb(x)`"]);
+}
+
+#[test]
+fn a_component_attribute_supplies_only_the_effect_of_its_prop() {
+  // `C` never reads its props. The variable of its row is bound by
+  // `helper`, after `C` is checked.
+  let unread = Module::with_kind(
+    "m.tgx",
+    FileKind::Tgx,
+    "fn apply<e>(cb: fn() -> () with e) -> () with e {\n  cb()\n}\n\
+     fn logger() {\n  console.log(1)\n}\n\
+     fn App() -> Jsx {\n  let C = (p) => {\n    apply(helper)\n    <span />\n  }\n  fn helper() {\n    console.log(2)\n  }\n  <C on={logger} />\n}\n",
+  );
+  assert_eq!(unread.all_chains("App"), [
+    "Js: call C `<C on={logger} />` > callback helper `apply(helper)` > extern_call console.log \
+     `console.log(2)`"
+  ]);
+  // The type of `other` has no effect variable.
+  let fixed = Module::with_kind(
+    "m.tgx",
+    FileKind::Tgx,
+    "fn Run<e>(props: { action: fn() -> () with e, other: fn() -> () with Js }) -> Jsx with e {\n  props.action()\n  <span />\n}\n\
+     fn noisy() {\n  console.log(1)\n}\n\
+     fn logger() {\n  console.log(2)\n}\n\
+     fn App() -> Jsx = <Run action={noisy} other={logger} />\n",
+  );
+  assert_eq!(fixed.all_chains("App"), [
+    "Js: callback noisy `<Run action={noisy} other={logger} />` > extern_call console.log \
+     `console.log(1)`"
+  ]);
+  // The same props as a struct.
+  let nominal = Module::with_kind(
+    "m.tgx",
+    FileKind::Tgx,
+    "struct P<T> { action: T, other: fn() -> () with Js }\n\
+     fn Run<e>(props: P<fn() -> () with e>) -> Jsx with e {\n  props.action()\n  <span />\n}\n\
+     fn noisy() {\n  console.log(1)\n}\n\
+     fn logger() {\n  console.log(2)\n}\n\
+     fn App() -> Jsx = <Run action={noisy} other={logger} />\n",
+  );
+  assert_eq!(nominal.all_chains("App"), [
+    "Js: callback noisy `<Run action={noisy} other={logger} />` > extern_call console.log \
+     `console.log(1)`"
+  ]);
+}
+
+#[test]
+fn each_element_of_a_component_alias_has_its_own_argument() {
+  let module = Module::with_kind(
+    "m.tgx",
+    FileKind::Tgx,
+    "fn Run<e>(props: { action: fn() -> () with e }) -> Jsx with e {\n  props.action()\n  <span />\n}\n\
+     fn logger() {\n  console.log(1)\n}\n\
+     fn noisy() {\n  console.log(2)\n}\n\
+     fn App() -> Jsx {\n  let C = Run\n  let _ = <C action={logger} />\n  <C action={noisy} />\n}\n",
+  );
+  assert_eq!(module.all_chains("App"), [
+    "Js: callback logger `<C action={logger} />` > extern_call console.log `console.log(1)`",
+    "Js: callback noisy `<C action={noisy} />` > extern_call console.log `console.log(2)`",
+  ]);
+}
+
+#[test]
+fn an_argument_that_a_closure_called_in_place_ignores_is_not_listed() {
+  let source = "fn f<e>(cb: fn() -> () with e, other: fn() -> () with e) -> () with e {\n  ((p) => cb())(other)\n}\n";
+  assert_eq!(all_chains(source, "f"), [
+    "e: call <closure> `((p) => cb())(other)` > effect_var cb `cb()`"
   ]);
 }

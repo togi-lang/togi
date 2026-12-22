@@ -411,10 +411,13 @@ impl Checker<'_> {
       Some(&expected_fn),
     );
     self.expr_types.insert(callee, callee_ty.clone());
-    if let Some(row) = callee_ty.effect_row() {
-      self.call_rows.insert(call_id, row.clone());
-      self.trace_call(call_id, callee, &row, &[], arg_refs);
-      self.add_row(&row, call_id);
+    if let TypeData::Function {
+      params, effects, ..
+    } = callee_ty.data()
+    {
+      self.call_rows.insert(call_id, effects.clone());
+      self.trace_call(call_id, callee, effects, params, arg_refs);
+      self.add_row(effects, call_id);
     }
     Some(match callee_ty.data() {
       TypeData::Function { ret, .. } => (**ret).clone(),

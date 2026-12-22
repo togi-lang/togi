@@ -32,6 +32,7 @@ use super::{
   ExprId,
   Item,
   ItemId,
+  JsxAttribute,
   MethodDecl,
   Package,
   Pattern,
@@ -53,8 +54,8 @@ pub enum EffectOriginKind {
   /// A call of a togi function, method or closure that performs the
   /// effect.
   Call,
-  /// A call on a JavaScript value, or a mutating call on a live
-  /// JavaScript collection.
+  /// A call on a JavaScript value, a mutating call on a live JavaScript
+  /// collection, or a JavaScript value that is used as a togi function.
   ExternCall,
   /// `new` on a JavaScript value.
   ExternNew,
@@ -231,10 +232,19 @@ impl Checker<'_> {
     }
   }
 
+  /// The function type that an edge reads. `resolved` merges bound
+  /// effect variables into the row, so this is the unresolved `ty` when
+  /// it already is a function type.
+  pub(super) fn unresolved_function<'t>(ty: &'t Type, resolved: &'t Type) -> &'t Type {
+    if matches!(ty.data(), TypeData::Function { .. }) {
+      ty
+    } else {
+      resolved
+    }
+  }
+
   /// Performs the row of a call of a function-typed value and records
-  /// its edge. `resolved` merges bound effect variables into the
-  /// callee's row, so the edge reads the unresolved `callee_ty` when it
-  /// already is a function type.
+  /// its edge.
   pub(super) fn perform_call(
     &mut self,
     at: ExprId,
@@ -249,18 +259,11 @@ impl Checker<'_> {
     else {
       return;
     };
-    if self.explain {
-      let ty = if matches!(callee_ty.data(), TypeData::Function { .. }) {
-        callee_ty
-      } else {
-        resolved
-      };
-      if let TypeData::Function {
-        params, effects, ..
-      } = ty.data()
-      {
-        self.trace_call(at, callee, effects, params, args);
-      }
+    if let TypeData::Function {
+      params, effects, ..
+    } = Self::unresolved_function(callee_ty, resolved).data()
+    {
+      self.trace_call(at, callee, effects, params, args);
     }
     self.add_row(performed, at);
   }
@@ -275,6 +278,29 @@ impl Checker<'_> {
         EffectOriginKind::ExternCall
       };
       self.trace_native(at, kind, callee, native_js_app);
+    }
+  }
+
+  /// How many coercions the current frame has an edge for.
+  pub(super) fn coercion_count(&self) -> usize {
+    self.effect_frames.last().map_or(0, |frame| frame.coercions)
+  }
+
+  /// Performs the `Js` effect of a JavaScript value that is used as a
+  /// togi function. `before` is the [`Self::coercion_count`] from before
+  /// `value` was checked. An `if`, a `match` or a tuple passes its
+  /// expected type on to the values in it. When one of those has an edge
+  /// already, `value` records none, so a chain names the inner value.
+  pub(super) fn perform_extern_coercion(&mut self, value: ExprId, before: usize) {
+    if self.coercion_count() > before {
+      self.add_effect(native_js_app(), value);
+      return;
+    }
+    self.perform_extern_call(value, value);
+    if self.explain
+      && let Some(frame) = self.effect_frames.last_mut()
+    {
+      frame.coercions += 1;
     }
   }
 
@@ -297,8 +323,7 @@ impl Checker<'_> {
     if !matches!(
       self.body.exprs.get(init.index()),
       Some(Expr::Closure { .. })
-    ) || self.resolved_patterns.contains_key(&pattern)
-    {
+    ) {
       return;
     }
     if let Some(
@@ -334,7 +359,7 @@ impl Checker<'_> {
 
   /// Records the edge of a call of `callee`, whose uninstantiated-row
   /// variables are still in `row`. `params` pairs with `args` by
-  /// position; when it is empty, every argument can supply a variable.
+  /// position.
   pub(super) fn trace_call(
     &mut self,
     at: ExprId,
@@ -351,13 +376,51 @@ impl Checker<'_> {
       effects: Vec::new(),
       vars: row.vars.clone(),
     };
-    // A call of a local function value has no callee row to tell apart.
-    let arguments = if source.is_opaque() {
-      Vec::new()
-    } else {
-      self.callback_arguments(row, params, args)
-    };
+    let arguments = self.callback_arguments(row, params, args);
     self.push_edge(at, source, &row.effects, &through, arguments);
+  }
+
+  /// Records the edge of a JSX element. The element calls the component
+  /// `tag` with one record that holds the attributes, so an attribute
+  /// pairs with the field of its name.
+  pub(super) fn trace_component(
+    &mut self,
+    at: ExprId,
+    tag: ExprId,
+    component_ty: &Type,
+    attributes: &[JsxAttribute],
+  ) {
+    let TypeData::Function {
+      params, effects, ..
+    } = component_ty.data()
+    else {
+      return;
+    };
+    let props = params.first().map(|param| {
+      self
+        .nominal_as_record(param)
+        .unwrap_or_else(|| param.clone())
+    });
+    let fields = match props.as_ref().map(Type::data) {
+      Some(TypeData::Record { fields, .. }) => fields.as_slice(),
+      _ => &[],
+    };
+    let (types, values): (Vec<Type>, Vec<ArgRef>) = attributes
+      .iter()
+      .filter_map(|attribute| {
+        let JsxAttribute::Field { key, value } = attribute else {
+          return None;
+        };
+        let (_, ty) = fields.iter().find(|(name, _)| name == key)?;
+        let value = ArgRef {
+          expr: *value,
+          named: None,
+          spread: false,
+        };
+        Some((ty.clone(), value))
+      })
+      .unzip();
+    self.trace_call(at, tag, effects, &types, &values);
   }
 
   /// Records the edge of a dot call of `method`.
@@ -459,7 +522,9 @@ impl Checker<'_> {
     });
   }
 
-  /// The arguments whose parameter mentions one of `row`'s variables.
+  /// The arguments whose parameter mentions one of `row`'s inference
+  /// variables. A rigid variable in the row of a function value is an
+  /// effect of that value itself, whatever its arguments are.
   fn callback_arguments(
     &mut self,
     row: &EffectRow,
@@ -473,14 +538,14 @@ impl Checker<'_> {
       .iter()
       .enumerate()
       .filter(|(index, _)| {
-        params.is_empty()
-          || params.get(*index).is_some_and(|param| {
-            let mut rows = Vec::new();
-            collect_function_rows(param, &mut rows);
-            rows
-              .iter()
-              .any(|found| found.vars.iter().any(|var| row.vars.contains(var)))
-          })
+        params.get(*index).is_some_and(|param| {
+          let mut rows = Vec::new();
+          collect_function_rows(param, &mut rows);
+          rows
+            .iter()
+            .flat_map(|found| &found.vars)
+            .any(|var| matches!(var, EffectVar::Var(_)) && row.vars.contains(var))
+        })
       })
       .map(|(_, arg)| self.argument(arg.expr))
       .collect()
@@ -650,35 +715,28 @@ impl Checker<'_> {
       })
   }
 
-  /// Whether `name` is an unshadowed named import of a function from a
-  /// `@togi` package. The conditions match the ones under which
-  /// inference gives the name the package interface's type.
+  /// Whether `name` is a named import of a function from a `@togi`
+  /// package. The caller has ruled out a local binding and a function of
+  /// the module, which shadow the import.
   fn is_package_function(&self, name: &str) -> bool {
-    let local = self.scopes.iter().any(|scope| scope.contains_key(name))
-      || self
-        .tree
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Function(f) if f.name == name && !f.is_method()));
-    !local
-      && self.tree.items.iter().any(|item| {
-        let Item::Import(import) = item else {
-          return false;
-        };
-        import.source.as_deref().is_some_and(|source| {
-          import.bindings.iter().any(|binding| {
-            binding.local == name
-              && binding.kind == togi_hir::ImportBindingKind::Named
-              && crate::pkg_interface::bare_pkg_fn_type(
-                self.db,
-                self.package,
-                source,
-                &binding.imported,
-              )
-              .is_some()
-          })
+    self.tree.items.iter().any(|item| {
+      let Item::Import(import) = item else {
+        return false;
+      };
+      import.source.as_deref().is_some_and(|source| {
+        import.bindings.iter().any(|binding| {
+          binding.local == name
+            && binding.kind == togi_hir::ImportBindingKind::Named
+            && crate::pkg_interface::bare_pkg_fn_type(
+              self.db,
+              self.package,
+              source,
+              &binding.imported,
+            )
+            .is_some()
         })
       })
+    })
   }
 
   /// The target text of an expression: its source path when it has one,
@@ -982,30 +1040,6 @@ pub fn explain_effect(
   effect_filter: Option<&str>,
   all: bool,
 ) -> Vec<EffectExplanation> {
-  let selected = |name: &str, _: &EdgeEffect| effect_filter.is_none_or(|filter| filter == name);
-  explain(db, package, file, item, selected, all)
-    .into_iter()
-    .filter_map(|(_, explanation)| {
-      debug_assert!(
-        !explanation.chains.is_empty(),
-        "no origin chain for the performed effect `{}`",
-        explanation.effect
-      );
-      (!explanation.chains.is_empty()).then_some(explanation)
-    })
-    .collect()
-}
-
-/// The explanations of the effects that `selected` keeps. An explanation
-/// has no chain if the checker recorded no edge for its effect.
-fn explain(
-  db: &dyn Db,
-  package: Package,
-  file: SourceFile,
-  item: ItemId,
-  selected: impl Fn(&str, &EdgeEffect) -> bool,
-  all: bool,
-) -> Vec<(EdgeEffect, EffectExplanation)> {
   let explainer = Explainer { db, package };
   let start = (file, item, None);
   let row = &checked_item(db, package, file, item).row;
@@ -1027,17 +1061,20 @@ fn explain(
   let limit = if all { DEFAULT_MAX_CHAINS + 1 } else { 1 };
   effects
     .into_iter()
-    .filter(|(name, effect)| selected(name, effect))
-    .map(|(name, effect)| {
+    .filter(|(name, _)| effect_filter.is_none_or(|filter| filter == name))
+    .filter_map(|(name, effect)| {
       let mut chains = explainer.chains(start, &effect, limit);
       let truncated = all && chains.len() > DEFAULT_MAX_CHAINS;
       chains.truncate(DEFAULT_MAX_CHAINS);
-      let explanation = EffectExplanation {
+      debug_assert!(
+        !chains.is_empty(),
+        "no origin chain for the performed effect `{name}`"
+      );
+      (!chains.is_empty()).then_some(EffectExplanation {
         effect: name,
         chains,
         truncated,
-      };
-      (effect, explanation)
+      })
     })
     .collect()
 }

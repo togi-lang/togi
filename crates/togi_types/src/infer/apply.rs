@@ -2178,14 +2178,23 @@ impl Checker<'_> {
   /// pure extern callee (the same sources as a direct call).
   /// Without this, `apply(console.log, s)` laundered the effect
   /// through the callee's empty declared row.
-  pub(super) fn note_extern_fn_coercion(&mut self, value: ExprId, expected: &Type, found: &Type) {
+  ///
+  /// `coercions` is the [`Self::coercion_count`] from before `value` was
+  /// checked.
+  pub(super) fn note_extern_fn_coercion(
+    &mut self,
+    value: ExprId,
+    expected: &Type,
+    found: &Type,
+    coercions: usize,
+  ) {
     if !self.extern_fn_coercion(expected, found, 0) {
       return;
     }
     if is_pure_extern_callee(&self.path_segments(value)) || self.extern_callee_is_pure(value) {
       return;
     }
-    self.add_effect(native_js_app(), value);
+    self.perform_extern_coercion(value, coercions);
   }
 
   /// Whether `found` is an `Extern` (possibly nested in the same
