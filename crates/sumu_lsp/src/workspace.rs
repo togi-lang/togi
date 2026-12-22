@@ -304,7 +304,7 @@ impl Server {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
   use super::{
     collect_workspace_paths,
     path_to_uri,
@@ -313,7 +313,7 @@ mod tests {
   };
   use crate::{json::Json, server::Server};
 
-  fn fixture(name: &str) -> std::path::PathBuf {
+  pub fn fixture(name: &str) -> std::path::PathBuf {
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!(

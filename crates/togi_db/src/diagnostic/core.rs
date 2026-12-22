@@ -178,7 +178,8 @@ impl Diagnostic {
   /// Related locations in `path` render as labelled spans in the main
   /// code frame, as [`Self::render`] draws them. A related location in
   /// another file renders as a nested advice with a code frame for that
-  /// file, or as an advice line naming the file when `sources` lacks it.
+  /// file, or as an advice line naming the file when `sources` lacks it or
+  /// the range ends beyond that text.
   #[must_use]
   pub fn render_with_sources(
     &self,

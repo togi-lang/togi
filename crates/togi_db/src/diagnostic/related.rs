@@ -62,7 +62,7 @@ impl RelatedLocation {
   /// Whether the location is in the file at `path` (the diagnostic's own
   /// file when it has no file of its own).
   #[must_use]
-  pub fn is_in(&self, path: &str) -> bool {
+  pub(crate) fn is_in(&self, path: &str) -> bool {
     self.file.as_deref().is_none_or(|file| file == path)
   }
 }

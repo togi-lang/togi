@@ -91,6 +91,8 @@ impl Server {
     let related: Vec<Json> = related
       .into_iter()
       .filter_map(|(related_message, file, related_start, related_end)| {
+        // LSP requires a `Location` with a URI and a range, so an entry
+        // whose file has no document has none to send.
         let target = self.related_document(doc, file.as_deref())?;
         Some(object(vec![
           (
@@ -276,7 +278,71 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+  use lsp_server::{Message, Notification};
+
   use super::{Server, found_tuple};
+  use crate::{
+    json::Json,
+    util::uri_to_path,
+    workspace::{path_to_uri, tests::fixture},
+  };
+
+  #[test]
+  fn cross_file_related_location_follows_the_indexed_snapshot_and_the_overlay() {
+    let root = fixture("related");
+    let text = "// line 0\n  console.log(x)\n";
+    std::fs::write(root.join("main.tg"), "fn main() {}\n").expect("write main");
+    std::fs::write(root.join("format.tg"), text).expect("write target");
+    let main_uri = path_to_uri(&root.join("main.tg"));
+    let target_uri = path_to_uri(&root.join("format.tg"));
+    let mut server = Server::new();
+    server.set_workspace_roots(vec![root.clone()]);
+    server.open_document(main_uri.clone(), "fn main() {}\n".to_owned());
+
+    let diagnostic = togi_db::Diagnostic::new(
+      "togi/missing-effects",
+      "performs Js",
+      togi_syntax::TextRange::new(0.into(), 2.into()),
+    )
+    .with_related_location(togi_db::RelatedLocation::with_file(
+      "origin here",
+      uri_to_path(&target_uri),
+      togi_syntax::TextRange::new(12.into(), 26.into()),
+    ));
+    let location = |server: &Server| {
+      let doc = server.docs.get(&main_uri).expect("main doc open");
+      server.diagnostic_object(doc, found_tuple(&diagnostic))["relatedInformation"][0]["location"]
+        .clone()
+    };
+    let at = |uri: &str, line: u32, start: u32| -> Json {
+      serde_json::json!({
+        "uri": uri,
+        "range": {
+          "start": {"line": line, "character": start},
+          "end": {"line": line, "character": start + 14},
+        },
+      })
+    };
+    assert!(!server.docs.contains_key(&target_uri));
+    assert_eq!(location(&server), at(&target_uri, 1, 2));
+
+    // The client spells the URI differently and has shifted the lines, so
+    // the same byte offsets fall on another line and column.
+    let overlay_uri = target_uri.replace("format.tg", "%66ormat.tg");
+    server.open_document(overlay_uri.clone(), format!("\n\n{text}"));
+    assert_eq!(location(&server), at(&overlay_uri, 3, 0));
+
+    let close = Notification::new(
+      "textDocument/didClose".to_owned(),
+      serde_json::json!({"textDocument": {"uri": overlay_uri}}),
+    );
+    server
+      .handle(Message::Notification(close), &mut Vec::new())
+      .expect("close the overlay");
+    assert_eq!(location(&server), at(&target_uri, 1, 2));
+
+    let _ = std::fs::remove_dir_all(&root);
+  }
 
   #[test]
   fn cross_file_related_location_resolves_to_open_target_document() {

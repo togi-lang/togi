@@ -1,6 +1,7 @@
 //! The `sumu lint` subcommand.
 
 use std::{
+  collections::BTreeMap,
   fs,
   path::{Path, PathBuf},
   process::ExitCode,
@@ -185,7 +186,10 @@ pub fn lint(args: LintArgs) -> ExitCode {
   let package = togi_db::Package::new(&db, common.to_string_lossy().into_owned(), package_files);
   let findings = collect_findings(&db, package, &files, &file_ids, &read_ok);
   if json {
-    println!("{}", render_json(&findings, &files, &sources));
+    println!(
+      "{}",
+      render_json(&db, package, &findings, &files, &file_ids, &sources)
+    );
   } else {
     for finding in &findings {
       let source = sources
@@ -302,7 +306,7 @@ fn relative_path(common: &Path, file: &Path) -> String {
 }
 
 fn line_column(source: &str, offset: u32) -> (usize, usize) {
-  let end = (offset as usize).min(source.len());
+  let end = source.floor_char_boundary(offset as usize);
   let prefix = &source[.. end];
   let line = prefix.matches('\n').count() + 1;
   let column = prefix
@@ -325,15 +329,37 @@ struct FindingOut {
   related: Vec<togi_cli::json::JsonRelated>,
 }
 
-fn render_json(findings: &[LintFinding], files: &[PathBuf], sources: &[String]) -> String {
+fn render_json(
+  db: &togi_db::Database,
+  package: togi_db::Package,
+  findings: &[LintFinding],
+  files: &[PathBuf],
+  file_ids: &[togi_db::SourceFile],
+  sources: &[String],
+) -> String {
+  // Related locations name files by package-relative path, but findings
+  // name the linted files by display path.
+  let package_files = package.files(db);
+  let texts: BTreeMap<&str, &str> = package_files
+    .iter()
+    .map(|file| (file.path(db), file.text(db)))
+    .collect();
+  let displays: BTreeMap<&str, String> = file_ids
+    .iter()
+    .zip(files)
+    .map(|(file, path)| (file.path(db), path.display().to_string()))
+    .collect();
   let out: Vec<FindingOut> = findings
     .iter()
     .map(|finding| {
-      let source = files
+      let (source, own) = files
         .iter()
         .zip(sources)
-        .find(|(path, _)| path.display().to_string() == finding.file)
-        .map_or("", |(_, text)| text.as_str());
+        .zip(file_ids)
+        .find(|((path, _), _)| path.display().to_string() == finding.file)
+        .map_or(("", finding.file.as_str()), |((_, text), file)| {
+          (text.as_str(), file.path(db))
+        });
       let (line, column) = line_column(source, finding.start);
       FindingOut {
         file: finding.file.clone(),
@@ -351,16 +377,100 @@ fn render_json(findings: &[LintFinding], files: &[PathBuf], sources: &[String]) 
           .related
           .iter()
           .map(|location| {
-            togi_cli::json::JsonRelated::from_location(
-              &finding.file,
-              source,
-              &std::collections::BTreeMap::new(),
-              location,
-            )
+            let mut related =
+              togi_cli::json::JsonRelated::from_location(own, source, &texts, location);
+            if related.file == own {
+              related.file.clone_from(&finding.file);
+            } else if let Some(display) = displays.get(related.file.as_str()) {
+              related.file.clone_from(display);
+            }
+            related
           })
           .collect(),
       }
     })
     .collect();
   serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+  use std::path::PathBuf;
+
+  use super::{finding, line_column, render_json};
+
+  #[test]
+  fn line_column_clamps_to_a_character_boundary_and_to_the_end() {
+    let source = "é console\n";
+    assert_eq!(line_column(source, 1), (1, 1));
+    assert_eq!(line_column(source, 100), (2, 1));
+  }
+
+  #[test]
+  fn json_related_locations_resolve_against_the_package_files() {
+    let db = togi_db::Database::default();
+    let source_file = |path: &str, text: &str| {
+      togi_db::SourceFile::new(
+        &db,
+        path.to_owned(),
+        text.to_owned(),
+        sumu_fmt::FileKind::Tg,
+      )
+    };
+    let sources = vec!["fn main() {}\n".to_owned(), "\nfn other() {}\n".to_owned()];
+    let files = vec![
+      PathBuf::from("/pkg/src/main.tg"),
+      PathBuf::from("/pkg/src/other.tg"),
+    ];
+    let file_ids = vec![
+      source_file("src/main.tg", &sources[0]),
+      source_file("src/other.tg", &sources[1]),
+    ];
+    let mut package_files = file_ids.clone();
+    package_files.push(source_file("src/context.tg", "\n\nfn context() {}\n"));
+    let package = togi_db::Package::new(&db, "/pkg".to_owned(), package_files);
+    let range = |start: u32, end: u32| togi_syntax::TextRange::new(start.into(), end.into());
+    let mut diagnostic = togi_db::Diagnostic::new("togi/unsupported", "boom", range(3, 7))
+      .with_related("no file", range(3, 7));
+    for (path, at) in [
+      ("src/main.tg", 3),
+      ("src/other.tg", 4),
+      ("src/context.tg", 5),
+      ("src/absent.tg", 3),
+    ] {
+      diagnostic = diagnostic.with_related_location(togi_db::RelatedLocation::with_file(
+        path,
+        path,
+        range(at, at + 1),
+      ));
+    }
+    let json = render_json(
+      &db,
+      package,
+      &[finding("/pkg/src/main.tg", &diagnostic)],
+      &files,
+      &file_ids,
+      &sources,
+    );
+    let out: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    let related: Vec<_> = out[0]["related"]
+      .as_array()
+      .expect("related array")
+      .iter()
+      .map(|entry| {
+        (
+          entry["file"].as_str().unwrap_or_default(),
+          entry["line"].as_u64(),
+          entry["column"].as_u64(),
+        )
+      })
+      .collect();
+    assert_eq!(related, [
+      ("/pkg/src/main.tg", Some(1), Some(4)),
+      ("/pkg/src/main.tg", Some(1), Some(4)),
+      ("/pkg/src/other.tg", Some(2), Some(4)),
+      ("src/context.tg", Some(3), Some(4)),
+      ("src/absent.tg", None, None),
+    ]);
+  }
 }

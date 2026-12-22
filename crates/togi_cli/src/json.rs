@@ -205,12 +205,9 @@ fn source_table(files: &[DiskFile]) -> BTreeMap<&str, &str> {
 }
 
 /// The 1-based line and column, in characters, of the byte offset `start`
-/// in `source`.
-#[must_use]
-pub fn line_column(source: &str, start: u32) -> (usize, usize) {
-  let upto = usize::try_from(start)
-    .unwrap_or(usize::MAX)
-    .min(source.len());
+/// in `source`. An offset inside a character counts as that character's start.
+fn line_column(source: &str, start: u32) -> (usize, usize) {
+  let upto = source.floor_char_boundary(usize::try_from(start).unwrap_or(usize::MAX));
   let prefix = &source[.. upto];
   let line = prefix.matches('\n').count() + 1;
   let column = prefix
@@ -877,6 +874,14 @@ mod tests {
       ),
       "{json}"
     );
+  }
+
+  #[test]
+  fn related_location_starting_inside_a_character_reports_that_character() {
+    let location = togi_db::RelatedLocation::with_file("other file", "o.tg", range(1, 4));
+    let sources = std::collections::BTreeMap::from([("o.tg", "é console\n")]);
+    let related = super::JsonRelated::from_location("m.tg", "", &sources, &location);
+    assert_eq!((related.line, related.column), (Some(1), Some(1)));
   }
 
   #[test]

@@ -84,8 +84,9 @@ fn labels(
 /// Related locations in `path` stay labelled spans in the main code frame,
 /// exactly as [`Diagnostic::render`] draws them. Each related location in
 /// another file becomes a nested advice with its own code frame, headed by
-/// that file's path, when `sources` has the file's text; otherwise it
-/// becomes an advice line that names the file, with no frame.
+/// that file's path, when `sources` has the file's text and the range ends
+/// inside it; otherwise it becomes an advice line that names the file, with
+/// no frame.
 #[derive(Debug)]
 pub(super) struct SourcedDiagnostic {
   inner: Diagnostic,
@@ -102,7 +103,11 @@ impl SourcedDiagnostic {
       .filter_map(|related| {
         let file = related.file()?;
         let escaped_file = togi_syntax::escape_terminal_controls(file);
-        let (span, source) = sources.get(file).map_or_else(
+        // miette panics or drops the file name for a span past the end.
+        let text = sources
+          .get(file)
+          .filter(|text| usize::from(related.range().end()) <= text.len());
+        let (span, source) = text.map_or_else(
           || (togi_syntax::source_span(related.range()), None),
           |text| {
             let escaped = togi_syntax::EscapedSource::new(text);
@@ -182,7 +187,8 @@ struct OtherFileLocation {
   message: String,
   file: String,
   span: miette::SourceSpan,
-  /// That file's text, named by its path; `None` when it is not loaded.
+  /// That file's text, named by its path; `None` when it is not loaded or
+  /// the range ends beyond it.
   source: Option<miette::NamedSource<String>>,
 }
 
@@ -338,5 +344,144 @@ mod tests {
     assert_eq!(rendered.matches("╭─[").count(), 1, "{rendered}");
     assert!(!rendered.contains("format.tg:"), "{rendered}");
     assert_eq!(diagnostic.render("pricing.tg", MAIN), rendered);
+  }
+
+  /// Control characters with the form that text output shows them in.
+  const CONTROLS: [(char, &str); 5] = [
+    ('\u{1b}', "\\u{1b}"),
+    ('\r', "\\u{d}"),
+    ('\u{7}', "\\u{7}"),
+    ('\0', "\\u{0}"),
+    ('\u{9b}', "\\u{9b}"),
+  ];
+
+  fn assert_no_raw_controls(rendered: &str) {
+    assert!(
+      !rendered.chars().any(|c| c.is_control() && c != '\n'),
+      "{rendered:?}"
+    );
+  }
+
+  #[test]
+  fn control_characters_in_another_file_are_escaped_under_the_right_text() {
+    for (control, escaped) in CONTROLS {
+      let file = format!("{control}f.tg");
+      let text = format!("fn a() {{\n  {control}con{control}sole()\n}}\n");
+      let start = u32::try_from(text.find("con").expect("target")).expect("offset");
+      let end = u32::try_from(text.find("()\n}").expect("target") + 2).expect("offset");
+      let diagnostic = missing_effects().with_related_location(RelatedLocation::with_file(
+        format!("{control}origin"),
+        file.clone(),
+        range(start, end),
+      ));
+      let sources = BTreeMap::from([(file.as_str(), text.as_str())]);
+      let rendered = diagnostic.render_with_sources("pricing.tg", MAIN, &sources);
+      assert_no_raw_controls(&rendered);
+      let column = 3 + escaped.len();
+      let indent = " ".repeat(2 + escaped.len());
+      let underline = "─".repeat("consolecon()".len() - "con".len() + escaped.len());
+      let expected = [
+        "Advice: ".to_owned(),
+        format!("  ☞ {escaped}origin"),
+        format!("   ╭─[{escaped}f.tg:2:{column}]"),
+        " 1 │ fn a() {".to_owned(),
+        format!(" 2 │   {escaped}con{escaped}sole()"),
+        format!("   · {indent}{underline}"),
+        " 3 │ }".to_owned(),
+        "   ╰────".to_owned(),
+        String::new(),
+      ]
+      .join("\n");
+      assert!(rendered.ends_with(&expected), "{rendered}");
+    }
+  }
+
+  #[test]
+  fn control_characters_in_the_primary_file_do_not_move_another_files_span() {
+    let main = "\u{1b}\u{1b}price()\n";
+    let diagnostic = Diagnostic::new("togi/missing-effects", "performs Js", range(2, 7))
+      .with_related_location(other_file_origin());
+    let sources = BTreeMap::from([("format.tg", OTHER)]);
+    let rendered = diagnostic.render_with_sources("pricing.tg", main, &sources);
+    let expected = [
+      "togi/missing-effects",
+      "",
+      "  × performs Js",
+      "   ╭─[pricing.tg:1:13]",
+      " 1 │ \\u{1b}\\u{1b}price()",
+      "   ·             ─────",
+      "   ╰────",
+      "",
+      "Advice: ",
+      "  ☞ `Js` originates from extern call `console.log` here",
+      "   ╭─[format.tg:2:3]",
+      " 1 │ fn debugLog(msg: String) -> () {",
+      " 2 │   console.log(msg)",
+      "   ·   ────────────────",
+      " 3 │ }",
+      "   ╰────",
+      "",
+    ]
+    .join("\n");
+    assert_eq!(rendered, expected, "{rendered}");
+  }
+
+  #[test]
+  fn control_characters_are_escaped_when_the_other_source_is_missing() {
+    for (control, escaped) in CONTROLS {
+      let diagnostic = missing_effects().with_related_location(RelatedLocation::with_file(
+        format!("{control}origin"),
+        format!("{control}f.tg"),
+        range(0, 1),
+      ));
+      let rendered = diagnostic.render_with_sources("pricing.tg", MAIN, &BTreeMap::new());
+      assert_no_raw_controls(&rendered);
+      let expected = format!("  ☞ {escaped}origin (in {escaped}f.tg)\n");
+      assert!(rendered.contains(&expected), "{rendered}");
+    }
+  }
+
+  fn render_origin_at(start: u32, end: u32, text: &str) -> String {
+    let diagnostic = missing_effects().with_related_location(RelatedLocation::with_file(
+      "origin",
+      "format.tg",
+      range(start, end),
+    ));
+    let sources = BTreeMap::from([("format.tg", text)]);
+    diagnostic.render_with_sources("pricing.tg", MAIN, &sources)
+  }
+
+  #[test]
+  fn related_location_at_the_end_of_another_file_keeps_its_code_frame() {
+    let end = u32::try_from(OTHER.len()).expect("length");
+    let rendered = render_origin_at(end, end, OTHER);
+    assert!(rendered.contains("╭─[format.tg:4:1]"), "{rendered}");
+    assert!(!rendered.contains("Failed to read contents"), "{rendered}");
+  }
+
+  #[test]
+  fn related_location_past_the_end_of_another_file_has_no_code_frame() {
+    let end = u32::try_from(OTHER.len()).expect("length");
+    for (start, stop, text) in [
+      (end + 1, end + 1, OTHER),
+      (end - 2, end + 1, OTHER),
+      (500, 510, OTHER),
+      (1, 1, ""),
+    ] {
+      let rendered = render_origin_at(start, stop, text);
+      assert!(
+        rendered.ends_with("  ☞ origin (in format.tg)\n"),
+        "{rendered}"
+      );
+      assert!(!rendered.contains("Failed to read contents"), "{rendered}");
+    }
+  }
+
+  #[test]
+  fn terminal_render_draws_the_code_frame_of_another_file() {
+    let diagnostic = missing_effects().with_related_location(other_file_origin());
+    let sources = BTreeMap::from([("format.tg", OTHER)]);
+    let rendered = diagnostic.render_terminal_with_sources("pricing.tg", MAIN, &sources);
+    assert!(rendered.contains("fn debugLog(msg: String)"), "{rendered}");
   }
 }
