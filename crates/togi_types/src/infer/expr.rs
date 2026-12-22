@@ -1,10 +1,12 @@
 use super::{
+  ArgRef,
   BTreeMap,
   BTreeSet,
   CallArg,
   Checker,
   ConstructorKind,
   DEPTH_EXCEEDED_CODE,
+  EffectRow,
   Expr,
   ExprId,
   FxHashSet,
@@ -732,9 +734,15 @@ impl Checker<'_> {
         // would be (unless an enclosing `handle` handles it), and its
         // attributes are checked against the component's props type
         // (see `jsx_props_fields`) when that type is known.
+        // Explain mode needs the tag's unresolved row, which keeps
+        // bound effect variables apart from the component's own effects.
+        let mut unresolved_row: Option<EffectRow> = None;
         let (component_row, props, component_display) =
           if let togi_hir::JsxTag::Component(tag_expr) = tag {
             let tag_ty = self.infer(*tag_expr, None);
+            if self.explain {
+              unresolved_row = tag_ty.effect_row();
+            }
             let resolved = self.resolve(&tag_ty);
             let row = resolved.effect_row();
             let props = self.jsx_props_fields(*tag_expr, &resolved);
@@ -834,6 +842,20 @@ impl Checker<'_> {
         }
         if let Some(row) = component_row {
           self.call_rows.insert(id, row.clone());
+          if self.explain
+            && let togi_hir::JsxTag::Component(tag_expr) = tag
+          {
+            let values: Vec<ArgRef> = attributes
+              .iter()
+              .map(|attribute| ArgRef {
+                expr: attribute.value(),
+                named: None,
+                spread: false,
+              })
+              .collect();
+            let own = unresolved_row.as_ref().unwrap_or(&row);
+            self.trace_call(id, *tag_expr, own, &[], &values);
+          }
           self.add_row(&row, id);
         }
         (Type::jsx(), false)

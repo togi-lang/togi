@@ -343,6 +343,7 @@ impl Checker<'_> {
         let param = self.resolve(param);
         if let TypeData::Function { effects, .. } = param.data() {
           let row = effects.clone();
+          self.trace_builtin(call_id, &row, std::slice::from_ref(arg));
           self.add_row(&row, call_id);
         }
       }

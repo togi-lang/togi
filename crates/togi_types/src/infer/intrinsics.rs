@@ -242,6 +242,7 @@ impl Checker<'_> {
     if let Some(param_ty) = &param
       && let Some(row) = self.resolve(param_ty).effect_row()
     {
+      self.trace_builtin(call_id, &row, arg_refs);
       self.add_row(&row, call_id);
     }
     let params = param.map_or_else(Vec::new, |param| vec![param]);

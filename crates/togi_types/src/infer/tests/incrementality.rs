@@ -2,7 +2,7 @@ use salsa::Setter as _;
 use togi_db::{Package, SourceFile};
 use togi_syntax::FileKind;
 
-use super::super::infer_body;
+use super::super::{infer_body, infer_body_diagnostics};
 use crate::signatures::item_signature;
 
 /// A database that records salsa events, for the incrementality test.
@@ -120,5 +120,35 @@ fn private_body_edit_with_unchanged_return_reruns_no_other_body() {
     infer_executions, 1,
     "only inner's body should re-run after its edit (outer's inferred input is unchanged): \
      {executed:?}"
+  );
+}
+
+#[test]
+fn a_callee_body_edit_does_not_rerun_the_diagnostics_of_a_clean_caller() {
+  let library = "export fn say() -> () with Js {\n  console.log(1)\n}\n";
+  let mut db = EventDatabase::default();
+  let main = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "import { say } from './lib.tg'\nfn f() {\n  say()\n}\n".to_owned(),
+    FileKind::Tg,
+  );
+  let lib = SourceFile::new(&db, "lib.tg".to_owned(), library.to_owned(), FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![main, lib]);
+  let caller = togi_hir::module_item_tree(&db, main).items[1].id();
+  assert_eq!(infer_body_diagnostics(&db, package, main, caller), []);
+
+  db.clear_log();
+  lib
+    .set_text(&mut db)
+    .to(library.replace("console.log(1)", "console.warn(22)"));
+
+  assert_eq!(infer_body_diagnostics(&db, package, main, caller), []);
+  let executed = db.will_execute();
+  assert!(
+    !executed
+      .iter()
+      .any(|entry| entry.contains("infer_body_diagnostics")),
+    "the caller's diagnostics re-ran: {executed:?}"
   );
 }

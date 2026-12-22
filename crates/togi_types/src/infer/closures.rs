@@ -1,5 +1,4 @@
 use super::{
-  BTreeMap,
   Checker,
   EFFECT_MISMATCH_CODE,
   EffectFrame,
@@ -9,6 +8,7 @@ use super::{
   IssueAt,
   LowerCtx,
   ModuleItemTree,
+  Scope,
   TYPE_MISMATCH_CODE,
   Type,
   TypeData,
@@ -63,7 +63,7 @@ impl Checker<'_> {
       });
       row
     });
-    let mut scope: BTreeMap<String, Type> = BTreeMap::new();
+    let mut scope = Scope::default();
     let mut param_tys: Vec<Type> = Vec::new();
     for (index, param) in params.iter().enumerate() {
       let ty = if let Some(ty_id) = param.ty {
@@ -169,7 +169,10 @@ impl Checker<'_> {
     }
     let body_end = self.facts_snapshot();
     self.restore_merged_facts(&[before_body, body_end]);
-    let performed = self.effect_frames.pop().unwrap_or_default();
+    let mut performed = self.effect_frames.pop().unwrap_or_default();
+    if self.explain {
+      self.keep_closure_edges(id, &mut performed);
+    }
     self.return_stack.pop();
     self.scopes.pop();
     let performed_row = EffectRow {

@@ -341,6 +341,7 @@ impl Checker<'_> {
         let arg_ty = self.infer(arg_refs[0].expr, Some(&fn_ty));
         if let TypeData::Function { effects, .. } = self.resolve(&arg_ty).data().clone() {
           let row = effects;
+          self.trace_builtin(call_id, &row, &arg_refs[.. 1]);
           self.add_row(&row, call_id);
         }
         Type::unit()
@@ -412,6 +413,7 @@ impl Checker<'_> {
     self.expr_types.insert(callee, callee_ty.clone());
     if let Some(row) = callee_ty.effect_row() {
       self.call_rows.insert(call_id, row.clone());
+      self.trace_call(call_id, callee, &row, &[], arg_refs);
       self.add_row(&row, call_id);
     }
     Some(match callee_ty.data() {

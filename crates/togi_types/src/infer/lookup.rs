@@ -1048,7 +1048,7 @@ impl Checker<'_> {
   /// `name`, shadowing any import of the same name. This is a
   /// syntactic scan (no type inference), mirroring the bindings
   /// [`lookup`](Self::lookup) prefers over imports.
-  fn module_level_binds(&self, name: &str) -> bool {
+  pub(super) fn module_level_binds(&self, name: &str) -> bool {
     for item in &self.tree.items {
       match &item {
         Item::Function(fn_item) if !fn_item.is_method() && fn_item.name == name => {

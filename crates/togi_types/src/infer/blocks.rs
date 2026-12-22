@@ -1,6 +1,7 @@
 use super::{
   ArgRef,
   Checker,
+  EffectOriginKind,
   EffectRow,
   Expr,
   ExprId,
@@ -193,6 +194,7 @@ impl Checker<'_> {
     // `new` on an `Extern` value performs `Js`.
     if self.resolve(&callee_ty).is_extern() {
       self.add_effect(native_js_app(), id);
+      self.trace_native(id, EffectOriginKind::ExternNew, callee, native_js_app);
     }
     Type::extern_()
   }

@@ -64,6 +64,9 @@ impl Checker<'_> {
     };
     let before = self.bindings.len();
     self.bind_pattern(pattern, subject.clone());
+    if self.explain {
+      self.mark_closure_binding(pattern, init);
+    }
     if annotation.is_some() {
       for index in before .. self.bindings.len() {
         self.annotated_bindings.insert(index);

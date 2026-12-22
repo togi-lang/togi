@@ -1,3 +1,5 @@
+use std::ops::Deref;
+
 use super::{
   BTreeMap,
   BTreeSet,
@@ -8,6 +10,7 @@ use super::{
   EffectRow,
   EffectVar,
   ExprId,
+  PendingEdge,
   PropagateKind,
   Type,
   TypeData,
@@ -212,14 +215,18 @@ pub(super) fn row_subset_decl(performed: &EffectRow, declared: &EffectRow) -> bo
     .effects
     .iter()
     .all(|app| declared.contains_decl(&app.decl))
-    && performed.vars.iter().all(|var| {
-      match var {
-      EffectVar::Var(_) => true,
-      EffectVar::Param { owner, index, .. } => declared.vars.iter().any(|declared_var| {
-        matches!(declared_var, EffectVar::Param{owner: o, index: i, ..} if o == owner && i == index)
-      }),
-    }
-    })
+    && performed.vars.iter().all(|var| declares_var(declared, var))
+}
+
+/// Whether `declared` names the effect parameter `var`. An inference
+/// variable needs no declaration.
+pub(super) fn declares_var(declared: &EffectRow, var: &EffectVar) -> bool {
+  match var {
+    EffectVar::Var(_) => true,
+    EffectVar::Param { owner, index, .. } => declared.vars.iter().any(|declared_var| {
+      matches!(declared_var, EffectVar::Param { owner: o, index: i, .. } if o == owner && i == index)
+    }),
+  }
 }
 
 /// Whether `ty` mentions `Extern` or `Unknown` anywhere outside a
@@ -303,4 +310,52 @@ pub(super) struct EffectFrame {
   /// First expression performing each declaration (for the
   /// top-level unhandled-effect diagnostic).
   pub(super) performed_at: BTreeMap<DeclKey, ExprId>,
+  /// Origin edges of this frame; empty outside explain mode.
+  pub(super) edges: Vec<PendingEdge>,
+  /// Origin edges of the closures checked inside this frame, by closure
+  /// expression. A snapshot of the frame covers them too.
+  pub(super) closures: BTreeMap<ExprId, Vec<PendingEdge>>,
+}
+
+/// One lexical scope: the type of each name bound in it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Scope {
+  types: BTreeMap<String, Type>,
+  /// The names bound to a closure written at the binding, for explain
+  /// mode.
+  closures: BTreeMap<String, ExprId>,
+}
+
+impl Scope {
+  /// Binds `name`, which forgets the closure of an earlier binding.
+  pub(super) fn insert(&mut self, name: String, ty: Type) {
+    self.closures.remove(&name);
+    self.types.insert(name, ty);
+  }
+
+  /// Marks the binding of `name` in this scope as the closure `id`.
+  pub(super) fn bind_closure(&mut self, name: &str, id: ExprId) {
+    self.closures.insert(name.to_owned(), id);
+  }
+
+  pub(super) fn closure(&self, name: &str) -> Option<ExprId> {
+    self.closures.get(name).copied()
+  }
+}
+
+impl From<BTreeMap<String, Type>> for Scope {
+  fn from(types: BTreeMap<String, Type>) -> Self {
+    Self {
+      types,
+      closures: BTreeMap::new(),
+    }
+  }
+}
+
+impl Deref for Scope {
+  type Target = BTreeMap<String, Type>;
+
+  fn deref(&self) -> &Self::Target {
+    &self.types
+  }
 }

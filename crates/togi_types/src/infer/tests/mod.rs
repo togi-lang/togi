@@ -818,6 +818,7 @@ mod effects;
 mod incrementality;
 mod inference;
 mod patterns;
+mod why;
 
 #[test]
 fn perf_recursive_fn_four_self_calls_completes() {

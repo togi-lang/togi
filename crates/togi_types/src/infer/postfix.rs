@@ -16,7 +16,6 @@ use super::{
   TypeData,
   TypeIssue,
   UnaryOp,
-  native_async_app,
   number_literal_type,
   type_mentions_extern,
 };
@@ -184,7 +183,7 @@ impl Checker<'_> {
           || resolved.is_extern()
           || type_mentions_extern(&resolved);
         if awaitable {
-          self.add_effect(native_async_app(), id);
+          self.perform_await(id, *inner, was_pending);
         } else {
           self.issues.push(TypeIssue::new(
             NEEDLESS_AWAIT_CODE,

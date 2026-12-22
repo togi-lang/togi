@@ -28,6 +28,7 @@ use super::{
   PatternId,
   RECURSIVE_INFERENCE_CODE,
   RecordField,
+  Scope,
   SourceFile,
   Statement,
   Type,
@@ -82,6 +83,8 @@ impl<'a> Checker<'a> {
       next_row_var: 0,
       instantiate_row_vars: BTreeMap::new(),
       effect_frames: Vec::new(),
+      explain: false,
+      edges: BTreeMap::new(),
       pending_async: BTreeSet::new(),
       call_rows: BTreeMap::new(),
       effect_uses: Vec::new(),
@@ -89,7 +92,7 @@ impl<'a> Checker<'a> {
       ctl_handle_effects: BTreeMap::new(),
       effect_mismatch_extra: None,
       scc_overrides: None,
-      scopes: vec![BTreeMap::new()],
+      scopes: vec![Scope::default()],
       scope_binding_marks: Vec::new(),
       owned_scope_depths: Vec::new(),
       dead_binding_ranges: Vec::new(),
@@ -163,7 +166,7 @@ impl<'a> Checker<'a> {
       ctl_handle_effects: BTreeMap::new(),
       effect_mismatch_extra: None,
       scc_overrides: None,
-      scopes: vec![BTreeMap::new()],
+      scopes: vec![Scope::default()],
       scope_binding_marks: Vec::new(),
       owned_scope_depths: Vec::new(),
       dead_binding_ranges: Vec::new(),
@@ -187,6 +190,8 @@ impl<'a> Checker<'a> {
       fn_taint_in_progress: std::cell::RefCell::new(BTreeSet::new()),
       fn_taint_cuts: std::cell::Cell::new(0),
       sccs: None,
+      explain: false,
+      edges: BTreeMap::new(),
     }
   }
 
@@ -257,7 +262,7 @@ impl<'a> Checker<'a> {
       // unresolved instead of guessing.
       match self.invariant_loop_scope(&invariant, param_vars) {
         Some(scope) => {
-          let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+          let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope.into()]);
           let _ = self.infer(invariant.expr, Some(&bool_ty));
           self.scopes = saved_scopes;
         },
@@ -1160,6 +1165,9 @@ impl<'a> Checker<'a> {
         vars: frame.vars.clone(),
       });
     let performed = self.prune_row(&performed_raw);
+    if self.explain {
+      self.settle_frame();
+    }
     for id in std::mem::take(&mut self.pending_async) {
       self.issues.push(TypeIssue::new(
         MISSING_AWAIT_CODE,

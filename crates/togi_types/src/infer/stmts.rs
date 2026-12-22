@@ -6,6 +6,7 @@ use super::{
   ConstructorKind,
   ConstructorTarget,
   DeclOrigin,
+  EffectOriginKind,
   Expr,
   ExprId,
   FieldSig,
@@ -115,6 +116,11 @@ impl Checker<'_> {
           && !scope.contains_key(name)
         {
           scope.insert(name.clone(), ty);
+          if self.explain
+            && let Statement::LocalFn { definition, .. } = statement
+          {
+            scope.bind_closure(name, *definition);
+          }
         }
       }
     }
@@ -175,6 +181,9 @@ impl Checker<'_> {
     }
     if let Some(scope) = self.scopes.last_mut() {
       scope.insert(name.to_owned(), ty);
+      if self.explain {
+        scope.bind_closure(name, definition);
+      }
     }
   }
 
@@ -361,6 +370,7 @@ impl Checker<'_> {
       // (reading a member does not); the same holds for a write
       // through a live `JsArray`/`JsMap` reference (ADR-0024).
       self.add_effect(native_js_app(), target);
+      self.trace_native(target, EffectOriginKind::ExternWrite, target, native_js_app);
     }
     let mut assigned_value_ty: Option<Type> = None;
     match operator {
@@ -449,10 +459,8 @@ impl Checker<'_> {
       .scopes
       .iter()
       .rposition(|scope| scope.contains_key(&name))
-      && let std::collections::btree_map::Entry::Occupied(mut entry) =
-        self.scopes[frame].entry(name)
     {
-      entry.insert(joined);
+      self.scopes[frame].insert(name, joined);
     }
     true
   }

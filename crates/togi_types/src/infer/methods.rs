@@ -355,6 +355,7 @@ impl Checker<'_> {
         let _ = self.infer(arg.expr, None);
       }
     }
+    self.trace_method_call(call_id, &method, &row, explicit, arg_refs);
     self.add_row(&row, call_id);
     self.call_rows.insert(call_id, row);
     Some((*ret).clone())

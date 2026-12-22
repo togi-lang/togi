@@ -241,7 +241,7 @@ impl Checker<'_> {
             .unwrap_or_else(Type::unknown);
           self
             .scopes
-            .push(BTreeMap::from([("result".to_owned(), result_ty)]));
+            .push(BTreeMap::from([("result".to_owned(), result_ty)]).into());
           let _ = self.infer(clause.expr, Some(&bool_ty));
           self.scopes.pop();
         } else {
@@ -305,7 +305,7 @@ impl Checker<'_> {
       };
       self
         .scopes
-        .push(BTreeMap::from([("self".to_owned(), self_ty)]));
+        .push(BTreeMap::from([("self".to_owned(), self_ty)]).into());
       let ty = self.infer(guard.expr, Some(&bool_ty));
       self.scopes.pop();
       let frame_after = self.effect_frames.first().cloned().unwrap_or_default();

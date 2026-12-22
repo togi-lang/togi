@@ -10,6 +10,7 @@ use super::{
   Checker,
   DeclKey,
   EFFECT_MISMATCH_CODE,
+  EffectOriginKind,
   EffectRow,
   Expr,
   ExprId,
@@ -22,6 +23,7 @@ use super::{
   Pattern,
   PatternId,
   ResolvedPattern,
+  Scope,
   SourceFile,
   Statement,
   TYPE_MISMATCH_CODE,
@@ -193,6 +195,7 @@ impl Checker<'_> {
     let pruned_receiver = self.resolve(&receiver_ty);
     if pruned_receiver.is_js_array() || pruned_receiver.is_js_map() {
       self.add_effect(native_js_app(), object);
+      self.trace_native(call_id, EffectOriginKind::ExternCall, callee, native_js_app);
     } else {
       match self.body.exprs.get(object.index())?.clone() {
         Expr::Name(receiver) => match self.binding_mutable(&receiver, object) {
@@ -250,7 +253,7 @@ impl Checker<'_> {
   /// (R2-4): bindings recorded before this push belong to outer
   /// scopes, and bindings recorded inside are dead once it pops.
   pub(super) fn push_tracked_scope(&mut self) {
-    self.scopes.push(BTreeMap::new());
+    self.scopes.push(Scope::default());
     self.scope_binding_marks.push(self.bindings.len());
     self.owned_scope_depths.push(self.scopes.len());
   }
@@ -2044,7 +2047,7 @@ impl Checker<'_> {
         ret,
         effects: row,
       } => {
-        self.call_rows.insert(call_id, row.clone());
+        self.call_rows.insert(call_id, row);
         let has_spread = arg_refs.iter().any(|arg| arg.spread);
         if !has_spread && params.len() != arg_refs.len() {
           self.issues.push(TypeIssue::new(
@@ -2096,7 +2099,7 @@ impl Checker<'_> {
         // The callee's row is performed by the call (after argument
         // checking, so row variables the arguments pinned are read
         // in their bound form).
-        self.add_row(&row, call_id);
+        self.perform_call(call_id, callee, callee_ty, &pruned, arg_refs);
         (*ret).clone()
       },
       TypeData::Var(id) => {
@@ -2149,7 +2152,7 @@ impl Checker<'_> {
           && !is_pure_extern_callee(&self.path_segments(callee))
           && !self.extern_callee_is_pure(callee)
         {
-          self.add_effect(native_js_app(), call_id);
+          self.perform_extern_call(call_id, callee);
         }
         self.call_rows.insert(call_id, EffectRow::empty());
         Type::extern_()

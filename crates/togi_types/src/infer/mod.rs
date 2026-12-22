@@ -217,16 +217,25 @@ mod unify;
 mod useful;
 mod walk;
 mod walk_expr;
+mod why;
 
 pub use callgraph::call_graph_sccs;
 pub use contracts::UNSUPPORTED_DERIVE_CODE;
 pub use diag::{infer_body_diagnostics, signature_diagnostics};
 pub use dump::dump_types;
-use helpers::{EffectFrame, PropagateCheck};
+use helpers::{EffectFrame, PropagateCheck, Scope};
 pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
 pub use queries::{fn_effect_row, fn_return_type, infer_body};
 pub use types::{BindingType, BodyTypes, IntrinsicCall, MethodCall, MethodValue, PropagateKind};
+pub use why::{
+  DEFAULT_MAX_CHAINS,
+  EffectExplanation,
+  EffectOriginKind,
+  EffectStep,
+  explain_effect,
+};
+use why::{EffectEdge, PendingEdge};
 
 use self::{
   callgraph::{
@@ -334,6 +343,11 @@ struct Checker<'a> {
   instantiate_row_vars: BTreeMap<(String, u32), u32>,
   /// Per-function performed-effect frames (item body, then closures).
   effect_frames: Vec<EffectFrame>,
+  /// Whether to record effect origin edges (see [`explain_effect`]).
+  explain: bool,
+  /// Origin edges set by `run` in explain mode: those of the item body
+  /// under `None`, those of each closure under its expression.
+  edges: BTreeMap<Option<ExprId>, Vec<EffectEdge>>,
   /// Calls whose row definitely includes `Async` and were not yet
   /// `.await`ed (drained as missing-await issues at the body end).
   pending_async: BTreeSet<ExprId>,
@@ -355,7 +369,7 @@ struct Checker<'a> {
   /// While computing a recursive SCC's shared rows directly, the
   /// current per-item rows intra-group calls are checked against.
   scc_overrides: Option<BTreeMap<ItemId, EffectRow>>,
-  scopes: Vec<BTreeMap<String, Type>>,
+  scopes: Vec<Scope>,
   /// `bindings.len()` at entry of each tracked (owned) scope push,
   /// parallel to `owned_scope_depths` (R2-4 scope tracking).
   scope_binding_marks: Vec<usize>,
