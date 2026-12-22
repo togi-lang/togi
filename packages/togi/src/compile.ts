@@ -175,7 +175,7 @@ export const compileFileViaBinary = (
   options: CompileOptions = {},
 ): CompileResult => {
   const { sourcePath, sourceText } = prepareSource(filePath)
-  const bin = resolveTogiBinary({ ...options, fromDir: path.dirname(sourcePath) })
+  const bin = resolveTogiBinary(options)
   const outDir = mkdtempSync(path.join(tmpdir(), 'togi-compile-'))
   try {
     const result = spawnSync(bin, ['build', sourcePath, '--out-dir', outDir], {

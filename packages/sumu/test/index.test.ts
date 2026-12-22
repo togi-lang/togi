@@ -5,9 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { name, resolveSumuBinary } from '../src'
+import { name, resolveSumuBinary, workspaceBinaryAbove } from '../src'
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.resolve(packageDir, '../..')
@@ -37,6 +37,7 @@ const makeWorkspace = (profile?: 'debug' | 'release', cargoToml = '[workspace]\n
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { force: true, recursive: true })
   }
@@ -51,33 +52,28 @@ describe('sumu', () => {
     expect(resolveSumuBinary({ sumuBin: '/opt/sumu/sumu' })).toBe('/opt/sumu/sumu')
   })
 
-  it('falls back to bare sumu on PATH', () => {
-    const dir = makeWorkspace()
-    const original = process.env.SUMU_BIN
-    delete process.env.SUMU_BIN
-    try {
-      expect(resolveSumuBinary({ cwd: dir })).toBe('sumu')
-    }
-    finally {
-      if (original !== undefined) {
-        process.env.SUMU_BIN = original
-      }
-    }
+  it('prefers $SUMU_BIN over discovery', () => {
+    vi.stubEnv('SUMU_BIN', '/env/sumu')
+    expect(resolveSumuBinary()).toBe('/env/sumu')
+    expect(resolveSumuBinary({ sumuBin: '' })).toBe('/env/sumu')
+  })
+})
+
+describe('workspaceBinaryAbove', () => {
+  it('finds the target binary of the checkout holding a directory', () => {
+    const dir = makeWorkspace('debug')
+    const nested = path.join(dir, 'packages', 'sumu', 'src')
+    mkdirSync(nested, { recursive: true })
+    expect(workspaceBinaryAbove(nested)).toBe(path.join(dir, 'target', 'debug', binaryName))
   })
 
-  it('finds a workspace binary walking up from cwd', () => {
-    const dir = makeWorkspace('debug')
-    const nested = path.join(dir, 'crates', 'sumu_cli')
-    mkdirSync(nested, { recursive: true })
-    expect(resolveSumuBinary({ cwd: nested, sumuBin: '' })).toBe(
-      path.join(dir, 'target', 'debug', binaryName),
-    )
+  it('finds nothing without a built binary', () => {
+    expect(workspaceBinaryAbove(makeWorkspace())).toBeUndefined()
   })
 
   it('ignores a target binary outside a togi workspace', () => {
     for (const cargoToml of ['', '[package]\nname = "unrelated"\n']) {
-      const dir = makeWorkspace('debug', cargoToml)
-      expect(resolveSumuBinary({ cwd: dir, sumuBin: '' })).toBe('sumu')
+      expect(workspaceBinaryAbove(makeWorkspace('debug', cargoToml))).toBeUndefined()
     }
   })
 
@@ -85,7 +81,18 @@ describe('sumu', () => {
     const dir = makeWorkspace('debug')
     mkdirSync(path.join(dir, 'target', 'release'), { recursive: true })
     writeFileSync(path.join(dir, 'target', 'release', binaryName), '')
-    expect(path.basename(path.dirname(resolveSumuBinary({ cwd: dir })))).toBe('release')
+    expect(path.basename(path.dirname(workspaceBinaryAbove(dir) ?? ''))).toBe('release')
+  })
+
+  it('never leaves node_modules: an installed copy does not see its host project', () => {
+    const dir = makeWorkspace('release')
+    for (const installed of [
+      path.join(dir, 'node_modules', '@togi-lang', 'sumu', 'dist'),
+      path.join(dir, 'packages', 'app', 'node_modules', '@togi-lang', 'sumu', 'dist'),
+    ]) {
+      mkdirSync(installed, { recursive: true })
+      expect(workspaceBinaryAbove(installed)).toBeUndefined()
+    }
   })
 })
 
@@ -101,7 +108,7 @@ describe.skipIf(realBin === undefined)('bin/sumu.mjs', () => {
     expect(result.stdout).toContain('Usage: sumu')
   })
 
-  it('discovers the workspace binary from the repo root', () => {
-    expect(resolveSumuBinary({ cwd: root, sumuBin: '' })).toBe(realBin)
+  it('discovers the binary of the checkout this package lives in', () => {
+    expect(resolveSumuBinary({ sumuBin: '' })).toBe(realBin)
   })
 })

@@ -1,12 +1,16 @@
 import path from 'node:path'
+import process from 'node:process'
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { compileFile, name, resolveTogiBinary, TogiCompileError } from '../src'
+import { workspaceBinaryAbove } from '../src/binary'
 import { writeFakeTogi, writeTempProject } from './fake-togi'
 
+const binaryName = process.platform === 'win32' ? 'togi.exe' : 'togi'
+const marker = '[workspace]\nmembers = ["./crates/togi_cli"]\n'
 const fakeBin = writeFakeTogi()
 const project = writeTempProject({
   'main.tg': 'export fn main() -> Int = 42\n',
@@ -133,37 +137,62 @@ describe('resolveTogiBinary', () => {
     expect(resolveTogiBinary()).toBe('/env/togi')
   })
 
-  it('discovers a workspace target binary walking up from cwd', () => {
-    const root = writeTempProject({ 'Cargo.toml': '[workspace]\nmembers = ["./crates/togi_cli"]\n' })
-    mkdirSync(path.join(root, 'target', 'debug'), { recursive: true })
-    writeFileSync(path.join(root, 'target', 'debug', 'togi'), '')
-    const nested = path.join(root, 'packages', 'app')
+  it('ignores the working directory, even one that looks like a togi checkout', () => {
+    vi.stubEnv('TOGI_BIN', '')
+    const hostile = writeTempProject({ 'Cargo.toml': marker })
+    for (const profile of ['debug', 'release']) {
+      mkdirSync(path.join(hostile, 'target', profile), { recursive: true })
+      writeFileSync(path.join(hostile, 'target', profile, binaryName), '')
+    }
+    const nested = path.join(hostile, 'packages', 'app')
     mkdirSync(nested, { recursive: true })
-    expect(resolveTogiBinary({ cwd: nested })).toBe(path.join(root, 'target', 'debug', 'togi'))
+    for (const cwd of [hostile, nested]) {
+      const resolved = resolveTogiBinary({ cwd })
+      expect(resolved).toBe(resolveTogiBinary())
+      expect(resolved.startsWith(hostile)).toBe(false)
+    }
+  })
+})
+
+describe('workspaceBinaryAbove', () => {
+  const makeCheckout = (files: Record<string, string>, profiles: string[]): string => {
+    const root = writeTempProject(files)
+    for (const profile of profiles) {
+      mkdirSync(path.join(root, 'target', profile), { recursive: true })
+      writeFileSync(path.join(root, 'target', profile, binaryName), '')
+    }
+    return root
+  }
+
+  it('finds the target binary of the checkout holding a directory', () => {
+    const root = makeCheckout({ 'Cargo.toml': marker }, ['debug'])
+    const nested = path.join(root, 'packages', 'togi', 'src')
+    mkdirSync(nested, { recursive: true })
+    expect(workspaceBinaryAbove(nested)).toBe(path.join(root, 'target', 'debug', binaryName))
 
     mkdirSync(path.join(root, 'target', 'release'), { recursive: true })
-    writeFileSync(path.join(root, 'target', 'release', 'togi'), '')
-    expect(resolveTogiBinary({ cwd: nested })).toBe(
-      path.join(root, 'target', 'release', 'togi'),
-    )
+    writeFileSync(path.join(root, 'target', 'release', binaryName), '')
+    expect(workspaceBinaryAbove(nested)).toBe(path.join(root, 'target', 'release', binaryName))
   })
 
   it('ignores a target binary outside a togi workspace', () => {
-    vi.stubEnv('TOGI_BIN', '')
     const projects: Record<string, string>[] = [{}, { 'Cargo.toml': '[package]\nname = "unrelated"\n' }]
     for (const files of projects) {
-      const root = writeTempProject(files)
-      mkdirSync(path.join(root, 'target', 'debug'), { recursive: true })
-      writeFileSync(path.join(root, 'target', 'debug', 'togi'), '')
-      const nested = path.join(root, 'packages', 'app')
-      mkdirSync(nested, { recursive: true })
-      expect(resolveTogiBinary({ cwd: nested })).toBe('togi')
+      const root = makeCheckout(files, ['debug'])
+      expect(workspaceBinaryAbove(root)).toBeUndefined()
     }
   })
 
-  it('falls back to togi on PATH', () => {
-    const empty = writeTempProject({})
-    expect(resolveTogiBinary({ cwd: empty })).toBe('togi')
+  it('never leaves node_modules: an installed copy does not see its host project', () => {
+    const root = makeCheckout({ 'Cargo.toml': marker }, ['debug', 'release'])
+    for (const installed of [
+      path.join(root, 'node_modules', '@togi-lang', 'togi', 'dist'),
+      path.join(root, 'node_modules', '.pnpm', '@togi-lang+togi@0.1.0', 'node_modules', '@togi-lang', 'togi', 'dist'),
+      path.join(root, 'packages', 'app', 'node_modules', '@togi-lang', 'togi', 'dist'),
+    ]) {
+      mkdirSync(installed, { recursive: true })
+      expect(workspaceBinaryAbove(installed)).toBeUndefined()
+    }
   })
 })
 

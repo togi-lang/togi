@@ -19,7 +19,7 @@ const workspaceFolder = (): string | undefined =>
 
 const runSumuSubcommand = (subcommand: string): void => {
   const folder = workspaceFolder()
-  const binary = resolveSumuPath({ configuredPath: configuredSumuPath(), workspaceFolder: folder })
+  const binary = resolveSumuPath({ configuredPath: configuredSumuPath() })
   const terminal = vscode.window.createTerminal({ cwd: folder, name: 'togi' })
   terminal.show()
   terminal.sendText(`${shellQuote(binary)} ${subcommand}`)
@@ -34,10 +34,7 @@ const createExtension = (): Extension => {
   let client: LanguageClient | undefined
   return {
     activate: (context) => {
-      const { args, command } = resolveServerCommand({
-        configuredPath: configuredSumuPath(),
-        workspaceFolder: workspaceFolder(),
-      })
+      const { args, command } = resolveServerCommand({ configuredPath: configuredSumuPath() })
       const serverOptions: ServerOptions = { args, command, transport: TransportKind.stdio }
       const clientOptions: LanguageClientOptions = {
         documentSelector,

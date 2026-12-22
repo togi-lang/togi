@@ -4,11 +4,11 @@ import type { CompileResult } from './compile'
 import path from 'node:path'
 import process from 'node:process'
 
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-import { isTogiWorkspace, TogiCompileError } from './binary'
+import { checkoutAncestorsOf, isTogiWorkspace, TogiCompileError } from './binary'
 import { compileFileViaBinary, parseSourceMap, prepareSource, stripSourceMappingUrl } from './compile'
 
 /** The shape of the optional `togi_napi` addon module. */
@@ -43,19 +43,6 @@ const packageDir = path.basename(moduleDir) === 'src' || path.basename(moduleDir
   ? path.dirname(moduleDir)
   : moduleDir
 
-const ancestorsOf = (start: string): string[] => {
-  const dirs: string[] = []
-  let dir = path.resolve(start)
-  for (;;) {
-    dirs.push(dir)
-    const parent = path.dirname(dir)
-    if (parent === dir) {
-      return dirs
-    }
-    dir = parent
-  }
-}
-
 const firstExisting = (candidates: string[]): string | undefined =>
   candidates.find(candidate => existsSync(candidate))
 
@@ -66,32 +53,41 @@ const workspaceAddonIn = (dir: string): string | undefined =>
       ))
     : undefined
 
-const workspaceAddonFrom = (starts: string[]): string | undefined => {
-  const seen = new Set<string>()
-  for (const start of starts) {
-    for (const dir of ancestorsOf(start)) {
-      if (seen.has(dir)) {
-        continue
-      }
-      seen.add(dir)
-      const found = workspaceAddonIn(dir)
-      if (found !== undefined) {
-        return found
-      }
+/**
+ * The `target/{release,debug}/togi_napi.node` of the togi checkout that
+ * holds `start`, if any.
+ */
+export const workspaceAddonAbove = (start: string): string | undefined => {
+  for (const dir of checkoutAncestorsOf(start)) {
+    const found = workspaceAddonIn(dir)
+    if (found !== undefined) {
+      return found
     }
   }
   return undefined
 }
 
+const realpathOrSelf = (file: string): string => {
+  try {
+    return realpathSync(file)
+  }
+  catch {
+    return file
+  }
+}
+
 /**
  * Finds the optional `togi_napi` addon: `$TOGI_NAPI_PATH` when set, else
- * `togi_napi.node` beside this package, else a togi workspace's
- * `target/{release,debug}/togi_napi.node` walking up from the working
- * directory, `options.fromDir`, and this package.
+ * `togi_napi.node` beside this package, else the
+ * `target/{release,debug}/togi_napi.node` of the togi checkout this
+ * package is part of.
+ *
+ * As with the binary, the checkout is found from this package's own
+ * location only. The working directory and the file being compiled are
+ * data: an addon is loaded into this process, so a project must not get
+ * to supply one by shipping a `Cargo.toml` and a `target/`.
  */
-export const resolveNativeAddonPath = (
-  options: CompileOptions & { fromDir?: string } = {},
-): string | undefined => {
+export const resolveNativeAddonPath = (): string | undefined => {
   const fromEnv = process.env.TOGI_NAPI_PATH
   if (fromEnv !== undefined && fromEnv !== '') {
     return path.resolve(fromEnv)
@@ -103,10 +99,7 @@ export const resolveNativeAddonPath = (
   if (besidePackage !== undefined) {
     return besidePackage
   }
-  const starts = [options.cwd ?? process.cwd(), options.fromDir, packageDir].filter(
-    (dir): dir is string => dir !== undefined && dir !== '',
-  )
-  return workspaceAddonFrom(starts)
+  return workspaceAddonAbove(realpathOrSelf(packageDir))
 }
 
 const cache: { current: undefined | { addonPath: string, compiler: NativeCompiler } } = {
@@ -173,7 +166,7 @@ const compileViaNative = (
     return undefined
   }
   const { sourcePath, sourceText } = prepareSource(filePath)
-  const addonPath = resolveNativeAddonPath({ ...options, fromDir: path.dirname(sourcePath) })
+  const addonPath = resolveNativeAddonPath()
   if (addonPath === undefined) {
     return undefined
   }

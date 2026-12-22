@@ -3,7 +3,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { compileFile, invalidateNativeCache } from '../src'
-import { resolveNativeAddonPath } from '../src/native'
+import { resolveNativeAddonPath, workspaceAddonAbove } from '../src/native'
 import { writeFakeTogi, writeTempProject } from './fake-togi'
 
 const fakeBin = writeFakeTogi()
@@ -88,17 +88,22 @@ describe('native addon hook', () => {
     expect(resolveNativeAddonPath()).toBe(stub)
   })
 
-  it('finds a workspace addon only inside a togi workspace', () => {
-    vi.stubEnv('TOGI_NAPI_PATH', '')
+  it('finds the addon of the checkout holding a directory, and only there', () => {
     const plain = writeTempProject({ 'target/debug/togi_napi.node': '' })
-    expect(resolveNativeAddonPath({ cwd: plain })).toBeUndefined()
+    expect(workspaceAddonAbove(plain)).toBeUndefined()
 
     const workspace = writeTempProject({
       'Cargo.toml': '[workspace]\nmembers = ["./crates/togi_cli"]\n',
+      'node_modules/@togi-lang/togi/dist/index.js': '',
+      'packages/togi/src/index.ts': '',
       'target/debug/togi_napi.node': '',
     })
-    expect(resolveNativeAddonPath({ cwd: workspace })).toBe(
+    expect(workspaceAddonAbove(path.join(workspace, 'packages', 'togi', 'src'))).toBe(
       path.join(workspace, 'target', 'debug', 'togi_napi.node'),
     )
+    // An installed copy never looks at the project it is installed in.
+    expect(
+      workspaceAddonAbove(path.join(workspace, 'node_modules', '@togi-lang', 'togi', 'dist')),
+    ).toBeUndefined()
   })
 })

@@ -4,6 +4,7 @@ import process from 'node:process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
+import { resolveSumuBinary } from '@togi-lang/sumu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveServerCommand, resolveSumuPath, shellQuote } from '../src/serverOptions'
@@ -32,9 +33,7 @@ const makeWorkspace = (): string => {
 describe('resolveSumuPath', () => {
   it('prefers the configured path over discovery', () => {
     vi.stubEnv('SUMU_BIN', '/env/sumu')
-    expect(resolveSumuPath({ configuredPath: '/opt/sumu', workspaceFolder: makeWorkspace() })).toBe(
-      '/opt/sumu',
-    )
+    expect(resolveSumuPath({ configuredPath: '/opt/sumu' })).toBe('/opt/sumu')
   })
 
   it('trims a blank configured path and falls back to $SUMU_BIN', () => {
@@ -42,15 +41,15 @@ describe('resolveSumuPath', () => {
     expect(resolveSumuPath({ configuredPath: '  ' })).toBe('/env/sumu')
   })
 
-  it('discovers a workspace binary from the workspace folder', () => {
+  it('never picks a binary out of the opened folder', () => {
+    // The folder looks exactly like a togi checkout with a built sumu.
     vi.stubEnv('SUMU_BIN', '')
     const dir = makeWorkspace()
-    expect(resolveSumuPath({ workspaceFolder: dir })).toBe(path.join(dir, 'target', 'debug', binaryName))
-  })
-
-  it('falls back to bare sumu', () => {
-    vi.stubEnv('SUMU_BIN', '')
-    expect(resolveSumuPath({ workspaceFolder: `${makeWorkspace()}-missing` })).toBe('sumu')
+    vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const resolved = resolveSumuPath()
+    vi.restoreAllMocks()
+    expect(resolved).toBe(resolveSumuBinary())
+    expect(resolved.startsWith(dir)).toBe(false)
   })
 })
 

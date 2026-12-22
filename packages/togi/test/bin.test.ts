@@ -2,7 +2,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
@@ -19,16 +19,30 @@ afterEach(() => {
   }
 })
 
+const marker = '[workspace]\nmembers = ["./crates/togi_cli"]\n'
+
+const writeScript = (file: string, output: string): void => {
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, `#!/bin/sh\necho "${output}"\n`)
+  chmodSync(file, 0o755)
+}
+
 /**
  * A project laid out as a package manager leaves it: the wrapper is
- * linked as `node_modules/.bin/togi`, which is first on PATH in scripts.
+ * installed under `node_modules` and linked as `node_modules/.bin/togi`,
+ * which is first on PATH in scripts. The wrapper is a copy, so where it
+ * lives is the project and not this repository.
  */
 const makeProject = (): { binDir: string, dir: string } => {
   const dir = mkdtempSync(path.join(tmpdir(), 'togi-bin-'))
   tempDirs.push(dir)
+  const installed = path.join(dir, 'node_modules', '@togi-lang', 'togi', 'bin', 'togi.mjs')
+  mkdirSync(path.dirname(installed), { recursive: true })
+  copyFileSync(wrapper, installed)
+  chmodSync(installed, 0o755)
   const binDir = path.join(dir, 'node_modules', '.bin')
   mkdirSync(binDir, { recursive: true })
-  symlinkSync(wrapper, path.join(binDir, 'togi'))
+  symlinkSync(installed, path.join(binDir, 'togi'))
   return { binDir, dir }
 }
 
@@ -59,20 +73,43 @@ describe.skipIf(process.platform === 'win32')('bin/togi.mjs on PATH as togi', ()
     expect(result.stdout).toBe('real togi --version\n')
   })
 
-  it('does not run a target/ binary found above the cwd outside a togi workspace', () => {
+  it('never runs a target/ binary of the project it is installed in', () => {
+    // The project looks exactly like a togi checkout: the marker
+    // `Cargo.toml` and a built binary, at the root and above the cwd.
     const project = makeProject()
-    const planted = path.join(project.dir, 'target', 'debug')
-    mkdirSync(planted, { recursive: true })
-    writeFileSync(path.join(planted, 'togi'), '#!/bin/sh\necho "planted"\n')
-    chmodSync(path.join(planted, 'togi'), 0o755)
+    writeFileSync(path.join(project.dir, 'Cargo.toml'), marker)
+    writeScript(path.join(project.dir, 'target', 'release', 'togi'), 'planted')
+    writeScript(path.join(project.dir, 'target', 'debug', 'togi'), 'planted')
     const nested = path.join(project.dir, 'a', 'b')
     mkdirSync(nested, { recursive: true })
-    const result = run({ binDir: project.binDir, dir: nested }, [])
-    expect(result.status).toBe(127)
-    expect(result.stdout).toBe('')
+    for (const cwd of [project.dir, nested]) {
+      const result = run({ binDir: project.binDir, dir: cwd }, [])
+      expect(result.status).toBe(127)
+      expect(result.stdout).toBe('')
+    }
+  })
 
-    writeFileSync(path.join(project.dir, 'Cargo.toml'), '[workspace]\nmembers = ["./crates/togi_cli"]\n')
-    expect(run({ binDir: project.binDir, dir: nested }, []).stdout).toBe('planted\n')
+  it('runs the target/ binary of the togi checkout it lives in', () => {
+    const checkout = mkdtempSync(path.join(tmpdir(), 'togi-checkout-'))
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'togi-elsewhere-'))
+    tempDirs.push(checkout, elsewhere)
+    const own = path.join(checkout, 'packages', 'togi', 'bin', 'togi.mjs')
+    mkdirSync(path.dirname(own), { recursive: true })
+    copyFileSync(wrapper, own)
+    writeScript(path.join(checkout, 'target', 'debug', 'togi'), 'checkout $1')
+    const runOwn = () =>
+      spawnSync(process.execPath, [own, '--version'], {
+        cwd: elsewhere,
+        encoding: 'utf8',
+        env: { PATH: nodeDir },
+        timeout: 20_000,
+      })
+    // Without the marker `Cargo.toml` the directory is not a checkout.
+    expect(runOwn().status).toBe(127)
+    writeFileSync(path.join(checkout, 'Cargo.toml'), marker)
+    const result = runOwn()
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('checkout --version\n')
   })
 
   it('skips wrappers listed in TOGI_WRAPPER_SKIP', () => {

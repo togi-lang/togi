@@ -27,8 +27,8 @@ describe.skipIf(!hasRealBin)('real togi binary', () => {
       + '  <div className="badge">\n    <h1>{title}</h1>\n    <span>{count}</span>\n  </div>\n}\n',
   })
 
-  it('discovers the workspace binary from the repo root', () => {
-    const resolved = resolveTogiBinary({ cwd: root })
+  it('discovers the binary of the checkout this package lives in', () => {
+    const resolved = resolveTogiBinary()
     expect(resolved).toBe(bin)
     expect(existsSync(resolved)).toBe(true)
   })

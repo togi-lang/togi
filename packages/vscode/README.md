@@ -49,9 +49,12 @@ code --install-extension togi-lang.togi-0.1.0.vsix
 
 The client resolves the server binary in this order (`togi.sumu.path`
 setting first, then `@togi-lang/sumu` discovery): the setting when set,
-then `$SUMU_BIN`, then a togi workspace's `target/release/sumu` or
-`target/debug/sumu` walking up from the workspace folder, then `sumu` on
-`PATH`. In this repository that is the locally built `target/debug/sumu`.
+then `$SUMU_BIN`, then the `target/release/sumu` or `target/debug/sumu`
+of the togi checkout the extension itself is part of, then `sumu` on
+`PATH`. The opened folder plays no part, so its contents cannot choose
+the program that runs. Launched from this repository (F5, or the dev
+shell's `code`), that is the locally built `target/debug/sumu`; an
+installed extension uses the setting, `$SUMU_BIN`, or `PATH`.
 
 The **Togi: Build** and **Togi: Check** commands run the same binary in the
 integrated terminal (`sumu build` / `sumu check` in the workspace folder).

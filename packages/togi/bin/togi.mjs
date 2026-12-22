@@ -9,10 +9,16 @@ import { fileURLToPath } from 'node:url'
 const binaryFileName = () =>
   process.platform === 'win32' ? 'togi.exe' : 'togi'
 
-const ancestorsOf = (start) => {
+// The directories from `start` upward that can belong to the same
+// checkout as `start`: the walk stops below the first `node_modules`,
+// so an installed copy never looks at the project it is installed in.
+const checkoutAncestorsOf = (start) => {
   const dirs = []
   let dir = path.resolve(start)
   for (;;) {
+    if (path.basename(dir) === 'node_modules') {
+      return dirs
+    }
     dirs.push(dir)
     const parent = path.dirname(dir)
     if (parent === dir) {
@@ -22,9 +28,9 @@ const ancestorsOf = (start) => {
   }
 }
 
-// A `target/` directory counts only inside a togi checkout: the directory
-// must hold the workspace `Cargo.toml` that lists the `togi_cli` crate. An
-// unrelated `target/togi` above the cwd is never run.
+// A `target/` directory counts only at the root of a togi checkout: the
+// directory must hold the workspace `Cargo.toml` that lists the `togi_cli`
+// crate.
 const isTogiWorkspace = (dir) => {
   try {
     return /\btogi_cli\b/.test(readFileSync(path.join(dir, 'Cargo.toml'), 'utf8'))
@@ -93,15 +99,22 @@ const binaryOnPath = () => {
   return undefined
 }
 
-// Follows `resolveTogiBinary` in ../src/binary.ts: $TOGI_BIN, then a
-// workspace `target/{release,debug}/togi` walking up from the cwd, then
-// the first `togi` on PATH that is not this wrapper.
+// Follows `resolveTogiBinary` in ../src/binary.ts: $TOGI_BIN, then the
+// `target/{release,debug}/togi` of the togi checkout this wrapper is part
+// of, then the first `togi` on PATH that is not this wrapper.
+//
+// The checkout is found from this file's own location, never from the
+// working directory: the directory a command runs in is data, and a
+// project that ships its own `Cargo.toml` and `target/` must not get to
+// choose the binary. Only a wrapper that itself lives in a togi checkout
+// (`packages/togi/bin` during development) finds one.
 const resolveTogiBinary = () => {
   const fromEnv = process.env.TOGI_BIN
   if (fromEnv !== undefined && fromEnv !== '') {
     return fromEnv
   }
-  for (const dir of ancestorsOf(process.cwd())) {
+  const ownDir = path.dirname(realpathOrSelf(fileURLToPath(import.meta.url)))
+  for (const dir of checkoutAncestorsOf(ownDir)) {
     const found = workspaceBinaryIn(dir)
     if (found !== undefined) {
       return found
@@ -113,7 +126,7 @@ const resolveTogiBinary = () => {
 const bin = resolveTogiBinary()
 if (bin === undefined) {
   console.error('togi: no togi binary found on PATH')
-  console.error('togi: install togi, build it in this workspace, or set TOGI_BIN')
+  console.error('togi: install togi or set TOGI_BIN')
   process.exit(127)
 }
 
@@ -124,7 +137,7 @@ const child = spawn(bin, process.argv.slice(2), {
 
 child.on('error', (error) => {
   console.error(`togi: cannot run ${bin}: ${error.message}`)
-  console.error('togi: install togi, build it in this workspace, or set TOGI_BIN')
+  console.error('togi: install togi or set TOGI_BIN')
   process.exit(127)
 })
 

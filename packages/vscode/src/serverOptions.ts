@@ -4,19 +4,16 @@ import { resolveSumuBinary } from '@togi-lang/sumu'
 export interface SumuPathOptions {
   /** The `togi.sumu.path` setting; empty or blank means discover. */
   configuredPath?: string
-  /** Workspace folder the discovery walk starts from. */
-  workspaceFolder?: string
 }
 
-/** Resolves the `sumu` binary: the configured path, else `@togi-lang/sumu` discovery. */
+/**
+ * Resolves the `sumu` binary: the configured path, else `@togi-lang/sumu`
+ * discovery. The workspace folder plays no part: opening a folder must
+ * not let its contents choose the program that runs.
+ */
 export const resolveSumuPath = (options: SumuPathOptions = {}): string => {
   const configured = options.configuredPath?.trim() ?? ''
-  if (configured !== '') {
-    return configured
-  }
-  return options.workspaceFolder === undefined
-    ? resolveSumuBinary()
-    : resolveSumuBinary({ cwd: options.workspaceFolder })
+  return configured === '' ? resolveSumuBinary() : configured
 }
 
 /** The server process to spawn for the language server. */
