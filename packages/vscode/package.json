@@ -41,6 +41,12 @@
     "onCommand:togi.build",
     "onCommand:togi.check"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The extension starts the `sumu` language server, a native program, as soon as a togi file opens."
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -93,6 +99,7 @@
       "properties": {
         "togi.sumu.path": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "Path to the `sumu` binary the language server runs. Empty means: `$SUMU_BIN`, then a togi workspace's `target/release/sumu` or `target/debug/sumu`, then `sumu` on `PATH`."
         }

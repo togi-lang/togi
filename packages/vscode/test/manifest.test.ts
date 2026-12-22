@@ -19,7 +19,13 @@ interface LanguageContribution {
 }
 
 interface Manifest {
+  capabilities?: {
+    untrustedWorkspaces?: { description?: string, supported: 'limited' | boolean }
+  }
   contributes: {
+    configuration: {
+      properties: Record<string, { scope?: string }>
+    }
     grammars: GrammarContribution[]
     languages: LanguageContribution[]
   }
@@ -48,5 +54,16 @@ describe('extension manifest', () => {
   it('registers .tg and .tgx extensions', () => {
     const extensions = manifest.contributes.languages.flatMap(language => language.extensions ?? [])
     expect(extensions).toEqual(['.tg', '.tgx'])
+  })
+
+  it('keeps the program it runs out of a workspace\'s hands', () => {
+    // `togi.sumu.path` names a program the extension executes. With the
+    // default (window) scope a repository's own `.vscode/settings.json`
+    // could set it; machine scope leaves it to user and remote settings.
+    expect(manifest.contributes.configuration.properties['togi.sumu.path']?.scope).toBe('machine')
+    // Stated outright rather than left to the default for extensions
+    // that say nothing: no language server in Restricted Mode.
+    expect(manifest.capabilities?.untrustedWorkspaces?.supported).toBe(false)
+    expect(manifest.capabilities?.untrustedWorkspaces?.description).toBeTruthy()
   })
 })

@@ -62,6 +62,13 @@ integrated terminal (`sumu build` / `sumu check` in the workspace folder).
 | ---------------- | ------- | --------------------------------------------------- |
 | `togi.sumu.path` | `""`    | Path to the `sumu` binary; empty means auto-detect. |
 
+`togi.sumu.path` names a program the extension runs, so it is a
+machine-scoped setting: it is read from user (or remote) settings only,
+and a `.vscode/settings.json` checked into a repository cannot set it.
+For the same reason the extension stays off in
+[Restricted Mode](https://code.visualstudio.com/docs/editor/workspace-trust)
+until the folder is trusted.
+
 ## Tests
 
 - Unit tests (binary resolution, manifest sanity): `pnpm --filter togi test`
