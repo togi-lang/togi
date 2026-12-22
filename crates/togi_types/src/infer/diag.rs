@@ -1,9 +1,13 @@
 use super::{
   AMBIGUOUS_VARIANT_CODE,
   BTreeMap,
+  BodyTypes,
   ConstructorTarget,
   Db,
   Diagnostic,
+  EdgeEffect,
+  EffectExplanation,
+  EffectOriginKind,
   ExprId,
   Fix,
   FixSafety,
@@ -18,13 +22,17 @@ use super::{
   NEEDLESS_AWAIT_CODE,
   Package,
   PatternId,
+  RelatedLocation,
   SourceFile,
   TextEdit,
   TextRange,
   TextSize,
+  UNHANDLED_EFFECT_CODE,
   contains_unknown,
+  declares_var,
   effect_decl,
   enum_variants,
+  explain_declared,
   infer_body,
   item_signature,
   qualified_variant_name,
@@ -147,10 +155,12 @@ pub fn infer_body_diagnostics(
   let tree_with = togi_hir::module_item_tree_with_source_map(db, file);
   let item_map = tree_with.source_map.items.get(item.index());
   let empty = TextRange::empty(TextSize::from(0));
+  let origins = issue_origins(db, package, file, item, &types);
   let mut diagnostics: Vec<Diagnostic> = types
     .issues
     .iter()
-    .map(|issue| {
+    .zip(origins)
+    .map(|(issue, origins)| {
       let range = match issue.at {
         IssueAt::Expr(id) => map.expr_ranges.get(id.index()).copied().unwrap_or(empty),
         IssueAt::Pattern(id) => map.pattern_ranges.get(id.index()).copied().unwrap_or(empty),
@@ -292,7 +302,7 @@ pub fn infer_body_diagnostics(
           });
         }
       }
-      diagnostic
+      with_origins(diagnostic, origins)
     })
     .collect();
   diagnostics.sort_by_key(|diagnostic| {
@@ -301,6 +311,105 @@ pub fn infer_body_diagnostics(
       .map_or(0, |range| u32::from(range.start()))
   });
   diagnostics
+}
+
+/// The origin chains of the effects that each issue of `types` reports,
+/// parallel to its issues. Only the two effect codes have chains, and a
+/// body is checked again only if it has an issue with one of them.
+fn issue_origins(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  item: ItemId,
+  types: &BodyTypes,
+) -> Vec<Vec<EffectExplanation>> {
+  let mut origins = vec![Vec::new(); types.issues.len()];
+  let Some(performed) = &types.effect_row else {
+    return origins;
+  };
+  let issues_with = |code: &'static str| {
+    types
+      .issues
+      .iter()
+      .enumerate()
+      .filter(move |(_, issue)| issue.code == code)
+      .map(|(index, _)| index)
+  };
+  // One issue reports every effect that the declared row lacks.
+  if let Some(index) = issues_with(MISSING_EFFECTS_CODE).next() {
+    let declared = item_signature(db, package, file, item)
+      .effects
+      .unwrap_or_default();
+    let missing: Vec<EdgeEffect> = performed
+      .effects
+      .iter()
+      .filter(|app| !declared.contains_decl(&app.decl))
+      .map(|app| EdgeEffect::Declared(app.decl.clone()))
+      .chain(
+        performed
+          .vars
+          .iter()
+          .filter(|var| !declares_var(&declared, var))
+          .filter_map(|var| var.param_name())
+          .map(|name| EdgeEffect::Variable(name.to_owned())),
+      )
+      .collect();
+    origins[index] = explain_declared(db, package, file, item, &missing)
+      .into_iter()
+      .map(|(_, explanation)| explanation)
+      .collect();
+  }
+  // Each non-native application of the performed row has its own issue,
+  // in row order.
+  let unhandled: Vec<usize> = issues_with(UNHANDLED_EFFECT_CODE).collect();
+  if !unhandled.is_empty() {
+    let effects: Vec<EdgeEffect> = performed
+      .effects
+      .iter()
+      .filter(|app| !app.is_native())
+      .map(|app| EdgeEffect::Declared(app.decl.clone()))
+      .collect();
+    let explanations = explain_declared(db, package, file, item, &effects);
+    for (index, effect) in unhandled.into_iter().zip(&effects) {
+      origins[index] = explanations
+        .iter()
+        .filter(|(explained, _)| explained == effect)
+        .map(|(_, explanation)| explanation.clone())
+        .collect();
+    }
+  }
+  origins
+}
+
+/// Adds the steps of each chain to `diagnostic` as related locations.
+fn with_origins(mut diagnostic: Diagnostic, origins: Vec<EffectExplanation>) -> Diagnostic {
+  for explanation in origins {
+    let effect = &explanation.effect;
+    for chain in &explanation.chains {
+      // The code frame of the diagnostic already shows this operation. A
+      // chain starts in the body that the diagnostic is about, so its first
+      // step is in the same file.
+      if let [step] = chain.as_slice()
+        && step.kind == EffectOriginKind::Operation
+        && diagnostic.range() == Some(step.range)
+      {
+        continue;
+      }
+      for (index, step) in chain.iter().enumerate() {
+        let verb = if index + 1 == chain.len() {
+          "originates"
+        } else {
+          "propagates"
+        };
+        diagnostic = diagnostic.with_related_location(RelatedLocation::with_file(
+          format!("`{effect}` {verb} here: {}", step.describe()),
+          step.file.clone(),
+          step.range,
+        ));
+      }
+    }
+  }
+  diagnostic
 }
 
 /// The byte position just after a function's parameter list — where a

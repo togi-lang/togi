@@ -1123,3 +1123,48 @@ fn check_escapes_terminal_controls_in_diagnostic_frames() {
     "JSON must carry the diagnostic as data: {stdout}"
   );
 }
+
+#[test]
+fn check_shows_the_origin_of_a_missing_effect_in_another_file() {
+  let dir = root("origin-chain");
+  write(
+    &dir,
+    "format.tg",
+    "fn formatMoney(n: Int) -> Int {\n  console.log(n)\n  n\n}\n\nexport { formatMoney }\n",
+  );
+  write(
+    &dir,
+    "pricing.tg",
+    "import { formatMoney } from './format.tg'\n\n\
+     export fn price(n: Int) -> Int = formatMoney(n)\n",
+  );
+  let (status, _stdout, stderr) = run(&dir, &["pricing.tg"]);
+  assert_eq!(status, 1, "{stderr}");
+  for frame in [
+    "[pricing.tg:3:11]",
+    "`Js` propagates here: calls `formatMoney`",
+    "Advice:",
+    "☞ `Js` originates here: extern call `console.log`",
+    "[format.tg:2:3]",
+    "2 │   console.log(n)\n",
+  ] {
+    assert!(stderr.contains(frame), "missing `{frame}` in:\n{stderr}");
+  }
+  let (status, stdout, _stderr) = run(&dir, &["pricing.tg", "--json"]);
+  assert_eq!(status, 1, "{stdout}");
+  assert!(
+    stdout.contains("\"safety\":\"suggestion\""),
+    "the fix must stay a suggestion: {stdout}"
+  );
+  assert!(
+    stdout.contains(
+      "\"related\":[{\"file\":\"pricing.tg\",\
+       \"message\":\"`Js` propagates here: calls `formatMoney`\",\
+       \"line\":3,\"column\":34,\"range\":{\"start\":76,\"end\":90}},\
+       {\"file\":\"format.tg\",\
+       \"message\":\"`Js` originates here: extern call `console.log`\",\
+       \"line\":2,\"column\":3,\"range\":{\"start\":34,\"end\":48}}]"
+    ),
+    "{stdout}"
+  );
+}

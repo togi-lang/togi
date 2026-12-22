@@ -1040,6 +1040,44 @@ pub fn explain_effect(
   effect_filter: Option<&str>,
   all: bool,
 ) -> Vec<EffectExplanation> {
+  let selected = |name: &str, _: &EdgeEffect| effect_filter.is_none_or(|filter| filter == name);
+  explain(db, package, file, item, selected, all)
+    .into_iter()
+    .filter_map(|(_, explanation)| {
+      debug_assert!(
+        !explanation.chains.is_empty(),
+        "no origin chain for the performed effect `{}`",
+        explanation.effect
+      );
+      (!explanation.chains.is_empty()).then_some(explanation)
+    })
+    .collect()
+}
+
+/// One shortest chain for each effect of the performed row of `item` that
+/// is in `effects`, in the order of [`explain_effect`]. Effects are told
+/// apart by declaration, because two declarations can share a name.
+pub(super) fn explain_declared(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  item: ItemId,
+  effects: &[EdgeEffect],
+) -> Vec<(EdgeEffect, EffectExplanation)> {
+  let selected = |_: &str, effect: &EdgeEffect| effects.contains(effect);
+  explain(db, package, file, item, selected, false)
+}
+
+/// The explanations of the effects that `selected` keeps. An explanation
+/// has no chain if the checker recorded no edge for its effect.
+fn explain(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  item: ItemId,
+  selected: impl Fn(&str, &EdgeEffect) -> bool,
+  all: bool,
+) -> Vec<(EdgeEffect, EffectExplanation)> {
   let explainer = Explainer { db, package };
   let start = (file, item, None);
   let row = &checked_item(db, package, file, item).row;
@@ -1061,16 +1099,12 @@ pub fn explain_effect(
   let limit = if all { DEFAULT_MAX_CHAINS + 1 } else { 1 };
   effects
     .into_iter()
-    .filter(|(name, _)| effect_filter.is_none_or(|filter| filter == name))
-    .filter_map(|(name, effect)| {
+    .filter(|(name, effect)| selected(name, effect))
+    .map(|(name, effect)| {
       let mut chains = explainer.chains(start, &effect, limit);
       let truncated = all && chains.len() > DEFAULT_MAX_CHAINS;
       chains.truncate(DEFAULT_MAX_CHAINS);
-      debug_assert!(
-        !chains.is_empty(),
-        "no origin chain for the performed effect `{name}`"
-      );
-      (!chains.is_empty()).then_some(EffectExplanation {
+      (effect, EffectExplanation {
         effect: name,
         chains,
         truncated,

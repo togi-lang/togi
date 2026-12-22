@@ -152,3 +152,43 @@ fn a_callee_body_edit_does_not_rerun_the_diagnostics_of_a_clean_caller() {
     "the caller's diagnostics re-ran: {executed:?}"
   );
 }
+
+#[test]
+fn a_callee_body_edit_updates_the_chain_of_a_caller_with_an_effect_diagnostic() {
+  let library = "fn say() {\n  console.log(1)\n}\nexport { say }\n";
+  let mut db = EventDatabase::default();
+  let main = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "import { say } from './lib.tg'\nexport fn f() -> () {\n  say()\n}\n".to_owned(),
+    FileKind::Tg,
+  );
+  let lib = SourceFile::new(&db, "lib.tg".to_owned(), library.to_owned(), FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![main, lib]);
+  let caller = togi_hir::module_item_tree(&db, main).items[1].id();
+  let origin = |db: &EventDatabase| {
+    let diagnostics = infer_body_diagnostics(db, package, main, caller);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let last = diagnostics[0].related().last().expect("a chain").clone();
+    (last.message().to_owned(), u32::from(last.range().start()))
+  };
+  assert_eq!(
+    origin(&db),
+    (
+      "`Js` originates here: extern call `console.log`".to_owned(),
+      13
+    )
+  );
+
+  lib
+    .set_text(&mut db)
+    .to(library.replace("console.log(1)", "let x = 1\n  console.warn(x)"));
+
+  assert_eq!(
+    origin(&db),
+    (
+      "`Js` originates here: extern call `console.warn`".to_owned(),
+      25
+    )
+  );
+}

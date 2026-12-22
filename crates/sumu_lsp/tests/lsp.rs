@@ -770,6 +770,49 @@ fn related_locations_publish_as_related_information() {
 }
 
 #[test]
+fn a_related_location_in_another_document_has_its_uri_and_range() {
+  // The comment lines put the origin on a line that the importing
+  // document does not have.
+  let format_uri = "file:///tmp/sumu-lsp-test/format.tg";
+  let format = "// one\n// two\n// three\n// four\n\
+                fn formatMoney(n: Int) {\n  console.log(n)\n}\n\
+                export { formatMoney }\n";
+  let main = "import { formatMoney } from './format.tg'\n\
+              export fn price(n: Int) -> () {\n  formatMoney(n)\n}\n";
+  let open = |uri: &str, text: &str| {
+    notification(
+      "textDocument/didOpen",
+      &format!(
+        "{{\"textDocument\":{{\"uri\":\"{uri}\",\"languageId\":\"togi\",\"version\":1,\"text\":\"{}\"}}}}",
+        json_escape(text)
+      ),
+    )
+  };
+  let mut input = String::new();
+  input.push_str(&request(1, "initialize", "{}"));
+  input.push_str(&open(format_uri, format));
+  input.push_str(&open(URI, main));
+  input.push_str(&request(2, "shutdown", "null"));
+  input.push_str(&notification("exit", "null"));
+  let messages = serve_session(input);
+  let published = publish_diagnostics(&messages)
+    .into_iter()
+    .find(|body| body.contains(&format!("\"uri\":\"{URI}\",\"diagnostics\"")))
+    .expect("the importing document gets diagnostics");
+  assert!(
+    published.contains(&format!(
+      "\"relatedInformation\":[{{\"location\":{{\"uri\":\"{URI}\",\
+       \"range\":{{\"start\":{{\"line\":2,\"character\":2}},\"end\":{{\"line\":2,\"character\":16}}}}}},\
+       \"message\":\"`Js` propagates here: calls `formatMoney`\"}},\
+       {{\"location\":{{\"uri\":\"{format_uri}\",\
+       \"range\":{{\"start\":{{\"line\":5,\"character\":2}},\"end\":{{\"line\":5,\"character\":16}}}}}},\
+       \"message\":\"`Js` originates here: extern call `console.log`\"}}]"
+    )),
+    "{published}"
+  );
+}
+
+#[test]
 fn code_actions_offer_the_diagnostic_fix_as_quickfix() {
   // `const` carries a machine fix; the code action request naming that
   // diagnostic returns one quickfix edit replacing `const` with `let`.

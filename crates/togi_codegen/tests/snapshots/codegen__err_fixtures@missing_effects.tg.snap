@@ -11,5 +11,8 @@ togi/missing-effects
  1 │ export fn shout() -> String {
    ·           ─────
  2 │   console.log('x')
+   ·   ────────┬───────
+   ·           ╰── `Js` originates here: extern call `console.log`
+ 3 │   'y'
    ╰────
   help: fix: declare the row `with Js`

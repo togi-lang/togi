@@ -142,3 +142,27 @@ fn returns_error_with_diagnostics_on_a_type_error() {
   );
   cleanup(&dir);
 }
+
+#[test]
+fn an_error_shows_the_frame_of_the_other_file() {
+  let dir = root("origin");
+  write(
+    &dir,
+    "format.tg",
+    "fn formatMoney(n: Int) {\n  console.log(n)\n}\n\nexport { formatMoney }\n",
+  );
+  write(
+    &dir,
+    "pricing.tg",
+    "import { formatMoney } from './format.tg'\n\n\
+     export fn price(n: Int) -> () {\n  formatMoney(n)\n}\n",
+  );
+  let mut compiler = Compiler::new();
+  let Err(error) = compiler.compile_file(dir.join("pricing.tg").display().to_string()) else {
+    panic!("a missing row is an error");
+  };
+  let error = error.to_string();
+  assert!(error.contains("[format.tg:2:3]"), "{error}");
+  assert!(error.contains("2 │   console.log(n)\n"), "{error}");
+  cleanup(&dir);
+}

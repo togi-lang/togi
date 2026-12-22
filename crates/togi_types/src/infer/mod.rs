@@ -112,6 +112,7 @@ use togi_db::{
   Package,
   RECURSIVE_INFERENCE_CODE,
   REFUTABLE_PARAMETER_CODE,
+  RelatedLocation,
   SourceFile,
   TERMINATION_CODE,
   TYPE_MISMATCH_CODE,
@@ -235,7 +236,7 @@ pub use why::{
   EffectStep,
   explain_effect,
 };
-use why::{EffectEdge, PendingEdge};
+use why::{EdgeEffect, EffectEdge, PendingEdge, explain_declared};
 
 use self::{
   callgraph::{
@@ -263,6 +264,7 @@ use self::{
     ArgRef,
     ResolvedClause,
     contains_unknown,
+    declares_var,
     is_pure_extern_callee,
     method_suggestion,
     native_async_app,
