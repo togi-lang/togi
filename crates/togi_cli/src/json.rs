@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::Serialize;
 
@@ -16,10 +16,52 @@ pub struct JsonRange {
 /// One related location in `--json` output.
 #[derive(Serialize)]
 pub struct JsonRelated {
+  /// The package-relative path of the file it points into (the
+  /// diagnostic's own `file` for a same-file location).
+  pub file: String,
   /// The related location's label.
   pub message: String,
-  /// Where it points.
+  /// The 1-based line of `range.start`, or `null` when that file's
+  /// source text is not loaded.
+  pub line: Option<usize>,
+  /// The 1-based column (in characters) of `range.start`, or `null`
+  /// when that file's source text is not loaded.
+  pub column: Option<usize>,
+  /// Where it points, as a byte range in `file`.
   pub range: JsonRange,
+}
+
+impl JsonRelated {
+  /// The `--json` form of `location`, a related location of a diagnostic
+  /// reported for `file` (text `source`). `sources` maps other
+  /// package-relative paths to their text; a location in a file missing
+  /// from it gets a `null` line and column.
+  #[must_use]
+  pub fn from_location(
+    file: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    location: &togi_db::RelatedLocation,
+  ) -> Self {
+    let target = location.file().unwrap_or(file);
+    let text = if target == file {
+      Some(source)
+    } else {
+      sources.get(target).copied()
+    };
+    let start = u32::from(location.range().start());
+    let (line, column) = text.map(|text| line_column(text, start)).unzip();
+    Self {
+      file: target.to_owned(),
+      message: location.message().to_owned(),
+      line,
+      column,
+      range: JsonRange {
+        start,
+        end: u32::from(location.range().end()),
+      },
+    }
+  }
 }
 
 #[derive(Serialize)]
@@ -71,9 +113,29 @@ impl DiagSink {
   }
 
   /// Record one diagnostic for `file`/`source`.
+  ///
+  /// A related location in another file renders without its code frame
+  /// and serializes with a `null` line and column; use
+  /// [`Self::emit_with_sources`] when the package sources are at hand.
   pub fn emit(&mut self, file: &str, source: &str, diagnostic: &togi_db::Diagnostic) {
+    self.emit_with_sources(file, source, &BTreeMap::new(), diagnostic);
+  }
+
+  /// Record one diagnostic for `file`/`source`, with `sources` mapping
+  /// the other package-relative paths to their text, so that related
+  /// locations in other files get code frames and line/column numbers.
+  pub fn emit_with_sources(
+    &mut self,
+    file: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    diagnostic: &togi_db::Diagnostic,
+  ) {
     match self {
-      Self::Stderr => eprint!("{}", diagnostic.render_terminal(file, source)),
+      Self::Stderr => eprint!(
+        "{}",
+        diagnostic.render_terminal_with_sources(file, source, sources)
+      ),
       Self::Json(collected) => {
         let (start, end) = diagnostic.range().map_or((0, 0), |range| {
           (u32::from(range.start()), u32::from(range.end()))
@@ -115,13 +177,7 @@ impl DiagSink {
           related: diagnostic
             .related()
             .iter()
-            .map(|location| JsonRelated {
-              message: location.message().to_owned(),
-              range: JsonRange {
-                start: u32::from(location.range().start()),
-                end: u32::from(location.range().end()),
-              },
-            })
+            .map(|location| JsonRelated::from_location(file, source, sources, location))
             .collect(),
         });
       },
@@ -139,7 +195,19 @@ impl DiagSink {
   }
 }
 
-fn line_column(source: &str, start: u32) -> (usize, usize) {
+/// Every package file's text by its package-relative path, for related
+/// locations that point into other files.
+fn source_table(files: &[DiskFile]) -> BTreeMap<&str, &str> {
+  files
+    .iter()
+    .map(|disk| (disk.rel.as_str(), disk.text.as_str()))
+    .collect()
+}
+
+/// The 1-based line and column, in characters, of the byte offset `start`
+/// in `source`.
+#[must_use]
+pub fn line_column(source: &str, start: u32) -> (usize, usize) {
   let upto = usize::try_from(start)
     .unwrap_or(usize::MAX)
     .min(source.len());
@@ -166,6 +234,7 @@ pub fn report_diagnostics(
   file_ids: &[togi_db::SourceFile],
   sink: &mut DiagSink,
 ) -> bool {
+  let sources = source_table(files);
   let mut any = false;
   for (disk, file) in files.iter().zip(file_ids) {
     let diagnostics = togi_types::module_diagnostics(db, package, *file);
@@ -176,7 +245,7 @@ pub fn report_diagnostics(
       any = true;
     }
     for diagnostic in &diagnostics {
-      sink.emit(&disk.rel, &disk.text, diagnostic);
+      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -190,12 +259,13 @@ pub fn report_effect_diagnostics(
   file_ids: &[togi_db::SourceFile],
   sink: &mut DiagSink,
 ) -> bool {
+  let sources = source_table(files);
   let mut any = false;
   for (disk, file) in files.iter().zip(file_ids) {
     let diagnostics = togi_codegen::effect_codegen_diagnostics(db, package, *file);
     any |= !diagnostics.is_empty();
     for diagnostic in &diagnostics {
-      sink.emit(&disk.rel, &disk.text, diagnostic);
+      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -210,12 +280,13 @@ pub fn report_extern_diagnostics(
   project_root: &Path,
   sink: &mut DiagSink,
 ) -> bool {
+  let sources = source_table(files);
   let mut any = false;
   for (disk, file) in files.iter().zip(file_ids) {
     let diagnostics = togi_dts::check_module_externs(db, package, *file, project_root);
     any |= !diagnostics.is_empty();
     for diagnostic in &diagnostics {
-      sink.emit(&disk.rel, &disk.text, diagnostic);
+      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -762,6 +833,61 @@ mod tests {
     assert!(
       encoded.contains("\\u001b"),
       "JSON must encode ESC: {encoded}"
+    );
+  }
+
+  fn range(start: u32, end: u32) -> togi_syntax::TextRange {
+    togi_syntax::TextRange::new(
+      togi_syntax::TextSize::from(start),
+      togi_syntax::TextSize::from(end),
+    )
+  }
+
+  fn related_json(sources: &std::collections::BTreeMap<&str, &str>) -> String {
+    let main = "import { formatMoney } from './format.tg'\n";
+    let diagnostic = togi_db::Diagnostic::new("togi/missing-effects", "performs Js", range(9, 20))
+      .with_related("same file", range(9, 20))
+      .with_related_location(togi_db::RelatedLocation::with_file(
+        "other file",
+        "format.tg",
+        range(35, 51),
+      ));
+    let mut sink = DiagSink::new(true);
+    sink.emit_with_sources("pricing.tg", main, sources, &diagnostic);
+    let DiagSink::Json(collected) = sink else {
+      unreachable!("a JSON sink collects");
+    };
+    serde_json::to_string(&collected).unwrap_or_default()
+  }
+
+  #[test]
+  fn related_location_in_another_file_gets_its_line_and_column() {
+    let sources = std::collections::BTreeMap::from([(
+      "format.tg",
+      "fn debugLog(msg: String) -> () {\n  console.log(msg)\n}\n",
+    )]);
+    let json = related_json(&sources);
+    assert!(
+      json.contains(
+        "\"related\":[\
+         {\"file\":\"pricing.tg\",\"message\":\"same file\",\"line\":1,\"column\":10,\
+         \"range\":{\"start\":9,\"end\":20}},\
+         {\"file\":\"format.tg\",\"message\":\"other file\",\"line\":2,\"column\":3,\
+         \"range\":{\"start\":35,\"end\":51}}]"
+      ),
+      "{json}"
+    );
+  }
+
+  #[test]
+  fn related_location_in_a_file_without_source_has_null_line_and_column() {
+    let json = related_json(&std::collections::BTreeMap::new());
+    assert!(
+      json.contains(
+        "{\"file\":\"format.tg\",\"message\":\"other file\",\"line\":null,\"column\":null,\
+         \"range\":{\"start\":35,\"end\":51}}"
+      ),
+      "{json}"
     );
   }
 }

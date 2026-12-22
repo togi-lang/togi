@@ -350,12 +350,13 @@ fn render_json(findings: &[LintFinding], files: &[PathBuf], sources: &[String]) 
         related: finding
           .related
           .iter()
-          .map(|location| togi_cli::json::JsonRelated {
-            message: location.message().to_owned(),
-            range: togi_cli::json::JsonRange {
-              start: u32::from(location.range().start()),
-              end: u32::from(location.range().end()),
-            },
+          .map(|location| {
+            togi_cli::json::JsonRelated::from_location(
+              &finding.file,
+              source,
+              &std::collections::BTreeMap::new(),
+              location,
+            )
           })
           .collect(),
       }

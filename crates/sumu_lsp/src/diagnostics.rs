@@ -10,11 +10,15 @@ use super::{
 };
 use crate::json::{Json, object};
 
+/// `(message, file, start, end)` of a related location. Without a file it
+/// is in the diagnostic's own document.
+type Related = (String, Option<String>, u32, u32);
+
 /// `(start, end, severity, code, message, related)` so sorting/dedup is
 /// by value. Every source maps through the shared `togi_db::Diagnostic`
 /// (`related` becomes LSP `relatedInformation`, an explicit hint rides
 /// in the message).
-type Found = (u32, u32, i64, String, String, Vec<(String, u32, u32)>);
+type Found = (u32, u32, i64, String, String, Vec<Related>);
 
 fn found_tuple(diagnostic: &togi_db::Diagnostic) -> Found {
   let (start, end) = diagnostic.range().map_or((0, 0), |range| {
@@ -30,6 +34,7 @@ fn found_tuple(diagnostic: &togi_db::Diagnostic) -> Found {
     .map(|location| {
       (
         location.message().to_owned(),
+        location.file().map(str::to_owned),
         u32::from(location.range().start()),
         u32::from(location.range().end()),
       )
@@ -43,36 +48,6 @@ fn found_tuple(diagnostic: &togi_db::Diagnostic) -> Found {
     message,
     related,
   )
-}
-
-fn diagnostic_object(doc: &Document, found: Found) -> Json {
-  let (start, end, severity, code, message, related) = found;
-  let mut fields = vec![
-    ("range", byte_range(&doc.text, start, end)),
-    ("severity", Json::Number(severity.into())),
-    ("code", Json::String(code)),
-    ("message", Json::String(message)),
-    ("source", Json::String("togi/sumu".to_owned())),
-  ];
-  if !related.is_empty() {
-    let related = related
-      .into_iter()
-      .map(|(related_message, related_start, related_end)| {
-        object(vec![
-          (
-            "location",
-            object(vec![
-              ("uri", Json::String(doc.uri.clone())),
-              ("range", byte_range(&doc.text, related_start, related_end)),
-            ]),
-          ),
-          ("message", Json::String(related_message)),
-        ])
-      })
-      .collect();
-    fields.push(("relatedInformation", Json::Array(related)));
-  }
-  object(fields)
 }
 
 /// The byte offsets an LSP `range` object denotes in `text`.
@@ -94,6 +69,50 @@ fn range_offsets(text: &str, range: &Json) -> Option<(usize, usize)> {
 }
 
 impl Server {
+  /// The effective document that a related location of a diagnostic of
+  /// `doc` is in: the open overlay when the file is open, else its
+  /// indexed workspace snapshot.
+  fn related_document<'a>(&'a self, doc: &'a Document, file: Option<&str>) -> Option<&'a Document> {
+    match file {
+      Some(path) if path != doc.path => self.doc_for_path(path),
+      _ => Some(doc),
+    }
+  }
+
+  fn diagnostic_object(&self, doc: &Document, found: Found) -> Json {
+    let (start, end, severity, code, message, related) = found;
+    let mut fields = vec![
+      ("range", byte_range(&doc.text, start, end)),
+      ("severity", Json::Number(severity.into())),
+      ("code", Json::String(code)),
+      ("message", Json::String(message)),
+      ("source", Json::String("togi/sumu".to_owned())),
+    ];
+    let related: Vec<Json> = related
+      .into_iter()
+      .filter_map(|(related_message, file, related_start, related_end)| {
+        let target = self.related_document(doc, file.as_deref())?;
+        Some(object(vec![
+          (
+            "location",
+            object(vec![
+              ("uri", Json::String(target.uri.clone())),
+              (
+                "range",
+                byte_range(&target.text, related_start, related_end),
+              ),
+            ]),
+          ),
+          ("message", Json::String(related_message)),
+        ]))
+      })
+      .collect();
+    if !related.is_empty() {
+      fields.push(("relatedInformation", Json::Array(related)));
+    }
+    object(fields)
+  }
+
   pub fn publish<W: Write>(&self, writer: &mut W, uri: &str) -> io::Result<()> {
     let diagnostics = self
       .docs
@@ -158,7 +177,7 @@ impl Server {
     found.dedup();
     found
       .into_iter()
-      .map(|tuple| diagnostic_object(doc, tuple))
+      .map(|tuple| self.diagnostic_object(doc, tuple))
       .collect()
   }
 
@@ -218,7 +237,7 @@ impl Server {
       if !in_context || !overlaps {
         continue;
       }
-      let published = diagnostic_object(doc, found);
+      let published = self.diagnostic_object(doc, found);
       for fix in diagnostic.fixes() {
         let changes: Vec<Json> = fix
           .edits
@@ -252,5 +271,53 @@ impl Server {
       }
     }
     Json::Array(actions)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Server, found_tuple};
+
+  #[test]
+  fn cross_file_related_location_resolves_to_open_target_document() {
+    let mut server = Server::new();
+    let main_uri = "file:///tmp/sumu-lsp-unit/main.tg";
+    let other_uri = "file:///tmp/sumu-lsp-unit/format.tg";
+    server.open_document(
+      other_uri.to_owned(),
+      "// line 0\n// line 1\n// line 2\n  console.log(x)\n".to_owned(),
+    );
+    server.open_document(
+      main_uri.to_owned(),
+      "export fn price() -> () = formatMoney()\n".to_owned(),
+    );
+    let doc = server.docs.get(main_uri).expect("main doc open");
+    let range = |start: u32, end: u32| {
+      togi_syntax::TextRange::new(
+        togi_syntax::TextSize::from(start),
+        togi_syntax::TextSize::from(end),
+      )
+    };
+    let diagnostic = togi_db::Diagnostic::new("togi/missing-effects", "performs Js", range(10, 15))
+      .with_related_location(togi_db::RelatedLocation::with_file(
+        "origin here",
+        "tmp/sumu-lsp-unit/format.tg",
+        range(32, 46),
+      ))
+      .with_related_location(togi_db::RelatedLocation::with_file(
+        "unopened",
+        "tmp/sumu-lsp-unit/missing.tg",
+        range(0, 1),
+      ));
+    let rendered = server.diagnostic_object(doc, found_tuple(&diagnostic));
+    let json = serde_json::to_string(&rendered).expect("serialize lsp diagnostic");
+    assert!(
+      json.contains(
+        "\"relatedInformation\":[{\"location\":{\"uri\":\"file:///tmp/sumu-lsp-unit/format.tg\",\
+         \"range\":{\"start\":{\"line\":3,\"character\":2},\"end\":{\"line\":3,\"character\":16}}},\
+         \"message\":\"origin here\"}]"
+      ),
+      "{json}"
+    );
   }
 }

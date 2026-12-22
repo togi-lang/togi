@@ -1,11 +1,12 @@
 use std::{
+  collections::BTreeMap,
   fmt,
   hash::{Hash, Hasher},
 };
 
 use togi_syntax::{Fix, SyntaxDiagnostic, TextRange};
 
-use super::{codes::UNSUPPORTED_CODE, related::RelatedLocation};
+use super::{codes::UNSUPPORTED_CODE, related::RelatedLocation, render::SourcedDiagnostic};
 
 /// A problem found by any compiler stage.
 ///
@@ -85,6 +86,14 @@ impl Diagnostic {
     self
   }
 
+  /// Adds a related location built elsewhere, such as one in another file
+  /// ([`RelatedLocation::with_file`]).
+  #[must_use]
+  pub fn with_related_location(mut self, location: RelatedLocation) -> Self {
+    self.related.push(location);
+    self
+  }
+
   /// Adds free-text advice: what to do instead, without a machine edit.
   /// Distinct from a [`Fix`], which carries edits a tool can apply.
   #[must_use]
@@ -147,23 +156,58 @@ impl Diagnostic {
 
   /// Renders the diagnostic with a code frame, exactly as `togi parse`
   /// renders syntax diagnostics.
+  ///
+  /// A related location in another file has no source text here, so it
+  /// renders as an advice line that names the file; use
+  /// [`Self::render_with_sources`] to draw its code frame.
   #[must_use]
   pub fn render(&self, path: &str, source: &str) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
-    togi_syntax::render_report(
-      diagnostic.into(),
-      &togi_syntax::escape_terminal_controls(path),
-      escaped.text(),
-    )
+    self.render_with_sources(path, source, &BTreeMap::new())
   }
 
   /// Like [`Self::render`], but terminal-aware (colors and clickable
   /// codes on an interactive terminal).
   #[must_use]
   pub fn render_terminal(&self, path: &str, source: &str) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
+    self.render_terminal_with_sources(path, source, &BTreeMap::new())
+  }
+
+  /// Renders the diagnostic for the file at `path` (text `source`), with
+  /// `sources` mapping other package-relative paths to their text.
+  ///
+  /// Related locations in `path` render as labelled spans in the main
+  /// code frame, as [`Self::render`] draws them. A related location in
+  /// another file renders as a nested advice with a code frame for that
+  /// file, or as an advice line naming the file when `sources` lacks it.
+  #[must_use]
+  pub fn render_with_sources(
+    &self,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+  ) -> String {
+    let (diagnostic, escaped) = self.for_terminal_render(path, source);
+    let report = SourcedDiagnostic::new(&diagnostic, path, sources);
+    togi_syntax::render_report(
+      miette::Report::new(report),
+      &togi_syntax::escape_terminal_controls(path),
+      escaped.text(),
+    )
+  }
+
+  /// Like [`Self::render_with_sources`], but terminal-aware (colors and
+  /// clickable codes on an interactive terminal).
+  #[must_use]
+  pub fn render_terminal_with_sources(
+    &self,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+  ) -> String {
+    let (diagnostic, escaped) = self.for_terminal_render(path, source);
+    let report = SourcedDiagnostic::new(&diagnostic, path, sources);
     togi_syntax::render_terminal_report(
-      diagnostic.into(),
+      miette::Report::new(report),
       &togi_syntax::escape_terminal_controls(path),
       escaped.text(),
     )
@@ -171,11 +215,13 @@ impl Diagnostic {
 
   /// A clone ready for text rendering against `source`: visible text
   /// (code, message, hint, fix and related labels) has terminal
-  /// control characters escaped, and ranges are remapped into the
-  /// escaped source returned alongside. The receiver is unchanged
-  /// (JSON output reads the original fields, and JSON encoding
-  /// already escapes controls).
-  fn for_terminal_render(&self, source: &str) -> (Self, togi_syntax::EscapedSource) {
+  /// control characters escaped, and same-file ranges are remapped into
+  /// the escaped source returned alongside. Cross-file related ranges
+  /// stay untouched here so [`SourcedDiagnostic`] can remap each one
+  /// against its own escaped source. The receiver is unchanged (JSON
+  /// output reads the original fields, and JSON encoding already
+  /// escapes controls).
+  fn for_terminal_render(&self, path: &str, source: &str) -> (Self, togi_syntax::EscapedSource) {
     let escaped = togi_syntax::EscapedSource::new(source);
     let mut diagnostic = self.clone();
     diagnostic.code = togi_syntax::escape_terminal_controls(&diagnostic.code);
@@ -192,7 +238,9 @@ impl Diagnostic {
     }
     for related in &mut diagnostic.related {
       related.message = togi_syntax::escape_terminal_controls(&related.message);
-      related.range = escaped.remap_range(related.range);
+      if related.is_in(path) {
+        related.range = escaped.remap_range(related.range);
+      }
     }
     (diagnostic, escaped)
   }

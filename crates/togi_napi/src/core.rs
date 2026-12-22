@@ -8,7 +8,7 @@
 //! re-parsing (and package-id churn) this binding exists to avoid.
 
 use std::{
-  collections::VecDeque,
+  collections::{BTreeMap, VecDeque},
   fs,
   path::{Path, PathBuf},
   time::SystemTime,
@@ -155,25 +155,30 @@ impl PersistentCompiler {
     project_root: &Path,
   ) -> Result<(), String> {
     let mut rendered = String::new();
+    // A related location can be in another file of the graph.
+    let sources: BTreeMap<&str, &str> = graph
+      .iter()
+      .map(|file| (file.rel.as_str(), file.text.as_str()))
+      .collect();
     for file in graph {
       for diagnostic in togi_types::module_diagnostics(&self.db, package, file.id)
         .iter()
         .filter(|diagnostic| !diagnostic.is_warning())
       {
-        rendered.push_str(&diagnostic.render(&file.rel, &file.text));
+        rendered.push_str(&diagnostic.render_with_sources(&file.rel, &file.text, &sources));
       }
     }
     if rendered.is_empty() {
       for file in graph {
         for diagnostic in togi_codegen::effect_codegen_diagnostics(&self.db, package, file.id) {
-          rendered.push_str(&diagnostic.render(&file.rel, &file.text));
+          rendered.push_str(&diagnostic.render_with_sources(&file.rel, &file.text, &sources));
         }
       }
     }
     if rendered.is_empty() {
       for file in graph {
         for diagnostic in togi_dts::check_module_externs(&self.db, package, file.id, project_root) {
-          rendered.push_str(&diagnostic.render(&file.rel, &file.text));
+          rendered.push_str(&diagnostic.render_with_sources(&file.rel, &file.text, &sources));
         }
       }
     }

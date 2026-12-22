@@ -693,9 +693,10 @@ fn check_json_diagnostic_with_related_carries_related_array() {
   assert_eq!(status, 1, "--json check with a duplicate item must exit 1");
   assert!(
     stdout.contains(
-      "\"related\":[{\"message\":\"first defined here\",\"range\":{\"start\":3,\"end\":4}}]"
+      "\"related\":[{\"file\":\"main.tg\",\"message\":\"first defined here\",\
+       \"line\":1,\"column\":4,\"range\":{\"start\":3,\"end\":4}}]"
     ),
-    "stdout must carry the related location with message and range: {stdout}"
+    "stdout must carry the related location with file, message, line, column, and range: {stdout}"
   );
 }
 
