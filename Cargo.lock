@@ -2292,6 +2292,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "strsim",
  "sumu_fmt",
  "sumu_lint",
  "sumu_lsp",

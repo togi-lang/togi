@@ -101,7 +101,7 @@ use self::{
   bodies::Resolver,
   ctor::{CtorEnv, EnumDecl, ctor_env, field_runtime_key, struct_target},
   diagnostics::PositionalCheck,
-  effects::{BindingKind, EffectEnv, STD_EFFECTS, effect_env, effect_origin_decl},
+  effects::{BindingKind, EffectEnv, effect_env, effect_origin_decl},
   imports::{
     LinkTarget,
     cycle_diagnostic,
@@ -146,7 +146,7 @@ use self::{
     walk_type,
   },
 };
-pub use self::{bodies::resolve_body, module::resolve_module};
+pub use self::{bodies::resolve_body, effects::STD_EFFECTS, module::resolve_module};
 
 /// The brace/parenthesis habit code, shared with the parser's
 /// declaration diagnostics (`togi_syntax::diagnostics`): named fields

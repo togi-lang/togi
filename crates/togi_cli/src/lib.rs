@@ -2,7 +2,7 @@
 //!
 //! `togi` is the lean compiler (`parse`/`check`/`build`, like `rustc`);
 //! `sumu` is the everyday developer CLI (`build`/`check`/`run`/`test`/
-//! `verify`/`fmt`/`lint`/`lsp`/`migrate`, like `cargo`). Both call into
+//! `verify`/`why`/`fmt`/`lint`/`lsp`/`migrate`, like `cargo`). Both call into
 //! these modules directly, so compiler-driver logic lives in exactly
 //! one place.
 

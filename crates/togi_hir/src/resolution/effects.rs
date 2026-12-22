@@ -130,16 +130,19 @@ pub(super) fn effect_entry_for(
   }
 }
 
-/// The `std` effect declarations (ADR-0016: `Clock`, `Console`,
-/// `Random` and `Net` are ordinary `fn` effects declared by `std`;
-/// ADR-0030 adds `Task`), in declaration order with their `fn`
-/// operations. They are always in scope, like the natives `Async` and
-/// `Js`, and bind to the JavaScript implementations the program entry
-/// (or `sumu test`) supplies under the effect's name. A module that
-/// declares or imports an effect of the same name shadows the entry
-/// here. The operation signatures live with the type checker
-/// (`std_operation_type` in `togi_types`); keep the names in step.
-pub(super) const STD_EFFECTS: &[(&str, &[&str])] = &[
+/// The `std` effect declarations.
+///
+/// Each entry has an effect name and its `fn` operations, in declaration
+/// order. `Clock`, `Console`, `Random` and `Net` are ordinary `fn` effects
+/// that `std` declares (ADR-0016). ADR-0030 adds `Task`.
+///
+/// They are always in scope, like the natives `Async` and `Js`, and bind to
+/// the JavaScript implementations that the program entry (or `sumu test`)
+/// supplies under the effect's name. A module that declares or imports an
+/// effect of the same name shadows the entry here. The operation signatures
+/// live with the type checker (`std_operation_type` in `togi_types`); keep
+/// the names in step.
+pub const STD_EFFECTS: &[(&str, &[&str])] = &[
   ("Clock", &["now"]),
   ("Console", &["error", "log", "warn"]),
   ("Net", &["fetch"]),

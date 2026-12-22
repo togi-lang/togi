@@ -13,6 +13,13 @@
 //!   a JSON array for CI/agents. Exit 1 when any error is reported, or
 //!   (with `--deny-warnings`) when any warning is; usage and I/O errors
 //!   exit 2.
+//! - `sumu why <path> [<file>#]<symbol> [--effect <Name>] [--all]
+//!   [--json]` prints why a function performs each effect, or the one
+//!   effect given with `--effect`, as chains from the function to the
+//!   origin. It also works on a program that fails with
+//!   `togi/missing-effects`. Exit 0 when the question has an answer;
+//!   an unknown or ambiguous symbol, an unknown effect, and usage and
+//!   I/O errors exit 2.
 //! - `sumu lsp` runs the stdio language server (`sumu_lsp`) until an
 //!   LSP `exit` notification or EOF: exit 0 after a `shutdown`
 //!   request, 1 without one, 2 on I/O errors.
@@ -51,6 +58,8 @@ enum Command {
   Test(compiler::TestArgs),
   /// Verify contracts
   Verify(compiler::VerifyArgs),
+  /// Explain why a function performs an effect
+  Why(why::WhyArgs),
   /// Format .tg/.tgx sources
   Fmt(fmt::FmtArgs),
   /// Lint .tg/.tgx sources
@@ -103,6 +112,7 @@ fn run(args: &[String]) -> ExitCode {
     Some(Command::Run(args)) => compiler::run_command(args),
     Some(Command::Test(args)) => compiler::test_command(args),
     Some(Command::Verify(args)) => compiler::verify_command(args),
+    Some(Command::Why(args)) => why::why_command(args),
     Some(Command::Fmt(args)) => fmt::fmt(args),
     Some(Command::Lint(args)) => lint::lint(args),
     Some(Command::Migrate(args)) => migrate::migrate(args),
@@ -134,6 +144,7 @@ mod run;
 mod test_cmd;
 mod verify;
 mod watch;
+mod why;
 
 #[cfg(test)]
 mod tests;

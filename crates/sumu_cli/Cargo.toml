@@ -21,6 +21,7 @@ workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+strsim.workspace = true
 notify.workspace = true
 sumu_fmt.workspace = true
 sumu_lint.workspace = true

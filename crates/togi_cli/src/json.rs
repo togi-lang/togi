@@ -206,7 +206,8 @@ fn source_table(files: &[DiskFile]) -> BTreeMap<&str, &str> {
 
 /// The 1-based line and column, in characters, of the byte offset `start`
 /// in `source`. An offset inside a character counts as that character's start.
-fn line_column(source: &str, start: u32) -> (usize, usize) {
+#[must_use]
+pub fn line_column(source: &str, start: u32) -> (usize, usize) {
   let upto = source.floor_char_boundary(usize::try_from(start).unwrap_or(usize::MAX));
   let prefix = &source[.. upto];
   let line = prefix.matches('\n').count() + 1;
