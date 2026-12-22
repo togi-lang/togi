@@ -8,7 +8,7 @@ Glossary for togi and sumu: togi compiles `.tg` / `.tgx` sources to `.js` + `.d.
 The language and its compiler core: what is a legal program; also the lean `rustc`-style compiler CLI (`togi parse`/`check`/`build`). Lives in `crates/togi_{syntax,hir,types,dts,codegen,verify,db,cli}`.
 
 **sumu**:
-The developer tooling and the everyday `cargo`-style CLI (`sumu build [--watch]`/`check`/`run`/`test`/`verify`/`fmt`/`lint`/`lsp`/`migrate`): formatter, linter, LSP, and codemods. Lives in `crates/sumu_{fmt,lint,lsp,migrate,cli}`.
+The developer tooling and the everyday `cargo`-style CLI (`sumu build [--watch]`/`check`/`run`/`test`/`verify`/`why`/`fmt`/`lint`/`lsp`/`migrate`): formatter, linter, LSP, and codemods. Lives in `crates/sumu_{fmt,lint,lsp,migrate,cli}`.
 
 **Effect**:
 A capability a function needs from its caller, tracked in its type (`-> T with Async, Log`) and interpreted by a handler. See ADR-0007.

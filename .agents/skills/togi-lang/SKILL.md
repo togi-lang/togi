@@ -11,6 +11,7 @@ You write `.tg` and `.tgx` files for the togi compiler and check them with the s
 
 1. If you do not know the togi form for a construct, read the matching section in `docs/cheatsheet.md` before you write it from TypeScript habit. You are done with this step when you can name the togi form you will write.
 2. Run `sumu check <path> --json`. You can also run `togi check <path> --json` when you want the compiler CLI alone. Fix the first error in the array. Use its `code` to look the rule up, its `range` and `line` and `column` to find the spot, and its `hint` for the suggested fix. Re-run the check when the first error is gone.
+   Before you add `with <Effect>` to an exported function, run `sumu why <path> <symbol> --effect <Effect>`. It prints the chain from the function to the origin of the effect. Remove the origin instead when the function must not perform the effect.
 3. Run `sumu fmt <path>` and then `sumu lint <path> --json`. Fix every error the lint array reports. Warnings stay unless you pass `--deny-warnings`.
 4. Run `sumu test <path>` for a file with tests, or `sumu run <file>` for a program. You are done when the command exits 0.
 

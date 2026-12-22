@@ -321,6 +321,7 @@ export fn App() -> Jsx = <Badge title="togi" />
 | Run directly | `tsx file.ts` | `sumu run <file.tg> [args...]` |
 | Unit & property tests | `vitest` + `fast-check` | `#[test] fn name() { inspect(got, 'expected') }` / `#[test] fn prop(x: Int) -> Bool = ...` → `sumu test <path> [--filter pat]` |
 | Formal verification | external SMT / TLA+ | `sumu verify <path> [--strict] [--only prefix] [--emit-smt dir] [--emit-lean dir]` |
+| Find the origin of an effect | — | `sumu why <path> [<file>#]<symbol> [--effect <Name>] [--all] [--json]` |
 | Format | `prettier` / `dprint` | `sumu fmt [--check] [--stdin] <path>...` |
 | Lint (incl. anti-slop) | `eslint` / `oxlint` | `sumu lint [--json] [--deny-warnings] <path>...` (suppress with `#[allow('rule', reason: '...')]`) |
 | Language server | `tsserver` | `sumu lsp` |

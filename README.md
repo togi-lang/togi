@@ -50,12 +50,13 @@ handle summarize(tasks) {
 togi ships two binaries, versioned together:
 
 - `togi` is the compiler (`togi check`, `togi build`, `togi parse`).
-- `sumu` (澄む) is the project CLI (`sumu run`, `sumu test`, `sumu build --watch`, `sumu check`, `sumu verify`, `sumu fmt`, `sumu lint`, `sumu lsp`, `sumu migrate`).
+- `sumu` (澄む) is the project CLI (`sumu run`, `sumu test`, `sumu build --watch`, `sumu check`, `sumu verify`, `sumu why`, `sumu fmt`, `sumu lint`, `sumu lsp`, `sumu migrate`).
 
 ```bash
 sumu check src/main.tg     # type-check a file or package
 sumu run src/main.tg       # compile and run with Node
 sumu test                  # run #[test] and property tests
+sumu why src/main.tg main  # show why a function performs an effect
 sumu build --watch         # emit .js and .d.ts on change
 sumu fmt && sumu lint      # format and lint sources
 ```
