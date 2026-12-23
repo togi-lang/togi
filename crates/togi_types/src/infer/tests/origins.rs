@@ -98,6 +98,80 @@ fn only_the_missing_effect_is_explained() {
 }
 
 #[test]
+fn a_native_effect_gives_no_chain_to_an_unhandled_effect() {
+  let source = "effect Log { fn log(message: String) -> () }\n\
+                fn say() {\n  log('a')\n}\n\
+                let _ = {\n  a: console.log(1),\n  b: say(),\n}\n";
+  assert_eq!(origins(&[], source), [vec![
+    "togi/unhandled-effect",
+    "m.tg `say()` `Log` propagates here: calls `say`",
+    "m.tg `log('a')` `Log` originates here: performs operation `Log::log`",
+  ]]);
+  // The code frame already shows the operation, so there is no step.
+  let direct = "effect Log { fn log(message: String) -> () }\n\
+                let _ = {\n  a: console.log(1),\n  b: log('a'),\n}\n";
+  assert_eq!(origins(&[], direct), [vec!["togi/unhandled-effect"]]);
+}
+
+#[test]
+fn a_declared_effect_parameter_is_not_explained() {
+  let source = "export fn f<e>(cb: fn() -> () with e) -> () with e {\n  \
+                cb()\n  console.log(1)\n}\n";
+  assert_eq!(origins(&[], source), [vec![
+    "togi/missing-effects",
+    "m.tg `console.log(1)` `Js` originates here: extern call `console.log`",
+  ]]);
+}
+
+#[test]
+fn a_long_chain_keeps_its_first_and_last_steps() {
+  // `f` calls `s1`, and so on; the last function calls `console.log`.
+  let chain = |steps: usize| {
+    let helpers: Vec<String> = (1 .. steps)
+      .map(|index| {
+        let body = if index + 1 == steps {
+          "console.log(1)".to_owned()
+        } else {
+          format!("s{}()", index + 1)
+        };
+        format!("fn s{index}() {{\n  {body}\n}}\n")
+      })
+      .collect();
+    let source = format!("export fn f() -> () {{\n  s1()\n}}\n{}", helpers.concat());
+    let mut found = origins(&[], &source);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    found.remove(0)
+  };
+  let call = |index: usize, note: &str| {
+    format!("m.tg `s{index}()` `Js` propagates here: calls `s{index}`{note}")
+  };
+  let origin = "m.tg `console.log(1)` `Js` originates here: extern call `console.log`".to_owned();
+
+  let mut whole = vec!["togi/missing-effects".to_owned()];
+  whole.extend((1 ..= 7).map(|index| call(index, "")));
+  whole.push(origin.clone());
+  assert_eq!(chain(8), whole);
+
+  for (steps, note) in [
+    (
+      9,
+      " (1 intermediate step omitted; run `sumu why` for the full chain)",
+    ),
+    (
+      12,
+      " (4 intermediate steps omitted; run `sumu why` for the full chain)",
+    ),
+  ] {
+    let mut expected = vec!["togi/missing-effects".to_owned()];
+    expected.extend((1 ..= 4).map(|index| call(index, "")));
+    expected.push(call(steps - 3, note));
+    expected.extend([steps - 2, steps - 1].map(|index| call(index, "")));
+    expected.push(origin.clone());
+    assert_eq!(chain(steps), expected);
+  }
+}
+
+#[test]
 fn several_missing_effects_give_one_chain_each_in_row_order() {
   let source = "effect Log { fn log(message: String) -> () }\n\
                 export fn f(p: Promise<Int>) -> () {\n  \

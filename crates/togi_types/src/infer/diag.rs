@@ -381,7 +381,12 @@ fn issue_origins(
   origins
 }
 
-/// Adds the steps of each chain to `diagnostic` as related locations.
+/// The most steps that a diagnostic shows for one chain. A longer chain
+/// keeps the same number of steps at its start and at its end.
+const MAX_DIAGNOSTIC_STEPS: usize = 8;
+
+/// Adds the steps of each chain to `diagnostic` as related locations, at
+/// most [`MAX_DIAGNOSTIC_STEPS`] for each chain.
 fn with_origins(mut diagnostic: Diagnostic, origins: Vec<EffectExplanation>) -> Diagnostic {
   for explanation in origins {
     let effect = &explanation.effect;
@@ -395,14 +400,26 @@ fn with_origins(mut diagnostic: Diagnostic, origins: Vec<EffectExplanation>) -> 
       {
         continue;
       }
+      let omitted = chain.len().saturating_sub(MAX_DIAGNOSTIC_STEPS);
+      let first_omitted = MAX_DIAGNOSTIC_STEPS / 2;
+      let resumed = first_omitted + omitted;
       for (index, step) in chain.iter().enumerate() {
+        if (first_omitted .. resumed).contains(&index) {
+          continue;
+        }
         let verb = if index + 1 == chain.len() {
           "originates"
         } else {
           "propagates"
         };
+        let note = if omitted > 0 && index == resumed {
+          let steps = if omitted == 1 { "step" } else { "steps" };
+          format!(" ({omitted} intermediate {steps} omitted; run `sumu why` for the full chain)")
+        } else {
+          String::new()
+        };
         diagnostic = diagnostic.with_related_location(RelatedLocation::with_file(
-          format!("`{effect}` {verb} here: {}", step.describe()),
+          format!("`{effect}` {verb} here: {}{note}", step.describe()),
           step.file.clone(),
           step.range,
         ));

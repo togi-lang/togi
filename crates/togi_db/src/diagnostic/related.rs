@@ -5,9 +5,9 @@ use togi_syntax::TextRange;
 ///
 /// A location without a file is in the diagnostic's own file and renders as
 /// a labelled span in the main code frame. A location with a file (a
-/// package-relative path, the same string as `SourceFile::path`) may point
-/// into another file; [`Diagnostic::render_with_sources`] renders it as a
-/// nested code frame for that file.
+/// package-relative path, the same string as `SourceFile::path`) can point
+/// into any file of the package, the diagnostic's own file included;
+/// [`Diagnostic::render_with_sources`] renders it as a nested code frame.
 ///
 /// [`Diagnostic::render_with_sources`]: super::Diagnostic::render_with_sources
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -30,7 +30,9 @@ impl RelatedLocation {
   }
 
   /// A related location in `file`, a package-relative path such as
-  /// `format.tg`. `range` is a byte range in that file's text.
+  /// `format.tg`. `range` is a byte range in that file's text. Locations
+  /// with a file render in the order they were added, so they can show
+  /// the steps of a chain.
   #[must_use]
   pub fn with_file(message: impl Into<String>, file: impl Into<String>, range: TextRange) -> Self {
     Self {
@@ -57,12 +59,5 @@ impl RelatedLocation {
   #[must_use]
   pub const fn range(&self) -> TextRange {
     self.range
-  }
-
-  /// Whether the location is in the file at `path` (the diagnostic's own
-  /// file when it has no file of its own).
-  #[must_use]
-  pub(crate) fn is_in(&self, path: &str) -> bool {
-    self.file.as_deref().is_none_or(|file| file == path)
   }
 }

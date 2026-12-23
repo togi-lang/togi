@@ -157,8 +157,8 @@ impl Diagnostic {
   /// Renders the diagnostic with a code frame, exactly as `togi parse`
   /// renders syntax diagnostics.
   ///
-  /// A related location in another file has no source text here, so it
-  /// renders as an advice line that names the file; use
+  /// A related location that names another file has no source text here,
+  /// so it renders as an advice line that names the file; use
   /// [`Self::render_with_sources`] to draw its code frame.
   #[must_use]
   pub fn render(&self, path: &str, source: &str) -> String {
@@ -175,11 +175,12 @@ impl Diagnostic {
   /// Renders the diagnostic for the file at `path` (text `source`), with
   /// `sources` mapping other package-relative paths to their text.
   ///
-  /// Related locations in `path` render as labelled spans in the main
-  /// code frame, as [`Self::render`] draws them. A related location in
-  /// another file renders as a nested advice with a code frame for that
-  /// file, or as an advice line naming the file when `sources` lacks it or
-  /// the range ends beyond that text.
+  /// Related locations without a file render as labelled spans in the main
+  /// code frame. Each related location with a file renders after that
+  /// frame, in the order it was added, as a nested advice with its own code
+  /// frame. It is an advice line that names the file when the file's text
+  /// is not known or the range ends beyond that text. The text of `path` is
+  /// `source`, unless `sources` has its own entry for `path`.
   #[must_use]
   pub fn render_with_sources(
     &self,
@@ -187,8 +188,8 @@ impl Diagnostic {
     source: &str,
     sources: &BTreeMap<&str, &str>,
   ) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(path, source);
-    let report = SourcedDiagnostic::new(&diagnostic, path, sources);
+    let (diagnostic, escaped) = self.for_terminal_render(source);
+    let report = SourcedDiagnostic::new(&diagnostic, path, source, sources);
     togi_syntax::render_report(
       miette::Report::new(report),
       &togi_syntax::escape_terminal_controls(path),
@@ -205,8 +206,8 @@ impl Diagnostic {
     source: &str,
     sources: &BTreeMap<&str, &str>,
   ) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(path, source);
-    let report = SourcedDiagnostic::new(&diagnostic, path, sources);
+    let (diagnostic, escaped) = self.for_terminal_render(source);
+    let report = SourcedDiagnostic::new(&diagnostic, path, source, sources);
     togi_syntax::render_terminal_report(
       miette::Report::new(report),
       &togi_syntax::escape_terminal_controls(path),
@@ -216,13 +217,13 @@ impl Diagnostic {
 
   /// A clone ready for text rendering against `source`: visible text
   /// (code, message, hint, fix and related labels) has terminal
-  /// control characters escaped, and same-file ranges are remapped into
-  /// the escaped source returned alongside. Cross-file related ranges
-  /// stay untouched here so [`SourcedDiagnostic`] can remap each one
-  /// against its own escaped source. The receiver is unchanged (JSON
-  /// output reads the original fields, and JSON encoding already
-  /// escapes controls).
-  fn for_terminal_render(&self, path: &str, source: &str) -> (Self, togi_syntax::EscapedSource) {
+  /// control characters escaped, and the primary range and the related
+  /// ranges without a file are remapped into the escaped source returned
+  /// alongside. Related ranges with a file stay untouched here so
+  /// [`SourcedDiagnostic`] can remap each one against its own escaped
+  /// source. The receiver is unchanged (JSON output reads the original
+  /// fields, and JSON encoding already escapes controls).
+  fn for_terminal_render(&self, source: &str) -> (Self, togi_syntax::EscapedSource) {
     let escaped = togi_syntax::EscapedSource::new(source);
     let mut diagnostic = self.clone();
     diagnostic.code = togi_syntax::escape_terminal_controls(&diagnostic.code);
@@ -239,7 +240,7 @@ impl Diagnostic {
     }
     for related in &mut diagnostic.related {
       related.message = togi_syntax::escape_terminal_controls(&related.message);
-      if related.is_in(path) {
+      if related.file().is_none() {
         related.range = escaped.remap_range(related.range);
       }
     }

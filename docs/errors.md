@@ -688,7 +688,8 @@ No field with that name exists on the type.
 ### `togi/missing-effects`
 
 The declared effect row omits effects the body performs. The related locations show
-the steps from the function to the origin of each missing effect.
+the steps from the function to the origin of each missing effect. For more than
+eight steps, they show the first four and the last four.
 
 <a id="togi-effect-mismatch"></a>
 
@@ -713,7 +714,8 @@ An effectful call is used where its value is needed without `.await`.
 ### `togi/unhandled-effect`
 
 An effect is performed where no handler for it is in scope. The related locations
-show the steps from the top-level code to the origin of the effect.
+show the steps from the top-level code to the origin of the effect. For more than
+eight steps, they show the first four and the last four.
 
 <a id="togi-missing-handler-clause"></a>
 

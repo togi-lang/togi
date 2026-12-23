@@ -10,7 +10,7 @@ use super::{core::Diagnostic, related::RelatedLocation};
 // identically through `togi_syntax::render_report`.
 //
 // Only related locations without a file become labels here: a location
-// with a file may be in another file, and its range must never be read
+// with a file can be in another file, and its range must never be read
 // against this diagnostic's source. `SourcedDiagnostic` renders those.
 impl miette::Diagnostic for Diagnostic {
   fn code(&self) -> Option<Box<dyn fmt::Display + '_>> {
@@ -30,9 +30,7 @@ impl miette::Diagnostic for Diagnostic {
   }
 
   fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
-    Some(Box::new(
-      labels(self, |related| related.file().is_none()).into_iter(),
-    ))
+    Some(Box::new(labels(self).into_iter()))
   }
 }
 
@@ -44,19 +42,15 @@ const fn severity(diagnostic: &Diagnostic) -> miette::Severity {
   }
 }
 
-/// The primary span plus a labelled span for each related location that
-/// `in_frame` keeps in the main code frame. The primary span takes the
-/// label of the first related location with the same range, because miette
-/// draws a stray connector for two marks on one span. It has no label
-/// otherwise.
-fn labels(
-  diagnostic: &Diagnostic,
-  in_frame: impl Fn(&RelatedLocation) -> bool,
-) -> Vec<miette::LabeledSpan> {
+/// The primary span plus a labelled span for each related location without
+/// a file. The primary span takes the label of the first related location
+/// with the same range, because miette draws a stray connector for two
+/// marks on one span. It has no label otherwise.
+fn labels(diagnostic: &Diagnostic) -> Vec<miette::LabeledSpan> {
   let mut related: Vec<&RelatedLocation> = diagnostic
     .related
     .iter()
-    .filter(|related| in_frame(related))
+    .filter(|related| related.file().is_none())
     .collect();
   let mut labels = Vec::new();
   if let Some(range) = diagnostic.range {
@@ -78,34 +72,41 @@ fn labels(
   labels
 }
 
-/// A diagnostic reported for the file at `path`, rendered with the source
-/// text of the other package files its related locations point into.
+/// A diagnostic reported for the file at `path` with the text `source`,
+/// rendered with the source text of the package files its related locations
+/// name.
 ///
-/// Related locations in `path` stay labelled spans in the main code frame,
-/// exactly as [`Diagnostic::render`] draws them. Each related location in
-/// another file becomes a nested advice with its own code frame, headed by
-/// that file's path, when `sources` has the file's text and the range ends
-/// inside it; otherwise it becomes an advice line that names the file, with
-/// no frame.
+/// Related locations without a file stay labelled spans in the main code
+/// frame. Each related location with a file becomes a nested advice with its
+/// own code frame, headed by that file's path, when the file's text is known
+/// and the range ends inside it; otherwise it becomes an advice line that
+/// names the file, with no frame. A location in `path` is nested too: the
+/// main code frame shows its spans in source order, so a step above the
+/// primary span would come before it.
 #[derive(Debug)]
 pub(super) struct SourcedDiagnostic {
   inner: Diagnostic,
-  path: String,
-  others: Vec<OtherFileLocation>,
+  nested: Vec<NestedLocation>,
 }
 
 impl SourcedDiagnostic {
-  pub(super) fn new(inner: &Diagnostic, path: &str, sources: &BTreeMap<&str, &str>) -> Self {
-    let others = inner
+  pub(super) fn new(
+    inner: &Diagnostic,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+  ) -> Self {
+    let nested = inner
       .related
       .iter()
-      .filter(|related| !related.is_in(path))
       .filter_map(|related| {
         let file = related.file()?;
         let escaped_file = togi_syntax::escape_terminal_controls(file);
         // miette panics or drops the file name for a span past the end.
         let text = sources
           .get(file)
+          .copied()
+          .or_else(|| (file == path).then_some(source))
           .filter(|text| usize::from(related.range().end()) <= text.len());
         let (span, source) = text.map_or_else(
           || (togi_syntax::source_span(related.range()), None),
@@ -121,7 +122,7 @@ impl SourcedDiagnostic {
             )
           },
         );
-        Some(OtherFileLocation {
+        Some(NestedLocation {
           message: related.message().to_owned(),
           file: escaped_file,
           span,
@@ -131,8 +132,7 @@ impl SourcedDiagnostic {
       .collect();
     Self {
       inner: inner.clone(),
-      path: path.to_owned(),
-      others,
+      nested,
     }
   }
 }
@@ -163,27 +163,25 @@ impl miette::Diagnostic for SourcedDiagnostic {
   }
 
   fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
-    Some(Box::new(
-      labels(&self.inner, |related| related.is_in(&self.path)).into_iter(),
-    ))
+    miette::Diagnostic::labels(&self.inner)
   }
 
   fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn miette::Diagnostic> + 'a>> {
-    if self.others.is_empty() {
+    if self.nested.is_empty() {
       return None;
     }
     Some(Box::new(
       self
-        .others
+        .nested
         .iter()
-        .map(|other| other as &dyn miette::Diagnostic),
+        .map(|location| location as &dyn miette::Diagnostic),
     ))
   }
 }
 
-/// A related location in another file, rendered as a nested advice.
+/// A related location with a file, rendered as a nested advice.
 #[derive(Debug)]
-struct OtherFileLocation {
+struct NestedLocation {
   message: String,
   file: String,
   span: miette::SourceSpan,
@@ -192,7 +190,7 @@ struct OtherFileLocation {
   source: Option<miette::NamedSource<String>>,
 }
 
-impl fmt::Display for OtherFileLocation {
+impl fmt::Display for NestedLocation {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     if self.source.is_some() {
       // The code frame header names the file and its line and column.
@@ -203,9 +201,9 @@ impl fmt::Display for OtherFileLocation {
   }
 }
 
-impl std::error::Error for OtherFileLocation {}
+impl std::error::Error for NestedLocation {}
 
-impl miette::Diagnostic for OtherFileLocation {
+impl miette::Diagnostic for NestedLocation {
   fn severity(&self) -> Option<miette::Severity> {
     Some(miette::Severity::Advice)
   }
@@ -259,25 +257,130 @@ mod tests {
     )
   }
 
+  /// A helper above the function that the diagnostic is about.
+  const HELPER_ABOVE: &str = "fn log(n: Int) {\n  console.log(n)\n}\n\n\n\n\n\n\
+                              export fn price(n: Int) -> () {\n  log(n)\n}\n";
+
   #[test]
-  fn related_location_with_the_own_path_renders_like_one_without_a_file() {
-    let without_file = missing_effects().with_related("calls `formatMoney` here", range(83, 94));
-    let with_own_path = missing_effects().with_related_location(RelatedLocation::with_file(
-      "calls `formatMoney` here",
-      "pricing.tg",
-      range(83, 94),
-    ));
-    let sources = BTreeMap::from([("format.tg", OTHER)]);
-    let expected = without_file.render("pricing.tg", MAIN);
+  fn related_locations_with_the_own_path_follow_the_primary_frame_in_order() {
+    let at = |text: &str| {
+      let start = HELPER_ABOVE.find(text).expect("target");
+      let end = start + text.len();
+      range(
+        u32::try_from(start).expect("offset"),
+        u32::try_from(end).expect("offset"),
+      )
+    };
+    let call = u32::try_from(HELPER_ABOVE.rfind("log(n)").expect("target")).expect("offset");
+    let diagnostic = Diagnostic::new("togi/missing-effects", "performs Js", at("price"))
+      .with_related_location(RelatedLocation::with_file(
+        "calls `log`",
+        "m.tg",
+        range(call, call + 6),
+      ))
+      .with_related_location(RelatedLocation::with_file(
+        "extern call `console.log`",
+        "m.tg",
+        at("console.log(n)"),
+      ));
+    let expected = [
+      "togi/missing-effects",
+      "",
+      "  × performs Js",
+      "    ╭─[m.tg:9:11]",
+      "  8 │ ",
+      "  9 │ export fn price(n: Int) -> () {",
+      "    ·           ─────",
+      " 10 │   log(n)",
+      "    ╰────",
+      "",
+      "Advice: ",
+      "  ☞ calls `log`",
+      "    ╭─[m.tg:10:3]",
+      "  9 │ export fn price(n: Int) -> () {",
+      " 10 │   log(n)",
+      "    ·   ──────",
+      " 11 │ }",
+      "    ╰────",
+      "",
+      "Advice: ",
+      "  ☞ extern call `console.log`",
+      "   ╭─[m.tg:2:3]",
+      " 1 │ fn log(n: Int) {",
+      " 2 │   console.log(n)",
+      "   ·   ──────────────",
+      " 3 │ }",
+      "   ╰────",
+      "",
+    ]
+    .join("\n");
+    let rendered = diagnostic.render("m.tg", HELPER_ABOVE);
+    assert_eq!(rendered, expected, "{rendered}");
+    // The callers pass the text of every package file, this one included.
+    let sources = BTreeMap::from([("m.tg", HELPER_ABOVE)]);
     assert_eq!(
-      with_own_path.render_with_sources("pricing.tg", MAIN, &sources),
+      diagnostic.render_with_sources("m.tg", HELPER_ABOVE, &sources),
       expected
     );
-    assert_eq!(
-      without_file.render_with_sources("pricing.tg", MAIN, &sources),
-      expected
+  }
+
+  #[test]
+  fn related_location_without_a_file_stays_in_the_primary_frame() {
+    let diagnostic = missing_effects().with_related("calls `formatMoney` here", range(83, 94));
+    let rendered = diagnostic.render("pricing.tg", MAIN);
+    assert_eq!(rendered.matches("╭─[").count(), 1, "{rendered}");
+    assert!(!rendered.contains("Advice"), "{rendered}");
+    assert!(
+      rendered.contains("╰── calls `formatMoney` here"),
+      "{rendered}"
     );
-    assert_eq!(with_own_path.render("pricing.tg", MAIN), expected);
+  }
+
+  #[test]
+  fn control_characters_do_not_move_a_span_without_a_file() {
+    let diagnostic = Diagnostic::new("togi/duplicate-item", "duplicate", range(4, 5))
+      .with_related("first", range(2, 3));
+    let expected = [
+      "togi/duplicate-item",
+      "",
+      "  × duplicate",
+      "   ╭─[m.tg:1:15]",
+      " 1 │ \\u{1b}\\u{1b}a b",
+      "   ·             ┬ ─",
+      "   ·             ╰── first",
+      "   ╰────",
+      "",
+    ]
+    .join("\n");
+    let rendered = diagnostic.render("m.tg", "\u{1b}\u{1b}a b\n");
+    assert_eq!(rendered, expected, "{rendered}");
+  }
+
+  #[test]
+  fn control_characters_do_not_move_a_span_with_the_own_path() {
+    let main = "\u{1b}\u{1b}price()\n";
+    let diagnostic = Diagnostic::new("togi/unhandled-effect", "performs Js", range(2, 7))
+      .with_related_location(RelatedLocation::with_file("origin", "m.tg", range(2, 9)));
+    let expected = [
+      "togi/unhandled-effect",
+      "",
+      "  × performs Js",
+      "   ╭─[m.tg:1:13]",
+      " 1 │ \\u{1b}\\u{1b}price()",
+      "   ·             ─────",
+      "   ╰────",
+      "",
+      "Advice: ",
+      "  ☞ origin",
+      "   ╭─[m.tg:1:13]",
+      " 1 │ \\u{1b}\\u{1b}price()",
+      "   ·             ───────",
+      "   ╰────",
+      "",
+    ]
+    .join("\n");
+    let rendered = diagnostic.render("m.tg", main);
+    assert_eq!(rendered, expected, "{rendered}");
   }
 
   #[test]
