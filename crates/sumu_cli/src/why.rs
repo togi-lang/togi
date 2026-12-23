@@ -1,6 +1,7 @@
 //! The `sumu why` subcommand: why a function performs an effect.
 
 use std::{
+  collections::BTreeSet,
   fmt::Write as _,
   path::{Path, PathBuf},
   process::ExitCode,
@@ -144,8 +145,10 @@ fn why(args: &WhyArgs) -> Result<(), ExitCode> {
     return Err(ExitCode::from(2));
   }
   let declared = signature.and_then(|signature| signature.effects);
-  if has_errors(&loaded, function.file) {
-    note_errors(&function.rel);
+  for module in with_imports(&loaded, function.file) {
+    if has_errors(&loaded, module) {
+      note_errors(module.path(&loaded.db));
+    }
   }
 
   if args.json {
@@ -489,6 +492,34 @@ fn nothing_to_explain(
         },
       ),
   }
+}
+
+/// The module `file`, then every module of the package that it imports or
+/// re-exports from, directly or through other modules.
+fn with_imports(loaded: &LoadedPackage, file: SourceFile) -> Vec<SourceFile> {
+  let mut modules = vec![file];
+  let mut visited = BTreeSet::from([file.path(&loaded.db)]);
+  let mut next = 0;
+  while let Some(&module) = modules.get(next) {
+    next += 1;
+    for item in &togi_hir::module_item_tree(&loaded.db, module).items {
+      let source = match item {
+        Item::Import(import) => import.source.as_deref(),
+        Item::ExportNamed(export) => export.source.as_deref(),
+        Item::ExportAll(export) => export.source.as_deref(),
+        _ => None,
+      };
+      let target = source
+        .and_then(|source| togi_hir::resolve_togi_specifier(module.path(&loaded.db), source))
+        .and_then(|path| togi_db::package_file(&loaded.db, loaded.package, path));
+      if let Some(target) = target
+        && visited.insert(target.path(&loaded.db))
+      {
+        modules.push(target);
+      }
+    }
+  }
+  modules
 }
 
 /// Whether the module `file` has errors that can change its effects.

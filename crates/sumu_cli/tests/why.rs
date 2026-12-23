@@ -487,6 +487,142 @@ fn other_errors_add_a_note() {
   assert!(stderr.ends_with(note), "{stderr}");
 }
 
+/// The unclosed comment hides the call from the parser.
+const BROKEN: &str = "export fn say() -> () {
+  /* todo
+  console.log('a')
+}
+";
+
+fn note(rel: &str) -> String {
+  format!(
+    "note: {rel} has errors, so this result can be incomplete; `sumu check` shows the errors\n"
+  )
+}
+
+#[test]
+fn errors_in_an_imported_module_add_a_note() {
+  let project = Project::new("note-import", &[
+    (
+      "src/main.tg",
+      "import { say } from './lib.tg'\nfn run() -> () = say()\n",
+    ),
+    ("src/lib.tg", BROKEN),
+  ]);
+  for path in ["src/main.tg", "."] {
+    let (status, stdout, stderr) = project.why(&[path, "run"]);
+    assert_eq!(
+      (status, stdout.as_str(), stderr),
+      (0, "run performs no effects\n", note("lib.tg")),
+      "{path}"
+    );
+  }
+  let (status, stdout, stderr) = project.why(&["src/main.tg", "run", "--json"]);
+  assert_eq!((status, stderr), (0, note("lib.tg")));
+  let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+  assert_eq!(json["effects"], serde_json::json!([]));
+}
+
+#[test]
+fn errors_behind_re_exports_and_import_cycles_add_a_note() {
+  for re_export in ["export { say } from './lib.tg'", "export * from './lib.tg'"] {
+    let project = Project::new("note-re-export", &[
+      (
+        "src/main.tg",
+        "import { say } from './deep/barrel.tg'\nfn run() -> () = say()\n",
+      ),
+      ("src/deep/barrel.tg", &format!("{re_export}\n")),
+      (
+        "src/deep/lib.tg",
+        &format!("import {{ ping }} from '../cycle.tg'\n{BROKEN}"),
+      ),
+      (
+        "src/cycle.tg",
+        "import { say } from './deep/lib.tg'\nexport fn ping() -> () = ()\n",
+      ),
+    ]);
+    let (status, _stdout, stderr) = project.why(&[".", "run"]);
+    assert_eq!(status, 0, "{re_export}: {stderr}");
+    assert_eq!(
+      stderr.matches(&note("deep/lib.tg")).count(),
+      1,
+      "{re_export}: {stderr}"
+    );
+  }
+}
+
+#[test]
+fn errors_in_a_module_that_is_not_imported_add_no_note() {
+  let project = Project::new("note-unrelated", &[
+    (
+      "src/main.tg",
+      "import { quiet } from './lib.tg'\nfn run() -> () = quiet()\n",
+    ),
+    ("src/lib.tg", "export fn quiet() -> () = ()\n"),
+    // It imports a module of the chain, but no module of the chain
+    // imports it.
+    (
+      "src/broken.tg",
+      &format!("import {{ quiet }} from './lib.tg'\n{BROKEN}"),
+    ),
+  ]);
+  assert_eq!(
+    explain(&project, &[".", "run"]),
+    "run performs no effects\n"
+  );
+  let (_, _, stderr) = project.why(&[".", "say"]);
+  assert_eq!(stderr, note("broken.tg"));
+}
+
+#[test]
+fn a_lockfile_mismatch_stops_the_command() {
+  const INTERFACE: &str = "node_modules/dep-togi/index.d.ts";
+  let project = Project::new("lockfile", &[
+    ("package.json", r#"{"name": "app"}"#),
+    (
+      "node_modules/dep-togi/package.json",
+      r#"{"name": "dep-togi", "version": "1.2.3", "exports": {".": {"types": "./index.d.ts"}}}"#,
+    ),
+    (
+      INTERFACE,
+      "/** @togi-interface 1 */
+/** @togi fn shout(message: String) -> () with Js */
+export declare function shout(message: string): void;
+",
+    ),
+    (
+      "src/main.tg",
+      "import { shout } from 'dep-togi'
+
+fn greet() -> () = shout('a')
+",
+    ),
+  ]);
+  let build = Command::new(env!("CARGO_BIN_EXE_sumu"))
+    .current_dir(&project.0)
+    .args(["build", "."])
+    .output()
+    .unwrap();
+  assert!(
+    project.0.join("togi.lock").is_file(),
+    "{}",
+    String::from_utf8_lossy(&build.stderr)
+  );
+  explain(&project, &[".", "greet"]);
+
+  // The installed interface changes, so the recorded hash is wrong.
+  let interface = project.0.join(INTERFACE);
+  let text = fs::read_to_string(&interface).unwrap();
+  fs::write(&interface, format!("{text}// changed\n")).unwrap();
+  for path in [".", "src/main.tg"] {
+    let stderr = fail(&project, &[path, "greet"]);
+    assert!(
+      stderr.contains("togi.lock drift") && stderr.contains("dep-togi"),
+      "{path}: {stderr}"
+    );
+  }
+}
+
 #[test]
 fn package_function_calls() {
   let project = Project::new("package", &[
