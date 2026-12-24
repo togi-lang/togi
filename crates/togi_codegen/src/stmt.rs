@@ -765,14 +765,16 @@ impl<'a> Emitter<'a> {
     // `opt.unwrapOr(default)` / `res.unwrapOr(default)` returns the
     // payload itself, which may alias a caller's collection; a
     // binding of that result copies it like any other collection
-    // read (ADR-0006).
-    let is_unwrap_or = matches!(
-      body.expr(id),
-      Expr::Call { callee, .. } if matches!(
-        body.exprs.get(callee.index()),
-        Some(Expr::Member { name, .. }) if name == "unwrapOr"
-      )
-    );
+    // read (ADR-0006). Only a call inference recorded as the
+    // `unwrapOr` intrinsic counts: an unrecorded `.unwrapOr(…)`
+    // member call (an ordinary/user method, or an error-rejected
+    // receiver) does not return an intrinsic payload by this rule.
+    // A nullable `Extern` receiver's `unwrapOr` is recorded as the
+    // intrinsic (ADR-0024's guard), so it keeps this treatment.
+    let is_unwrap_or = self
+      .intrinsic_calls
+      .get(&id.0)
+      .is_some_and(|call| call.kind == togi_types::IntrinsicCallKind::UnwrapOr);
     // A plain user-function call (`let b = id(a)`) may return its
     // argument (or a value aliasing it); binding the result copies
     // it so later mutation of the source cannot leak into `b`

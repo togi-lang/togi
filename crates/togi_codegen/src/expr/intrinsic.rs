@@ -117,8 +117,13 @@ impl<'a> Emitter<'a> {
       emitter.decode_option_expr(span, &inner_ty, || emitter.ident_expr(span, recv))
     };
     let assign = |emitter: &Self, value: Expression<'a>| emitter.assign_to(span, target, value);
-    match name {
-      "isSome" => sink.push(assign(
+    let kind = self
+      .intrinsic_calls
+      .get(&id.0)
+      .map(|call| call.kind)
+      .or_else(|| togi_types::IntrinsicCallKind::from_method(name));
+    match kind {
+      Some(togi_types::IntrinsicCallKind::IsSome) => sink.push(assign(
         self,
         Expression::new_binary_expression(
           span,
@@ -128,15 +133,15 @@ impl<'a> Emitter<'a> {
           &self.builder,
         ),
       )),
-      "isNone" => sink.push(assign(self, is_none(self))),
-      "unwrapOr" => {
+      Some(togi_types::IntrinsicCallKind::IsNone) => sink.push(assign(self, is_none(self))),
+      Some(togi_types::IntrinsicCallKind::UnwrapOr) => {
         let default = self.unwrap_default_expr(args, span, body, map, sink);
         sink.push(assign(
           self,
           self.conditional_expr(span, is_none(self), default, decode(self)),
         ));
       },
-      "unwrapOrElse" =>
+      Some(togi_types::IntrinsicCallKind::UnwrapOrElse) =>
         if let Some((_, inner, _)) = self.combinator_closure(args, 0, body) {
           let mut then_sink = Vec::new();
           self.emit_value_to(
@@ -166,7 +171,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "map" => {
+      Some(togi_types::IntrinsicCallKind::Map) => {
         let out_ty = self
           .expr_types
           .get(&id.0)
@@ -241,7 +246,7 @@ impl<'a> Emitter<'a> {
           );
         }
       },
-      "andThen" =>
+      Some(togi_types::IntrinsicCallKind::AndThen) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut else_sink = Vec::new();
@@ -290,7 +295,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "orElse" =>
+      Some(togi_types::IntrinsicCallKind::OrElse) =>
         if let Some((_, inner, _)) = self.combinator_closure(args, 0, body) {
           let mut then_sink = Vec::new();
           self.emit_value_to(
@@ -320,7 +325,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "expect" => {
+      Some(togi_types::IntrinsicCallKind::Expect) => {
         let message = self.arg_temp(args, 0, span, body, map, sink);
         self.push_if_else(
           span,
@@ -330,7 +335,7 @@ impl<'a> Emitter<'a> {
           sink,
         );
       },
-      "unwrap" => {
+      Some(togi_types::IntrinsicCallKind::Unwrap) => {
         let message = Expression::new_string_literal(
           span,
           self.alloc("called `Option::unwrap()` on a `None` value"),
@@ -345,7 +350,7 @@ impl<'a> Emitter<'a> {
           sink,
         );
       },
-      "okOr" => {
+      Some(togi_types::IntrinsicCallKind::OkOr) => {
         let error = self.arg_temp(args, 0, span, body, map, sink);
         self.push_if_else(
           span,

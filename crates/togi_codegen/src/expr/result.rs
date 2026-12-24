@@ -96,10 +96,17 @@ impl<'a> Emitter<'a> {
         ("error".to_owned(), value),
       ])
     };
-    match name {
-      "isOk" => sink.push(assign(self, self.result_ok_test(span, recv, true))),
-      "isErr" => sink.push(assign(self, self.result_ok_test(span, recv, false))),
-      "unwrapOr" => {
+    let kind = self
+      .intrinsic_calls
+      .get(&id.0)
+      .map(|call| call.kind)
+      .or_else(|| togi_types::IntrinsicCallKind::from_method(name));
+    match kind {
+      Some(togi_types::IntrinsicCallKind::IsOk) =>
+        sink.push(assign(self, self.result_ok_test(span, recv, true))),
+      Some(togi_types::IntrinsicCallKind::IsErr) =>
+        sink.push(assign(self, self.result_ok_test(span, recv, false))),
+      Some(togi_types::IntrinsicCallKind::UnwrapOr) => {
         let default = self.unwrap_default_expr(args, span, body, map, sink);
         sink.push(assign(
           self,
@@ -111,7 +118,7 @@ impl<'a> Emitter<'a> {
           ),
         ));
       },
-      "unwrapOrElse" =>
+      Some(togi_types::IntrinsicCallKind::UnwrapOrElse) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut else_sink = Vec::new();
@@ -162,7 +169,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "map" =>
+      Some(togi_types::IntrinsicCallKind::Map) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut then_sink = Vec::new();
@@ -222,7 +229,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "mapErr" =>
+      Some(togi_types::IntrinsicCallKind::MapErr) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut else_sink = Vec::new();
@@ -282,7 +289,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "andThen" =>
+      Some(togi_types::IntrinsicCallKind::AndThen) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut then_sink = Vec::new();
@@ -333,7 +340,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "orElse" =>
+      Some(togi_types::IntrinsicCallKind::OrElse) =>
         if let Some((params, inner, param_tys)) = self.combinator_closure(args, 1, body) {
           self.push_scope();
           let mut else_sink = Vec::new();
@@ -384,7 +391,7 @@ impl<'a> Emitter<'a> {
             sink,
           );
         },
-      "expect" => {
+      Some(togi_types::IntrinsicCallKind::Expect) => {
         let message = self.arg_temp(args, 0, span, body, map, sink);
         self.push_if_else(
           span,
@@ -394,7 +401,7 @@ impl<'a> Emitter<'a> {
           sink,
         );
       },
-      "unwrap" => {
+      Some(togi_types::IntrinsicCallKind::Unwrap) => {
         let message = Expression::new_string_literal(
           span,
           self.alloc("called `Result::unwrap()` on an `Err` value"),
@@ -409,8 +416,8 @@ impl<'a> Emitter<'a> {
           sink,
         );
       },
-      "ok" | "err" => {
-        let (field, want_ok) = if name == "ok" {
+      Some(togi_types::IntrinsicCallKind::Ok) | Some(togi_types::IntrinsicCallKind::Err) => {
+        let (field, want_ok) = if kind == Some(togi_types::IntrinsicCallKind::Ok) {
           ("value", true)
         } else {
           ("error", false)

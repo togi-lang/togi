@@ -318,6 +318,22 @@ fn some_payload_alias_does_not_leak_through_unwrap_or() {
 }
 
 #[test]
+fn extern_unwrap_or_binding_aliases_the_extern_value() {
+  // Pinned behavior for the recorded-classification clone check:
+  // `unwrapOr` on a nullable `Extern` receiver is recorded as the
+  // intrinsic, but its result type is `Extern` (not a collection
+  // type), so binding it does not copy — mutating the bound value
+  // still aliases the extern source. (A togi `Option<Array<_>>`
+  // receiver records the same intrinsic with an `Array` result
+  // type and does copy: `some_payload_alias_does_not_leak_…`.)
+  let stdout = compile_and_run(
+    "extern-unwrap-alias",
+    "let src = JSON.parse('[1]')\nlet b = src.unwrapOr([])\nlet _ = b.push(2)\nconsole.log(src.length)\n",
+  );
+  assert_eq!(stdout.trim(), "2");
+}
+
+#[test]
 fn struct_field_collection_copies_on_construction() {
   // P0: `Holder { xs: s_arr }` must not alias `s_arr`.
   let stdout = compile_and_run(
