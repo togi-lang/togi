@@ -42,7 +42,7 @@ use super::{
 
 /// The signature diagnostics of one item (missing annotations, cyclic
 /// aliases), with CST ranges.
-#[salsa::tracked(returns(clone), no_eq)]
+#[salsa::tracked(returns(clone))]
 pub fn signature_diagnostics(
   db: &dyn Db,
   package: Package,
@@ -126,7 +126,7 @@ pub fn signature_diagnostics(
 }
 
 /// The body-inference diagnostics of one item, with CST ranges.
-#[salsa::tracked(returns(clone), no_eq)]
+#[salsa::tracked(returns(clone))]
 #[allow(
   clippy::too_many_lines,
   reason = "the fix construction per diagnostic code"

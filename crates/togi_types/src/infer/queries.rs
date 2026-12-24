@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use super::{
   BodyTypes,
   Checker,
   Db,
   EffectRow,
   ExternProvenance,
+  FxHashSet,
   Item,
   ItemId,
   Package,
@@ -201,33 +204,26 @@ fn fn_effect_row_cycle_fn(
   value
 }
 
-/// Whether any module-level `let` binds `name`, shared module-wide
-/// through salsa: the answer is a pure function of the module tree
-/// and its lowered top-level bodies, and every cross-body scan
-/// asks it per name it meets.
+/// Every name any module-level `let` binds, shared module-wide
+/// through salsa: the set is a pure function of the module tree
+/// and its lowered top-level bodies, computed once per file
+/// instead of once per name a cross-body scan meets.
 #[salsa::tracked(returns(clone))]
-#[allow(
-  clippy::needless_pass_by_value,
-  reason = "salsa tracked inputs are stored by value"
-)]
-pub fn module_let_binds_q(db: &dyn Db, file: SourceFile, name: String) -> bool {
+pub fn module_let_bindings(db: &dyn Db, file: SourceFile) -> Arc<FxHashSet<String>> {
   let tree = togi_hir::module_item_tree(db, file);
+  let mut names = FxHashSet::default();
   for item in &tree.items {
     let Item::TopLevel(top) = item else {
       continue;
     };
     let body = togi_hir::function_body(db, file, top.id);
     for statement in &body.statements {
-      if let Statement::Let { pattern, .. } = statement
-        && pattern_names(&body, *pattern)
-          .iter()
-          .any(|bound| bound == &name)
-      {
-        return true;
+      if let Statement::Let { pattern, .. } = statement {
+        names.extend(pattern_names(&body, *pattern));
       }
     }
   }
-  false
+  Arc::new(names)
 }
 
 /// The unchecked-conversion taint of the module-level binding

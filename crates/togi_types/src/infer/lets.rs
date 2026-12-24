@@ -974,9 +974,10 @@ impl Checker<'_> {
 
   /// Whether any module-level `let` binds `name` (clean or not).
   pub(super) fn module_let_binds(&self, name: &str) -> bool {
-    // Shared across bodies through the salsa query: the answer is
-    // a pure function of the module tree (see `queries.rs`).
-    super::queries::module_let_binds_q(self.db, self.file, name.to_owned())
+    // Shared across bodies through the salsa query: the full
+    // binding-name set is a pure function of the module tree
+    // (see `queries.rs`), computed once per file.
+    super::queries::module_let_bindings(self.db, self.file).contains(name)
   }
 
   fn module_fn_return_taint(&self, callee: ExprId) -> Option<JsConversion> {

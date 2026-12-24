@@ -28,7 +28,7 @@ use super::{
 
 /// Every type diagnostic of a module (signatures and bodies), in source
 /// order.
-#[salsa::tracked(returns(clone), no_eq)]
+#[salsa::tracked(returns(clone))]
 pub fn module_type_diagnostics(db: &dyn Db, package: Package, file: SourceFile) -> Vec<Diagnostic> {
   let tree = togi_hir::module_item_tree(db, file);
   let mut diagnostics = Vec::new();
@@ -2766,7 +2766,7 @@ fn module_bound_names(
 /// `togi_hir::module_diagnostics` (syntax, lowering, name resolution)
 /// plus this crate's type diagnostics. This is the gate emission checks
 /// (`emit_js` refuses while it is non-empty).
-#[salsa::tracked(returns(clone), no_eq)]
+#[salsa::tracked(returns(clone))]
 pub fn module_diagnostics(db: &dyn Db, package: Package, file: SourceFile) -> Vec<Diagnostic> {
   let mut diagnostics = togi_hir::module_diagnostics(db, package, file);
   diagnostics.extend(module_type_diagnostics(db, package, file));
