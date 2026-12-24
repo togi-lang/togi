@@ -110,6 +110,81 @@ fn ref_get_clones_collection_result() {
 }
 
 #[test]
+fn ref_get_pure_reads_emit_no_clone() {
+  // `r.get().length` / `.size` / scalar field / scalar index reads
+  // lower directly on `r.value`, with no clone of the cell contents.
+  let cases: &[(&str, &str, &str)] = &[
+    (
+      "length",
+      "fn count() -> Int {\n  let r = Ref::new([1, 2])\n  r.get().length\n}\n",
+      "r.value.length",
+    ),
+    (
+      "size-set",
+      "fn count() -> Int {\n  let mut s: Set<Int> = Set::new()\n  let _ = s.add(1)\n  let r = Ref::new(s)\n  r.get().size\n}\n",
+      "r.value.size",
+    ),
+    (
+      "size-map",
+      "fn count() -> Int {\n  let mut m: Map<String, Int> = Map::new()\n  let _ = m.set('a', 1)\n  let r = Ref::new(m)\n  r.get().size\n}\n",
+      "r.value.size",
+    ),
+    (
+      "index",
+      "fn count() -> Int {\n  let r = Ref::new([1, 2])\n  r.get()[0]\n}\n",
+      "r.value[0]",
+    ),
+    (
+      "field",
+      "struct Point { x: Int, y: Int }\nfn count() -> Int {\n  let r = Ref::new(Point { x: 1, y: 2 })\n  r.get().x\n}\n",
+      "r.value.x",
+    ),
+  ];
+  for (name, source, needle) in cases {
+    let code = emit(source);
+    assert!(
+      code.contains(needle),
+      "{name}: expected direct read {needle} in:\n{code}"
+    );
+    assert!(
+      !code.contains("[...r.value]")
+        && !code.contains("new Map(r.value)")
+        && !code.contains("new Set(r.value)")
+        && !code.contains("{ ...r.value }"),
+      "{name}: pure read must not clone the cell contents:\n{code}"
+    );
+  }
+}
+
+#[test]
+fn ref_get_result_returned_still_clones() {
+  // A bare `r.get()` that returns out of a function still clones,
+  // so mutating the returned array never mutates the cell.
+  let code = emit(
+    "fn read(r: Ref<Array<Int>>) -> Array<Int> = r.get()\nfn count() -> Int {\n  let r = Ref::new([1])\n  let mut b = read(r)\n  let _ = b.push(2)\n  r.get().length\n}\n\nconsole.log(count())\n",
+  );
+  assert!(
+    code.contains("[...r.value]"),
+    "returning r.get() must still clone the cell contents:\n{code}"
+  );
+  assert_eq!(run_node("get-return-clone", &code).trim(), "1", "{code}");
+}
+
+#[test]
+fn ref_get_assignment_target_keeps_clone() {
+  // A store through `r.get().field` is not a pure read: it keeps
+  // the cloning `get()` lowering, so the cell's field is unchanged.
+  let code = emit(
+    "struct Point { x: Int, y: Int }\nfn count() -> Int {\n  let r = Ref::new(Point { x: 1, y: 2 })\n  r.get().x = 9\n  r.get().x\n}\n\nconsole.log(count())\n",
+  );
+  assert!(
+    code.contains("{ ...r.value }.x = 9") || code.contains("({ ...r.value }).x = 9"),
+    "assignment through r.get() must keep the clone:\n{code}"
+  );
+  assert_eq!(run_node("get-assign-clone", &code).trim(), "1", "{code}");
+}
+
+#[test]
 fn ref_update_evaluates_receiver_once() {
   // `make().update(f)` must call `make` exactly once.
   let code = emit(

@@ -7,6 +7,7 @@ use oxc_ast::ast::{
   AssignmentTarget,
   BindingPattern,
   Expression,
+  ForStatementLeft,
   FunctionBody,
   IdentifierReference,
   ObjectPropertyKind,
@@ -548,6 +549,10 @@ impl<'a> Emitter<'a> {
             ),
           ));
         };
+        // A store through `r.get().field` / `r.get()[i]` is not a
+        // pure read: suppress the `Ref.get()` peephole while the
+        // target lowers, keeping the cloning `get()` lowering.
+        let _ref_get_peephole_suppression = crate::expr::RefGetPeepholeSuppression::new();
         match body.expr(target).clone() {
           Expr::Index { object, index } if !value_sink.is_empty() => {
             let object_temp = force_temp(self, object, sink);
@@ -1011,6 +1016,85 @@ impl<'a> Emitter<'a> {
     }
   }
 
+  /// A collision-free deep-clone temporary with a role suffix
+  /// (`_togi_dc_src`, `_togi_dc_out`, `_togi_dc_elem`, …), distinct
+  /// within one IIFE; nested IIFEs reuse the same names and shadow
+  /// the outer ones only inside their own body.
+  fn deep_clone_temp_name_with(&self, suffix: &str) -> String {
+    let mut attempt = 0_u32;
+    loop {
+      let candidate = format!("_togi_dc{suffix}{}", "$".repeat(attempt as usize));
+      if !self.all_user_names.contains(&candidate) {
+        return candidate;
+      }
+      attempt += 1;
+    }
+  }
+
+  /// Single-pass IIFE-loop deep clone for a nested `Map`/`Set`:
+  /// `((src) => { const out = new Map(); for (const elem of src)
+  /// out.set(elem[0], deep(elem[1])); return out; })(base())`.
+  /// One iteration, no spread array and no `[key, value]` pair
+  /// arrays; map keys stay verbatim (`elem[0]` untouched). The base
+  /// access path is passed through the IIFE argument, so a
+  /// non-identifier base evaluates exactly once.
+  fn deep_map_set_clone(
+    &self,
+    span: Span,
+    base: &dyn Fn() -> Expression<'a>,
+    kind: CollectionClone,
+    make_insert: &dyn Fn(&str, &str) -> Expression<'a>,
+  ) -> Expression<'a> {
+    let ctor = match kind {
+      CollectionClone::Map => "Map",
+      CollectionClone::Set => "Set",
+      CollectionClone::Array | CollectionClone::Record => {
+        unreachable!("deep_map_set_clone is only for Map/Set")
+      },
+    };
+    let src = self.deep_clone_temp_name_with("_src");
+    let out = self.deep_clone_temp_name_with("_out");
+    let elem = self.deep_clone_temp_name_with("_elem");
+    let insert = make_insert(&elem, &out);
+    let empty = Expression::new_new_expression(
+      span,
+      self.ident_expr(span, ctor),
+      None,
+      ArenaVec::new_in(&self.builder),
+      &self.builder,
+    );
+    let left = ForStatementLeft::VariableDeclaration(self.variable_declaration_boxed(
+      span,
+      VariableDeclarationKind::Const,
+      &elem,
+      None,
+    ));
+    let for_of = Statement::new_for_of_statement(
+      span,
+      false,
+      left,
+      self.ident_expr(span, &src),
+      self.block_statement(span, vec![self.expr_statement(span, insert)]),
+      &self.builder,
+    );
+    let body = self.function_body_boxed(span, vec![
+      self.variable_statement(span, VariableDeclarationKind::Const, &out, Some(empty)),
+      for_of,
+      Statement::new_return_statement(span, Some(self.ident_expr(span, &out)), &self.builder),
+    ]);
+    let formal = self.formal_params(&[src], &[], span);
+    let arrow = Expression::new_arrow_function_expression(
+      span,
+      false,
+      None,
+      formal,
+      None,
+      ArrowFunctionBody::FunctionBody(body),
+      &self.builder,
+    );
+    self.call_expr(span, arrow, vec![base()])
+  }
+
   fn deep_arrow(&self, span: Span, param: &str, body: Expression<'a>) -> Expression<'a> {
     let formal = self.formal_params(&[param.to_owned()], &[], span);
     Expression::new_arrow_function_expression(
@@ -1041,7 +1125,7 @@ impl<'a> Emitter<'a> {
   /// newtype. `JsArray`/`JsMap` extern references, `Option`/`Result`
   /// payloads (their extraction sites copy instead), enums and
   /// primitives are never nested-copyable.
-  fn is_copyable_type(&self, ty: &togi_types::Type, depth: usize) -> bool {
+  pub(crate) fn is_copyable_type(&self, ty: &togi_types::Type, depth: usize) -> bool {
     use togi_types::TypeData;
 
     if depth > 32 {
@@ -1162,50 +1246,40 @@ impl<'a> Emitter<'a> {
         },
       TypeData::Set(elem) =>
         if self.is_copyable_type(elem, depth + 1) {
-          let param = self.deep_clone_temp_name();
-          let body = self.deep_clone_expr(span, elem, &|| self.ident_expr(span, &param), depth + 1);
-          let arrow = self.deep_arrow(span, &param, body);
-          let mapped = self.call_expr(
-            span,
-            self.member_expr(
+          let elem_ty = (**elem).clone();
+          self.deep_map_set_clone(span, base, CollectionClone::Set, &|elem_name, out_name| {
+            let body = self.deep_clone_expr(
               span,
-              self.clone_collection(span, CollectionClone::Array, base()),
-              "map",
-            ),
-            vec![arrow],
-          );
-          self.clone_collection(span, CollectionClone::Set, mapped)
+              &elem_ty,
+              &|| self.ident_expr(span, elem_name),
+              depth + 1,
+            );
+            self.call_expr(
+              span,
+              self.member_expr(span, self.ident_expr(span, out_name), "add"),
+              vec![body],
+            )
+          })
         } else {
           self.clone_collection(span, CollectionClone::Set, base())
         },
       TypeData::Map(_, value) =>
         if self.is_copyable_type(value, depth + 1) {
-          let param = self.deep_clone_temp_name();
-          let deep_value = self.deep_clone_expr(
-            span,
-            value,
-            &|| self.index_expr(span, self.ident_expr(span, &param), 1),
-            depth + 1,
-          );
-          let mut elements = ArenaVec::new_in(&self.builder);
-          elements.push(
-            self
-              .index_expr(span, self.ident_expr(span, &param), 0)
-              .into(),
-          );
-          elements.push(deep_value.into());
-          let pair = Expression::new_array_expression(span, elements, &self.builder);
-          let arrow = self.deep_arrow(span, &param, pair);
-          let mapped = self.call_expr(
-            span,
-            self.member_expr(
+          let value_ty = (**value).clone();
+          self.deep_map_set_clone(span, base, CollectionClone::Map, &|elem_name, out_name| {
+            let deep_value = self.deep_clone_expr(
               span,
-              self.clone_collection(span, CollectionClone::Array, base()),
-              "map",
-            ),
-            vec![arrow],
-          );
-          self.clone_collection(span, CollectionClone::Map, mapped)
+              &value_ty,
+              &|| self.index_expr(span, self.ident_expr(span, elem_name), 1),
+              depth + 1,
+            );
+            let key = self.index_expr(span, self.ident_expr(span, elem_name), 0);
+            self.call_expr(
+              span,
+              self.member_expr(span, self.ident_expr(span, out_name), "set"),
+              vec![key, deep_value],
+            )
+          })
         } else {
           self.clone_collection(span, CollectionClone::Map, base())
         },

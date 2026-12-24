@@ -31,6 +31,37 @@ use crate::{
   },
 };
 
+thread_local! {
+  /// Depth of assignment-target lowering in progress on this
+  /// thread. While suppression is active the `Ref.get()` pure-read
+  /// peephole stays off, so a store through `r.get().field` /
+  /// `r.get()[i]` keeps the cloning `get()` lowering exactly like
+  /// a bare `get()` binding or return. Thread-local (as in
+  /// `togi_types`) because `Emitter` carries no such flag.
+  static REF_GET_PEEPHOLE_SUPPRESSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+pub fn ref_get_peephole_suppressed() -> bool {
+  REF_GET_PEEPHOLE_SUPPRESSED.with(|depth| depth.get() > 0)
+}
+
+/// RAII suppression of the `Ref.get()` pure-read peephole for one
+/// assignment-target lowering (see [`ref_get_peephole_suppressed`]).
+pub struct RefGetPeepholeSuppression;
+
+impl RefGetPeepholeSuppression {
+  pub fn new() -> Self {
+    REF_GET_PEEPHOLE_SUPPRESSED.with(|depth| depth.set(depth.get() + 1));
+    Self
+  }
+}
+
+impl Drop for RefGetPeepholeSuppression {
+  fn drop(&mut self) {
+    REF_GET_PEEPHOLE_SUPPRESSED.with(|depth| depth.set(depth.get() - 1));
+  }
+}
+
 impl<'a> Emitter<'a> {
   #[allow(
     clippy::too_many_lines,
@@ -305,11 +336,39 @@ impl<'a> Emitter<'a> {
         if let Some(value) = self.method_values.get(&id.0).cloned() {
           return self.bound_method_value(span, id, &value, body, map, sink);
         }
+        // Pure-read peephole: `r.get().length` / `.size` / scalar
+        // field reads lower directly on `r.value`, skipping the
+        // `get()` clone (see `ref_get_pure_receiver`).
+        if let Some(receiver) = self.ref_get_pure_receiver(object, id, body) {
+          let receiver_expr = self.lower_expr(body, map, receiver, sink);
+          let value = self.member_expr(span, receiver_expr, "value");
+          let property = IdentifierName::new(span, self.ident(&name), &self.builder);
+          return Expression::new_static_member_expression(
+            span,
+            value,
+            property,
+            false,
+            &self.builder,
+          );
+        }
         let object_expr = self.lower_expr(body, map, object, sink);
         let property = IdentifierName::new(span, self.ident(&name), &self.builder);
         Expression::new_static_member_expression(span, object_expr, property, false, &self.builder)
       },
       Expr::Index { object, index } => {
+        // Pure-read peephole for a scalar index read on `r.get()`.
+        if let Some(receiver) = self.ref_get_pure_receiver(object, id, body) {
+          let receiver_expr = self.lower_expr(body, map, receiver, sink);
+          let value = self.member_expr(span, receiver_expr, "value");
+          let index_expr = self.lower_expr(body, map, index, sink);
+          return Expression::new_computed_member_expression(
+            span,
+            value,
+            index_expr,
+            false,
+            &self.builder,
+          );
+        }
         let mut lowered = self
           .lower_exprs_seq(&[object, index], body, map, sink)
           .into_iter();

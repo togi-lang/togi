@@ -804,6 +804,78 @@ impl<'a> Emitter<'a> {
     })
   }
 
+  /// Whether a `Member`/`Index` read result at `result` is a pure
+  /// scalar read that cannot alias the `Ref` cell's mutable
+  /// contents: a scalar type (`Int`/`Float`/`Bool`/`String`/…), its
+  /// literal, or a nominal (e.g. a one-field newtype over a scalar)
+  /// that is neither copyable nor clone-shaped. Collection, record,
+  /// tuple, function, extern and wider results are excluded, so a
+  /// read whose value could escape and be mutated keeps the clone.
+  fn ref_get_pure_read_result(&self, result: ExprId) -> bool {
+    use togi_types::TypeData;
+    let Some(ty) = self.expr_types.get(&result.0) else {
+      return false;
+    };
+    match ty.data() {
+      TypeData::Bool
+      | TypeData::Number
+      | TypeData::Int
+      | TypeData::BigInt
+      | TypeData::Str
+      | TypeData::Unit
+      | TypeData::Literal(_) => true,
+      TypeData::Nominal { .. } =>
+        !self.is_copyable_type(ty, 0) && self.clone_kind_of_type(ty).is_none(),
+      _ => false,
+    }
+  }
+
+  /// The receiver of a built-in `Ref::get()` call at `object` when
+  /// a `Member`/`Index` read at `result` on that call is a pure
+  /// scalar read: same predicates as [`Self::try_lower_ref_method`]
+  /// (no recorded method call, `get` member, core `Ref` receiver,
+  /// no arguments) plus a provably pure result type. Anything else
+  /// (bare `get()` binding/returning/storing, a collection or
+  /// record read, an unknown or mutating method receiver) returns
+  /// `None` and keeps the cloning `get()` lowering.
+  pub fn ref_get_pure_receiver(
+    &self,
+    object: ExprId,
+    result: ExprId,
+    body: &Body,
+  ) -> Option<ExprId> {
+    if super::ref_get_peephole_suppressed() {
+      return None;
+    }
+    if self.method_calls.contains_key(&object.0) {
+      return None;
+    }
+    if !self.ref_get_pure_read_result(result) {
+      return None;
+    }
+    let Expr::Call { callee, args, .. } = body.exprs.get(object.index())? else {
+      return None;
+    };
+    if !args.is_empty() {
+      return None;
+    }
+    let Expr::Member {
+      object: receiver,
+      name,
+    } = body.exprs.get(callee.index())?
+    else {
+      return None;
+    };
+    if name != "get" {
+      return None;
+    }
+    let is_ref = self
+      .expr_types
+      .get(&receiver.0)
+      .is_some_and(togi_types::Type::is_ref);
+    is_ref.then_some(*receiver)
+  }
+
   /// Lowers the built-in `Ref<T>` methods: `r.get()` to `r.value`,
   /// `r.set(v)` to a `r.value = v` statement, and `r.update(f)` to
   /// `r.value = f(r.value)`; `set`/`update` yield `undefined`.
