@@ -14,6 +14,27 @@ use super::{
   struct_fields,
 };
 
+/// Collection methods that mutate their receiver in place (ADR-0024).
+///
+/// The union of `Array`'s, `Map`'s, and `Set`'s mutating methods:
+/// callers gate on whether a receiver binding needs `let mut`.
+/// Per-receiver splits live in `mutating_collection_method` below.
+pub const MUTATING_COLLECTION_METHODS: &[&str] = &[
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "splice",
+  "sort",
+  "reverse",
+  "fill",
+  "copyWithin",
+  "set",
+  "delete",
+  "clear",
+  "add",
+];
+
 impl Checker<'_> {
   /// Whether `name` mutates a receiver of this type (ADR-0024):
   /// `Array`'s `push`/`pop`/`shift`/`unshift`/`splice`/`sort`/

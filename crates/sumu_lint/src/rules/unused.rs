@@ -14,28 +14,12 @@ use togi_syntax::{
   TogiSyntaxKind,
   TogiSyntaxNode,
 };
+// `binding.<method>(...)` on a mutating collection method
+// (`togi_types::MUTATING_COLLECTION_METHODS`, ADR-0006/0024) is a
+// legitimate use of `mut` and suppresses `sumu/unnecessary-mut`.
+use togi_types::MUTATING_COLLECTION_METHODS;
 
 use super::{helpers::name_info, naming::ignored_name};
-
-/// Collection methods that mutate their receiver in place. ADR-0006/0024
-/// requires `let mut` for these (`togi/assign-to-immutable`), so a call
-/// `binding.<method>(...)` is a legitimate use of `mut` and must suppress
-/// `sumu/unnecessary-mut`.
-const MUTATING_METHODS: &[&str] = &[
-  "push",
-  "pop",
-  "shift",
-  "unshift",
-  "splice",
-  "sort",
-  "reverse",
-  "fill",
-  "copyWithin",
-  "set",
-  "delete",
-  "clear",
-  "add",
-];
 use crate::{
   LintDiagnostic,
   Severity,
@@ -100,7 +84,7 @@ pub fn collect_usages(root: &TogiSyntaxNode, state: &mut State) {
           && callee.syntax().kind() == TogiSyntaxKind::TOGI_MEMBER_EXPRESSION
           && let Some(member) = togi_syntax::TogiMemberExpression::cast(callee.syntax().clone())
           && let Ok(member_name) = member.member()
-          && MUTATING_METHODS.contains(&name_info(&member_name).0.as_str())
+          && MUTATING_COLLECTION_METHODS.contains(&name_info(&member_name).0.as_str())
           && let Ok(object) = member.object()
           && let Some(root_name) = assignment_root_name(&object.syntax().clone())
         {

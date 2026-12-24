@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use rustc_hash::FxHashSet;
 use togi_db::Diagnostic;
 use togi_hir::{Expr, ExprId, Item, Statement};
+use togi_types::MUTATING_COLLECTION_METHODS;
 
 use super::{
   Builder,
@@ -29,24 +30,6 @@ use super::{
   collect::{pattern_binding_mutable, pattern_origin_expr},
 };
 use crate::shadow::{CollectionOrigin, ProjectedType};
-
-/// Mutating collection method names (ADR-0024's tables, unioned):
-/// the probe decides whether the receiver is an array or a map.
-const MUTATING_METHODS: &[&str] = &[
-  "push",
-  "pop",
-  "shift",
-  "unshift",
-  "splice",
-  "sort",
-  "reverse",
-  "fill",
-  "copyWithin",
-  "set",
-  "delete",
-  "clear",
-  "add",
-];
 
 /// One mutating call on an extern collection receiver.
 pub(super) struct ProjectionCandidate {
@@ -97,7 +80,7 @@ impl ModuleChecker<'_> {
     let Some(Expr::Member { object, name }) = ctx.body.exprs.get(callee.index()) else {
       return;
     };
-    if !MUTATING_METHODS.contains(&name.as_str()) {
+    if !MUTATING_COLLECTION_METHODS.contains(&name.as_str()) {
       return;
     }
     let (object, name) = (*object, name.clone());

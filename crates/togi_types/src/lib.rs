@@ -47,6 +47,7 @@ pub use crate::{
     EffectStep,
     IntrinsicCall,
     IntrinsicCallKind,
+    MUTATING_COLLECTION_METHODS,
     MethodCall,
     MethodValue,
     PropagateKind,

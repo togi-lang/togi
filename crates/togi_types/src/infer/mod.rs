@@ -221,6 +221,7 @@ mod walk;
 mod walk_expr;
 mod why;
 
+pub use builtins::MUTATING_COLLECTION_METHODS;
 pub use callgraph::call_graph_sccs;
 pub use contracts::UNSUPPORTED_DERIVE_CODE;
 pub use diag::{infer_body_diagnostics, signature_diagnostics};
