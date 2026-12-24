@@ -7,6 +7,7 @@
 //! the same queries once; the LSP will keep one database alive between edits.
 
 pub mod diagnostic;
+pub mod manifest;
 
 use togi_syntax::AstNode as _;
 

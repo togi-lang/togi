@@ -634,15 +634,8 @@ impl ModuleChecker<'_> {
     let Ok(resolution) = self.resolver.resolve_dts(&self.containing_file, &spec) else {
       return false;
     };
-    let mut dir = resolution.path().parent().map(std::path::Path::to_path_buf);
-    while let Some(current) = dir {
-      let manifest = current.join("package.json");
-      if let Ok(text) = std::fs::read_to_string(&manifest) {
-        return return_arrays_from_package_json(&text);
-      }
-      dir = current.parent().map(std::path::Path::to_path_buf);
-    }
-    false
+    togi_db::manifest::nearest_package_json(resolution.path())
+      .is_some_and(|manifest| manifest.return_arrays_live())
   }
 
   /// The non-togi specifier binding `root_name`, if it is an import.
@@ -780,22 +773,6 @@ fn block_value(statements: &[Statement], tail: Option<ExprId>) -> Option<ExprId>
       Statement::Expr(expr) => Some(*expr),
       _ => None,
     })
-}
-
-/// The frozen `togi.returnArrays` reader: only the exact string
-/// value `"JsArray"` flips returns to live; every other shape
-/// (missing key, `"Array"`, non-string, invalid JSON) keeps the
-/// ADR-0024 default. Documented limitation: the value governs
-/// array and map returns alike.
-pub(super) fn return_arrays_from_package_json(text: &str) -> bool {
-  let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
-    return false;
-  };
-  parsed
-    .get("togi")
-    .and_then(|togi| togi.get("returnArrays"))
-    .and_then(serde_json::Value::as_str)
-    == Some("JsArray")
 }
 
 /// Whether `bytes[index]` is not an identifier byte (or is absent).
@@ -1137,13 +1114,14 @@ mod tests {
     declared_return_text,
     imported_alias,
     namespace_import_specifier,
-    return_arrays_from_package_json,
     split_top_level_union,
     type_alias_rhs,
   };
 
   #[test]
   fn return_arrays_reader_honors_only_exact_jsarray() {
+    let return_arrays_from_package_json =
+      |text: &str| togi_db::manifest::PackageManifest::from_text(text).return_arrays_live();
     assert!(return_arrays_from_package_json(
       "{\"togi\":{\"returnArrays\":\"JsArray\"}}"
     ));
@@ -1156,6 +1134,9 @@ mod tests {
     assert!(!return_arrays_from_package_json("{\"togi\":{}}"));
     assert!(!return_arrays_from_package_json("{}"));
     assert!(!return_arrays_from_package_json("not json"));
+    assert!(return_arrays_from_package_json(
+      "\u{feff}{\"togi\":{\"returnArrays\":\"JsArray\"}}"
+    ));
   }
 
   #[test]

@@ -2775,6 +2775,7 @@ dependencies = [
  "biome_rowan",
  "miette",
  "salsa",
+ "serde_json",
  "togi_syntax",
 ]
 

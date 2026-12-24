@@ -202,31 +202,13 @@ pub fn remove_stale_output(path: &Path) -> Result<(), std::io::Error> {
 /// frozen key `strictContracts` with the boolean value `true` counts.
 #[must_use]
 pub fn strict_contracts_for_path(path: &Path) -> bool {
-  let start = if path.is_dir() {
-    path.to_path_buf()
-  } else {
-    path
-      .parent()
-      .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf)
-  };
-  for dir in start.ancestors() {
-    if let Ok(text) = fs::read_to_string(dir.join("package.json")) {
-      return strict_contracts_from_package_json(&text);
-    }
-  }
-  false
+  togi_db::manifest::nearest_package_json(path).is_some_and(|manifest| manifest.strict_contracts())
 }
 
 /// Parses the `togi.strictContracts` flag out of `package.json` text.
 #[must_use]
 pub fn strict_contracts_from_package_json(text: &str) -> bool {
-  let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
-    return false;
-  };
-  parsed
-    .get("togi")
-    .and_then(|togi| togi.get("strictContracts"))
-    .is_some_and(|value| value.as_bool() == Some(true))
+  togi_db::manifest::PackageManifest::from_text(text).strict_contracts()
 }
 
 /// Whether `noStd` mode is enabled for `path` (a file path, or a
@@ -238,19 +220,7 @@ pub fn strict_contracts_from_package_json(text: &str) -> bool {
 /// applications to `std` (see [`no_std_from_package_json`]).
 #[must_use]
 pub fn no_std_for_path(path: &Path) -> bool {
-  let start = if path.is_dir() {
-    path.to_path_buf()
-  } else {
-    path
-      .parent()
-      .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf)
-  };
-  for dir in start.ancestors() {
-    if let Ok(text) = fs::read_to_string(dir.join("package.json")) {
-      return no_std_from_package_json(&text);
-    }
-  }
-  false
+  togi_db::manifest::nearest_package_json(path).is_some_and(|manifest| manifest.no_std())
 }
 
 /// Parses the effective `noStd` mode out of `package.json` text
@@ -264,17 +234,7 @@ pub fn no_std_for_path(path: &Path) -> bool {
 /// `togi.noStd` reads as absent.
 #[must_use]
 pub fn no_std_from_package_json(text: &str) -> bool {
-  let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
-    return false;
-  };
-  if let Some(explicit) = parsed
-    .get("togi")
-    .and_then(|togi| togi.get("noStd"))
-    .and_then(serde_json::Value::as_bool)
-  {
-    return explicit;
-  }
-  parsed.get("exports").is_some() && parsed.get("bin").is_none()
+  togi_db::manifest::PackageManifest::from_text(text).no_std()
 }
 
 /// The `togi.pureFunctions` list for `path` (a file path, or a
@@ -282,19 +242,8 @@ pub fn no_std_from_package_json(text: &str) -> bool {
 /// decides, exactly as for [`strict_contracts_for_path`].
 #[must_use]
 pub fn pure_functions_for_path(path: &Path) -> Vec<String> {
-  let start = if path.is_dir() {
-    path.to_path_buf()
-  } else {
-    path
-      .parent()
-      .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf)
-  };
-  for dir in start.ancestors() {
-    if let Ok(text) = fs::read_to_string(dir.join("package.json")) {
-      return pure_functions_from_package_json(&text);
-    }
-  }
-  Vec::new()
+  togi_db::manifest::nearest_package_json(path)
+    .map_or_else(Vec::new, |manifest| manifest.pure_functions())
 }
 
 /// Parses the `togi.pureFunctions` list out of `package.json` text.
@@ -304,19 +253,7 @@ pub fn pure_functions_for_path(path: &Path) -> Vec<String> {
 /// counts, every other shape reads as no list.
 #[must_use]
 pub fn pure_functions_from_package_json(text: &str) -> Vec<String> {
-  let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
-    return Vec::new();
-  };
-  match parsed
-    .get("togi")
-    .and_then(|togi| togi.get("pureFunctions"))
-  {
-    Some(serde_json::Value::Array(items)) => items
-      .iter()
-      .filter_map(|item| item.as_str().map(ToOwned::to_owned))
-      .collect(),
-    _ => Vec::new(),
-  }
+  togi_db::manifest::PackageManifest::from_text(text).pure_functions()
 }
 
 /// The declared `"type"` for `path`.
@@ -327,26 +264,13 @@ pub fn pure_functions_from_package_json(text: &str) -> Vec<String> {
 /// string `"type"`.
 #[must_use]
 pub fn package_type_for_path(path: &Path) -> Option<String> {
-  let start = if path.is_dir() {
-    path.to_path_buf()
-  } else {
-    path
-      .parent()
-      .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf)
-  };
-  for dir in start.ancestors() {
-    if let Ok(text) = fs::read_to_string(dir.join("package.json")) {
-      return package_type_from_package_json(&text);
-    }
-  }
-  None
+  togi_db::manifest::nearest_package_json(path).and_then(|manifest| manifest.package_type())
 }
 
 /// Parses the declared `"type"` out of `package.json` text.
 #[must_use]
 pub fn package_type_from_package_json(text: &str) -> Option<String> {
-  let parsed = serde_json::from_str::<serde_json::Value>(text).ok()?;
-  parsed.get("type")?.as_str().map(ToOwned::to_owned)
+  togi_db::manifest::PackageManifest::from_text(text).package_type()
 }
 
 #[cfg(test)]
@@ -366,6 +290,10 @@ mod package_type_tests {
     assert_eq!(package_type_from_package_json("{\"name\":\"app\"}"), None);
     assert_eq!(package_type_from_package_json("{\"type\":true}"), None);
     assert_eq!(package_type_from_package_json("not json"), None);
+    assert_eq!(
+      package_type_from_package_json("\u{feff}{\"type\":\"module\"}").as_deref(),
+      Some("module")
+    );
   }
 }
 
@@ -380,6 +308,9 @@ mod no_std_tests {
     assert!(!no_std_from_package_json("{\"togi\":{\"no_std\":true}}"));
     assert!(!no_std_from_package_json("{\"togi\":{\"noStd\":\"true\"}}"));
     assert!(!no_std_from_package_json("not json"));
+    assert!(no_std_from_package_json(
+      "\u{feff}{\"togi\":{\"noStd\":true}}"
+    ));
   }
 
   #[test]
@@ -429,6 +360,10 @@ mod pure_functions_tests {
     assert_eq!(
       pure_functions_from_package_json("{\"togi\":{\"pureFunctions\":\"cfgPure\"}}"),
       empty
+    );
+    assert_eq!(
+      pure_functions_from_package_json("\u{feff}{\"togi\":{\"pureFunctions\":[\"cfgPure\"]}}"),
+      ["cfgPure"]
     );
   }
 }

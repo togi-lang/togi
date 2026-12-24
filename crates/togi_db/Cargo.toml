@@ -17,4 +17,5 @@ workspace = true
 biome_rowan.workspace = true
 miette.workspace = true
 salsa.workspace = true
+serde_json.workspace = true
 togi_syntax.workspace = true

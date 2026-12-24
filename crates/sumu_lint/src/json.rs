@@ -1,4 +1,7 @@
 //! JSON reading for `package.json` rule loading, via `serde_json`.
+//!
+//! Delegates to the single manifest loader in `togi_db::manifest`
+//! (behavior identical, including parse-error strings).
 
 /// A parsed JSON value.
 pub use serde_json::Value as Json;
@@ -10,11 +13,10 @@ pub use serde_json::Value as Json;
 /// honoured rather than silently dropped.
 #[must_use]
 pub fn parse_json(text: &str) -> Option<Json> {
-  parse_json_strict(text).ok()
+  togi_db::manifest::parse_json(text)
 }
 
 /// Parses JSON text, reporting the parse error on failure.
 pub fn parse_json_strict(text: &str) -> Result<Json, String> {
-  let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-  serde_json::from_str(text).map_err(|error| error.to_string())
+  togi_db::manifest::parse_json_strict(text)
 }
