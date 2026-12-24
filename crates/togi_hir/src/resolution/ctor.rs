@@ -307,17 +307,25 @@ fn bare_pkg_decl(
   let mut pkg_dir = None;
   for anc in std::path::Path::new(root).ancestors() {
     let cand = anc.join("node_modules").join(&pkg);
-    if cand.join("package.json").is_file() || cand.is_dir() {
+    if togi_db::external_is_file(
+      db,
+      package,
+      togi_db::external::path_key(&cand.join("package.json")),
+    ) || cand.is_dir()
+    {
       pkg_dir = Some(cand);
       break;
     }
   }
   let pkg_dir = pkg_dir?;
-  let pkg_json: Option<serde_json::Value> = std::fs::read_to_string(pkg_dir.join("package.json"))
-    .ok()
-    .and_then(|text| serde_json::from_str(&text).ok());
-  let dts = bare_pkg_dts(&pkg_dir, pkg_json.as_ref(), &sub)?;
-  let text = std::fs::read_to_string(&dts).ok()?;
+  let pkg_json: Option<serde_json::Value> = togi_db::external_text(
+    db,
+    package,
+    togi_db::external::path_key(&pkg_dir.join("package.json")),
+  )
+  .and_then(|text| serde_json::from_str(&text).ok());
+  let dts = bare_pkg_dts(db, package, &pkg_dir, pkg_json.as_ref(), &sub)?;
+  let text = togi_db::external_text(db, package, togi_db::external::path_key(&dts))?;
   if !interface_readable(&text) {
     return None;
   }
@@ -389,6 +397,8 @@ fn interface_readable(text: &str) -> bool {
   reason = "one branch per exports shape, mirroring `togi_types` resolution"
 )]
 fn bare_pkg_dts(
+  db: &dyn Db,
+  package: Package,
   pkg_dir: &std::path::Path,
   pkg_json: Option<&serde_json::Value>,
   sub: &str,
@@ -509,7 +519,9 @@ fn bare_pkg_dts(
       push_candidate(&format!("./{sub}"));
     }
   }
-  cands.into_iter().find(|path| path.is_file())
+  cands
+    .into_iter()
+    .find(|path| togi_db::external_is_file(db, package, togi_db::external::path_key(path)))
 }
 
 /// The string leaves of an exports value, `types`-condition first

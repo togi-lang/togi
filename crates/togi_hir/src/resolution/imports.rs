@@ -174,12 +174,12 @@ fn exports_boundary_diagnostic(
   let mut found = None;
   for anc in base.ancestors() {
     let cand = anc.join("node_modules").join(&pkg).join("package.json");
-    if cand.is_file() {
+    if togi_db::external_is_file(db, package, togi_db::external::path_key(&cand)) {
       found = Some(cand);
       break;
     }
   }
-  let text = std::fs::read_to_string(found?).ok()?;
+  let text = togi_db::external_text(db, package, togi_db::external::path_key(&found?))?;
   let keys = exports_keys(&text)?;
   let wanted = if sub.is_empty() {
     ".".to_owned()
