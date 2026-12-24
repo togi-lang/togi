@@ -313,6 +313,11 @@ pub struct Emitter<'a> {
   pub ctl_used_async: bool,
   pub ctl_used_gen: bool,
   pub ctl_used_async_gen: bool,
+  /// Whether a driven generator call (`drive_gen_call` or the
+  /// non-generator arm of `poly_call_expr`) asserted `step.done`
+  /// through the `_togi_ctl_done` helper, so that helper is emitted
+  /// once per module in the `ctl` prefix slot.
+  pub ctl_done_used: bool,
   /// Callee expression arena indices (current body) naming an
   /// effect-polymorphic top-level function (its declared row has a
   /// variable): emitted as a generator, so call sites delegate or

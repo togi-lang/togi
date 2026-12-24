@@ -137,8 +137,8 @@ fn poly_ctl_abort_resume_pure_and_fn_log() {
     "the var-row callee must be runtime-checked, got:\n{code}"
   );
   assert!(
-    code.contains(".next().value"),
-    "the pure call site must drive the generator, got:\n{code}"
+    code.contains("_togi_ctl_done(") && code.contains(".next()"),
+    "the pure call site must drive the generator to its return, got:\n{code}"
   );
   assert!(
     !stdout.contains("undefined::undefined"),
@@ -293,8 +293,8 @@ console.log(JSON.stringify(cb([3, 4], x => x * 2)))
   let (code, stdout) = compile_and_run("alias", &source);
   assert_eq!(stdout, "[2,4,6]\n[20,7]\n[6,8]\n");
   assert!(
-    code.contains(".next().value"),
-    "the coerced callback must drive the generator, got:\n{code}"
+    code.contains("_togi_ctl_done(") && code.contains(".next()"),
+    "the coerced callback must drive the generator to its return, got:\n{code}"
   );
 }
 
@@ -344,8 +344,45 @@ console.log(handle callEff((n: Int) => {
   let (code, stdout) = compile_and_run("async-poly", source);
   assert_eq!(stdout, "22\n");
   assert!(
-    code.contains("__togi_async_gen"),
-    "the async generator hand-off marker must be emitted, got:\n{code}"
+    code.contains("Symbol.for('togi.ctl.asyncGen')"),
+    "the async generator hand-off marker must be emitted branded, got:\n{code}"
+  );
+  assert!(
+    !code.contains("__togi_async_gen"),
+    "the unbranded string-key marker must not be emitted, got:\n{code}"
+  );
+}
+
+/// Step-done assert: a JavaScript generator passed as the callback
+/// to a polymorphic callee yields on its first step, so the pure
+/// (non-generator) drive of `mapEff` must raise the done error
+/// instead of leaking the yielded value as the mapped result.
+#[test]
+fn poly_first_yield_js_generator_raises_done_error() {
+  let source = format!(
+    "{SOURCE_PREFIX}\
+let genFn: fn(Int) -> Int = eval(r'(function* (x) {{ yield x + 100; return x + 2 }})')
+
+let r: Result<Array<Int>, Unknown> = mapEff([1], genFn).try
+console.log(r.ok)
+console.log(r.error.message)
+
+console.log(JSON.stringify(mapEff([1, 2], x => x * 2)))
+"
+  );
+  let (code, stdout) = compile_and_run("first-yield", &source);
+  assert_eq!(
+    stdout, "false\ntogi: generator yielded instead of returning\n[2,4]\n",
+    "a first-yield JS generator raises the done error; pure calls still work"
+  );
+  assert!(
+    code.contains("function _togi_ctl_done($step)"),
+    "the done-assert helper must be emitted once, got:\n{code}"
+  );
+  assert_eq!(
+    code.matches("function _togi_ctl_done($step)").count(),
+    1,
+    "the done-assert helper must be defined exactly once, got:\n{code}"
   );
 }
 

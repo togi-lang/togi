@@ -11,7 +11,7 @@ function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
     while (!_t6.done) {
       const _t7 = _t6.value;
       if (!$handled.includes(_t7.effect)) {
-        throw { forward: _t7 };
+        throw { [Symbol.for('togi.ctl.forward')]: _t7 };
       }
       const _t8 = $handlers[_t7.effect][_t7.op];
       let _t9 = false;
@@ -23,8 +23,12 @@ function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
         _t9 = true;
         return _t3(_t13);
       };
-      const _t14 = _t8(..._t7.args, _t12);
-      _t10 = false;
+      let _t14;
+      try {
+        _t14 = _t8(..._t7.args, _t12);
+      } finally {
+        _t10 = false;
+      }
       return _t14;
     }
     return $onReturn ? $onReturn(_t6.value) : _t6.value;
@@ -58,15 +62,16 @@ function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
           _t4 = _t24 ? _t3(_t23) : _t16(..._t15.args, _t19);
           _t22 = true;
         } catch (_t25) {
-          if (_t25 && _t25.forward) {
-            const _t26 = _t25.forward;
+          if (_t25 && _t25[Symbol.for('togi.ctl.forward')]) {
+            const _t26 = _t25[Symbol.for('togi.ctl.forward')];
             throw new Error('unhandled effect ' + _t26.effect + ('::' + _t26.op));
           } else {
             throw _t25;
           }
+        } finally {
+          _t18 = false;
         }
       }
-      _t18 = false;
       break;
     }
   }

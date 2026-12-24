@@ -131,7 +131,7 @@ impl EmitOutput {
 /// (ADR-0016). `fn` operations and `handle` emit by evidence passing
 /// (ADR-0007, see the module docs), so they produce no diagnostics
 /// here; emission refuses while any of these exist.
-#[salsa::tracked(returns(clone), no_eq)]
+#[salsa::tracked(returns(clone))]
 pub fn effect_codegen_diagnostics(
   db: &dyn Db,
   package: Package,
@@ -287,6 +287,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     ctl_used_async: false,
     ctl_used_gen: false,
     ctl_used_async_gen: false,
+    ctl_done_used: false,
     poly_callee_exprs: BTreeSet::new(),
     poly_alias_init_exprs: BTreeSet::new(),
     poly_temp,

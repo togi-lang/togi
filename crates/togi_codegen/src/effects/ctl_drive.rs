@@ -7,12 +7,14 @@ use oxc_ast::ast::{
   Expression,
   FunctionType,
   LogicalOperator,
+  ObjectPropertyKind,
+  PropertyKey,
   Statement,
   UnaryOperator,
   VariableDeclarationKind,
 };
 use oxc_span::{SPAN, Span};
-use togi_hir::{Body, BodySourceMap, ExprId};
+use togi_hir::{Body, BodySourceMap, ExprId, NeverKind};
 
 use crate::emitter::Emitter;
 
@@ -98,27 +100,150 @@ impl<'a> Emitter<'a> {
     Expression::new_boolean_literal(span, value, &self.builder)
   }
 
-  /// `$step.value && $step.value.__togi_async_gen`: a sync
-  /// generator delegated an `AsyncGenerator` result (a polymorphic
-  /// callback instantiated with `Async + ctl`) yields this marker
-  /// instead of `yield*`-ing it, for the async trampoline to
-  /// drive on its behalf.
+  /// `Symbol.for(key)`: the global-registry brand for a `ctl`
+  /// protocol object. The registry is required because a branded
+  /// object crosses modules through `yield*` delegation, so a
+  /// per-module `Symbol()` would not compare equal at the receiver.
+  fn ctl_symbol_for(&self, span: Span, key: &str) -> Expression<'a> {
+    let callee = self.member_expr(span, self.ident_expr(span, "Symbol"), "for");
+    self.call_expr(span, callee, vec![Expression::new_string_literal(
+      span,
+      self.alloc(key),
+      None,
+      &self.builder,
+    )])
+  }
+
+  /// `base[Symbol.for(key)]` as a computed member expression.
+  fn ctl_branded_member(&self, span: Span, base: Expression<'a>, key: &str) -> Expression<'a> {
+    Expression::new_computed_member_expression(
+      span,
+      base,
+      self.ctl_symbol_for(span, key),
+      false,
+      &self.builder,
+    )
+  }
+
+  /// `{ [Symbol.for(key)]: value }`: a `ctl` protocol object
+  /// branded so user objects with colliding string keys can never
+  /// be mistaken for it.
+  fn ctl_branded_object(&self, span: Span, key: &str, value: Expression<'a>) -> Expression<'a> {
+    let mut properties = ArenaVec::new_in(&self.builder);
+    let property_key = PropertyKey::from(self.ctl_symbol_for(span, key));
+    properties.push(ObjectPropertyKind::ObjectProperty(
+      oxc_ast::ast::ObjectProperty::boxed(span, property_key, value, false, &self.builder),
+    ));
+    Expression::new_object_expression(span, properties, &self.builder)
+  }
+
+  /// `{ [Symbol.for('togi.ctl.forward')]: value }`: the thrown
+  /// forward carrying an unhandled request (or a marker step) to
+  /// the enclosing handle.
+  pub fn ctl_forward_object(&self, span: Span, value: Expression<'a>) -> Expression<'a> {
+    self.ctl_branded_object(span, "togi.ctl.forward", value)
+  }
+
+  /// `{ [Symbol.for('togi.ctl.asyncGen')]: value }`: the marker a
+  /// sync generator yields instead of `yield*`-ing an
+  /// `AsyncGenerator` result, for the async trampoline to drive.
+  pub fn ctl_async_gen_object(&self, span: Span, value: Expression<'a>) -> Expression<'a> {
+    self.ctl_branded_object(span, "togi.ctl.asyncGen", value)
+  }
+
+  /// `base[Symbol.for('togi.ctl.forward')]`: the forwarded payload
+  /// of a branded forward throw.
+  fn ctl_forward_value(&self, span: Span, base: Expression<'a>) -> Expression<'a> {
+    self.ctl_branded_member(span, base, "togi.ctl.forward")
+  }
+
+  /// The `ctl` done-assert helper name (`_togi_ctl_done`), in the
+  /// same prefix slot as the trampoline helpers.
+  pub fn ctl_done_helper_name(&self) -> String {
+    format!("{}done", self.ctl_prefix)
+  }
+
+  /// `_togi_ctl_done(step)`: registers the helper for emission and
+  /// asserts the driven step finished, returning its value.
+  pub fn ctl_done_call(&mut self, span: Span, step: Expression<'a>) -> Expression<'a> {
+    self.ctl_done_used = true;
+    let name = self.ctl_done_helper_name();
+    self.call_expr(span, self.ident_expr(span, &name), vec![step])
+  }
+
+  /// `function _togi_ctl_done($step) { if (!$step.done) { throw new
+  /// Error('togi: generator yielded instead of returning'); }
+  /// return $step.value; }`: the one-shot drive of a known
+  /// generator must land on its return, never leak a yielded value.
+  pub fn ctl_done_helper_statement(&self, span: Span) -> Statement<'a> {
+    const STEP: &str = "$step";
+    let body: Vec<Statement<'a>> = vec![
+      Statement::new_if_statement(
+        span,
+        self.ctl_not(
+          span,
+          self.member_expr(span, self.ident_expr(span, STEP), "done"),
+        ),
+        self.block_statement(span, vec![self.throw_statement(
+          span,
+          NeverKind::Panic,
+          Some(Expression::new_string_literal(
+            span,
+            self.alloc("togi: generator yielded instead of returning"),
+            None,
+            &self.builder,
+          )),
+        )]),
+        None,
+        &self.builder,
+      ),
+      Statement::new_return_statement(
+        span,
+        Some(self.member_expr(span, self.ident_expr(span, STEP), "value")),
+        &self.builder,
+      ),
+    ];
+    let name = self.ctl_done_helper_name();
+    let id = oxc_ast::ast::BindingIdentifier::new(span, self.ident(&name), &self.builder);
+    let params = self.formal_params(&[STEP.to_owned()], &[], span);
+    Statement::from(Declaration::new_function_declaration(
+      span,
+      FunctionType::FunctionDeclaration,
+      Some(id),
+      false,
+      false,
+      false,
+      None,
+      None,
+      params,
+      None,
+      Some(self.function_body_boxed(span, body)),
+      &self.builder,
+    ))
+  }
+
+  /// `$step.value && $step.value[Symbol.for('togi.ctl.asyncGen')]`:
+  /// a sync generator delegated an `AsyncGenerator` result (a
+  /// polymorphic callback instantiated with `Async + ctl`) yields
+  /// this branded marker instead of `yield*`-ing it, for the async
+  /// trampoline to drive on its behalf. Gated on the symbol only,
+  /// so a user object with a colliding string key is never driven.
   fn ctl_async_gen_check(&self, span: Span, step_var: &str) -> Expression<'a> {
     let value = || self.member_expr(span, self.ident_expr(span, step_var), "value");
     Expression::new_logical_expression(
       span,
       value(),
       LogicalOperator::And,
-      self.member_expr(span, value(), "__togi_async_gen"),
+      self.ctl_branded_member(span, value(), "togi.ctl.asyncGen"),
       &self.builder,
     )
   }
 
-  /// `$step.value.__togi_async_gen`: the inner async generator a
-  /// marker step carries.
+  /// `$step.value[Symbol.for('togi.ctl.asyncGen')]`: the inner
+  /// async generator a marker step carries.
   fn ctl_async_gen_value(&self, span: Span, step_var: &str) -> Expression<'a> {
     let value = self.member_expr(span, self.ident_expr(span, step_var), "value");
-    self.member_expr(span, value, "__togi_async_gen")
+    self.ctl_branded_member(span, value, "togi.ctl.asyncGen")
   }
 
   /// `(x) => x`: the identity `onReturn` for driving an inner
@@ -166,7 +291,7 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// The `if ($step.value.__togi_async_gen) { … }` branch body for
+  /// The `if ($step.value[Symbol.for('togi.ctl.asyncGen')]) { … }` branch body for
   /// a marker step: drive the inner async generator with the same
   /// handlers and resume `$gen` (`gen_var`) with its result
   /// (`forward_on_marker`, for `$drive` in the generator helper:
@@ -190,15 +315,10 @@ impl<'a> Emitter<'a> {
     if outer_gen && forward_on_marker {
       return vec![Statement::new_throw_statement(
         span,
-        {
-          let mut properties = ArenaVec::new_in(&self.builder);
-          properties.push(self.field_property(
-            span,
-            "forward",
-            self.member_expr(span, self.ident_expr(span, step_var), "value"),
-          ));
-          Expression::new_object_expression(span, properties, &self.builder)
-        },
+        self.ctl_forward_object(
+          span,
+          self.member_expr(span, self.ident_expr(span, step_var), "value"),
+        ),
         &self.builder,
       )];
     }
@@ -289,8 +409,9 @@ impl<'a> Emitter<'a> {
   }
 
   /// One `$drive` iteration: dispatch the yielded request to its
-  /// handler and return the handler's result (or throw
-  /// `{ forward: req }` for an unhandled effect).
+  /// handler and return the handler's result (or throw the branded
+  /// `{ [Symbol.for('togi.ctl.forward')]: req }` for an unhandled
+  /// effect).
   #[allow(
     clippy::too_many_arguments,
     reason = "the trampoline temporaries bundled like the other lowering helpers"
@@ -350,11 +471,7 @@ impl<'a> Emitter<'a> {
       self.ctl_not(span, self.ctl_handled_check(span, handled_var, drive_req)),
       self.block_statement(span, vec![Statement::new_throw_statement(
         span,
-        {
-          let mut properties = ArenaVec::new_in(&self.builder);
-          properties.push(self.field_property(span, "forward", self.ident_expr(span, drive_req)));
-          Expression::new_object_expression(span, properties, &self.builder)
-        },
+        self.ctl_forward_object(span, self.ident_expr(span, drive_req)),
         &self.builder,
       )]),
       None,
@@ -391,17 +508,29 @@ impl<'a> Emitter<'a> {
         is_async,
       )),
     ));
-    drive_loop.push(self.variable_statement(
+    // The handler runs inside `try`/`finally` so a throwing or
+    // rejecting handler still ends the one-shot `resume`'s
+    // liveness before the exception propagates.
+    drive_loop.push(self.declare_temp(span, drive_out));
+    drive_loop.push(Statement::new_try_statement(
       span,
-      VariableDeclarationKind::Const,
-      drive_out,
-      Some(self.ctl_maybe_await(
+      self.block_boxed(span, vec![self.assign_to(
         span,
-        self.ctl_handler_call(span, drive_handler, drive_req, drive_resume),
-        is_async,
-      )),
+        drive_out,
+        self.ctl_maybe_await(
+          span,
+          self.ctl_handler_call(span, drive_handler, drive_req, drive_resume),
+          is_async,
+        ),
+      )]),
+      None,
+      Some(self.block_boxed(span, vec![self.assign_to(
+        span,
+        drive_live,
+        self.ctl_bool(span, false),
+      )])),
+      &self.builder,
     ));
-    drive_loop.push(self.assign_to(span, drive_live, self.ctl_bool(span, false)));
     drive_loop.push(Statement::new_return_statement(
       span,
       Some(self.ident_expr(span, drive_out)),
@@ -412,7 +541,7 @@ impl<'a> Emitter<'a> {
 
   /// The trampoline's `$drive` arrow: feeds a resumed value into the
   /// generator and dispatches each yielded request to its handler,
-  /// throwing `{ forward: req }` for an unhandled effect (the
+  /// throwing the branded forward for an unhandled effect (the
   /// enclosing inline loop catches and re-yields it).
   #[allow(
     clippy::too_many_arguments,
@@ -512,6 +641,9 @@ impl<'a> Emitter<'a> {
   ) -> oxc_allocator::ArenaBox<'a, oxc_ast::ast::CatchClause<'a>> {
     let error_var = self.fresh_temp();
     let bad_var = self.fresh_temp();
+    // The forward gate reads the branded symbol key only, so a
+    // user-thrown plain `{ forward: … }` object propagates untouched
+    // instead of being mistaken for an unhandled request.
     let catch_forward: Vec<Statement<'a>> = if outer_gen {
       vec![
         self.assign_to(
@@ -520,7 +652,7 @@ impl<'a> Emitter<'a> {
           self.yield_expr(
             span,
             false,
-            self.member_expr(span, self.ident_expr(span, &error_var), "forward"),
+            self.ctl_forward_value(span, self.ident_expr(span, &error_var)),
           ),
         ),
         self.assign_to(span, has_feed_var, self.ctl_bool(span, true)),
@@ -531,7 +663,7 @@ impl<'a> Emitter<'a> {
           span,
           VariableDeclarationKind::Const,
           &bad_var,
-          Some(self.member_expr(span, self.ident_expr(span, &error_var), "forward")),
+          Some(self.ctl_forward_value(span, self.ident_expr(span, &error_var))),
         ),
         self.ctl_unhandled_throw(span, &bad_var),
       ]
@@ -542,7 +674,7 @@ impl<'a> Emitter<'a> {
         span,
         self.ident_expr(span, &error_var),
         LogicalOperator::And,
-        self.member_expr(span, self.ident_expr(span, &error_var), "forward"),
+        self.ctl_forward_value(span, self.ident_expr(span, &error_var)),
         &self.builder,
       ),
       self.block_statement(span, catch_forward),
@@ -629,6 +761,10 @@ impl<'a> Emitter<'a> {
         has_feed_var,
         Some(self.ctl_bool(span, false)),
       ),
+      // The `finally` ends the one-shot `resume`'s liveness on
+      // every exit — return, forward retry, or a handler throw
+      // the `catch` rethrows — so a captured `resume` is dead the
+      // moment its handler leaves, however it leaves.
       Statement::new_while_statement(
         span,
         self.ctl_not(span, self.ident_expr(span, settled_var)),
@@ -636,7 +772,11 @@ impl<'a> Emitter<'a> {
           span,
           self.block_boxed(span, try_block),
           Some(catch_clause),
-          None,
+          Some(self.block_boxed(span, vec![self.assign_to(
+            span,
+            live_var,
+            self.ctl_bool(span, false),
+          )])),
           &self.builder,
         )]),
         &self.builder,
@@ -670,10 +810,7 @@ impl<'a> Emitter<'a> {
     ]
     .into_iter()
     .chain(retry_loop)
-    .chain([
-      self.assign_to(span, live_var, self.ctl_bool(span, false)),
-      Statement::new_break_statement(SPAN, None, &self.builder),
-    ])
+    .chain([Statement::new_break_statement(SPAN, None, &self.builder)])
     .collect()
   }
 
@@ -916,6 +1053,9 @@ impl<'a> Emitter<'a> {
   /// emitted after the imports like the cached-`None` consts.
   pub fn ctl_helper_statements(&mut self, span: Span) -> Vec<Statement<'a>> {
     let mut helpers = Vec::new();
+    if self.ctl_done_used {
+      helpers.push(self.ctl_done_helper_statement(span));
+    }
     if self.ctl_used_sync {
       helpers.push(self.ctl_helper_statement(span, false, false));
     }

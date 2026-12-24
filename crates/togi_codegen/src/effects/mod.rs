@@ -218,16 +218,17 @@ impl<'a> Emitter<'a> {
   }
 
   /// `(_t = call, check ? yield* _t : _t)` in generator context, or
-  /// `(_t = call, check ? _t.next().value : _t)` (awaited when
-  /// async) outside it: a polymorphic callee returns either a plain
+  /// `(_t = call, check ? _togi_ctl_done(_t.next()) : _t)` (awaited
+  /// when async) outside it: a polymorphic callee returns either a plain
   /// value or a generator, decided at runtime. Inside a generator
   /// the check is three-way: an `AsyncGenerator` result (the row
   /// instantiated with `Async + ctl` by a callback the caller
   /// cannot see) cannot be `yield*`-delegated from a sync generator
   /// (`TypeError: yield* … is not iterable`), so it is handed to
   /// the enclosing async `ctl` trampoline as
-  /// `yield { __togi_async_gen: _t }` for it to drive with the same
-  /// handlers; a sync generator delegates with `yield*`.
+  /// `yield { [Symbol.for('togi.ctl.asyncGen')]: _t }` for it to
+  /// drive with the same handlers; a sync generator delegates with
+  /// `yield*`.
   fn poly_call_expr(&mut self, span: Span, call: Expression<'a>, is_async: bool) -> Expression<'a> {
     self.poly_temp_used = true;
     let assign = Expression::new_assignment_expression(
@@ -251,29 +252,27 @@ impl<'a> Emitter<'a> {
         self.yield_expr(
           span,
           false,
-          self.make_object(span, vec![(
-            "__togi_async_gen".to_owned(),
-            self.ident_expr(span, &self.poly_temp.clone()),
-          )]),
+          self.ctl_async_gen_object(span, self.ident_expr(span, &self.poly_temp.clone())),
         ),
         inner,
         &self.builder,
       )
     } else {
+      // Outside generator context a polymorphic result is driven
+      // exactly one step, so that step must be its return: the
+      // done-assert helper raises instead of leaking a yielded
+      // value (a first-yield JS generator, say) as the result.
       let next_call = self.call_expr(
         span,
         self.member_expr(span, self.ident_expr(span, &self.poly_temp.clone()), "next"),
         Vec::new(),
       );
-      if is_async {
-        self.member_expr(
-          span,
-          Expression::new_await_expression(span, next_call, &self.builder),
-          "value",
-        )
+      let step = if is_async {
+        Expression::new_await_expression(span, next_call, &self.builder)
       } else {
-        self.member_expr(span, next_call, "value")
-      }
+        next_call
+      };
+      self.ctl_done_call(span, step)
     };
     let conditional = if self.in_gen {
       value
@@ -292,20 +291,19 @@ impl<'a> Emitter<'a> {
     Expression::new_sequence_expression(span, expressions, &self.builder)
   }
 
-  /// `<callee>(…).next().value` (awaited when async `is_async`):
-  /// drives a known generator (an effect-polymorphic named function)
-  /// called outside generator context straight to its return.
-  fn drive_gen_call(&self, span: Span, call: Expression<'a>, is_async: bool) -> Expression<'a> {
+  /// `_togi_ctl_done(<callee>(…).next())` (awaited when async
+  /// `is_async`): drives a known generator (an effect-polymorphic
+  /// named function) called outside generator context straight to
+  /// its return, asserting the step is done so a yielded value
+  /// raises instead of leaking as the result.
+  fn drive_gen_call(&mut self, span: Span, call: Expression<'a>, is_async: bool) -> Expression<'a> {
     let next_call = self.call_expr(span, self.member_expr(span, call, "next"), Vec::new());
-    if is_async {
-      self.member_expr(
-        span,
-        Expression::new_await_expression(span, next_call, &self.builder),
-        "value",
-      )
+    let step = if is_async {
+      Expression::new_await_expression(span, next_call, &self.builder)
     } else {
-      self.member_expr(span, next_call, "value")
-    }
+      next_call
+    };
+    self.ctl_done_call(span, step)
   }
 
   /// A call to a generator callee in generator context delegates to
@@ -496,7 +494,7 @@ impl<'a> Emitter<'a> {
     self.evidence_forwarding_arrow(span, id, value)
   }
 
-  /// `(a, …) => value(a, …, $evidence).next().value` for a
+  /// `(a, …) => _togi_ctl_done(value(a, …, $evidence).next())` for a
   /// polymorphic generator function used at a concrete
   /// non-`ctl` type (see [`Self::evidence_bound_value`]): the
   /// evidence is captured where one is in scope, or taken as a

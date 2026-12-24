@@ -38,6 +38,14 @@ fn rendered(diagnostics: &[togi_db::Diagnostic], name: &str, source: &str) -> St
 /// emitted JavaScript under node as an ES module, and returns
 /// `(emitted code, stdout)`.
 fn compile_and_run(case: &str, source: &str) -> (String, String) {
+  compile_and_run_appended(case, source, "")
+}
+
+/// Like [`compile_and_run`], but `appended` JavaScript runs after the
+/// emitted module in the same scope, so a test can drive the emitted
+/// `ctl` trampoline helper directly with hostile protocol objects a
+/// checked togi program cannot construct.
+fn compile_and_run_appended(case: &str, source: &str, appended: &str) -> (String, String) {
   let db = Database::default();
   let file = SourceFile::new(&db, "main.tg".to_owned(), source.to_owned(), FileKind::Tg);
   let package = Package::new(&db, String::new(), vec![file]);
@@ -58,7 +66,7 @@ fn compile_and_run(case: &str, source: &str) -> (String, String) {
   // ESM, so top-level `.await` runs (and `export` would too).
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("main.js");
-  fs::write(&js_path, &code).unwrap();
+  fs::write(&js_path, format!("{code}{appended}")).unwrap();
   fs::write(dir.join("main.js.map"), &source_map).unwrap();
   let output = Command::new(node_path()).arg(&js_path).output().unwrap();
   assert!(
@@ -623,5 +631,122 @@ console.log(handle layer() {
   assert!(
     !code.contains("_togi_ctl_handle"),
     "a module without ctl handles must emit no helper, got:\n{code}"
+  );
+}
+
+/// Hostile input: a handler throwing a plain `{ forward: … }` object
+/// (the pre-branding wire shape) must propagate untouched instead of
+/// being mistaken for an unhandled-effect forward.
+#[test]
+fn hostile_plain_forward_throw_propagates_untouched() {
+  let source = "\
+effect Ask {
+  ctl ask() -> Int
+}
+
+fn get() -> Int with Ask {
+  ask() + 1
+}
+
+let hostile: Result<Unknown, Unknown> = handle get() {
+  ask() => eval(r'throw ({forward: {effect: \"Ask\", op: \"ask\", args: []}})')
+}.try
+console.log(hostile.ok)
+console.log(JSON.stringify(hostile.error))
+";
+  let (code, stdout) = compile_and_run("hostile-forward", source);
+  assert_eq!(
+    stdout, "false\n{\"forward\":{\"effect\":\"Ask\",\"op\":\"ask\",\"args\":[]}}\n",
+    "the plain forward object must propagate as-is"
+  );
+  assert!(
+    code.contains("Symbol.for('togi.ctl.forward')"),
+    "forward throws and catches must be branded, got:\n{code}"
+  );
+  assert!(
+    !code.contains("{ forward:"),
+    "no string-key forward object may remain, got:\n{code}"
+  );
+}
+
+/// Hostile input: a handler that captures its one-shot `resume` and
+/// then throws must leave that `resume` dead — calling it afterwards
+/// raises the resume-once error instead of re-entering `$drive`.
+#[test]
+fn captured_resume_is_dead_after_handler_throws() {
+  let source = "\
+effect Ask {
+  ctl ask() -> Int
+}
+
+fn get() -> Int with Ask {
+  ask() + 1
+}
+
+let handled: Result<Int, Unknown> = handle get() {
+  ask() => {
+    eval('globalThis.__togi_captured_resume = resume')
+    eval('throw \"handler-boom\"')
+  }
+}.try
+console.log(handled.ok)
+console.log(handled.error)
+
+let after: Result<Unknown, Unknown> = eval('globalThis.__togi_captured_resume(21)').try
+console.log(after.ok)
+console.log(after.error.message)
+";
+  let (_code, stdout) = compile_and_run("captured-resume", source);
+  assert_eq!(
+    stdout, "false\nhandler-boom\nfalse\ntogi: resume called more than once\n",
+    "the handler throw propagates and the captured resume stays dead"
+  );
+}
+
+/// Hostile input: a yielded plain `{ __togi_async_gen: fake }` object
+/// (the pre-branding marker shape) must not be driven as a generator
+/// by the async trampoline.
+#[test]
+fn hostile_string_key_async_gen_marker_is_not_driven() {
+  let source = format!(
+    "\
+effect Ask {{
+  ctl ask() -> Int
+}}
+
+{DELAYED}
+fn work() -> Int with Async + Ask + Js {{
+  let v = delayed(10).await
+  ask() + v
+}}
+
+console.log(handle work().await {{
+  ask() => resume(21)
+}})
+"
+  );
+  let appended = "\
+const fake = { calls: 0, next: async () => { fake.calls += 1; return { done: true, value: 999 }; } };
+function* hostile() { yield { __togi_async_gen: fake }; return 7; }
+try {
+  const r = await _togi_ctl_handle_async(hostile(), {}, ['Ask'], null);
+  console.log('unexpected-result', r);
+} catch (e) {
+  console.log('caught', e.message);
+}
+console.log('fake-calls', fake.calls);
+";
+  let (code, stdout) = compile_and_run_appended("hostile-async-gen", &source, appended);
+  assert_eq!(
+    stdout, "31\ncaught unhandled effect undefined::undefined\nfake-calls 0\n",
+    "the string-key marker is an ordinary unhandled yield, never driven"
+  );
+  assert!(
+    code.contains("Symbol.for('togi.ctl.asyncGen')"),
+    "the async-gen marker must be branded, got:\n{code}"
+  );
+  assert!(
+    !code.contains("__togi_async_gen"),
+    "no string-key async-gen marker may remain, got:\n{code}"
   );
 }

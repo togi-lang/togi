@@ -442,6 +442,7 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     ctl_used_async: false,
     ctl_used_gen: false,
     ctl_used_async_gen: false,
+    ctl_done_used: false,
     poly_temp: poly_temp_name(&ctx.all_user_names),
     poly_temp_used: false,
   };
