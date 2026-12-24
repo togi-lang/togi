@@ -78,23 +78,13 @@ fn pkg_dir_of(root: &str, pkg: &str) -> Option<PathBuf> {
 /// source order (attributes before `fn` are skipped over).
 fn togi_fn_tag_names(text: &str) -> Vec<String> {
   let mut names = Vec::new();
-  let mut rest = text;
-  while let Some(index) = rest.find("@togi") {
-    let after = &rest[index + "@togi".len() ..];
-    if let Some(fn_at) = after.find("fn ") {
-      let name_text = after[fn_at + 3 ..].trim_start();
-      let end = name_text
-        .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
-        .unwrap_or(name_text.len());
-      let name = &name_text[.. end];
-      if !name.is_empty()
-        && name_text[end ..].starts_with(['(', '<'])
-        && !names.contains(&name.to_owned())
-      {
-        names.push(name.to_owned());
-      }
+  for signature in togi_db::dts_surface::tag_signatures(text, "fn") {
+    if let Some((name, rest)) = togi_db::dts_surface::decl_name_and_rest(&signature)
+      && rest.starts_with(['(', '<'])
+      && !names.contains(&name.to_owned())
+    {
+      names.push(name.to_owned());
     }
-    rest = after;
   }
   names
 }
@@ -739,4 +729,21 @@ pub fn verify_package(
   only_prefix: Option<&str>,
 ) -> VerificationReceipt {
   verify_package_with_solver(db, package, only_prefix, &Z3Solver::new())
+}
+
+#[cfg(test)]
+mod fn_tag_name_tests {
+  use super::togi_fn_tag_names;
+
+  #[test]
+  fn fn_tag_names_read_only_fn_tags_with_a_call_shape() {
+    let dts = "/** @togi-interface 1 */\n\
+      /** @togi fn double(x: Int) -> Int */\n\
+      /** @togi #[derive(Eq)] fn generic<T>(x: T) -> T */\n\
+      /** @togi fn twice(x: Int) -> Int */\n\
+      /** @togi fn twice(x: Int) -> Int */\n\
+      /** @togi struct Point { x: Int } */\n\
+      /** @togi fn odd */\n";
+    assert_eq!(togi_fn_tag_names(dts), vec!["double", "generic", "twice"]);
+  }
 }
