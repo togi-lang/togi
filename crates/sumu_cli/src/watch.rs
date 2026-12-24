@@ -122,6 +122,10 @@ fn source_fingerprint(root: &Path) -> BTreeMap<PathBuf, FileFingerprint> {
   fingerprints
 }
 
+/// Directory names never descended into, mirroring the LSP
+/// workspace walk's vendored/build skips.
+const SKIPPED_DIR_NAMES: &[&str] = &[".git", "node_modules", "target"];
+
 fn collect_fingerprints(root: &Path, fingerprints: &mut BTreeMap<PathBuf, FileFingerprint>) {
   if root.is_file() {
     if is_source_path(root)
@@ -131,17 +135,36 @@ fn collect_fingerprints(root: &Path, fingerprints: &mut BTreeMap<PathBuf, FileFi
     }
     return;
   }
-  let Ok(entries) = std::fs::read_dir(root) else {
-    return;
-  };
-  for entry in entries.flatten() {
-    let path = entry.path();
-    if path.is_dir() {
-      collect_fingerprints(&path, fingerprints);
-    } else if is_source_path(&path)
-      && let Some(fingerprint) = fingerprint_file(&path)
-    {
-      fingerprints.insert(path, fingerprint);
+  // Iterative walk keyed on `DirEntry::file_type`, which does not
+  // follow symlinks: a symlinked directory (including a cycle back
+  // to an ancestor) is never descended into, and a symlinked file
+  // is skipped rather than fingerprinted through its target.
+  let mut stack = vec![root.to_path_buf()];
+  while let Some(dir) = stack.pop() {
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+      continue;
+    };
+    for entry in entries.flatten() {
+      let Ok(file_type) = entry.file_type() else {
+        continue;
+      };
+      if file_type.is_symlink() {
+        continue;
+      }
+      let path = entry.path();
+      if file_type.is_dir() {
+        let skipped = path
+          .file_name()
+          .and_then(|name| name.to_str())
+          .is_some_and(|name| SKIPPED_DIR_NAMES.contains(&name));
+        if !skipped {
+          stack.push(path);
+        }
+      } else if is_source_path(&path)
+        && let Some(fingerprint) = fingerprint_file(&path)
+      {
+        fingerprints.insert(path, fingerprint);
+      }
     }
   }
 }
@@ -230,4 +253,50 @@ pub fn build_watch(
     }
   }
   last
+}
+
+#[cfg(test)]
+mod tests {
+  use super::source_fingerprint;
+
+  #[test]
+  #[cfg(unix)]
+  fn fingerprint_skips_symlink_cycle_and_vendored_dirs() {
+    // Regression: the recursive walk followed symlinks via
+    // `path.is_dir()`, so a symlink cycle recursed until the stack
+    // overflowed, and `.git`/`node_modules` were descended into.
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root =
+      std::env::temp_dir().join(format!("sumu-watch-test-{}-{unique}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let write = |rel: &str| {
+      let path = root.join(rel);
+      std::fs::create_dir_all(path.parent().expect("parent")).expect("create dirs");
+      std::fs::write(path, "fn f() = 1\n").expect("write fixture");
+    };
+    for rel in [
+      "main.tg",
+      "src/lib.tg",
+      ".git/hidden.tg",
+      "node_modules/pkg/dep.tg",
+      "target/gen.tg",
+    ] {
+      write(rel);
+    }
+    std::os::unix::fs::symlink(&root, root.join("src/loop")).expect("symlink cycle");
+    std::os::unix::fs::symlink(root.join("main.tg"), root.join("src/alias.tg"))
+      .expect("symlink file");
+
+    // Completing at all is the no-overflow/no-hang assertion.
+    let found = source_fingerprint(&root);
+    let rels: Vec<String> = found
+      .keys()
+      .filter_map(|path| path.strip_prefix(&root).ok())
+      .map(|path| path.to_string_lossy().replace('\\', "/"))
+      .collect();
+    assert_eq!(rels, ["main.tg", "src/lib.tg"], "{rels:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+  }
 }

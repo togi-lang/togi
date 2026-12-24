@@ -484,6 +484,11 @@ impl Server {
       {
         let params_start = word.0 + open + 1;
         let params = before[params_start ..].split(')').next().unwrap_or("");
+        // Track each segment's offset cumulatively: slicing at
+        // `params_start + segment.len()` for a later segment lands
+        // before that segment (and possibly inside a multibyte
+        // character of an earlier one).
+        let mut cursor = params_start;
         for segment in params.split(',') {
           let name: String = segment
             .trim_start()
@@ -491,11 +496,12 @@ impl Server {
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
           if !name.is_empty() && name != "_" && !name.starts_with('$') {
-            let at = before[.. word.0 + open + 1 + segment.len()]
+            let at = before[cursor .. cursor + segment.len()]
               .rfind(&name)
-              .unwrap_or(params_start);
+              .map_or(params_start, |index| cursor + index);
             locals.push((at, name.clone(), name));
           }
+          cursor += segment.len() + 1;
         }
       }
     }
@@ -689,6 +695,27 @@ mod tests {
     let uri = "file:///tmp/sumu-lsp-completion-test/main.tg".to_owned();
     server.open_document(uri.clone(), source.to_owned());
     (server, uri)
+  }
+
+  #[test]
+  fn textual_locals_tolerates_multibyte_text_in_an_earlier_parameter() {
+    // Regression: the parameter scan sliced at
+    // `params_start + segment.len()` (this segment alone, not
+    // cumulative), which lands inside a multibyte character of an
+    // earlier parameter and panics on a non-char-boundary slice.
+    let source = "fn f(alpha /* 日本語コメント 🎉 */, beta: Int) -> Int {\n  \n}\n";
+    let (server, uri) = server_with(source);
+    let doc = &server.docs[&uri];
+    let offset = source.find("{\n").expect("body brace") + 1;
+    let locals = Server::textual_locals(doc, offset);
+    let at = |name: &str| {
+      locals
+        .iter()
+        .find(|(_, local, _)| local == name)
+        .map(|(start, _, _)| *start)
+    };
+    assert_eq!(at("alpha"), Some(source.find("alpha").expect("alpha")));
+    assert_eq!(at("beta"), Some(source.find("beta").expect("beta")));
   }
 
   #[test]

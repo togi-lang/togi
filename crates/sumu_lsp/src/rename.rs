@@ -14,8 +14,13 @@ impl Server {
   /// `textDocument/rename`: a `WorkspaceEdit` replacing every
   /// occurrence of the symbol under the cursor (comments and strings
   /// untouched). A top-level togi symbol renames across files: its
-  /// definition, every importer's local uses (and aliased imported
-  /// token), and re-export specifiers.
+  /// definition, re-export specifiers, and every importer's
+  /// imported-name token — but an aliased importer's local alias
+  /// and uses keep their name (`import {foo as bar}` renamed at
+  /// `foo` becomes `import {<new> as bar}`). Renaming at the local
+  /// alias or an unshadowed use of it renames only that alias and
+  /// its local uses in the file. Shadowed same-named locals are
+  /// never rewritten.
   ///
   /// # Errors
   ///
@@ -43,7 +48,18 @@ impl Server {
     // captured), refuse with no edits instead of guessing by text.
     let locations = match self.scoped_symbol_locations(doc, word, offset, true, Some(new_name)) {
       Ok(Some(locations)) => locations,
-      Ok(None) => self.symbol_locations(doc, word, offset, true),
+      // Import bindings and canonical symbols rename through
+      // `rename_locations`, which keeps an aliased importer's
+      // local name untouched by a canonical rename (and vice
+      // versa) and skips shadowed same-named locals.
+      Ok(None) => match self.rename_locations(doc, word, offset, new_name) {
+        Ok(Some(locations)) => locations,
+        Ok(None) => self.symbol_locations(doc, word, offset, true),
+        Err(reason) => {
+          eprintln!("[sumu-lsp] rename refused for `{word}`: {reason}");
+          return Ok(object(vec![("changes", object(Vec::new()))]));
+        },
+      },
       Err(reason) => {
         eprintln!("[sumu-lsp] rename refused for `{word}`: {reason}");
         return Ok(object(vec![("changes", object(Vec::new()))]));

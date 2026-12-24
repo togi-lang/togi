@@ -1223,3 +1223,174 @@ fn workspace_navigation_spans_unopened_files() {
 
   let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+#[allow(
+  clippy::too_many_lines,
+  reason = "one scripted workspace session, asserted step by step"
+)]
+fn aliased_import_rename_separates_specifier_from_local_and_skips_shadows() {
+  // Regression: renaming the canonical `helper` rewrote an aliased
+  // importer's local alias and uses too (`{aid as aid}` + uses),
+  // renaming at the alias rewrote the definition, and both sides
+  // rewrote same-named shadowed parameters and their uses.
+  static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+  let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+  let root = std::env::temp_dir().join(format!(
+    "sumu-lsp-alias-rename-test-{}-{unique}",
+    std::process::id()
+  ));
+  let _ = std::fs::remove_dir_all(&root);
+  std::fs::create_dir_all(&root).expect("create workspace fixture");
+  let lib = "export fn helper(x: Int) -> Int = x + 1\n";
+  let main = "import { helper as assist } from './lib.tg'\n\
+              \nexport fn useIt(x: Int) -> Int = assist(x)\n\
+              \nexport fn shadowed(assist: Int) -> Int = assist + 1\n";
+  let other = "import { helper } from './lib.tg'\n\
+               \nexport fn useOther(x: Int) -> Int = helper(x)\n\
+               \nexport fn shadowed(helper: Int) -> Int = helper + 1\n";
+  for (name, text) in [("lib.tg", lib), ("main.tg", main), ("other.tg", other)] {
+    std::fs::write(root.join(name), text).expect("write fixture file");
+  }
+  let root_uri = format!("file://{}", root.display());
+  let lib_uri = format!("{root_uri}/lib.tg");
+  let main_uri = format!("{root_uri}/main.tg");
+  let other_uri = format!("{root_uri}/other.tg");
+  let pos = |text: &str, needle: &str| {
+    let at = text.find(needle).expect("fixture needle");
+    let line = text[.. at].matches('\n').count();
+    let col = at - text[.. at].rfind('\n').map_or(0, |index| index + 1);
+    format!("{{\"line\":{line},\"character\":{col}}}")
+  };
+  let at_main = |needle: &str| {
+    format!(
+      "{{\"textDocument\":{{\"uri\":\"{main_uri}\"}},\"position\":{}",
+      pos(main, needle)
+    )
+  };
+
+  let mut input = String::new();
+  input.push_str(&request(
+    1,
+    "initialize",
+    &format!("{{\"rootUri\":\"{root_uri}\",\"capabilities\":{{}}}}"),
+  ));
+  input.push_str(&notification(
+    "textDocument/didOpen",
+    &format!(
+      "{{\"textDocument\":{{\"uri\":\"{main_uri}\",\"languageId\":\"togi\",\"version\":1,\"text\":\"{}\"}}}}",
+      json_escape(main)
+    ),
+  ));
+  // References at the unshadowed `assist` use: the definition,
+  // main's specifier + alias + use, other's specifier + use —
+  // never the shadowed parameters/uses on line 4 of either file.
+  input.push_str(&request(
+    2,
+    "textDocument/references",
+    &format!(
+      "{},\"context\":{{\"includeDeclaration\":true}}}}",
+      at_main("assist(x)")
+    ),
+  ));
+  // Canonical rename at main's imported-name token (`helper`):
+  // definition + specifier tokens + other's unaliased uses.
+  input.push_str(&request(
+    3,
+    "textDocument/rename",
+    &format!("{},\"newName\":\"aid\"}}", at_main("helper as")),
+  ));
+  // Local alias rename at the unshadowed `assist` use: alias
+  // token and uses in main only.
+  input.push_str(&request(
+    4,
+    "textDocument/rename",
+    &format!("{},\"newName\":\"support\"}}", at_main("assist(x)")),
+  ));
+  // Local alias rename at the alias token itself.
+  input.push_str(&request(
+    5,
+    "textDocument/rename",
+    &format!("{},\"newName\":\"backup\"}}", at_main("assist }")),
+  ));
+  // Renaming the alias to `x` would be captured by `useIt`'s
+  // parameter at the use site: refuse with no edits.
+  input.push_str(&request(
+    6,
+    "textDocument/rename",
+    &format!("{},\"newName\":\"x\"}}", at_main("assist(x)")),
+  ));
+  input.push_str(&request(7, "shutdown", "null"));
+  input.push_str(&notification("exit", "null"));
+
+  let messages = serve_session(input);
+
+  let references = by_id(&messages, 2);
+  assert_eq!(
+    references
+      .matches(&format!("\"uri\":\"{lib_uri}\""))
+      .count(),
+    1,
+    "{references}"
+  );
+  assert_eq!(
+    references
+      .matches(&format!("\"uri\":\"{main_uri}\""))
+      .count(),
+    3,
+    "{references}"
+  );
+  assert_eq!(
+    references
+      .matches(&format!("\"uri\":\"{other_uri}\""))
+      .count(),
+    2,
+    "{references}"
+  );
+  assert!(!references.contains("\"line\":4"), "{references}");
+
+  // Canonical: lib definition (1) + main specifier (1) + other
+  // specifier and unshadowed use (2); main's `assist` untouched.
+  let canonical = by_id(&messages, 3);
+  assert_eq!(
+    canonical.matches("\"newText\":\"aid\"").count(),
+    4,
+    "{canonical}"
+  );
+  assert_eq!(
+    canonical.matches(&format!("\"{main_uri}\":[")).count(),
+    1,
+    "{canonical}"
+  );
+  assert!(
+    canonical.contains(&format!(
+      "\"{main_uri}\":[{{{}",
+      // the single main edit is on line 0 (the specifier)
+      "\"range\":{\"start\":{\"line\":0"
+    )),
+    "{canonical}"
+  );
+
+  // Local alias (at the use and at the alias token): main's alias
+  // token + unshadowed use only, no other file.
+  for (id, new_name) in [(4, "support"), (5, "backup")] {
+    let local = by_id(&messages, id);
+    assert_eq!(
+      local
+        .matches(&format!("\"newText\":\"{new_name}\""))
+        .count(),
+      2,
+      "{local}"
+    );
+    assert!(local.contains(&format!("\"{main_uri}\"")), "{local}");
+    assert!(!local.contains(&lib_uri), "{local}");
+    assert!(!local.contains(&other_uri), "{local}");
+    assert!(!local.contains("\"line\":4"), "{local}");
+  }
+
+  let refused = by_id(&messages, 6);
+  assert!(!refused.contains("newText"), "{refused}");
+  assert!(refused.contains("\"changes\":{}"), "{refused}");
+
+  let _ = std::fs::remove_dir_all(&root);
+}
