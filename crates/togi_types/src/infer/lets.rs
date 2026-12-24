@@ -105,6 +105,15 @@ impl Checker<'_> {
     if depth > 64 {
       return false;
     }
+    // A match is gated on proven exhaustiveness below, ahead of
+    // the `Never` shortcut: a non-exhaustive match whose arms all
+    // diverge currently joins to `Never`, but it does not diverge
+    // as a proven-exhaustive match does.
+    if matches!(self.body.exprs.get(id.index()), Some(Expr::Match { .. }))
+      && !self.exhaustive_matches.contains(&id)
+    {
+      return false;
+    }
     if self
       .expr_types
       .get(&id)
@@ -125,8 +134,12 @@ impl Checker<'_> {
         ..
       }) =>
         self.expr_diverges(*then_branch, depth + 1) && self.expr_diverges(*else_branch, depth + 1),
+      // A non-exhaustive match falls through (or throws at runtime
+      // via codegen's guard), so only a proven-exhaustive match
+      // whose arms all diverge itself diverges.
       Some(Expr::Match { arms, .. }) =>
-        !arms.is_empty()
+        self.exhaustive_matches.contains(&id)
+          && !arms.is_empty()
           && arms
             .iter()
             .all(|arm| self.expr_diverges(arm.body, depth + 1)),

@@ -2027,6 +2027,42 @@ impl Checker<'_> {
     }
   }
 
+  /// Applies a call whose callee type is the unbound variable
+  /// `id`: bind it to a fresh function type over fresh parameter
+  /// and return variables, check the arguments, and perform the
+  /// fresh row. An unbound callee variable gets a fresh row
+  /// variable, not a pure type: locking it to `fn(…) -> R` would
+  /// silently drop the effects of whatever it later binds to.
+  pub(super) fn apply_unbound_var_callee(
+    &mut self,
+    call_id: ExprId,
+    callee: ExprId,
+    id: u32,
+    arg_refs: &[ArgRef],
+  ) -> Type {
+    let params: Vec<Type> = arg_refs.iter().map(|_| self.fresh()).collect();
+    let ret = self.fresh();
+    let row = self.fresh_callback_row();
+    let fn_ty = Type::function_with_effects(params.clone(), ret.clone(), row.clone());
+    let _ = self.bind_var(id, &fn_ty);
+    for (index, arg) in arg_refs.iter().enumerate() {
+      if arg.spread {
+        let _ = self.infer(arg.expr, None);
+      } else if let Some(param) = params.get(index) {
+        let param = param.clone();
+        let _ = self.infer(arg.expr, Some(&param));
+      } else {
+        let _ = self.infer(arg.expr, None);
+      }
+    }
+    // As in the `Function` arm: replay a traced closure body's
+    // escapes under the seeded provenances.
+    self.scan_traced_call_escapes(callee, arg_refs);
+    self.perform_call(call_id, callee, &fn_ty, &fn_ty, arg_refs);
+    self.call_rows.insert(call_id, row);
+    ret
+  }
+
   pub(super) fn apply_function(
     &mut self,
     call_id: ExprId,
@@ -2102,19 +2138,7 @@ impl Checker<'_> {
         self.perform_call(call_id, callee, callee_ty, &pruned, arg_refs);
         (*ret).clone()
       },
-      TypeData::Var(id) => {
-        let params: Vec<Type> = arg_refs.iter().map(|_| self.fresh()).collect();
-        let ret = self.fresh();
-        let fn_ty = Type::function(params, ret.clone());
-        let _ = self.bind_var(id, &fn_ty);
-        for arg in arg_refs {
-          let _ = self.infer(arg.expr, None);
-        }
-        // As in the `Function` arm: replay a traced closure
-        // body's escapes under the seeded provenances.
-        self.scan_traced_call_escapes(callee, arg_refs);
-        ret
-      },
+      TypeData::Var(id) => self.apply_unbound_var_callee(call_id, callee, id, arg_refs),
       // ADR-0004: `Unknown` is deliberately not this arm — an
       // undecoded value cannot be called; it falls through to the
       // type-mismatch arm below. `Extern` keeps the interim hole.

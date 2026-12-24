@@ -52,15 +52,21 @@ impl Checker<'_> {
           self.assignable(&expected, &member)
         })
       },
-      (TypeData::Array(e), TypeData::Array(f))
-      | (TypeData::Set(e), TypeData::Set(f))
-      | (TypeData::Promise(e), TypeData::Promise(f)) => {
+      // Mutable containers are invariant in their element types:
+      // `Array<Int>` widened to `Array<Number>` could then be
+      // pushed a `Number`. `Promise` is read-only (awaited), so it
+      // stays covariant.
+      (TypeData::Array(e), TypeData::Array(f)) | (TypeData::Set(e), TypeData::Set(f)) => {
+        let (e, f) = (e.clone(), f.clone());
+        self.invariant_assignable(&e, &f)
+      },
+      (TypeData::Promise(e), TypeData::Promise(f)) => {
         let (e, f) = (e.clone(), f.clone());
         self.assignable(&e, &f)
       },
       (TypeData::Map(ek, ev), TypeData::Map(fk, fv)) => {
         let (ek, ev, fk, fv) = (ek.clone(), ev.clone(), fk.clone(), fv.clone());
-        self.assignable(&ek, &fk) && self.assignable(&ev, &fv)
+        self.invariant_assignable(&ek, &fk) && self.invariant_assignable(&ev, &fv)
       },
       (TypeData::Tuple(es), TypeData::Tuple(fs)) =>
         es.len() == fs.len()
@@ -166,12 +172,27 @@ impl Checker<'_> {
     if ed != fd {
       return false;
     }
+    // `Ref<T>` is a mutable cell (`set`/`update` write a `T`), so
+    // its argument is invariant: `Ref<Int>` must not widen to
+    // `Ref<Number>`, or `set(1.5)` corrupts the cell.
+    let invariant = ed.module == "core" && ed.name == "Ref";
     let (ea, fa) = (ea.clone(), fa.clone());
     ea.len() == fa.len()
-      && ea
-        .iter()
-        .zip(fa.iter())
-        .all(|(e, f)| self.assignable(&e.clone(), &f.clone()))
+      && ea.iter().zip(fa.iter()).all(|(e, f)| {
+        let (e, f) = (e.clone(), f.clone());
+        if invariant {
+          self.invariant_assignable(&e, &f)
+        } else {
+          self.assignable(&e, &f)
+        }
+      })
+  }
+
+  /// Invariance: `found` fits `expected` and the reverse. The
+  /// reverse check is snapshotted so a failed reverse attempt
+  /// leaves no bindings behind.
+  pub(super) fn invariant_assignable(&mut self, expected: &Type, found: &Type) -> bool {
+    self.assignable(expected, found) && self.assignable_snapshot(found, expected)
   }
 
   pub(super) fn assignable_snapshot(&mut self, expected: &Type, found: &Type) -> bool {
@@ -234,13 +255,15 @@ impl Checker<'_> {
     if let RowTail::Var(id) = found_tail
       && !missing.is_empty()
     {
-      self.subs.insert(
-        id,
-        Type::new(TypeData::Record {
-          fields: missing,
-          tail: RowTail::Closed,
-        }),
-      );
+      // Go through `bind_var` so the occurs check runs (a missing
+      // field mentioning the tail variable itself must not bind).
+      let bound = Type::new(TypeData::Record {
+        fields: missing,
+        tail: RowTail::Closed,
+      });
+      if !self.bind_var(id, &bound) {
+        return false;
+      }
     }
     true
   }

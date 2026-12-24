@@ -636,9 +636,8 @@ impl Checker<'_> {
         // its real function type (params/return/effect row); a local
         // or same-module binding of the same name still wins.
         let pkg_ty = if self.scopes.iter().any(|scope| scope.contains_key(name))
-          || self.tree.items.iter().any(
-            |item| matches!(item, togi_hir::Item::Function(f) if f.name == *name && !f.is_method()),
-          ) {
+          || self.module_level_binds(name)
+        {
           None
         } else {
           self.tree.items.iter().find_map(|item| {
@@ -662,11 +661,16 @@ impl Checker<'_> {
           if owners.is_empty() {
             ty
           } else {
+            // Fresh row-variable cache for this instantiation:
+            // stale entries from an enclosing inference (keyed by
+            // owner/index) must not be reused here.
+            let saved_row_vars = std::mem::take(&mut self.instantiate_row_vars);
             let mut map: BTreeMap<(String, u32), Type> = BTreeMap::new();
             let mut out = ty.clone();
             for owner in &owners {
               out = self.instantiate_with(&mut map, owner, &out);
             }
+            self.instantiate_row_vars = saved_row_vars;
             out
           }
         });

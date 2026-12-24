@@ -310,12 +310,17 @@ impl Checker<'_> {
         ));
       }
     }
-    for (index, arg) in arg_refs.iter().enumerate() {
-      if arg.spread {
-        let _ = self.infer(arg.expr, None);
-      } else if let Some(expected) = params.get(index) {
+    let expanded = self.expand_builtin_args(arg_refs);
+    for (expr, param_index, opaque_spread) in &expanded {
+      let expr = *expr;
+      if *opaque_spread {
+        let arg_ty = self.infer(expr, None);
+        // Fail closed: the whole spread container escapes, so any
+        // function element (ctl at least) is diagnosed.
+        self.check_function_escapes_to_js(expr, &arg_ty, None);
+      } else if let Some(expected) = param_index.and_then(|index| params.get(index)) {
         let expected = expected.clone();
-        let arg_ty = self.infer(arg.expr, Some(&expected));
+        let arg_ty = self.infer(expr, Some(&expected));
         // A built-in member is called in JavaScript, so a callback
         // argument escapes to JavaScript (ADR-0016): `ctl` rows are
         // rejected outright, and `Async` rows unless the expected
@@ -326,29 +331,130 @@ impl Checker<'_> {
             Some(matches!(self.resolve(&ret).data(), TypeData::Promise(_))),
           _ => None,
         };
-        self.check_function_escapes_to_js(arg.expr, &arg_ty, promise_ok);
+        self.check_function_escapes_to_js(expr, &arg_ty, promise_ok);
       } else {
-        let arg_ty = self.infer(arg.expr, None);
-        self.check_function_escapes_to_js(arg.expr, &arg_ty, None);
+        let arg_ty = self.infer(expr, None);
+        self.check_function_escapes_to_js(expr, &arg_ty, None);
       }
     }
-    // A callback handed to a built-in is invoked by it, so the
-    // callback's own row is performed here (effect-polymorphic
-    // `map`/`filter`/…, ADR-0007). The built-in itself is pure.
-    for (index, arg) in arg_refs.iter().enumerate() {
-      if arg.spread {
+    let union = self.perform_builtin_callback_rows(call_id, &params, &expanded);
+    self.call_rows.insert(call_id, union);
+    (*ret).clone()
+  }
+
+  /// Expand call arguments for a built-in member: a literal
+  /// array/tuple spread contributes one argument per element
+  /// (each checked exactly like a positional argument); any other
+  /// spread stays opaque (`None` parameter, flagged) and fails
+  /// closed in the caller. Each entry is `(expr, param index,
+  /// opaque spread)`.
+  fn expand_builtin_args(&self, arg_refs: &[ArgRef]) -> Vec<(ExprId, Option<usize>, bool)> {
+    let mut expanded: Vec<(ExprId, Option<usize>, bool)> = Vec::new();
+    let mut position = 0_usize;
+    for arg in arg_refs {
+      if !arg.spread {
+        expanded.push((arg.expr, Some(position), false));
+        position += 1;
         continue;
       }
-      if let Some(param) = params.get(index) {
+      let literal_elems = match self.body.exprs.get(arg.expr.index()).cloned() {
+        Some(togi_hir::Expr::Array(elems) | togi_hir::Expr::Tuple(elems))
+          if elems.iter().all(|elem| {
+            !matches!(
+              self.body.exprs.get(elem.index()),
+              Some(togi_hir::Expr::Spread(_))
+            )
+          }) =>
+          Some(elems),
+        _ => None,
+      };
+      if let Some(elems) = literal_elems {
+        for elem in elems {
+          expanded.push((elem, Some(position), false));
+          position += 1;
+        }
+      } else {
+        expanded.push((arg.expr, None, true));
+        position += 1;
+      }
+    }
+    expanded
+  }
+
+  /// Perform the callback rows of a built-in call and return
+  /// their union: the call's recorded row is that union (not
+  /// empty), so downstream async/effect reading sees what the
+  /// built-in actually performs. Opaque spreads fail closed:
+  /// every callback row found in the container's elements is
+  /// performed.
+  fn perform_builtin_callback_rows(
+    &mut self,
+    call_id: ExprId,
+    params: &[Type],
+    expanded: &[(ExprId, Option<usize>, bool)],
+  ) -> EffectRow {
+    let mut performed_rows: Vec<EffectRow> = Vec::new();
+    for (expr, param_index, opaque_spread) in expanded {
+      let expr = *expr;
+      if *opaque_spread {
+        let spread_ty = self.resolve(
+          &self
+            .expr_types
+            .get(&expr)
+            .cloned()
+            .unwrap_or_else(Type::unknown),
+        );
+        let elem_tys: Vec<Type> = match spread_ty.data().clone() {
+          TypeData::Array(elem) | TypeData::Set(elem) | TypeData::Promise(elem) => {
+            vec![(*elem).clone()]
+          },
+          TypeData::Tuple(elems) => elems,
+          _ => Vec::new(),
+        };
+        for elem_ty in &elem_tys {
+          if let TypeData::Function { effects, .. } = self.resolve(elem_ty).data() {
+            let row = effects.clone();
+            let spread_arg = ArgRef {
+              expr,
+              named: None,
+              spread: true,
+            };
+            self.trace_builtin(call_id, &row, std::slice::from_ref(&spread_arg));
+            self.add_row(&row, call_id);
+            performed_rows.push(row);
+          }
+        }
+        continue;
+      }
+      if let Some(param) = param_index.and_then(|index| params.get(index)) {
         let param = self.resolve(param);
         if let TypeData::Function { effects, .. } = param.data() {
           let row = effects.clone();
-          self.trace_builtin(call_id, &row, std::slice::from_ref(arg));
+          let arg = ArgRef {
+            expr,
+            named: None,
+            spread: false,
+          };
+          self.trace_builtin(call_id, &row, std::slice::from_ref(&arg));
           self.add_row(&row, call_id);
+          performed_rows.push(row);
         }
       }
     }
-    self.call_rows.insert(call_id, EffectRow::empty());
-    (*ret).clone()
+    let mut union = EffectRow::empty();
+    for row in &performed_rows {
+      let resolved = self.resolve_row(row);
+      for app in resolved.effects {
+        if !union.effects.contains(&app) {
+          union.effects.push(app);
+        }
+      }
+      for var in resolved.vars {
+        if !union.vars.contains(&var) {
+          union.vars.push(var);
+        }
+      }
+    }
+    union
   }
 }

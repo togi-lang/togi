@@ -151,6 +151,17 @@ impl Checker<'_> {
       }
       return false;
     }
+    // Every unmatched rigid parameter: they are all bound into a
+    // single expected row variable below (consuming one expected
+    // variable per parameter would fail a found row carrying two
+    // parameters against one expected variable).
+    let unmatched_params: Vec<EffectVar> = fnd
+      .vars
+      .iter()
+      .filter(|var| matches!(var, EffectVar::Param { .. }) && !exp.vars.contains(var))
+      .cloned()
+      .collect();
+    let mut params_bound = false;
     for var in &fnd.vars {
       match var {
         EffectVar::Var(id) => {
@@ -176,16 +187,17 @@ impl Checker<'_> {
           }
         },
         EffectVar::Param { .. } => {
-          if exp.vars.contains(var) {
+          if exp.vars.contains(var) || params_bound {
             continue;
           }
           if let Some(position) = exp_vars.iter().position(|v| matches!(v, EffectVar::Var(_))) {
             let EffectVar::Var(vid) = exp_vars.remove(position) else {
               return false;
             };
+            params_bound = true;
             let bind = EffectRow {
               effects: Vec::new(),
-              vars: vec![var.clone()],
+              vars: unmatched_params.clone(),
             };
             if !self.bind_row_var(vid, &bind) {
               return false;

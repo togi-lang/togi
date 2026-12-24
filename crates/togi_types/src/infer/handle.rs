@@ -8,6 +8,7 @@ use super::{
   Checker,
   DeclKey,
   EFFECT_NAME_CLASH_CODE,
+  EffectRow,
   Expr,
   ExprId,
   ExternProvenance,
@@ -168,7 +169,23 @@ impl Checker<'_> {
       .effect_frames
       .last()
       .map_or(0, |frame| frame.effects.len());
+    let vars_before = self
+      .effect_frames
+      .last()
+      .map_or(0, |frame| frame.vars.len());
     let expr_ty = self.infer(expr, None);
+    // The residual row: effects the handled expression performs
+    // that this handle does not handle (handled effects are
+    // filtered out of the frame while it runs). `resume` re-runs
+    // the continuation past the operation call, so it performs
+    // exactly this residual row.
+    let residual_row = self
+      .effect_frames
+      .last()
+      .map_or_else(EffectRow::empty, |frame| EffectRow {
+        effects: frame.effects[effects_before ..].to_vec(),
+        vars: frame.vars[vars_before ..].to_vec(),
+      });
     let captured_op_calls = if let Some(frame) = self.effect_frames.last_mut() {
       frame.handled.pop();
       frame.op_calls.pop().unwrap_or_default()
@@ -261,7 +278,11 @@ impl Checker<'_> {
       {
         scope.insert(
           "resume".to_owned(),
-          Type::function(vec![ret_ty.clone()], handle_result_ty.clone()),
+          Type::function_with_effects(
+            vec![ret_ty.clone()],
+            handle_result_ty.clone(),
+            residual_row.clone(),
+          ),
         );
       }
       // A clause written for fewer parameters than the operation has

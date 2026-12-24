@@ -1130,15 +1130,30 @@ impl<'a> Checker<'a> {
     }
     let mut return_type = expected_ret.clone();
     if let Some(tail) = self.body.tail {
+      // As in `infer_block` (item #26): a body one of whose
+      // statements diverges never reaches its tail, so an
+      // unreachable tail is inferred without the expected type.
+      let body_diverges = self
+        .body
+        .statements
+        .iter()
+        .any(|statement| self.stmt_diverges(statement, 0));
       if is_function && self.signature.return_type.is_some() {
         let issue_count_before_tail = self.issues.len();
-        let tail_ty = self.infer(tail, expected_ret.as_ref());
-        if let Some(expected_ty) = &expected_ret {
+        let tail_ty = self.infer(
+          tail,
+          if body_diverges {
+            None
+          } else {
+            expected_ret.as_ref()
+          },
+        );
+        if !body_diverges && let Some(expected_ty) = &expected_ret {
           self.annotate_unit_tail_hint(issue_count_before_tail, tail, expected_ty, &tail_ty);
         }
       } else {
         let tail_ty = self.infer(tail, None);
-        if is_function {
+        if is_function && !body_diverges {
           let ret = expected_ret.unwrap_or_else(Type::unknown);
           let _ = self.assignable(&ret, &tail_ty);
         }

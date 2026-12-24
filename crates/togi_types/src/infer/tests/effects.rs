@@ -441,3 +441,117 @@ console.log(JSON.stringify(plain([1], askOr)))
     "{diagnostics:?}"
   );
 }
+
+#[test]
+fn spread_args_to_builtin_hofs_are_escape_and_effect_checked() {
+  // Item #2: a literal-array spread into a built-in HOF (`map`)
+  // expands element-wise, so the callback is escape-checked and
+  // its row performed exactly like a positional argument. A
+  // non-literal spread fails closed on the whole container type.
+  // (a) ctl callback via literal spread: rejected (escape).
+  let diagnostics = check(
+    "effect Abort { ctl abort() -> Never }\n\
+     fn f(xs: Array<Int>) -> Array<Int> with Abort = xs.map(...[x => Abort::abort()])\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
+    "{diagnostics:?}"
+  );
+  // (b) effectful callback via literal spread in a pure function:
+  // its row is performed by the call (the exported `f` declares
+  // no effects, so performing `Boom` is diagnosed).
+  let diagnostics = check(
+    "effect Boom { fn boom() -> Int }\n\
+     fn go() -> Int with Boom = Boom::boom()\n\
+     export fn f(xs: Array<Int>) -> Array<Int> = xs.map(...[x => go()])\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("Boom")),
+    "{diagnostics:?}"
+  );
+  // (c) non-literal spread: the container's function element is
+  // escape-checked whole (ctl diagnosed).
+  let diagnostics = check(
+    "effect Abort { ctl abort() -> Never }\n\
+     fn f(xs: Array<Int>, cbs: Array<fn(Int) -> Int with Abort>) -> Array<Int> with Abort =\n\
+       xs.map(...cbs)\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
+    "{diagnostics:?}"
+  );
+  // (d) the positional and literal-spread pure forms stay clean.
+  let diagnostics = check(
+    "fn f(xs: Array<Int>) -> Array<Int> = xs.map(...[x => x + 1])\n\
+     fn g(xs: Array<Int>) -> Array<Int> = xs.map(x => x + 1)\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn resume_carries_the_residual_unhandled_row() {
+  // Item #11: `resume` continues the handled computation, so its
+  // type carries the residual row (effects the handled expression
+  // performs that this handle does not handle) instead of pure.
+  // Binding `resume` where a pure `fn(Int) -> Int` is expected
+  // therefore mismatches on `Boom`.
+  let diagnostics = check(
+    "effect Ask { ctl ask() -> Int }\n\
+     effect Boom { fn boom() -> Int }\n\
+     fn compute() -> Int with Ask + Boom {\n\
+       let a = ask()\n\
+       let b = Boom::boom()\n\
+       a + b\n\
+     }\n\
+     fn f() -> Int with Boom {\n\
+       handle compute() {\n\
+         ask() => {\n\
+           let g: fn(Int) -> Int = resume\n\
+           g(1)\n\
+         }\n\
+       }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("Boom")),
+    "{diagnostics:?}"
+  );
+  // The same shape with no residual effect stays clean.
+  let diagnostics = check(
+    "effect Ask { ctl ask() -> Int }\n\
+     fn compute() -> Int with Ask {\n\
+       let a = ask()\n\
+       a + 1\n\
+     }\n\
+     fn f() -> Int {\n\
+       handle compute() {\n\
+         ask() => resume(1)\n\
+       }\n\
+     }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn calling_an_unbound_callee_variable_stays_effect_polymorphic() {
+  // Item #12: calling a value whose type is still an unbound
+  // variable binds a fresh row variable, not a pure row, so an
+  // effectful function passed for it performs its effects in the
+  // enclosing (pure) function.
+  let diagnostics = check(
+    "effect Boom { fn boom() -> Int }\n\
+     fn go() -> Int with Boom = Boom::boom()\n\
+     export fn f() -> Int {\n\
+       let applyIt = (g) => g(1)\n\
+       applyIt(go)\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("Boom")),
+    "{diagnostics:?}"
+  );
+}

@@ -901,3 +901,67 @@ fn perf_nested_closure_chain_completes() {
   );
   assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn mutable_containers_and_ref_are_invariant() {
+  // Item #1: `Ref<T>`, `Array<T>`, `Map<K, V>` and `Set<T>` are
+  // mutable, so their type arguments are invariant — widening
+  // `Ref<Int>` to `Ref<Number>` would let `set(1.5)` corrupt the
+  // cell. `Promise<T>` is read-only and stays covariant.
+  for source in [
+    "fn widen(r: Ref<Int>) -> Ref<Number> = r\n",
+    "fn narrow(r: Ref<Number>) -> Ref<Int> = r\n",
+    "fn bad(r: Ref<Int>) {\n  let w: Ref<Number> = r\n  w.set(1.5)\n}\n",
+    "fn widen(xs: Array<Int>) -> Array<Number> = xs\n",
+    "fn narrow(xs: Array<Number>) -> Array<Int> = xs\n",
+    "fn widen(m: Map<Int, String>) -> Map<Number, String> = m\n",
+    "fn widen(s: Set<Int>) -> Set<Number> = s\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+  for source in [
+    "fn same(r: Ref<Int>) -> Ref<Int> = r\n",
+    "fn same(xs: Array<Int>) -> Array<Int> = xs\n",
+    "fn same(m: Map<Int, String>) -> Map<Int, String> = m\n",
+    "fn widen(p: Promise<Int>) -> Promise<Number> = p\n",
+    "fn setNum(r: Ref<Number>) {\n  r.set(1.5)\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source:?}: {diagnostics:?}");
+  }
+}
+
+#[test]
+fn diverging_match_tail_only_unreachable_when_exhaustive() {
+  // Items #25/#26: a match whose arms all diverge makes the
+  // following tail unreachable only when the match is exhaustive;
+  // an unreachable tail is not checked against the expected type.
+  let diagnostics = check(
+    "enum E { A, B }\n\
+     fn f(e: E) -> Int {\n\
+       match e { A => return 1, B => return 2 }\n\
+       'x'\n\
+     }\n",
+  );
+  assert!(
+    !diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // Non-exhaustive: control falls through, so the tail is checked
+  // (and the non-exhaustive match itself is diagnosed).
+  let diagnostics = check(
+    "enum E { A, B }\n\
+     fn f(e: E) -> Int {\n\
+       match e { A => return 1 }\n\
+       'x'\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}

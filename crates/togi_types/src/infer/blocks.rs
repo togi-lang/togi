@@ -332,8 +332,12 @@ impl Checker<'_> {
       .iter()
       .any(|statement| self.stmt_diverges(statement, 0));
     let issue_count_before_tail = self.issues.len();
-    let mut result = tail.map_or_else(Type::unit, |tail_id| self.infer(tail_id, expected));
-    if let (Some(tail_id), Some(expected_ty)) = (tail, expected) {
+    // An unreachable tail is inferred without the expected type:
+    // checking it against `expected` would report mismatches (and
+    // bind inference variables) for code that never runs.
+    let tail_expected = if diverges { None } else { expected };
+    let mut result = tail.map_or_else(Type::unit, |tail_id| self.infer(tail_id, tail_expected));
+    if !diverges && let (Some(tail_id), Some(expected_ty)) = (tail, expected) {
       self.annotate_unit_tail_hint(issue_count_before_tail, tail_id, expected_ty, &result);
     }
     if diverges {
