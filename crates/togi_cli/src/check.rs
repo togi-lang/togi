@@ -181,7 +181,10 @@ fn report_strict_contracts(
       .or_insert(0);
     let index = *counter;
     *counter += 1;
-    if obligation.status == "proven" || obligation.status == "error" {
+    if obligation.status == "proven"
+      || obligation.status == "satisfiable"
+      || obligation.status == "error"
+    {
       continue;
     }
     let Some(disk) = files.iter().find(|disk| disk.rel == obligation.file) else {

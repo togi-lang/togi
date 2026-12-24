@@ -91,7 +91,10 @@ pub fn check_unproven_contracts(
     else {
       continue;
     };
-    if obligation.status == "proven" || obligation.status == "error" {
+    if obligation.status == "proven"
+      || obligation.status == "satisfiable"
+      || obligation.status == "error"
+    {
       continue;
     }
     let mut message = format!(
