@@ -5102,3 +5102,47 @@ fn dts_split_top_level(text: &str, sep: char) -> Vec<String> {
   out.push(text[start ..].to_owned());
   out
 }
+
+#[cfg(test)]
+mod promise_verdict_characterization_tests {
+  use super::{dts_member_param_accepts_promise, dts_member_value_accepts_promise, dts_param_verdict, dts_ret_verdict};
+
+  // Characterization of the lookup path's union semantics before
+  // unification (A9 slice 2): any `Promise` member allows; otherwise
+  // `Some(false)` only when EVERY member's leading token is in the
+  // concrete void family.
+  #[test]
+  fn return_union_semantics_characterization() {
+    assert_eq!(dts_ret_verdict("number | Custom"), None);
+    assert_eq!(dts_ret_verdict("Custom | number"), None);
+    assert_eq!(dts_ret_verdict("void | Custom"), None);
+    assert_eq!(dts_ret_verdict("number | string"), Some(false));
+    assert_eq!(dts_ret_verdict("void | undefined"), Some(false));
+    assert_eq!(dts_ret_verdict("number[]"), Some(false));
+    assert_eq!(dts_ret_verdict("Custom"), None);
+    assert_eq!(dts_ret_verdict("number | Promise<void>"), Some(true));
+    assert_eq!(dts_ret_verdict("Promise<void> | Custom"), Some(true));
+    // Pre-unification pin of the bare-prefix bug: `PromiseFoo`
+    // currently counts as `Promise` on this path (fixed by the
+    // boundary unification in a later commit).
+    assert_eq!(dts_ret_verdict("PromiseFoo<void>"), Some(true));
+    assert_eq!(dts_ret_verdict("PromiseLike<void>"), Some(true));
+  }
+
+  #[test]
+  fn param_and_member_paths_characterization() {
+    assert_eq!(dts_param_verdict("h: () => void | Custom", None, 0), None);
+    assert_eq!(dts_param_verdict("h: () => number | string", None, 0), Some(false));
+    assert_eq!(dts_param_verdict("h: () => Promise<void>", None, 0), Some(true));
+    let text = "export declare const api: { register(cb: () => number | Custom): void; \
+      onclick: () => number | string };\n";
+    assert_eq!(
+      dts_member_param_accepts_promise(text, "api", &["register".to_owned()], None, 0, 0),
+      None
+    );
+    assert_eq!(
+      dts_member_value_accepts_promise(text, "api", &["onclick".to_owned()], 0),
+      Some(false)
+    );
+  }
+}

@@ -3006,6 +3006,27 @@ mod promise_param_tests {
       None
     );
   }
+
+  // Characterization of the package path's union semantics before
+  // unification (A9 slice 2): any `Promise` member allows; otherwise
+  // only the FIRST union member, matched exactly, decides `Some(false)`.
+  #[test]
+  fn union_semantics_characterization() {
+    let verdict = |ret: &str| {
+      let text = format!("export declare function f(h: () => {ret}): void;\n");
+      param_accepts_promise_in_text(&text, "f", None, 0)
+    };
+    assert_eq!(verdict("number | Custom"), Some(false));
+    assert_eq!(verdict("void | Custom"), Some(false));
+    assert_eq!(verdict("Custom | number"), None);
+    assert_eq!(verdict("number | Promise<void>"), Some(true));
+    assert_eq!(verdict("Custom | PromiseLike<void>"), Some(true));
+    assert_eq!(verdict("void | undefined"), Some(false));
+    assert_eq!(verdict("number[]"), None);
+    // Identifier boundary: `PromiseFoo` is not `Promise`.
+    assert_eq!(verdict("PromiseFoo<void>"), None);
+    assert_eq!(verdict("Promise<void>"), Some(true));
+  }
 }
 
 #[cfg(test)]
