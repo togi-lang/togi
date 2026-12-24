@@ -280,12 +280,15 @@ pub fn hash_stmts(
         let js_name = derived_js_name(decl, "hash", current, imports);
         line(out, format!("mix({js_name}({expr}));"));
       } else {
-        line(
-          out,
-          format!(
-            "mixStr(typeof {expr} === 'object' && {expr} !== null ? JSON.stringify({expr}) : String({expr}));"
-          ),
-        );
+        // No compile-time diagnostic channel reaches these string
+        // generators, so degrade loudly instead of silently hashing
+        // `JSON.stringify` output (key order/cycles would break the
+        // equal-values-hash-equally contract without any signal).
+        let message = js_sq(&format!(
+          "togi: #[derive(Hash)] cannot hash field of type `{}` because it does not derive Hash",
+          decl.name
+        ));
+        line(out, format!("throw new Error({message});"));
       }
     },
     // Scalars, unions (literals in practice) and everything else:

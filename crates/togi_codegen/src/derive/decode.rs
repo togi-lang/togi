@@ -76,7 +76,19 @@ pub fn decode_expr(
     togi_types::TypeData::Bool => check(format!("typeof {expr} === 'boolean'"), "Bool"),
     togi_types::TypeData::BigInt => check(format!("typeof {expr} === 'bigint'"), "BigInt"),
     togi_types::TypeData::Unit => check(format!("{expr} === undefined || {expr} === null"), "()"),
-    togi_types::TypeData::Map(_key, value) => {
+    togi_types::TypeData::Map(key, value) => {
+      let key_label = format!("{label} key");
+      let key_inner = decode_expr(
+        db,
+        package,
+        key,
+        "_k",
+        &key_label,
+        current,
+        imports,
+        none_prefix,
+        none_levels,
+      );
       let inner = decode_expr(
         db,
         package,
@@ -89,8 +101,8 @@ pub fn decode_expr(
         none_levels,
       );
       format!(
-        "(typeof {expr} !== 'object' || {expr} === null || Array.isArray({expr}) ? {} : ((_ds) => _ds.every((_d) => _d.ok) ? {{ ok: true, value: new Map(Object.entries({expr}).map(([_k, _v], _i) => [_k, _ds[_i].value])) }} : _ds.find((_d) => !_d.ok))(Object.entries({expr}).map(([_k, _v]) => {inner})))",
-        err("Map")
+        "(typeof {expr} !== 'object' || {expr} === null || Array.isArray({expr}) || {expr} instanceof Set ? {err_map} : ((_es) => ((_ks, _ds) => _ks.every((_d) => _d.ok) && _ds.every((_d) => _d.ok) ? {{ ok: true, value: new Map(_es.map((_, _i) => [_ks[_i].value, _ds[_i].value])) }} : (_ks.find((_d) => !_d.ok) || _ds.find((_d) => !_d.ok)))(_es.map(([_k, _v]) => {key_inner}), _es.map(([_k, _v]) => {inner})) )({expr} instanceof Map ? [...{expr}.entries()] : Object.entries({expr})))",
+        err_map = err("Map")
       )
     },
     togi_types::TypeData::Set(elem) => {

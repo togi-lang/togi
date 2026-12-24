@@ -245,6 +245,91 @@ console.log(main().await)
   );
 }
 
+/// Regression (audit P0#6): a `return` clause that awaits over a
+/// *synchronous* handled expression makes the whole handle async,
+/// and its arrow must be emitted `async` (the trampoline `await`s
+/// `$onReturn(…)`), never an `await` inside a sync arrow. Covers
+/// both the expression form (`return(x) => delayed(x).await`) and
+/// the block form, plus a sync return clause over an async handled
+/// expression (the arrow is forced `async` in lockstep with the
+/// trampoline).
+#[test]
+fn async_return_clause_awaits_in_async_arrow() {
+  let sync_handled = format!(
+    "\
+effect Ask {{
+  ctl ask() -> Int
+}}
+
+{DELAYED}
+fn get() -> Int with Ask {{
+  ask() + 1
+}}
+
+console.log(handle get() {{
+  ask() => resume(10)
+  return(x) => delayed(x).await
+}})
+
+console.log(handle get() {{
+  ask() => resume(10)
+  return(x) => {{
+    let y = delayed(x).await
+    y + 1
+  }}
+}})
+"
+  );
+  let (code, stdout) = compile_and_run("async-return-sync-handled", &sync_handled);
+  assert_eq!(
+    stdout, "11\n12\n",
+    "return clause awaited over sync handled"
+  );
+  assert!(
+    code.contains("async (x) => await delayed(x)"),
+    "the return arrow must be async, got:\n{code}"
+  );
+
+  let async_handled = format!(
+    "\
+effect Ask {{
+  ctl ask() -> Int
+}}
+
+{DELAYED}
+fn work() -> Int with Async + Ask + Js {{
+  delayed(10).await
+}}
+
+fn main() -> Int with Async + Js {{
+  let r = handle work().await {{
+    ask() => 99
+    return(x) => delayed(x).await
+  }}
+  let s = handle work().await {{
+    ask() => 99
+    return(x) => x + 100
+  }}
+  console.log(r)
+  console.log(s)
+  r + s
+}}
+
+console.log(main().await)
+"
+  );
+  let (code, stdout) = compile_and_run("async-return-async-handled", &async_handled);
+  assert_eq!(stdout, "10\n110\n120\n", "return clause over async handled");
+  assert!(
+    code.contains("async (x) => await delayed(x)"),
+    "the return arrow must be async, got:\n{code}"
+  );
+  assert!(
+    code.contains("async (x) => x + 100"),
+    "a sync return body over an async handle must still emit an async arrow, got:\n{code}"
+  );
+}
+
 /// Forwarding: an inner async handle that does not handle `Other`
 /// re-yields the request to the outer async handle (through the
 /// `async function*` layer), and a pure-sync `ctl` handle inside the

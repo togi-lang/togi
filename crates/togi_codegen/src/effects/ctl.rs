@@ -419,7 +419,20 @@ impl<'a> Emitter<'a> {
       map,
     );
     let return_arrow = return_clause.map(|(params, clause_body)| {
-      self.lower_clause_arrow(body, map, span, params, *clause_body, false, false)
+      // The trampoline `await`s the return arrow's result whenever
+      // the handle is async (`ctl_apply_return`), so the arrow must
+      // be `async` in lockstep — not only when its own body happens
+      // to contain a syntactic `.await` (`lower_arrow`'s detection).
+      self.lower_clause_arrow(
+        body,
+        map,
+        span,
+        params,
+        *clause_body,
+        false,
+        is_async,
+        is_async,
+      )
     });
     let new_evidence = self.evidence_name_after(outer_evidence.as_deref());
     let wrapper_fn = self.ctl_wrapper_function(span, expr, body, map, &new_evidence, is_async);

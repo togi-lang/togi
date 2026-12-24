@@ -1024,6 +1024,91 @@ export struct Bag { counts: Map<String, Int>, tags: Set<String> }\n";
   );
 }
 
+/// Regression (audit P1#15): `Map` decode used to discard the key
+/// type and read `Object.entries`, so a JavaScript `Map` input
+/// decoded to an empty map and non-`String` keys passed unchecked.
+/// Keys now decode through the key type in both paths, and a JS
+/// `Map` input is accepted alongside plain objects (the result is
+/// a `Map` either way).
+#[test]
+fn map_decode_accepts_js_map_and_validates_keys() {
+  if !has_node() {
+    eprintln!("skipping node map-decode test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Decode, Encode)]\n\
+export struct Bag { counts: Map<String, Int> }\n";
+  let code = emit(source, false);
+  let stdout = run_node(
+    "derive-map-decode",
+    &code,
+    "import * as m from './m.js';\n\
+     const fails = [];\n\
+     const check = (name, cond) => { if (!cond) fails.push(name); };\n\
+     const plain = m.Bag$decode({ counts: { a: 1, b: 2 } });\n\
+     check('plain-object', plain.ok && plain.value.counts instanceof Map && plain.value.counts.get('b') === 2);\n\
+     const fromMap = m.Bag$decode({ counts: new Map([['a', 1], ['b', 2]]) });\n\
+     check('js-map', fromMap.ok && fromMap.value.counts instanceof Map && fromMap.value.counts.size === 2 && fromMap.value.counts.get('a') === 1);\n\
+     check('js-map-bad-key', m.Bag$decode({ counts: new Map([[1, 1]]) }).ok === false);\n\
+     check('plain-bad-value', m.Bag$decode({ counts: { a: 'no' } }).ok === false);\n\
+     check('set-rejected', m.Bag$decode({ counts: new Set([['a', 1]]) }).ok === false);\n\
+     check('array-rejected', m.Bag$decode({ counts: [['a', 1]] }).ok === false);\n\
+     console.log(fails.length === 0 ? 'ALL_OK' : 'FAIL ' + fails.join(','));\n",
+  );
+  assert!(
+    stdout.contains("ALL_OK"),
+    "map decode checks failed:\n{stdout}\n{code}"
+  );
+}
+
+/// Regression (audit P2#27): the `Eq`/`Hash` derive fallbacks used
+/// to degrade silently (`a === b` past depth 64, `JSON.stringify`
+/// hashing for a field type without `Hash`). The string generators
+/// have no diagnostic channel, so both now throw an explicit
+/// `Error` instead of returning a structurally wrong result.
+#[test]
+fn eq_depth_and_hash_fallbacks_throw_explicit_errors() {
+  if !has_node() {
+    eprintln!("skipping node eq/hash fallback test: no node on PATH");
+    return;
+  }
+  let deep_ty = format!("{}Int{}", "Array<".repeat(70), ">".repeat(70));
+  let source = format!(
+    "#[derive(Eq)]\nexport struct Deep({deep_ty})\n\
+     export fn sameDeep(a: Deep, b: Deep) -> Bool = a == b\n\
+     struct Inner {{ n: Int }}\n\
+     #[derive(Hash)]\nexport struct Outer {{ inner: Inner }}\n"
+  );
+  let code = emit(&source, false);
+  assert!(
+    code.contains("maximum nesting depth (64)"),
+    "eq depth throw missing:\n{code}"
+  );
+  assert!(
+    code.contains("does not derive Hash") && !code.contains("JSON.stringify(value.inner)"),
+    "hash throw missing / JSON.stringify fallback remains:\n{code}"
+  );
+  let stdout = run_node(
+    "derive-eq-hash-fallbacks",
+    &code,
+    "import * as m from './m.js';\n\
+     const fails = [];\n\
+     const nest = (n, v) => n === 0 ? v : [nest(n - 1, v)];\n\
+     let eqThrew = '';\n\
+     try { m.sameDeep(nest(70, 1), nest(70, 1)); } catch (e) { eqThrew = String(e.message); }\n\
+     if (!eqThrew.includes('maximum nesting depth')) fails.push('eq-depth:' + eqThrew);\n\
+     let hashThrew = '';\n\
+     try { m.Outer$hash({ inner: { n: 1 } }); } catch (e) { hashThrew = String(e.message); }\n\
+     if (!hashThrew.includes('does not derive Hash')) fails.push('hash:' + hashThrew);\n\
+     console.log(fails.length === 0 ? 'ALL_OK' : 'FAIL ' + fails.join(','));\n",
+  );
+  assert!(
+    stdout.contains("ALL_OK"),
+    "eq/hash fallback checks failed:\n{stdout}\n{code}"
+  );
+}
+
 #[test]
 fn export_list_exports_derived_functions() {
   let source = "\

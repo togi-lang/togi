@@ -7,7 +7,7 @@ use oxc_ast::ast::{
   UnaryOperator,
 };
 use oxc_span::Span;
-use togi_hir::{self, BinaryOp, Body, BodySourceMap, CallArg, Expr, ExprId};
+use togi_hir::{self, BinaryOp, Body, BodySourceMap, CallArg, Expr, ExprId, NeverKind};
 
 use crate::{
   derive::eq::{EqOperand, EqShape},
@@ -32,7 +32,29 @@ impl<'a> Emitter<'a> {
   ) -> Expression<'a> {
     use togi_types::TypeData;
     if depth > 64 {
-      return self.strict_eq_expr(span, l, r);
+      // Degrade loudly (see `eq_helper`): a silent `===` here would
+      // give structurally wrong answers at depth with no signal.
+      let arrow = Expression::new_arrow_function_expression(
+        span,
+        false,
+        None,
+        self.formal_params(&[], &[], span),
+        None,
+        ArrowFunctionBody::FunctionBody(self.function_body_boxed(span, vec![
+          self.throw_statement(
+            span,
+            NeverKind::Panic,
+            Some(Expression::new_string_literal(
+              span,
+              self.alloc("togi: #[derive(Eq)] equality exceeded the maximum nesting depth (64)"),
+              None,
+              &self.builder,
+            )),
+          ),
+        ])),
+        &self.builder,
+      );
+      return self.call_expr(span, arrow, Vec::new());
     }
     match ty.data() {
       // ADR-0025: an `Int` excludes `NaN`, so both-`Int` equality

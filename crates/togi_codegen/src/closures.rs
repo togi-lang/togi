@@ -389,6 +389,7 @@ impl<'a> Emitter<'a> {
     clause_body: ExprId,
     with_resume: bool,
     ctl_async: bool,
+    force_async: bool,
   ) -> Expression<'a> {
     let owned_params;
     let params = if with_resume && !params.iter().any(|param| param.name == "resume") {
@@ -420,7 +421,7 @@ impl<'a> Emitter<'a> {
       &[],
       None,
       false,
-      await_resume,
+      await_resume || force_async,
       await_resume,
       None,
     )

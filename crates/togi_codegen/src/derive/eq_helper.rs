@@ -127,7 +127,13 @@ impl<'x> EqStr<'x> {
   fn expr(&mut self, ty: &togi_types::Type, a: &str, b: &str, depth: usize) -> String {
     use togi_types::TypeData;
     if depth > 64 {
-      return format!("{a} === {b}");
+      // No compile-time diagnostic channel reaches these string
+      // generators, so degrade loudly instead of silently with `===`
+      // (which would report distinct heap values as unequal and
+      // identical references as equal regardless of structure).
+      return "(() => { throw new Error('togi: #[derive(Eq)] equality exceeded \
+              the maximum nesting depth (64)'); })()"
+        .to_owned();
     }
     match ty.data() {
       // ADR-0025: an `Int` excludes `NaN`, so both-`Int` equality
