@@ -1,4 +1,13 @@
-use super::{ConstructorTarget, EffectRow, ExprId, PatternId, Type, TypeIssue, VariantPatternInfo};
+use super::{
+  ConstructorTarget,
+  EffectRow,
+  ExprId,
+  IntrinsicCallKind,
+  PatternId,
+  Type,
+  TypeIssue,
+  VariantPatternInfo,
+};
 
 /// The pruned type of one binding (a `let`/pattern/parameter name).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -153,6 +162,9 @@ pub enum PropagateKind {
 pub struct IntrinsicCall {
   /// The method name as written (`.unwrapOr`, `.mapErr`, …).
   pub method: String,
+  /// The classified method (see [`IntrinsicCallKind`]): consumers
+  /// match on this instead of re-matching `method`.
+  pub kind: IntrinsicCallKind,
   /// `true` for a `Result` receiver, `false` for an `Option`.
   pub is_result: bool,
 }

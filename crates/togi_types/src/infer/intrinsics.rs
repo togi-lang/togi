@@ -6,6 +6,7 @@ use super::{
   Expr,
   ExprId,
   IntrinsicCall,
+  IntrinsicCallKind,
   IssueAt,
   TYPE_MISMATCH_CODE,
   Type,
@@ -123,26 +124,12 @@ impl Checker<'_> {
     arg_refs: &[ArgRef],
     expected: Option<&Type>,
   ) -> Option<Type> {
-    const ZERO_ARG: [&str; 7] = ["isSome", "isNone", "isOk", "isErr", "ok", "err", "unwrap"];
-    let is_intrinsic = matches!(
-      name,
-      "unwrapOr"
-        | "unwrapOrElse"
-        | "expect"
-        | "map"
-        | "andThen"
-        | "orElse"
-        | "okOr"
-        | "mapErr"
-        | "ok"
-        | "err"
-    ) || ZERO_ARG.contains(&name);
-    if !is_intrinsic {
+    let Some(kind) = IntrinsicCallKind::from_method(name) else {
       return None;
-    }
+    };
     let pruned = self.resolve(object_ty);
-    let result_only = matches!(name, "isOk" | "isErr" | "ok" | "err" | "mapErr");
-    let option_only = matches!(name, "isSome" | "isNone" | "okOr");
+    let result_only = kind.is_result_only();
+    let option_only = kind.is_option_only();
     // G3g: a G3f-refined receiver's current type is the payload,
     // but intrinsic classification consults its declared type;
     // ordinary uses keep the refined type.
@@ -174,14 +161,12 @@ impl Checker<'_> {
           let _ = self.infer(arg.expr, None);
         }
         return Some(Type::extern_());
-      } else if matches!(pruned.data(), TypeData::Extern)
-        && matches!(name, "isSome" | "isNone" | "unwrapOr")
-      {
+      } else if matches!(pruned.data(), TypeData::Extern) && kind.is_extern_guard() {
         // G3(c): the predicate guards on a nullable extern value;
         // `unwrapOr` defaults it (see the doc comment).
         (false, Type::extern_(), None)
       } else if matches!(pruned.data(), TypeData::Extern)
-        || name == "map" && !matches!(pruned.data(), TypeData::Var(_))
+        || kind == IntrinsicCallKind::Map && !matches!(pruned.data(), TypeData::Var(_))
       {
         // The opaque hole, and `map` on a collection receiver
         // (an ordinary JavaScript call, handled by the caller).
@@ -189,7 +174,10 @@ impl Checker<'_> {
       } else if let TypeData::Var(id) = pruned.data() {
         let id = *id;
         let from_expected = !result_only
-          && matches!(name, "map" | "andThen" | "orElse")
+          && matches!(
+            kind,
+            IntrinsicCallKind::Map | IntrinsicCallKind::AndThen | IntrinsicCallKind::OrElse
+          )
           && expected.is_some_and(|ty| self.resolve(ty).result_args().is_some());
         let ok = self.fresh();
         if result_only || from_expected {
@@ -216,6 +204,7 @@ impl Checker<'_> {
       };
     self.intrinsic_calls.insert(call_id, IntrinsicCall {
       method: name.to_owned(),
+      kind,
       is_result,
     });
     if (option_only && is_result) || (result_only && !is_result) {
@@ -234,7 +223,7 @@ impl Checker<'_> {
       }
       return Some(Type::extern_());
     }
-    let arity = usize::from(!ZERO_ARG.contains(&name));
+    let arity = kind.arity();
     if arg_refs.len() != arity {
       self.issues.push(TypeIssue::new(
         TYPE_MISMATCH_CODE,
@@ -244,9 +233,9 @@ impl Checker<'_> {
     }
     let (param, ret) = if is_result {
       let err = err_ty.unwrap_or_else(Type::unknown);
-      self.result_intrinsic(name, &ok_ty, &err, arg_refs, expected)
+      self.result_intrinsic(kind, &ok_ty, &err, arg_refs, expected)
     } else {
-      self.option_intrinsic(name, &ok_ty, arg_refs, expected)
+      self.option_intrinsic(kind, &ok_ty, arg_refs, expected)
     };
     // The intrinsic itself is pure (spec), but a callback it invokes
     // performs its own effects here.
@@ -283,22 +272,22 @@ impl Checker<'_> {
   /// and returns the argument type and the result type.
   pub(super) fn option_intrinsic(
     &mut self,
-    name: &str,
+    kind: IntrinsicCallKind,
     ok_ty: &Type,
     arg_refs: &[ArgRef],
     expected: Option<&Type>,
   ) -> (Option<Type>, Type) {
-    match name {
-      "unwrapOr" => {
+    match kind {
+      IntrinsicCallKind::UnwrapOr => {
         self.intrinsic_arg(arg_refs, 0, Some(ok_ty));
         (Some(ok_ty.clone()), ok_ty.clone())
       },
-      "unwrapOrElse" => {
+      IntrinsicCallKind::UnwrapOrElse => {
         let fn_ty = self.callback_type(Vec::new(), ok_ty.clone());
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), ok_ty.clone())
       },
-      "map" => {
+      IntrinsicCallKind::Map => {
         let out = self
           .expected_inner(expected, false)
           .unwrap_or_else(|| self.fresh());
@@ -306,7 +295,7 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::option(out))
       },
-      "andThen" => {
+      IntrinsicCallKind::AndThen => {
         let out = self
           .expected_inner(expected, false)
           .unwrap_or_else(|| self.fresh());
@@ -314,17 +303,17 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::option(out))
       },
-      "orElse" => {
+      IntrinsicCallKind::OrElse => {
         let fn_ty = self.callback_type(Vec::new(), Type::option(ok_ty.clone()));
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::option(ok_ty.clone()))
       },
-      "expect" => {
+      IntrinsicCallKind::Expect => {
         let message = Type::string();
         self.intrinsic_arg(arg_refs, 0, Some(&message));
         (Some(message), ok_ty.clone())
       },
-      "okOr" => {
+      IntrinsicCallKind::OkOr => {
         let err = match expected {
           Some(ty) => self
             .resolve(ty)
@@ -335,7 +324,7 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&err));
         (Some(err.clone()), Type::result(ok_ty.clone(), err))
       },
-      "isSome" | "isNone" => (None, Type::bool_()),
+      IntrinsicCallKind::IsSome | IntrinsicCallKind::IsNone => (None, Type::bool_()),
       _ => (None, ok_ty.clone()),
     }
   }
@@ -345,23 +334,23 @@ impl Checker<'_> {
   /// `Option`, and the rest mirror `Option`'s payload rules.
   pub(super) fn result_intrinsic(
     &mut self,
-    name: &str,
+    kind: IntrinsicCallKind,
     ok_ty: &Type,
     err_ty: &Type,
     arg_refs: &[ArgRef],
     expected: Option<&Type>,
   ) -> (Option<Type>, Type) {
-    match name {
-      "unwrapOr" => {
+    match kind {
+      IntrinsicCallKind::UnwrapOr => {
         self.intrinsic_arg(arg_refs, 0, Some(ok_ty));
         (Some(ok_ty.clone()), ok_ty.clone())
       },
-      "unwrapOrElse" => {
+      IntrinsicCallKind::UnwrapOrElse => {
         let fn_ty = self.callback_type(vec![err_ty.clone()], ok_ty.clone());
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), ok_ty.clone())
       },
-      "map" => {
+      IntrinsicCallKind::Map => {
         let out = self
           .expected_inner(expected, true)
           .unwrap_or_else(|| self.fresh());
@@ -369,7 +358,7 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::result(out, err_ty.clone()))
       },
-      "mapErr" => {
+      IntrinsicCallKind::MapErr => {
         let out = expected
           .and_then(|ty| self.resolve(ty).result_args())
           .map_or_else(|| self.fresh(), |(_, err)| err);
@@ -377,7 +366,7 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::result(ok_ty.clone(), out))
       },
-      "andThen" => {
+      IntrinsicCallKind::AndThen => {
         let out = self
           .expected_inner(expected, true)
           .unwrap_or_else(|| self.fresh());
@@ -388,7 +377,7 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::result(out, err_ty.clone()))
       },
-      "orElse" => {
+      IntrinsicCallKind::OrElse => {
         let out = expected
           .and_then(|ty| self.resolve(ty).result_args())
           .map_or_else(|| self.fresh(), |(_, err)| err);
@@ -399,14 +388,14 @@ impl Checker<'_> {
         self.intrinsic_arg(arg_refs, 0, Some(&fn_ty));
         (Some(fn_ty), Type::result(ok_ty.clone(), out))
       },
-      "expect" => {
+      IntrinsicCallKind::Expect => {
         let message = Type::string();
         self.intrinsic_arg(arg_refs, 0, Some(&message));
         (Some(message), ok_ty.clone())
       },
-      "ok" => (None, Type::option(ok_ty.clone())),
-      "err" => (None, Type::option(err_ty.clone())),
-      "isOk" | "isErr" => (None, Type::bool_()),
+      IntrinsicCallKind::Ok => (None, Type::option(ok_ty.clone())),
+      IntrinsicCallKind::Err => (None, Type::option(err_ty.clone())),
+      IntrinsicCallKind::IsOk | IntrinsicCallKind::IsErr => (None, Type::bool_()),
       _ => (None, ok_ty.clone()),
     }
   }
