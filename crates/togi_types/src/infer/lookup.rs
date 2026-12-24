@@ -5,6 +5,7 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHasher};
+use togi_db::dts_surface::PromiseUnionMode;
 
 use super::{
   ArgRef,
@@ -1489,7 +1490,12 @@ impl Checker<'_> {
           // The alias itself is the called function: its top-level
           // declaration's parameter decides.
           let params = dts_top_level_fn_params_text(&text, object_name)?;
-          dts_param_verdict(&params, arg_name, arg_index)
+          togi_db::dts_surface::param_return_accepts_promise(
+            &params,
+            arg_name,
+            arg_index,
+            PromiseUnionMode::AllVoid,
+          )
         } else {
           dts_member_param_accepts_promise(&text, object_name, &full, arg_name, arg_index, 0)
         }
@@ -4470,7 +4476,12 @@ fn dts_inner_param_accepts_promise(
   }
   let segment = dts_member_segment(&current, last)?;
   let params = dts_member_params_text(&segment, last)?;
-  dts_param_verdict(&params, arg_name, arg_index)
+  togi_db::dts_surface::param_return_accepts_promise(
+    &params,
+    arg_name,
+    arg_index,
+    PromiseUnionMode::AllVoid,
+  )
 }
 
 /// A `d.ts` member value verdict: whether the last member of
@@ -4508,7 +4519,8 @@ fn dts_inner_value_accepts_promise(
     current = dts_type_to_object_inner(full, &ty, depth + 1)?;
   }
   let segment = dts_member_segment(&current, last)?;
-  dts_member_fn_return_verdict(&segment, last)
+  let ret = dts_member_fn_return_text(&segment, last)?;
+  togi_db::dts_surface::return_accepts_promise(&ret, PromiseUnionMode::AllVoid)
 }
 
 /// The declared return-type text of a top-level function `name` in
@@ -4536,7 +4548,12 @@ fn dts_ctor_verdict(text: &str, name: &str, arg_index: usize) -> Option<bool> {
   }
   let mut undecided = false;
   for params in &params_texts {
-    match dts_param_verdict(params, None, arg_index) {
+    match togi_db::dts_surface::param_return_accepts_promise(
+      params,
+      None,
+      arg_index,
+      PromiseUnionMode::AllVoid,
+    ) {
       Some(true) => return Some(true),
       Some(false) => {},
       None => undecided = true,
@@ -4901,91 +4918,6 @@ fn dts_member_fn_return_text(segment: &str, member: &str) -> Option<String> {
   )
 }
 
-/// Whether a member's own declared return accepts a `Promise`
-/// (property function type or method return annotation).
-fn dts_member_fn_return_verdict(segment: &str, member: &str) -> Option<bool> {
-  let after = segment.strip_prefix(member)?;
-  let after = after
-    .trim_start()
-    .strip_prefix('?')
-    .unwrap_or(after)
-    .trim_start();
-  if after.starts_with('(') {
-    let close = dts_matching(after, 0, '(', ')')?;
-    let tail = after[close + 1 ..].trim_start();
-    let returned = tail.strip_prefix(':')?;
-    return dts_ret_verdict(returned);
-  }
-  let ty = after.strip_prefix(':')?;
-  dts_fn_return_verdict(ty)
-}
-
-/// The verdict for one parameter of a parameter list: its type
-/// must be a function type whose return is the answer.
-fn dts_param_verdict(params: &str, arg_name: Option<&str>, arg_index: usize) -> Option<bool> {
-  let params = dts_split_top_level(params, ',');
-  let param = match arg_name {
-    Some(want) => params.iter().find(|p| {
-      let name = p
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .trim_end_matches('?');
-      name == want
-    })?,
-    None => params.get(arg_index)?,
-  };
-  let colon = dts_find_top_level(param, ':')?;
-  dts_fn_return_verdict(param[colon + 1 ..].trim())
-}
-
-fn dts_fn_return_verdict(ty: &str) -> Option<bool> {
-  let ty = dts_strip_outer_parens(ty.trim().trim_end_matches(';'));
-  let arrow = dts_fn_arrow(ty)?;
-  dts_ret_verdict(&ty[arrow + 2 ..])
-}
-
-fn dts_ret_verdict(ret: &str) -> Option<bool> {
-  let parts = dts_split_top_level(ret.trim().trim_end_matches(';'), '|');
-  let mut saw = false;
-  let mut all_concrete = true;
-  for part in &parts {
-    let part = dts_strip_outer_parens(part.trim());
-    if part.is_empty() {
-      continue;
-    }
-    saw = true;
-    if part.starts_with("PromiseLike") || part.starts_with("Promise") {
-      return Some(true);
-    }
-    let token: String = part
-      .chars()
-      .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
-      .collect();
-    if !matches!(
-      token.as_str(),
-      "void"
-        | "undefined"
-        | "null"
-        | "never"
-        | "number"
-        | "string"
-        | "boolean"
-        | "bigint"
-        | "symbol"
-        | "object"
-    ) {
-      all_concrete = false;
-    }
-  }
-  if saw && all_concrete {
-    Some(false)
-  } else {
-    None
-  }
-}
-
 fn dts_fn_arrow(text: &str) -> Option<usize> {
   let mut depth: i32 = 0;
   let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -5069,43 +5001,23 @@ fn dts_matching(text: &str, open: usize, open_ch: char, close_ch: char) -> Optio
   None
 }
 
-fn dts_find_top_level(text: &str, target: char) -> Option<usize> {
-  let mut depth: i32 = 0;
-  for (idx, ch) in text.char_indices() {
-    match ch {
-      '<' if text[.. idx].ends_with('-') => {},
-      '(' | '[' | '{' | '<' => depth += 1,
-      ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
-      c if c == target && depth <= 0 => return Some(idx),
-      _ => {},
-    }
-  }
-  None
-}
-
-fn dts_split_top_level(text: &str, sep: char) -> Vec<String> {
-  let mut out = Vec::new();
-  let mut depth: i32 = 0;
-  let mut start = 0;
-  for (idx, ch) in text.char_indices() {
-    match ch {
-      '<' if text[.. idx].ends_with('-') => {},
-      '(' | '[' | '{' | '<' => depth += 1,
-      ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
-      c if c == sep && depth <= 0 => {
-        out.push(text[start .. idx].to_owned());
-        start = idx + ch.len_utf8();
-      },
-      _ => {},
-    }
-  }
-  out.push(text[start ..].to_owned());
-  out
-}
-
 #[cfg(test)]
 mod promise_verdict_characterization_tests {
-  use super::{dts_member_param_accepts_promise, dts_member_value_accepts_promise, dts_param_verdict, dts_ret_verdict};
+  use togi_db::dts_surface::{
+    PromiseUnionMode,
+    param_return_accepts_promise,
+    return_accepts_promise,
+  };
+
+  use super::{dts_member_param_accepts_promise, dts_member_value_accepts_promise};
+
+  fn dts_ret_verdict(ret: &str) -> Option<bool> {
+    return_accepts_promise(ret, PromiseUnionMode::AllVoid)
+  }
+
+  fn dts_param_verdict(params: &str, arg_name: Option<&str>, arg_index: usize) -> Option<bool> {
+    param_return_accepts_promise(params, arg_name, arg_index, PromiseUnionMode::AllVoid)
+  }
 
   // Characterization of the lookup path's union semantics before
   // unification (A9 slice 2): any `Promise` member allows; otherwise
@@ -5132,8 +5044,14 @@ mod promise_verdict_characterization_tests {
   #[test]
   fn param_and_member_paths_characterization() {
     assert_eq!(dts_param_verdict("h: () => void | Custom", None, 0), None);
-    assert_eq!(dts_param_verdict("h: () => number | string", None, 0), Some(false));
-    assert_eq!(dts_param_verdict("h: () => Promise<void>", None, 0), Some(true));
+    assert_eq!(
+      dts_param_verdict("h: () => number | string", None, 0),
+      Some(false)
+    );
+    assert_eq!(
+      dts_param_verdict("h: () => Promise<void>", None, 0),
+      Some(true)
+    );
     let text = "export declare const api: { register(cb: () => number | Custom): void; \
       onclick: () => number | string };\n";
     assert_eq!(

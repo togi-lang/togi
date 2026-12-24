@@ -22,9 +22,11 @@
 //!   part dropped) is [`split_top_level_trimmed`], built on the
 //!   slice-returning [`split_top_level`].
 //!
-//! Promise verdicts are deliberately not unified here yet: the
-//! `.d.ts` lookup verdicts and the package verdicts diverge on
-//! union semantics and the `Promise` name boundary.
+//! Promise verdicts are unified here behind
+//! [`PromiseUnionMode`]: the `.d.ts` lookup path and the package
+//! path historically voted differently on return-type unions (see
+//! the enum), so both semantics are preserved per call site rather
+//! than forcing one.
 
 /// The byte index of the bracket closing the one at `open`, if any.
 /// The `>` of `->` does not close `<…>`. Not string/comment aware;
@@ -433,16 +435,313 @@ pub fn decl_name(signature: &str) -> Option<&str> {
   decl_name_and_rest(signature).map(|(name, _)| name)
 }
 
+/// How a return-type union votes in a `Promise`-acceptance verdict.
+///
+/// The two historical implementations diverged here and both
+/// semantics are load-bearing at their call sites, so the mode is
+/// a parameter instead of a forced unification:
+///
+/// - [`PromiseUnionMode::AllVoid`] (the `.d.ts` lookup path):
+///   `Some(false)` only when *every* union member's leading token
+///   is in the concrete void family (`number[]` therefore counts
+///   as concrete).
+/// - [`PromiseUnionMode::AnyPromiseFirst`] (the package path):
+///   `Some(false)` when the *first* union member, matched exactly,
+///   is in the concrete void family, whatever follows it.
+///
+/// Both modes return `Some(true)` when any member is a
+/// `Promise<…>`/`PromiseLike<…>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromiseUnionMode {
+  /// Every member must be concrete for `Some(false)`.
+  AllVoid,
+  /// Only the first member decides `Some(false)`.
+  AnyPromiseFirst,
+}
+
+/// The concrete void-family return tokens both modes share.
+const CONCRETE_VOID_FAMILY: [&str; 10] = [
+  "void",
+  "undefined",
+  "null",
+  "never",
+  "number",
+  "string",
+  "boolean",
+  "bigint",
+  "symbol",
+  "object",
+];
+
+/// Whether `text` starts with `Promise`/`PromiseLike` at an
+/// identifier boundary (`PromiseFoo` is not `Promise`): the next
+/// character, if any, is not alphanumeric, `_` or `$`.
+#[must_use]
+pub fn is_promise_name_start(text: &str) -> bool {
+  for name in ["PromiseLike", "Promise"] {
+    if let Some(rest) = text.strip_prefix(name)
+      && rest
+        .chars()
+        .next()
+        .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
+    {
+      return true;
+    }
+  }
+  false
+}
+
+/// Whether a returned type text is a `Promise` name under `mode`
+/// (the lookup mode historically used a bare prefix test; see
+/// [`PromiseUnionMode`]).
+fn is_promise_name_for_mode(text: &str, mode: PromiseUnionMode) -> bool {
+  match mode {
+    PromiseUnionMode::AllVoid => text.starts_with("PromiseLike") || text.starts_with("Promise"),
+    PromiseUnionMode::AnyPromiseFirst => is_promise_name_start(text),
+  }
+}
+
+/// The `Promise`-acceptance verdict for a declared return type text.
+///
+/// `Some(true)` when any top-level union member is a
+/// `Promise<…>`/`PromiseLike<…>`, `Some(false)` for a concrete
+/// void-family return under `mode`'s union rule, `None` for
+/// anything else (aliases, generics, `any`/`unknown`).
+#[must_use]
+pub fn return_accepts_promise(ret: &str, mode: PromiseUnionMode) -> Option<bool> {
+  match mode {
+    PromiseUnionMode::AnyPromiseFirst => {
+      let ret = ret.trim();
+      let parts = split_top_level(ret, '|');
+      for part in &parts {
+        let part = strip_outer_parens(part.trim().trim_end_matches(';'));
+        if is_promise_name_for_mode(part, mode) {
+          return Some(true);
+        }
+      }
+      let single = parts.first().map_or(ret, |part| part.trim());
+      let single = strip_outer_parens(single.trim_end_matches(';'));
+      match single {
+        "void" | "undefined" | "null" | "never" | "number" | "string" | "boolean" | "bigint"
+        | "symbol" | "object" => Some(false),
+        _ => None,
+      }
+    },
+    PromiseUnionMode::AllVoid => {
+      let parts = split_top_level(ret.trim().trim_end_matches(';'), '|');
+      let mut saw = false;
+      let mut all_concrete = true;
+      for part in &parts {
+        let part = strip_outer_parens(part.trim());
+        if part.is_empty() {
+          continue;
+        }
+        saw = true;
+        if is_promise_name_for_mode(part, mode) {
+          return Some(true);
+        }
+        let token: String = part
+          .chars()
+          .take_while(|&c| c.is_alphanumeric() || c == '_' || c == '$')
+          .collect();
+        if !CONCRETE_VOID_FAMILY.contains(&token.as_str()) {
+          all_concrete = false;
+        }
+      }
+      if saw && all_concrete {
+        Some(false)
+      } else {
+        None
+      }
+    },
+  }
+}
+
+/// The verdict for a function-type text (`(…) => Ret`): its
+/// declared return's verdict under `mode`; `None` when `ty` is
+/// not a function type.
+#[must_use]
+pub fn fn_type_return_accepts_promise(ty: &str, mode: PromiseUnionMode) -> Option<bool> {
+  let ty = strip_outer_parens(ty.trim().trim_end_matches(';'));
+  let arrow = find_top_level_arrow(ty)?;
+  return_accepts_promise(ty[arrow + 2 ..].trim(), mode)
+}
+
+fn param_name_of(param: &str) -> Option<&str> {
+  let colon = find_top_level(param, ':')?;
+  let name = param[.. colon]
+    .trim()
+    .trim_start_matches("...")
+    .trim_end_matches('?')
+    .trim();
+  if name.is_empty() || name.contains(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+    None
+  } else {
+    Some(name)
+  }
+}
+
+fn param_type_of(param: &str) -> Option<&str> {
+  let colon = find_top_level(param, ':')?;
+  let ty = param[colon + 1 ..].trim().trim_start_matches("...");
+  Some(ty.trim())
+}
+
+/// The verdict for one declaration's parameter list: the selected
+/// parameter's type must be a function type; its return verdict
+/// under `mode` is the answer.
+#[must_use]
+pub fn param_return_accepts_promise(
+  params_text: &str,
+  arg_name: Option<&str>,
+  arg_index: usize,
+  mode: PromiseUnionMode,
+) -> Option<bool> {
+  let params = split_top_level(params_text, ',');
+  let param = match arg_name {
+    Some(want) => params.iter().find(|p| param_name_of(p) == Some(want))?,
+    None => params.get(arg_index)?,
+  };
+  let ty = param_type_of(param)?;
+  fn_type_return_accepts_promise(ty, mode)
+}
+
+/// Whether an imported function's parameter accepts a `Promise`,
+/// over already-read declaration text.
+///
+/// Every `function`/`const` declaration of `imported` votes; one
+/// `Promise`-returning
+/// overload allows, any undecidable overload keeps the answer
+/// undecided, and `Some(false)` needs every found declaration to
+/// concretely return a non-`Promise` type (under `mode`).
+#[must_use]
+pub fn param_accepts_promise_in_text(
+  text: &str,
+  imported: &str,
+  arg_name: Option<&str>,
+  arg_index: usize,
+  mode: PromiseUnionMode,
+) -> Option<bool> {
+  let mut saw_declaration = false;
+  let mut saw_undecided = false;
+  for params_text in declaration_param_texts(text, imported) {
+    saw_declaration = true;
+    match param_return_accepts_promise(&params_text, arg_name, arg_index, mode) {
+      Some(true) => return Some(true),
+      Some(false) => {},
+      None => saw_undecided = true,
+    }
+  }
+  if saw_declaration && !saw_undecided {
+    Some(false)
+  } else {
+    None
+  }
+}
+
+fn word_before_ok(text: &str, start: usize) -> bool {
+  text[.. start]
+    .chars()
+    .next_back()
+    .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
+}
+
+fn take_identifier(text: &str) -> Option<(String, &str)> {
+  let end = text
+    .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+    .unwrap_or(text.len());
+  if end == 0 {
+    return None;
+  }
+  Some((text[.. end].to_owned(), &text[end ..]))
+}
+
+fn take_parens(text: &str) -> Option<&str> {
+  if !text.starts_with('(') {
+    return None;
+  }
+  let close = matching(text, 0, '(', ')')?;
+  Some(&text[1 .. close])
+}
+
+/// The parameter-list texts of every top-level-shaped declaration
+/// of `imported` in `text`: `function name<…>(params)` forms and
+/// `const name: (params) => …` / `const name = (params) => …` forms.
+fn declaration_param_texts(text: &str, imported: &str) -> Vec<String> {
+  let mut out = Vec::new();
+  for (start, _) in text.match_indices("function") {
+    if !word_before_ok(text, start) {
+      continue;
+    }
+    let after = text[start + "function".len() ..].trim_start();
+    let after = after.strip_prefix('*').unwrap_or(after).trim_start();
+    let Some((name, rest)) = take_identifier(after) else {
+      continue;
+    };
+    if name != imported {
+      continue;
+    }
+    let rest = rest.trim_start();
+    let rest = if let Some(stripped) = rest.strip_prefix('<') {
+      let full = format!("<{stripped}");
+      match matching(&full, 0, '<', '>') {
+        Some(close) => &rest[close + 1 ..],
+        None => continue,
+      }
+    } else {
+      rest
+    };
+    let rest = rest.trim_start();
+    if let Some(params) = take_parens(rest) {
+      out.push(params.to_owned());
+    }
+  }
+  for (start, _) in text.match_indices("const") {
+    if !word_before_ok(text, start) {
+      continue;
+    }
+    let after = text[start + "const".len() ..].trim_start();
+    let Some((name, rest)) = take_identifier(after) else {
+      continue;
+    };
+    if name != imported {
+      continue;
+    }
+    let rest = rest.trim_start();
+    // `<name>: (params) => …` or `<name> = (params) => …`: the first
+    // parenthesised group is the parameter list only when a `=>`
+    // follows it.
+    let ty_start = if let Some(stripped) = rest.strip_prefix(':') {
+      stripped.trim_start()
+    } else if let Some(stripped) = rest.strip_prefix('=') {
+      stripped.trim_start()
+    } else {
+      continue;
+    };
+    if let Some(close) = matching(ty_start, 0, '(', ')')
+      && ty_start[close + 1 ..].trim_start().starts_with("=>")
+    {
+      out.push(ty_start[1 .. close].to_owned());
+    }
+  }
+  out
+}
+
 #[cfg(test)]
 mod tests {
   use super::{
+    PromiseUnionMode,
     decl_name_and_rest,
     find_top_level,
     fn_tag_signatures,
+    fn_type_return_accepts_promise,
     has_togi_tags,
     interface_version,
+    is_promise_name_start,
     matching,
     matching_string_aware,
+    param_accepts_promise_in_text,
+    return_accepts_promise,
     split_top_level,
     split_top_level_plain,
     split_top_level_trimmed,
@@ -540,6 +839,63 @@ mod tests {
     assert!(has_togi_tags(
       "/**\n * @togi #[derive(Eq)] struct S { x: Int }\n */"
     ));
+  }
+
+  #[test]
+  fn promise_union_modes_keep_their_pinned_semantics() {
+    let all_void = PromiseUnionMode::AllVoid;
+    let any_first = PromiseUnionMode::AnyPromiseFirst;
+    // Divergent unions: lookup needs every member concrete, the
+    // package path accepts a concrete first member.
+    assert_eq!(return_accepts_promise("number | Custom", all_void), None);
+    assert_eq!(
+      return_accepts_promise("number | Custom", any_first),
+      Some(false)
+    );
+    assert_eq!(return_accepts_promise("void | Custom", all_void), None);
+    assert_eq!(
+      return_accepts_promise("void | Custom", any_first),
+      Some(false)
+    );
+    assert_eq!(return_accepts_promise("Custom | number", all_void), None);
+    assert_eq!(return_accepts_promise("Custom | number", any_first), None);
+    assert_eq!(
+      return_accepts_promise("number | string", all_void),
+      Some(false)
+    );
+    assert_eq!(
+      return_accepts_promise("number | string", any_first),
+      Some(false)
+    );
+    // Leading-token vs exact matching for `number[]`.
+    assert_eq!(return_accepts_promise("number[]", all_void), Some(false));
+    assert_eq!(return_accepts_promise("number[]", any_first), None);
+    // Any `Promise` member allows under both modes.
+    assert_eq!(
+      return_accepts_promise("number | Promise<void>", all_void),
+      Some(true)
+    );
+    assert_eq!(
+      return_accepts_promise("Custom | PromiseLike<void>", any_first),
+      Some(true)
+    );
+    // The boundary-aware name test itself.
+    assert!(is_promise_name_start("Promise<void>"));
+    assert!(is_promise_name_start("Promise"));
+    assert!(!is_promise_name_start("PromiseFoo<void>"));
+    assert_eq!(
+      fn_type_return_accepts_promise("() => void | Custom", any_first),
+      Some(false)
+    );
+    assert_eq!(
+      fn_type_return_accepts_promise("() => void | Custom", all_void),
+      None
+    );
+    let text = "export declare function onClick(h: () => void): void;\n";
+    assert_eq!(
+      param_accepts_promise_in_text(text, "onClick", None, 0, any_first),
+      Some(false)
+    );
   }
 
   #[test]

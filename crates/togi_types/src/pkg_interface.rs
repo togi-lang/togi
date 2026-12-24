@@ -2342,199 +2342,13 @@ pub fn dts_param_accepts_promise(
   arg_index: usize,
 ) -> Option<bool> {
   let text = dts_text_for_specifier(db, package, file_path, specifier)?;
-  param_accepts_promise_in_text(&text, imported, arg_name, arg_index)
-}
-
-/// `dts_param_accepts_promise` over already-read declaration text:
-/// every `function`/`const` declaration of `imported` votes; one
-/// `Promise`-returning overload allows, any undecidable overload
-/// keeps the answer undecided, and `Some(false)` needs every found
-/// declaration to concretely return a non-Promise type.
-fn param_accepts_promise_in_text(
-  text: &str,
-  imported: &str,
-  arg_name: Option<&str>,
-  arg_index: usize,
-) -> Option<bool> {
-  let mut saw_declaration = false;
-  let mut saw_undecided = false;
-  for params_text in declaration_param_texts(text, imported) {
-    saw_declaration = true;
-    match param_return_accepts_promise(&params_text, arg_name, arg_index) {
-      Some(true) => return Some(true),
-      Some(false) => {},
-      None => saw_undecided = true,
-    }
-  }
-  if saw_declaration && !saw_undecided {
-    Some(false)
-  } else {
-    None
-  }
-}
-
-/// The parameter-list texts of every top-level-shaped declaration
-/// of `imported` in `text`: `function name<…>(params)` forms and
-/// `const name: (params) => …` / `const name = (params) => …` forms.
-fn declaration_param_texts(text: &str, imported: &str) -> Vec<String> {
-  let mut out = Vec::new();
-  for (start, _) in text.match_indices("function") {
-    if !word_before_ok(text, start) {
-      continue;
-    }
-    let after = text[start + "function".len() ..].trim_start();
-    let after = after.strip_prefix('*').unwrap_or(after).trim_start();
-    let Some((name, rest)) = take_identifier(after) else {
-      continue;
-    };
-    if name != imported {
-      continue;
-    }
-    let rest = rest.trim_start();
-    let rest = if let Some(stripped) = rest.strip_prefix('<') {
-      let full = format!("<{stripped}");
-      match matching(&full, 0, '<', '>') {
-        Some(close) => &rest[close + 1 ..],
-        None => continue,
-      }
-    } else {
-      rest
-    };
-    let rest = rest.trim_start();
-    if let Some(params) = take_parens(rest) {
-      out.push(params.to_owned());
-    }
-  }
-  for (start, _) in text.match_indices("const") {
-    if !word_before_ok(text, start) {
-      continue;
-    }
-    let after = text[start + "const".len() ..].trim_start();
-    let Some((name, rest)) = take_identifier(after) else {
-      continue;
-    };
-    if name != imported {
-      continue;
-    }
-    let rest = rest.trim_start();
-    // `<name>: (params) => …` or `<name> = (params) => …`: the first
-    // parenthesised group is the parameter list only when a `=>`
-    // follows it.
-    let ty_start = if let Some(stripped) = rest.strip_prefix(':') {
-      stripped.trim_start()
-    } else if let Some(stripped) = rest.strip_prefix('=') {
-      stripped.trim_start()
-    } else {
-      continue;
-    };
-    if let Some(close) = matching(ty_start, 0, '(', ')')
-      && ty_start[close + 1 ..].trim_start().starts_with("=>")
-    {
-      out.push(ty_start[1 .. close].to_owned());
-    }
-  }
-  out
-}
-
-fn word_before_ok(text: &str, start: usize) -> bool {
-  text[.. start]
-    .chars()
-    .next_back()
-    .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
-}
-
-fn take_identifier(text: &str) -> Option<(String, &str)> {
-  let end = text
-    .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-    .unwrap_or(text.len());
-  if end == 0 {
-    return None;
-  }
-  Some((text[.. end].to_owned(), &text[end ..]))
-}
-
-fn take_parens(text: &str) -> Option<&str> {
-  if !text.starts_with('(') {
-    return None;
-  }
-  let close = matching(text, 0, '(', ')')?;
-  Some(&text[1 .. close])
-}
-
-/// The verdict for one declaration's parameter list: the selected
-/// parameter's type must be a function type; its return verdict is
-/// the answer.
-fn param_return_accepts_promise(
-  params_text: &str,
-  arg_name: Option<&str>,
-  arg_index: usize,
-) -> Option<bool> {
-  let params = split_top_level(params_text, ',');
-  let param = match arg_name {
-    Some(want) => params.iter().find(|p| param_name(p) == Some(want))?,
-    None => params.get(arg_index)?,
-  };
-  let ty = param_type_of(param)?;
-  fn_type_return_accepts_promise(ty)
-}
-
-fn param_name(param: &str) -> Option<&str> {
-  let colon = dts_surface::find_top_level(param, ':')?;
-  let name = param[.. colon]
-    .trim()
-    .trim_start_matches("...")
-    .trim_end_matches('?')
-    .trim();
-  if name.is_empty() || name.contains(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
-    None
-  } else {
-    Some(name)
-  }
-}
-
-fn param_type_of(param: &str) -> Option<&str> {
-  let colon = dts_surface::find_top_level(param, ':')?;
-  let ty = param[colon + 1 ..].trim().trim_start_matches("...");
-  Some(ty.trim())
-}
-
-/// Whether a function-type text's declared return accepts a
-/// `Promise`: `Some(true)` for a `Promise<…>`/`PromiseLike<…>`
-/// return (including inside a top-level union), `Some(false)` for
-/// the concrete `void` family, `None` for anything else (aliases,
-/// generics, `any`/`unknown`, non-function shapes).
-fn fn_type_return_accepts_promise(ty: &str) -> Option<bool> {
-  let ty = dts_surface::strip_outer_parens(ty.trim().trim_end_matches(';'));
-  let arrow = dts_surface::find_top_level_arrow(ty)?;
-  let ret = ty[arrow + 2 ..].trim();
-  for part in split_top_level(ret, '|') {
-    let part = dts_surface::strip_outer_parens(part.trim().trim_end_matches(';'));
-    if is_promise_name_start(part) {
-      return Some(true);
-    }
-  }
-  let ret_parts = split_top_level(ret, '|');
-  let single = ret_parts.first().map_or(ret, |part| part.trim());
-  let single = dts_surface::strip_outer_parens(single.trim_end_matches(';'));
-  match single {
-    "void" | "undefined" | "null" | "never" | "number" | "string" | "boolean" | "bigint"
-    | "symbol" | "object" => Some(false),
-    _ => None,
-  }
-}
-
-fn is_promise_name_start(text: &str) -> bool {
-  for name in ["PromiseLike", "Promise"] {
-    if let Some(rest) = text.strip_prefix(name)
-      && rest
-        .chars()
-        .next()
-        .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
-    {
-      return true;
-    }
-  }
-  false
+  dts_surface::param_accepts_promise_in_text(
+    &text,
+    imported,
+    arg_name,
+    arg_index,
+    dts_surface::PromiseUnionMode::AnyPromiseFirst,
+  )
 }
 
 #[cfg(test)]
@@ -2940,7 +2754,25 @@ mod entry_tests {
 }
 #[cfg(test)]
 mod promise_param_tests {
-  use super::param_accepts_promise_in_text;
+  use togi_db::dts_surface::{
+    PromiseUnionMode,
+    param_accepts_promise_in_text as surface_param_accepts_promise_in_text,
+  };
+
+  fn param_accepts_promise_in_text(
+    text: &str,
+    imported: &str,
+    arg_name: Option<&str>,
+    arg_index: usize,
+  ) -> Option<bool> {
+    surface_param_accepts_promise_in_text(
+      text,
+      imported,
+      arg_name,
+      arg_index,
+      PromiseUnionMode::AnyPromiseFirst,
+    )
+  }
 
   #[test]
   fn void_returning_callback_rejects_promise() {
