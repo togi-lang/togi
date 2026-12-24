@@ -16,6 +16,7 @@ use togi_syntax::{FileKind, TextRange};
 pub mod astgrep;
 /// ast-grep YAML rewrite rules (`sumu migrate <file>.yaml`, ADR-0040).
 pub mod astgrep_rule;
+pub mod shadow_bindings;
 
 /// One diagnostic registered by an ast-grep rule match: the
 /// interpolated message and the matched source range.

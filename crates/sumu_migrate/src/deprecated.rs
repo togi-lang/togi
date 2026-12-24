@@ -12,7 +12,8 @@
 //! so lint and migrate always agree on what a replacement is and
 //! which calls it applies to. The parsing lives in both crates
 //! because `sumu_lint` depends on `sumu_migrate`, not the other way
-//! round; keep the two copies in step when either changes.
+//! round; the shared shadow-binding collection now lives in
+//! `crate::shadow_bindings`, consumed by both.
 //!
 //! Only call sites are rewritten: the deprecated declaration itself
 //! (and any non-call reference to its name) is left untouched.
@@ -45,25 +46,25 @@ use togi_syntax::{
   TogiEnumDeclaration,
   TogiExportNamedDeclaration,
   TogiFnDeclaration,
-  TogiForStatement,
-  TogiIdentifierPattern,
-  TogiIfExpression,
   TogiImportDeclaration,
-  TogiLetCondition,
-  TogiLetStatement,
-  TogiMatchArm,
-  TogiName,
-  TogiParameter,
   TogiPathExpression,
-  TogiPipeParameter,
   TogiStructDeclaration,
   TogiSyntaxKind,
   TogiSyntaxNode,
   TogiTypeAliasDeclaration,
-  TogiWhileStatement,
 };
 
-use super::edit::Edit;
+use super::{
+  edit::Edit,
+  shadow_bindings::{
+    ShadowBindingOptions,
+    collect_shadow_bindings,
+    is_nested_fn,
+    is_shadowed,
+    name_info,
+    parent_ancestors,
+  },
+};
 
 /// Edits rewriting each unshadowed plain-name call to a `@deprecated`
 /// free function declared (with a resolvable replacement) in this file.
@@ -81,7 +82,10 @@ pub fn deprecated_replacements_edits(source: &str, kind: FileKind) -> Vec<Edit> 
   if replacements.is_empty() {
     return Vec::new();
   }
-  let bindings = collect_shadow_bindings(&root);
+  let bindings = collect_shadow_bindings(&root, ShadowBindingOptions {
+    include_bogus_owner: true,
+    skip_variant_refs: false,
+  });
   let mut edits = Vec::new();
   for node in root.descendants() {
     if node.kind() != TogiSyntaxKind::TOGI_CALL_EXPRESSION {
@@ -287,7 +291,10 @@ fn cross_file_edits(
   registry: &BTreeMap<String, BTreeMap<String, String>>,
   paths: &BTreeSet<String>,
 ) -> Vec<Edit> {
-  let bindings = collect_shadow_bindings(root);
+  let bindings = collect_shadow_bindings(root, ShadowBindingOptions {
+    include_bogus_owner: true,
+    skip_variant_refs: false,
+  });
   let local_decls = top_level_fn_names(root);
   let bound_names = bound_names(root);
   let imports = import_bindings(root, from_path, paths);
@@ -1108,162 +1115,6 @@ fn collect_import_names(node: &TogiSyntaxNode, known: &mut BTreeSet<String>) {
   }
 }
 
-/// Names bound by parameters and locals, scoped to where each binding
-/// is visible: parameters to their function/closure/handler clause,
-/// `let` bindings to the rest of their enclosing scope (never their
-/// own initializer), `for` bindings to the loop body, match-arm
-/// bindings to the arm, `if let`/`while let` bindings to the then
-/// branch/body, and nested (block-local) `fn` declarations to their
-/// whole enclosing scope (local `fn`s are hoisted within their block).
-/// Mirrors `collect_shadow_bindings` in `sumu_lint`'s
-/// `rules/tsdoc.rs`.
-fn collect_shadow_bindings(root: &TogiSyntaxNode) -> BTreeMap<String, Vec<TextRange>> {
-  let mut bindings: BTreeMap<String, Vec<TextRange>> = BTreeMap::new();
-  let insert = |name: String, scope: TextRange, bindings: &mut BTreeMap<String, Vec<TextRange>>| {
-    bindings.entry(name).or_default().push(scope);
-  };
-  for node in root.descendants() {
-    match node.kind() {
-      TogiSyntaxKind::TOGI_PARAMETER => {
-        let Some(parameter) = TogiParameter::cast(node.clone()) else {
-          continue;
-        };
-        let Ok(pattern) = parameter.pattern() else {
-          continue;
-        };
-        let scope = parameter_owner_range(&node).unwrap_or_else(|| node.text_range_with_trivia());
-        for name in pattern_binding_names(pattern.syntax()) {
-          insert(name, scope, &mut bindings);
-        }
-      },
-      TogiSyntaxKind::TOGI_LET_STATEMENT => {
-        let Some(let_statement) = TogiLetStatement::cast(node.clone()) else {
-          continue;
-        };
-        let Ok(pattern) = let_statement.pattern() else {
-          continue;
-        };
-        let start = node.text_range_with_trivia().end();
-        let end = enclosing_scope_range(&node).end();
-        if start > end {
-          continue;
-        }
-        let scope = TextRange::new(start, end);
-        for name in pattern_binding_names(pattern.syntax()) {
-          insert(name, scope, &mut bindings);
-        }
-      },
-      TogiSyntaxKind::TOGI_FOR_STATEMENT => {
-        let Some(for_statement) = TogiForStatement::cast(node.clone()) else {
-          continue;
-        };
-        let Ok(pattern) = for_statement.pattern() else {
-          continue;
-        };
-        let scope = for_statement.body().map_or_else(
-          |_| node.text_range_with_trivia(),
-          |body| body.syntax().text_range_with_trivia(),
-        );
-        for name in pattern_binding_names(pattern.syntax()) {
-          insert(name, scope, &mut bindings);
-        }
-      },
-      TogiSyntaxKind::TOGI_MATCH_ARM => {
-        let Some(arm) = TogiMatchArm::cast(node.clone()) else {
-          continue;
-        };
-        let Ok(pattern) = arm.pattern() else {
-          continue;
-        };
-        let scope = node.text_range_with_trivia();
-        for name in pattern_binding_names(pattern.syntax()) {
-          insert(name, scope, &mut bindings);
-        }
-      },
-      TogiSyntaxKind::TOGI_LET_CONDITION =>
-        for (name, scope) in let_condition_bindings(&node) {
-          insert(name, scope, &mut bindings);
-        },
-      TogiSyntaxKind::TOGI_FN_DECLARATION =>
-        if let Some((name, scope)) = nested_fn_binding(&node) {
-          insert(name, scope, &mut bindings);
-        },
-      TogiSyntaxKind::TOGI_PIPE_PARAMETER => {
-        let Some(parameter) = TogiPipeParameter::cast(node.clone()) else {
-          continue;
-        };
-        let Ok(name) = parameter.name() else {
-          continue;
-        };
-        let scope = node
-          .ancestors()
-          .find(|ancestor| ancestor.kind() == TogiSyntaxKind::TOGI_PIPE_CLOSURE_EXPRESSION)
-          .map_or_else(
-            || node.text_range_with_trivia(),
-            |owner| owner.text_range_with_trivia(),
-          );
-        insert(name_info(&name).0, scope, &mut bindings);
-      },
-      _ => {},
-    }
-  }
-  bindings
-}
-
-/// The range an `if let`/`while let` binding is visible over: the
-/// `then` branch of the `if`, or the body of the `while` (never the
-/// condition's own initializer or an `else` branch).
-fn let_condition_scope(node: &TogiSyntaxNode) -> TextRange {
-  if let Some(parent) = node.parent() {
-    match parent.kind() {
-      TogiSyntaxKind::TOGI_IF_EXPRESSION => {
-        if let Some(if_expression) = TogiIfExpression::cast(parent)
-          && let Ok(branch) = if_expression.then_branch()
-        {
-          return branch.syntax().text_range_with_trivia();
-        }
-      },
-      TogiSyntaxKind::TOGI_WHILE_STATEMENT => {
-        if let Some(while_statement) = TogiWhileStatement::cast(parent)
-          && let Ok(body) = while_statement.body()
-        {
-          return body.syntax().text_range_with_trivia();
-        }
-      },
-      _ => {},
-    }
-  }
-  node.text_range_with_trivia()
-}
-
-/// The `(name, scope)` bindings of an `if let`/`while let` pattern.
-fn let_condition_bindings(node: &TogiSyntaxNode) -> Vec<(String, TextRange)> {
-  let Some(condition) = TogiLetCondition::cast(node.clone()) else {
-    return Vec::new();
-  };
-  let Ok(pattern) = condition.pattern() else {
-    return Vec::new();
-  };
-  let scope = let_condition_scope(node);
-  pattern_binding_names(pattern.syntax())
-    .into_iter()
-    .map(|name| (name, scope))
-    .collect()
-}
-
-/// The `(name, scope)` binding of a block-local `fn` declaration.
-/// Only a nested `fn` shadows a same-named top-level declaration;
-/// top-level (and method) declarations are the names the registries
-/// themselves hold, never shadows.
-fn nested_fn_binding(node: &TogiSyntaxNode) -> Option<(String, TextRange)> {
-  let decl = TogiFnDeclaration::cast(node.clone())?;
-  if decl.receiver().is_some() || !is_nested_fn(node) {
-    return None;
-  }
-  let name = name_info(&decl.name().ok()?).0;
-  (!name.is_empty()).then(|| (name, parent_scope_range(node)))
-}
-
 /// The names of every `fn` declaration enclosing `node` (outermost
 /// last), following parent ancestors past nested closures/blocks.
 fn enclosing_fn_names(node: &TogiSyntaxNode) -> Vec<String> {
@@ -1277,113 +1128,4 @@ fn enclosing_fn_names(node: &TogiSyntaxNode) -> Vec<String> {
     }
   }
   names
-}
-
-/// Whether `node` is a `fn` declaration nested inside a block,
-/// function, or closure, rather than a top-level declaration.
-fn is_nested_fn(node: &TogiSyntaxNode) -> bool {
-  parent_ancestors(node).any(|ancestor| {
-    matches!(
-      ancestor.kind(),
-      TogiSyntaxKind::TOGI_BLOCK_EXPRESSION
-        | TogiSyntaxKind::TOGI_FN_DECLARATION
-        | TogiSyntaxKind::TOGI_CLOSURE_EXPRESSION
-        | TogiSyntaxKind::TOGI_FN_CLOSURE_EXPRESSION
-    )
-  })
-}
-
-/// The ancestors of `node`, excluding `node` itself (`ancestors()`
-/// yields the node first, which would match a `fn` against itself).
-fn parent_ancestors(node: &TogiSyntaxNode) -> impl Iterator<Item = TogiSyntaxNode> {
-  std::iter::successors(node.parent(), TogiSyntaxNode::parent)
-}
-
-/// The nearest enclosing scope of `node` among its parents (as in
-/// `enclosing_scope_range`, but skipping `node` itself).
-fn parent_scope_range(node: &TogiSyntaxNode) -> TextRange {
-  for ancestor in parent_ancestors(node) {
-    if matches!(
-      ancestor.kind(),
-      TogiSyntaxKind::TOGI_BLOCK_EXPRESSION
-        | TogiSyntaxKind::TOGI_FN_DECLARATION
-        | TogiSyntaxKind::TOGI_MODULE
-        | TogiSyntaxKind::TOGI_CLOSURE_EXPRESSION
-        | TogiSyntaxKind::TOGI_MATCH_ARM
-    ) {
-      return ancestor.text_range_with_trivia();
-    }
-  }
-  node.text_range_with_trivia()
-}
-
-/// The range a parameter binding is visible over: its enclosing
-/// function, closure, or handler clause. A declaration that failed
-/// to parse as a `fn` (a bogus statement) still scopes its
-/// parameters over the whole attempted declaration, so a rewrite
-/// inside malformed code stays suppressed rather than rebinding.
-fn parameter_owner_range(node: &TogiSyntaxNode) -> Option<TextRange> {
-  node.ancestors().find_map(|ancestor| {
-    matches!(
-      ancestor.kind(),
-      TogiSyntaxKind::TOGI_FN_DECLARATION
-        | TogiSyntaxKind::TOGI_CLOSURE_EXPRESSION
-        | TogiSyntaxKind::TOGI_FN_CLOSURE_EXPRESSION
-        | TogiSyntaxKind::TOGI_BOGUS_STATEMENT
-        | TogiSyntaxKind::TOGI_OPERATION_CLAUSE
-        | TogiSyntaxKind::TOGI_RETURN_CLAUSE
-    )
-    .then(|| ancestor.text_range_with_trivia())
-  })
-}
-
-/// The nearest enclosing scope of `node` (as in the unused-binding
-/// rule): a block, function, module, closure, or match arm.
-fn enclosing_scope_range(node: &TogiSyntaxNode) -> TextRange {
-  for ancestor in node.ancestors() {
-    if matches!(
-      ancestor.kind(),
-      TogiSyntaxKind::TOGI_BLOCK_EXPRESSION
-        | TogiSyntaxKind::TOGI_FN_DECLARATION
-        | TogiSyntaxKind::TOGI_MODULE
-        | TogiSyntaxKind::TOGI_CLOSURE_EXPRESSION
-        | TogiSyntaxKind::TOGI_MATCH_ARM
-    ) {
-      return ancestor.text_range_with_trivia();
-    }
-  }
-  node.text_range_with_trivia()
-}
-
-/// Every identifier name bound by a pattern (destructuring included).
-fn pattern_binding_names(pattern: &TogiSyntaxNode) -> Vec<String> {
-  let mut names = Vec::new();
-  for descendant in pattern.descendants() {
-    if descendant.kind() != TogiSyntaxKind::TOGI_IDENTIFIER_PATTERN {
-      continue;
-    }
-    if let Some(identifier) = TogiIdentifierPattern::cast(descendant)
-      && let Ok(name) = identifier.name()
-    {
-      names.push(name_info(&name).0);
-    }
-  }
-  names
-}
-
-/// Whether `name` at `range` is shadowed by a parameter/local binding
-/// whose scope covers the range.
-fn is_shadowed(name: &str, range: TextRange, bindings: &BTreeMap<String, Vec<TextRange>>) -> bool {
-  bindings.get(name).is_some_and(|scopes| {
-    scopes
-      .iter()
-      .any(|scope| range.start() >= scope.start() && range.end() <= scope.end())
-  })
-}
-
-fn name_info(name: &TogiName) -> (String, TextRange) {
-  name.value_token().map_or_else(
-    |_| (name.syntax().to_string(), name.range()),
-    |token| (token.text_trimmed().to_owned(), token.text_trimmed_range()),
-  )
 }
