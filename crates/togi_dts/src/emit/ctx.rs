@@ -28,7 +28,7 @@ impl<'a> Ctx<'a> {
         }
       }
     }
-    let jsx_import_source = resolve_jsx_import_source(package.root(db), file.path(db));
+    let jsx_import_source = resolve_jsx_import_source(db, package, package.root(db), file.path(db));
     let mut ctx = Self {
       db,
       package,

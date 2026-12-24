@@ -1,7 +1,7 @@
 use std::{fmt::Write as _, path::Path};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use togi_db::{Database, Diagnostic, Package, SourceFile};
+use togi_db::{Db, Diagnostic, Package, SourceFile};
 use togi_hir::{Item, ItemId};
 use togi_syntax::TextRange;
 
@@ -16,7 +16,7 @@ use crate::shadow::{CollectionOrigin, ShadowCheckRequest, check_shadow_ts};
 
 impl<'a> ModuleChecker<'a> {
   pub(super) fn new(
-    db: &'a Database,
+    db: &'a dyn Db,
     package: Package,
     file: SourceFile,
     project_root: &Path,

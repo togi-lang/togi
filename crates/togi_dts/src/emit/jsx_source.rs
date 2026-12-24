@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use togi_db::{Db, Package};
+
 /// The `compilerOptions.jsxImportSource` of the nearest
 /// `tsconfig.json` walking up from the file, stopping at a
 /// `node_modules` boundary (ADR-0018). Unlike `togi_codegen` this
@@ -7,7 +9,12 @@ use std::path::{Path, PathBuf};
 /// emission can fall back to a self-contained `unknown`.
 /// `togi_dts` cannot depend on `togi_codegen`, so the walk and the
 /// structural JSONC extraction are mirrored here.
-pub(super) fn resolve_jsx_import_source(package_root: &str, file_path: &str) -> Option<String> {
+pub(super) fn resolve_jsx_import_source(
+  db: &dyn Db,
+  package: Package,
+  package_root: &str,
+  file_path: &str,
+) -> Option<String> {
   let path = Path::new(file_path);
   // A relative file path with no package root has no anchor to
   // walk up from; resolving it against the process cwd could pick
@@ -28,9 +35,9 @@ pub(super) fn resolve_jsx_import_source(package_root: &str, file_path: &str) -> 
       break;
     }
     let candidate = dir.join("tsconfig.json");
-    if candidate.is_file() {
+    if togi_db::external_is_file(db, package, togi_db::external::path_key(&candidate)) {
       let mut visited = std::collections::BTreeSet::new();
-      return resolve_source_chain(&candidate, &mut visited, 0)
+      return resolve_source_chain(db, package, &candidate, &mut visited, 0)
         .map(|source| source.trim_end_matches('/').to_owned())
         .filter(|source| !source.is_empty());
     }
@@ -38,27 +45,34 @@ pub(super) fn resolve_jsx_import_source(package_root: &str, file_path: &str) -> 
   None
 }
 
-fn resolve_extends_path(from_config: &Path, extends: &str) -> Option<PathBuf> {
+fn resolve_extends_path(
+  db: &dyn Db,
+  package: Package,
+  from_config: &Path,
+  extends: &str,
+) -> Option<PathBuf> {
   if !extends.starts_with('.') && !Path::new(extends).is_absolute() {
     return None;
   }
   let base_dir = from_config.parent()?;
   let raw = base_dir.join(extends);
-  if raw.is_file() {
+  if togi_db::external_is_file(db, package, togi_db::external::path_key(&raw)) {
     return Some(raw);
   }
   let with_json = base_dir.join(format!("{extends}.json"));
-  if with_json.is_file() {
+  if togi_db::external_is_file(db, package, togi_db::external::path_key(&with_json)) {
     return Some(with_json);
   }
   let dir_tsconfig = raw.join("tsconfig.json");
-  if dir_tsconfig.is_file() {
+  if togi_db::external_is_file(db, package, togi_db::external::path_key(&dir_tsconfig)) {
     return Some(dir_tsconfig);
   }
   None
 }
 
 fn resolve_source_chain(
+  db: &dyn Db,
+  package: Package,
   config_path: &Path,
   visited: &mut std::collections::BTreeSet<PathBuf>,
   depth: usize,
@@ -70,13 +84,13 @@ fn resolve_source_chain(
   if !visited.insert(key) {
     return None;
   }
-  let text = std::fs::read_to_string(config_path).ok()?;
+  let text = togi_db::external_text(db, package, togi_db::external::path_key(config_path))?;
   let (source, extends) = extract_jsx_import_source_and_extends(&text);
   if source.is_some() {
     return source;
   }
-  let parent = resolve_extends_path(config_path, extends.as_deref()?)?;
-  resolve_source_chain(&parent, visited, depth + 1)
+  let parent = resolve_extends_path(db, package, config_path, extends.as_deref()?)?;
+  resolve_source_chain(db, package, &parent, visited, depth + 1)
 }
 
 /// The module specifier `JSX` should be imported from for a raw
@@ -137,6 +151,8 @@ fn parse_jsonc(text: &str) -> Option<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
+  use togi_db::{Database, Package};
+
   use super::resolve_jsx_import_source;
 
   #[test]
@@ -155,8 +171,10 @@ mod tests {
     )
     .unwrap();
     let app_root = dir.join("app").to_string_lossy().into_owned();
+    let db = Database::default();
+    let package = Package::new(&db, app_root.clone(), Vec::new());
     assert_eq!(
-      resolve_jsx_import_source(&app_root, "src/view.tgx").as_deref(),
+      resolve_jsx_import_source(&db, package, &app_root, "src/view.tgx").as_deref(),
       Some("hono/jsx")
     );
     let _ = std::fs::remove_dir_all(&dir);

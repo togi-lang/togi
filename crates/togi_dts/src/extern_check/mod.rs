@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use togi_db::{Database, Diagnostic, Package, SourceFile};
+use togi_db::{Db, Diagnostic, Package, SourceFile};
 use togi_hir::{Body, BodySourceMap, ExprId, ModuleItemTree, ResolvedExpr, Statement};
 use togi_syntax::TextRange;
 use togi_types::{BodyTypes, DeclKey, Type};
@@ -53,7 +53,7 @@ pub const EXTERN_TYPE_ERROR_CODE: &str = "togi/extern-type-error";
 /// expressions reaching a call, `new`, member or index).
 #[must_use]
 pub fn check_module_externs(
-  db: &Database,
+  db: &dyn Db,
   package: Package,
   file: SourceFile,
   project_root: &Path,

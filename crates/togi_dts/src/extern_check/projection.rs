@@ -473,7 +473,11 @@ impl ModuleChecker<'_> {
     let Ok(resolution) = self.resolver.resolve_dts(&self.containing_file, &spec) else {
       return false;
     };
-    let Ok(text) = std::fs::read_to_string(resolution.path()) else {
+    let Some(text) = togi_db::external_text(
+      self.db,
+      self.package,
+      togi_db::external::path_key(resolution.path()),
+    ) else {
       return false;
     };
     let Some(ret) = declared_return_text(&text, name) else {
@@ -509,7 +513,11 @@ impl ModuleChecker<'_> {
       if let Some((namespace, rest)) = name.split_once('.')
         && let Some(spec) = namespace_import_specifier(text, namespace)
         && let Ok(resolution) = self.resolver.resolve_dts(path, &spec)
-        && let Ok(other) = std::fs::read_to_string(resolution.path())
+        && let Some(other) = togi_db::external_text(
+          self.db,
+          self.package,
+          togi_db::external::path_key(resolution.path()),
+        )
         && self.named_type_is_collection(
           rest.rsplit('.').next().unwrap_or(rest),
           resolution.path(),
@@ -546,7 +554,11 @@ impl ModuleChecker<'_> {
     }
     if let Some((spec, original)) = imported_alias(text, name)
       && let Ok(resolution) = self.resolver.resolve_dts(path, &spec)
-      && let Ok(other) = std::fs::read_to_string(resolution.path())
+      && let Some(other) = togi_db::external_text(
+        self.db,
+        self.package,
+        togi_db::external::path_key(resolution.path()),
+      )
     {
       return self.named_type_is_collection(
         &original,

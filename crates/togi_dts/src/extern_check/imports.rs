@@ -74,7 +74,7 @@ impl ModuleChecker<'_> {
   pub(super) fn installed_specifier(&mut self, spec: &str) -> Option<String> {
     if spec.starts_with("./") || spec.starts_with("../") {
       let dts = self.find_relative_dts(spec)?;
-      let text = std::fs::read_to_string(&dts).ok()?;
+      let text = togi_db::external_text(self.db, self.package, togi_db::external::path_key(&dts))?;
       let index = self.siblings.len();
       self
         .siblings
@@ -183,7 +183,11 @@ impl ModuleChecker<'_> {
       candidates.push(PathBuf::from(format!("{}.d.ts", target.to_string_lossy())));
       candidates.push(target.join("index.d.ts"));
       for candidate in candidates {
-        if candidate.is_file() {
+        if togi_db::external_is_file(
+          self.db,
+          self.package,
+          togi_db::external::path_key(&candidate),
+        ) {
           return Some(candidate);
         }
       }

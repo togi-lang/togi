@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, path::Path};
 
 use rustc_hash::FxHashMap;
-use togi_db::{Database, Diagnostic, Package, SourceFile};
+use togi_db::{Db, Diagnostic, Package, SourceFile};
 use togi_hir::{Item, ItemId, ModuleItemTree};
 use togi_syntax::TextRange;
 use togi_types::Type;
@@ -15,7 +15,7 @@ use super::{
 /// this module: its own `fn` items and `fn`s imported from `.tg`
 /// modules. Used for call-argument boundary checks.
 pub(super) fn togi_fn_params(
-  db: &Database,
+  db: &dyn Db,
   package: Package,
   file: SourceFile,
   tree: &ModuleItemTree,
