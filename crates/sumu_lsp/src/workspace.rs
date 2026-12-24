@@ -181,18 +181,32 @@ impl Server {
   /// documents are untouched; [`Server::rebuild_package`] gives
   /// them precedence over same-path disk snapshots.
   pub fn index_workspace(&mut self) {
+    self.index_workspace_capped(MAX_INDEXED_FILES);
+  }
+
+  /// [`Server::index_workspace`] with an explicit cap, so the
+  /// truncation path is testable without indexing thousands of
+  /// files. Hitting the cap with candidate paths still unindexed
+  /// warns on stderr (the crate's existing diagnostic channel,
+  /// cf. rename refusals) instead of silently dropping files.
+  fn index_workspace_capped(&mut self, max_indexed: usize) {
     let mut indexed: std::collections::BTreeMap<String, Document> =
       std::collections::BTreeMap::new();
     let mut count = 0_usize;
-    for path in collect_workspace_paths(&self.workspace_roots.clone()) {
-      if count >= MAX_INDEXED_FILES {
+    let paths = collect_workspace_paths(&self.workspace_roots.clone());
+    for (position, path) in paths.iter().enumerate() {
+      if count >= max_indexed {
+        eprintln!(
+          "[sumu-lsp] workspace index truncated at {max_indexed} files: {} candidate(s) not indexed",
+          paths.len() - position,
+        );
         break;
       }
-      let Some(text) = read_indexable_file(&path) else {
+      let Some(text) = read_indexable_file(path) else {
         continue;
       };
       count += 1;
-      let uri = path_to_uri(&path);
+      let uri = path_to_uri(path);
       let rel = uri_to_path(&uri);
       let kind = kind_for_path(&rel);
       let file = SourceFile::new(&self.db, rel.clone(), text.clone(), kind);
@@ -212,20 +226,22 @@ impl Server {
   /// the package; the snapshot underneath is still refreshed, so it
   /// is what a later `didClose` falls back to. A file that can no
   /// longer be read drops its snapshot.
-  pub fn refresh_indexed_file(&mut self, uri: &str) {
+  /// Index-only refresh: updates or drops the disk snapshot for
+  /// `uri` without rebuilding the package. Returns whether the
+  /// index changed, so batch callers rebuild once per batch.
+  fn refresh_indexed_file(&mut self, uri: &str) -> bool {
     let Some(fs_path) = uri_to_fs_path(uri) else {
-      return;
+      return false;
     };
     if fs_path
       .extension()
       .and_then(|ext| ext.to_str())
       .is_none_or(|ext| FileKind::from_extension(ext).is_none())
     {
-      return;
+      return false;
     }
     let Some(text) = read_indexable_file(&fs_path) else {
-      self.remove_indexed_file(uri);
-      return;
+      return self.remove_indexed_file(uri);
     };
     let canonical_uri = path_to_uri(&fs_path);
     let rel = uri_to_path(&canonical_uri);
@@ -237,12 +253,13 @@ impl Server {
       text,
       file,
     });
-    self.rebuild_package();
+    true
   }
 
-  /// Drops one disk snapshot (`type` 3, deleted). An open overlay
-  /// for the same path stays in the package until it closes.
-  pub fn remove_indexed_file(&mut self, uri: &str) {
+  /// Drops one disk snapshot (`type` 3, deleted) from the index
+  /// only; an open overlay for the same path stays in the package
+  /// until it closes. Returns whether anything was removed.
+  fn remove_indexed_file(&mut self, uri: &str) -> bool {
     // Client URIs and our encoded URIs can differ in spelling; match
     // on the decoded path as well as the exact key.
     let rel = uri_to_path(uri);
@@ -252,27 +269,35 @@ impl Server {
       .filter(|doc| doc.uri == uri || doc.path == rel)
       .map(|doc| doc.uri.clone())
       .collect();
+    let changed = !keys.is_empty();
     for key in keys {
       self.indexed.remove(&key);
     }
-    self.rebuild_package();
+    changed
   }
 
   /// Applies a `workspace/didChangeWatchedFiles` notification:
-  /// `type` 3 deletes the snapshot, 1/2 re-reads it from disk.
+  /// `type` 3 deletes the snapshot, 1/2 re-reads it from disk. The
+  /// whole batch updates the index first and rebuilds the package
+  /// once, so one notification with N changes costs one rebuild
+  /// instead of N (nothing publishes diagnostics between changes).
   pub fn handle_watched_files(&mut self, params: &Json) {
     let Some(Json::Array(changes)) = params.get("changes") else {
       return;
     };
+    let mut index_changed = false;
     for change in changes {
       let Some(uri) = change.get("uri").and_then(Json::as_str) else {
         continue;
       };
-      if change.get("type").and_then(Json::as_i64) == Some(3) {
-        self.remove_indexed_file(uri);
+      index_changed |= if change.get("type").and_then(Json::as_i64) == Some(3) {
+        self.remove_indexed_file(uri)
       } else {
-        self.refresh_indexed_file(uri);
-      }
+        self.refresh_indexed_file(uri)
+      };
+    }
+    if index_changed {
+      self.rebuild_package();
     }
   }
 
@@ -394,6 +419,72 @@ pub mod tests {
       "{fallback}"
     );
 
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn watched_batch_applies_all_changes_then_rebuilds_once() {
+    // One notification carrying a refresh and a delete lands both
+    // in the index before the single batched rebuild (the one
+    // `rebuild_package` call in `handle_watched_files`); the
+    // observable end state is both changes effective at once.
+    let root = fixture("indexed-batch");
+    std::fs::write(
+      root.join("lib.tg"),
+      "export fn helper(x: Int) -> Int = x + 1\n",
+    )
+    .expect("write lib");
+    std::fs::write(root.join("gone.tg"), "export fn gone(x: Int) -> Int = x\n")
+      .expect("write gone");
+    std::fs::write(
+      root.join("main.tg"),
+      "import { helper } from './lib.tg'\n\nexport fn useIt(x: Int) -> Int = helper(x)\n",
+    )
+    .expect("write main");
+    let lib_uri = format!("file://{}/lib.tg", root.display());
+    let gone_uri = format!("file://{}/gone.tg", root.display());
+    let at_helper: Json = serde_json::json!({
+      "textDocument": {"uri": format!("file://{}/main.tg", root.display())},
+      "position": {"line": 0, "character": 11},
+    });
+
+    let mut server = Server::new();
+    server.set_workspace_roots(vec![root.clone()]);
+    assert_eq!(server.indexed.len(), 3, "all files indexed at initialize");
+
+    std::fs::write(
+      root.join("lib.tg"),
+      "\n\nexport fn helper(x: Int) -> Int = x + 1\n",
+    )
+    .expect("rewrite lib");
+    std::fs::remove_file(root.join("gone.tg")).expect("delete gone");
+    server.handle_watched_files(&serde_json::json!({
+      "changes": [
+        {"uri": lib_uri, "type": 2},
+        {"uri": gone_uri, "type": 3},
+      ],
+    }));
+    assert!(!server.indexed.contains_key(&gone_uri), "delete applied");
+    let definition = server.definition(&at_helper).to_string();
+    assert!(
+      definition.contains("\"line\":2"),
+      "batched refresh effective: {definition}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn index_cap_truncates_and_keeps_first_candidates() {
+    // The capped index stops at the cap (warning to stderr in
+    // `index_workspace_capped`) instead of indexing past it.
+    let root = fixture("indexed-cap");
+    std::fs::write(root.join("a.tg"), "export fn a(x: Int) -> Int = x\n").expect("write a");
+    std::fs::write(root.join("b.tg"), "export fn b(x: Int) -> Int = x\n").expect("write b");
+    let mut server = Server::new();
+    server.workspace_roots = vec![root.clone()];
+    server.index_workspace_capped(1);
+    assert_eq!(server.indexed.len(), 1, "cap keeps exactly one file");
     let _ = std::fs::remove_dir_all(&root);
   }
 
