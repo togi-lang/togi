@@ -330,7 +330,7 @@ fn bare_pkg_decl(
     return None;
   }
   let origin = format!("node_modules/{pkg}");
-  for sig in bare_tag_signatures(&text, "struct") {
+  for sig in togi_db::dts_surface::tag_signatures(&text, "struct") {
     if let Some((name, rest)) = tag_decl_head(&sig, "struct")
       && name == imported
     {
@@ -345,7 +345,7 @@ fn bare_pkg_decl(
       }));
     }
   }
-  for sig in bare_tag_signatures(&text, "enum") {
+  for sig in togi_db::dts_surface::tag_signatures(&text, "enum") {
     if let Some((name, rest)) = tag_decl_head(&sig, "enum")
       && name == imported
     {
@@ -368,24 +368,7 @@ fn bare_pkg_decl(
 /// version (current or previous, ADR-0028), mirroring
 /// `togi_types::pkg_interface::interface_version`.
 fn interface_readable(text: &str) -> bool {
-  let Some(after) = text.split("@togi-interface").nth(1) else {
-    return false;
-  };
-  let rest = after.trim_start();
-  let digits_len = rest.chars().take_while(char::is_ascii_digit).count();
-  if digits_len == 0 {
-    return false;
-  }
-  if rest
-    .chars()
-    .nth(digits_len)
-    .is_some_and(|ch| !(ch.is_whitespace() || ch == '*'))
-  {
-    return false;
-  }
-  rest[.. digits_len]
-    .parse::<u32>()
-    .is_ok_and(|version| version <= 1)
+  togi_db::dts_surface::interface_version(text, true).is_some_and(|version| version <= 1)
 }
 
 /// The `.d.ts` a bare specifier's subpath resolves to under
@@ -550,47 +533,6 @@ fn collect_condition_strings(value: &serde_json::Value, out: &mut Vec<String>) {
   }
 }
 
-/// Every `@togi <keyword> …` tag body in `text`, mirroring
-/// `togi_dts::interface::parse_togi_dts_interface`.
-fn bare_tag_signatures(text: &str, keyword: &str) -> Vec<String> {
-  let mut out = Vec::new();
-  let mut rest = text;
-  while let Some(index) = rest.find("@togi") {
-    let after = &rest[index + "@togi".len() ..];
-    if after.starts_with('-')
-      || after
-        .chars()
-        .next()
-        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-    {
-      rest = after;
-      continue;
-    }
-    let line_end = after.find('\n').unwrap_or(after.len());
-    let comment_end = after.find("*/").unwrap_or(after.len());
-    let end = line_end.min(comment_end);
-    let body = after[.. end].trim().trim_start_matches('*').trim();
-    let stripped = strip_tag_attrs(body);
-    if stripped.starts_with(keyword) && stripped[keyword.len() ..].starts_with(char::is_whitespace)
-    {
-      out.push(body.to_owned());
-    }
-    rest = &after[end ..];
-  }
-  out
-}
-
-/// Drops leading `#[…]` attribute groups from a tag signature.
-fn strip_tag_attrs(signature: &str) -> &str {
-  let mut body = signature.trim_start();
-  while let Some(rest) = body.strip_prefix("#[")
-    && let Some(end) = rest.find(']')
-  {
-    body = rest[end + 1 ..].trim_start();
-  }
-  body
-}
-
 /// The `#[tag('…')]` discriminant of an enum tag, else `type`.
 fn tag_attr_value(signature: &str) -> String {
   let mut body = signature.trim_start();
@@ -625,7 +567,7 @@ fn tag_attr_value(signature: &str) -> String {
 /// The `(name, rest)` of a tag signature: the identifier after the
 /// keyword, any `<…>` generics skipped, and the remaining text.
 fn tag_decl_head<'a>(signature: &'a str, keyword: &str) -> Option<(String, &'a str)> {
-  let body = strip_tag_attrs(signature);
+  let body = togi_db::dts_surface::strip_attrs(signature);
   let after = body.strip_prefix(keyword)?.trim_start();
   let end = after
     .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
@@ -636,105 +578,44 @@ fn tag_decl_head<'a>(signature: &'a str, keyword: &str) -> Option<(String, &'a s
   let name = after[.. end].to_owned();
   let rest = after[end ..].trim_start();
   if rest.starts_with('<') {
-    let close = matching_tag(rest, 0, '<', '>')?;
+    let close = togi_db::dts_surface::matching(rest, 0, '<', '>')?;
     return Some((name, rest[close + 1 ..].trim_start()));
   }
   Some((name, rest))
-}
-
-/// The index of the bracket closing the one at `open`, if any (the
-/// `>` of `->` does not close `<…>`).
-fn matching_tag(text: &str, open: usize, open_ch: char, close_ch: char) -> Option<usize> {
-  let mut depth: i32 = 0;
-  let mut prev: Option<char> = None;
-  for (index, ch) in text.char_indices() {
-    if index < open {
-      continue;
-    }
-    let is_arrow_gt = close_ch == '>' && ch == '>' && prev == Some('-');
-    if ch == open_ch {
-      depth += 1;
-    } else if ch == close_ch && !is_arrow_gt {
-      depth -= 1;
-      if depth == 0 {
-        return Some(index);
-      }
-    }
-    prev = Some(ch);
-  }
-  None
-}
-
-/// Splits `text` on top-level commas (inside `<>`, `()`, `{}`, `[]`
-/// commas do not split).
-fn split_tag_top_level(text: &str) -> Vec<&str> {
-  let mut parts = Vec::new();
-  let mut depth: i32 = 0;
-  let mut prev: Option<char> = None;
-  let mut start = 0_usize;
-  for (index, ch) in text.char_indices() {
-    match ch {
-      '<' | '(' | '{' | '[' => depth += 1,
-      '>' if prev == Some('-') => {},
-      '>' | ')' | '}' | ']' => depth -= 1,
-      ',' if depth <= 0 => {
-        parts.push(&text[start .. index]);
-        start = index + 1;
-      },
-      _ => {},
-    }
-    prev = Some(ch);
-  }
-  parts.push(&text[start ..]);
-  parts
-}
-
-/// The top-level `:` of one field part, if any.
-fn tag_top_level_colon(text: &str) -> Option<usize> {
-  let mut depth: i32 = 0;
-  let mut prev: Option<char> = None;
-  for (index, ch) in text.char_indices() {
-    match ch {
-      '<' | '(' | '{' | '[' => depth += 1,
-      '>' if prev == Some('-') => {},
-      '>' | ')' | '}' | ']' => depth -= 1,
-      ':' if depth <= 0 => return Some(index),
-      _ => {},
-    }
-    prev = Some(ch);
-  }
-  None
 }
 
 /// The field names of a struct tag body: named fields from a
 /// `{ … }` body, one unnamed field per `(…)` part, none for a unit.
 fn tag_field_names(rest: &str) -> Vec<Option<String>> {
   if rest.starts_with('(') {
-    let Some(close) = matching_tag(rest, 0, '(', ')') else {
+    let Some(close) = togi_db::dts_surface::matching(rest, 0, '(', ')') else {
       return Vec::new();
     };
     let inner = &rest[1 .. close];
     if inner.trim().is_empty() {
       return Vec::new();
     }
-    return split_tag_top_level(inner)
+    return togi_db::dts_surface::split_top_level(inner, ',')
       .iter()
       .filter(|part| !part.trim().is_empty())
       .map(|_| None)
       .collect();
   }
   if rest.starts_with('{') {
-    let Some(close) = matching_tag(rest, 0, '{', '}') else {
+    let Some(close) = togi_db::dts_surface::matching(rest, 0, '{', '}') else {
       return Vec::new();
     };
     let inner = &rest[1 .. close];
     if inner.trim().is_empty() {
       return Vec::new();
     }
-    return split_tag_top_level(inner)
+    return togi_db::dts_surface::split_top_level(inner, ',')
       .iter()
       .filter(|part| !part.trim().is_empty())
-      .map(|part| tag_top_level_colon(part).map(|colon| part[.. colon].trim().to_owned()))
+      .map(|part| {
+        togi_db::dts_surface::find_top_level_arrow_aware(part, ':')
+          .map(|colon| part[.. colon].trim().to_owned())
+      })
       .collect();
   }
   Vec::new()
@@ -745,7 +626,7 @@ fn tag_field_names(rest: &str) -> Vec<Option<String>> {
 fn tag_variants(rest: &str) -> Vec<(String, Vec<Option<String>>)> {
   let Some(close) = rest
     .starts_with('{')
-    .then(|| matching_tag(rest, 0, '{', '}'))
+    .then(|| togi_db::dts_surface::matching(rest, 0, '{', '}'))
   else {
     return Vec::new();
   };
@@ -757,7 +638,7 @@ fn tag_variants(rest: &str) -> Vec<(String, Vec<Option<String>>)> {
     return Vec::new();
   }
   let mut out = Vec::new();
-  for part in split_tag_top_level(inner) {
+  for part in togi_db::dts_surface::split_top_level(inner, ',') {
     let part = part.trim();
     if part.is_empty() {
       continue;
