@@ -13,11 +13,11 @@ use togi_hir::{
   UnaryOp,
 };
 use togi_syntax::TextRange;
-use togi_types::Type;
+use togi_types::{IntrinsicCallKind, PropagateKind, Type};
 
 use super::{
   Builder,
-  await_::{call_arg_value, name_extern_init},
+  await_::call_arg_value,
   packages::is_concrete,
   paths::{escape_template, is_ident, key_text, quote_string},
 };
@@ -599,13 +599,32 @@ impl Builder<'_> {
   /// placeholder for the propagation result type `id`. Any other
   /// receiver keeps the transparent spelling.
   pub(super) fn emit_propagate(&mut self, id: ExprId, inner: ExprId) -> bool {
-    let inner_ty = self.ctx.expr_type(inner);
-    let is_result = inner_ty
-      .as_ref()
-      .is_some_and(|ty| ty.result_args().is_some());
-    let is_option = inner_ty
-      .as_ref()
-      .is_some_and(|ty| ty.option_inner().is_some());
+    // Inference's recorded `PropagateKind` decides the branch;
+    // the operand-type re-derivation below is only the fallback
+    // for a `?` with no recorded kind.
+    let recorded = self
+      .ctx
+      .types
+      .propagates
+      .iter()
+      .find(|(expr, _)| *expr == id)
+      .map(|(_, kind)| *kind);
+    let (is_result, is_option) = match recorded {
+      Some(PropagateKind::Result) => (true, false),
+      Some(PropagateKind::Option) => (false, true),
+      Some(PropagateKind::Dynamic) => (false, false),
+      None => {
+        let inner_ty = self.ctx.expr_type(inner);
+        (
+          inner_ty
+            .as_ref()
+            .is_some_and(|ty| ty.result_args().is_some()),
+          inner_ty
+            .as_ref()
+            .is_some_and(|ty| ty.option_inner().is_some()),
+        )
+      },
+    };
     if !is_result && !is_option {
       return self.emit_expr(inner);
     }
@@ -639,15 +658,6 @@ impl Builder<'_> {
     true
   }
 
-  /// Whether `object` is a nullable extern value: its togi type
-  /// is `Extern` (possibly under one `.await`), or it is a plain
-  /// name bound to an extern initializer whose use-site type
-  /// inference may have rewritten.
-  fn is_nullable_extern_receiver(&self, object: ExprId, use_id: ExprId) -> bool {
-    self.checker.externish(self.ctx_index, object)
-      || name_extern_init(self.checker, self.ctx_index, object, use_id)
-  }
-
   /// G3g: the shadow spelling of an `Option` intrinsic combinator
   /// on a G3f-refined plain-name receiver: the decode conditional
   /// runtime codegen emits (`recv == null ? … : …` over the
@@ -659,11 +669,11 @@ impl Builder<'_> {
     &mut self,
     id: ExprId,
     object: ExprId,
-    name: &str,
+    kind: IntrinsicCallKind,
     args: &[CallArg],
   ) -> bool {
     let cp = self.checkpoint();
-    if !self.emit_refined_option_intrinsic_inner(id, object, name, args) {
+    if !self.emit_refined_option_intrinsic_inner(id, object, kind, args) {
       self.rollback(cp);
       return false;
     }
@@ -674,7 +684,7 @@ impl Builder<'_> {
     &mut self,
     id: ExprId,
     object: ExprId,
-    name: &str,
+    kind: IntrinsicCallKind,
     args: &[CallArg],
   ) -> bool {
     let arg = args.first().map(call_arg_value);
@@ -685,8 +695,8 @@ impl Builder<'_> {
     self.text.push_str(" == null) ? ");
     // The decoded payload in the present branch: the receiver
     // itself, narrowed by the null test.
-    match name {
-      "map" | "andThen" => {
+    match kind {
+      IntrinsicCallKind::Map | IntrinsicCallKind::AndThen => {
         let Some(arg) = arg else { return false };
         self.text.push_str("undefined : (");
         self.emit_arg(arg);
@@ -696,7 +706,7 @@ impl Builder<'_> {
         }
         self.text.push_str("))");
       },
-      "unwrapOr" => {
+      IntrinsicCallKind::UnwrapOr => {
         let Some(arg) = arg else { return false };
         self.text.push('(');
         self.emit_arg(arg);
@@ -706,7 +716,7 @@ impl Builder<'_> {
         }
         self.text.push(')');
       },
-      "unwrapOrElse" | "orElse" => {
+      IntrinsicCallKind::UnwrapOrElse | IntrinsicCallKind::OrElse => {
         let Some(arg) = arg else { return false };
         self.text.push('(');
         self.emit_arg(arg);
@@ -716,7 +726,7 @@ impl Builder<'_> {
         }
         self.text.push(')');
       },
-      "unwrap" => {
+      IntrinsicCallKind::Unwrap => {
         self.placeholder(id);
         self.text.push_str(" : ");
         if !self.emit_expr(object) {
@@ -724,7 +734,7 @@ impl Builder<'_> {
         }
         self.text.push(')');
       },
-      "expect" => {
+      IntrinsicCallKind::Expect => {
         let Some(arg) = arg else { return false };
         self.text.push('(');
         self.emit_arg(arg);
@@ -736,7 +746,7 @@ impl Builder<'_> {
         }
         self.text.push(')');
       },
-      "okOr" => {
+      IntrinsicCallKind::OkOr => {
         let Some(arg) = arg else { return false };
         self.text.push_str("{ ok: false, error: (");
         self.emit_arg(arg);
@@ -837,8 +847,8 @@ impl Builder<'_> {
     if args.len() == 1
       && !self.ctx.resolved.contains_key(&callee)
       && let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
-      && name == "unwrapOr"
-      && self.is_nullable_extern_receiver(object, id)
+      && IntrinsicCallKind::from_method(&name) == Some(IntrinsicCallKind::UnwrapOr)
+      && self.checker.is_nullable_extern(self.ctx_index, object, id)
     {
       let cp = self.checkpoint();
       self.text.push_str("((");
@@ -884,15 +894,21 @@ impl Builder<'_> {
     // recorded type is the payload, not the declared `Option`).
     // Any other intrinsic/method call still bails to the typed
     // placeholder below, except refined receivers (next block).
-    let recorded_option_intrinsic = self
+    let recorded_call = self
       .ctx
       .types
       .intrinsic_calls
       .iter()
-      .any(|(call, record)| *call == id && !record.is_result);
+      .find(|(call, _)| *call == id)
+      .map(|(_, record)| record);
+    let recorded_option_intrinsic = recorded_call.is_some_and(|record| !record.is_result);
+    let recorded_kind = recorded_call.map(|record| record.kind);
     if args.is_empty()
       && let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
-      && matches!(name.as_str(), "isSome" | "isNone")
+      && matches!(
+        recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name)),
+        Some(IntrinsicCallKind::IsSome) | Some(IntrinsicCallKind::IsNone)
+      )
       && (recorded_option_intrinsic
         || self
           .ctx
@@ -905,11 +921,15 @@ impl Builder<'_> {
         self.rollback(cp);
         return false;
       }
-      self.text.push_str(if name == "isSome" {
-        " != null)"
-      } else {
-        " == null)"
-      });
+      self.text.push_str(
+        if recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name))
+          == Some(IntrinsicCallKind::IsSome)
+        {
+          " != null)"
+        } else {
+          " == null)"
+        },
+      );
       return true;
     }
     // G3g: an intrinsic combinator on a G3f-refined receiver
@@ -933,7 +953,10 @@ impl Builder<'_> {
           )
       })
     {
-      return self.emit_refined_option_intrinsic(id, object, &name, args);
+      let Some(kind) = recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name)) else {
+        return false;
+      };
+      return self.emit_refined_option_intrinsic(id, object, kind, args);
     }
     if self
       .ctx

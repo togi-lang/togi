@@ -465,8 +465,7 @@ impl ModuleChecker<'_> {
         && matches!(
           self.contexts[index].body.exprs.get(callee.index()).cloned(),
           Some(Expr::Member { object, .. })
-            if self.externish(index, object)
-              || name_extern_init(self, index, object, call_id)
+            if self.is_nullable_extern(index, object, call_id)
         ));
     self.walk_expr(index, callee, callee_covered, found, depth + 1);
     // Expected types from the callee's own function type (methods,

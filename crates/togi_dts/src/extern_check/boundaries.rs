@@ -322,6 +322,17 @@ impl ModuleChecker<'_> {
       .and_then(|(_, ty)| ty.clone())
   }
 
+  /// Whether `object` is a nullable extern value: its togi type
+  /// is `Extern` (possibly under one `.await`, via `externish`),
+  /// or it is a plain name bound to an extern initializer whose
+  /// use-site type inference may have rewritten. The one shared
+  /// nullable-extern predicate for the shadow checker: the wider
+  /// `externish || name_extern_init` semantics (not strict
+  /// `is_extern`) are preserved at every former copy site.
+  pub(super) fn is_nullable_extern(&self, index: usize, object: ExprId, use_id: ExprId) -> bool {
+    self.externish(index, object) || name_extern_init(self, index, object, use_id)
+  }
+
   /// Whether expr `id` is a member/index rooted at an `Extern` value.
   pub(super) fn is_extern_member_or_index(&self, index: usize, id: ExprId) -> bool {
     let ctx = &self.contexts[index];
@@ -416,9 +427,10 @@ impl ModuleChecker<'_> {
           && !ctx.resolved.contains_key(&callee)
           && matches!(
             ctx.body.exprs.get(callee.index()).cloned(),
-            Some(Expr::Member { object, name }) if name == "unwrapOr"
-              && (self.externish(index, object)
-                || name_extern_init(self, index, object, id))
+            Some(Expr::Member { object, name })
+              if togi_types::IntrinsicCallKind::from_method(&name)
+                == Some(togi_types::IntrinsicCallKind::UnwrapOr)
+                && self.is_nullable_extern(index, object, id)
           )
     );
     if ctx.resolved.contains_key(&id)
