@@ -65,7 +65,10 @@ impl Discharge<'_> {
       unsupported_reason,
     };
     if !is_error && kind == "requires" && self.requires_satisfied {
-      "proven".clone_into(&mut obligation.status);
+      // Sat only shows the `requires` is satisfiable (not vacuous);
+      // it proves nothing about the clause itself, so it is not
+      // `proven` and must not count toward the proven total.
+      "satisfiable".clone_into(&mut obligation.status);
       obligation.solver_status = Some("sat".to_owned());
     }
     // `self.function` carries the package contract registry

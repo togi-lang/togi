@@ -41,7 +41,9 @@ pub struct ContractObligation {
   pub kind: String,
   /// The clause label, when written (`#[requires(valid: …)]`).
   pub name: Option<String>,
-  /// `"proven"`, `"counterexample"`, `"runtime-guarded"`, or `"error"`.
+  /// `"proven"`, `"satisfiable"` (a `requires` the solver found
+  /// satisfiable: not proven, but not vacuous either),
+  /// `"counterexample"`, `"runtime-guarded"`, or `"error"`.
   pub status: String,
   /// The counterexample model text, when the solver found one.
   pub counterexample: Option<String>,
@@ -101,7 +103,8 @@ pub struct VerificationReceipt {
   pub runtime_guarded: usize,
   /// How many obligations have status `error`.
   pub errors: usize,
-  /// How many obligations are `proven` by the solver.
+  /// How many obligations are `proven` by the solver
+  /// (`satisfiable` `requires` obligations excluded).
   pub proven: usize,
   /// How many obligations have a counterexample.
   pub counterexamples: usize,
@@ -132,10 +135,17 @@ impl VerificationReceipt {
   }
 
   /// Whether every obligation is proven and there are no error
-  /// diagnostics (the `--strict` success condition).
+  /// diagnostics (the `--strict` success condition). A `satisfiable`
+  /// `requires` counts as satisfied here (it does not block strict
+  /// proof of the `ensures`); an unsatisfied or errored one does not.
   #[must_use]
   pub fn is_strictly_proven(&self) -> bool {
-    self.proven == self.obligations.len()
+    let satisfiable = self
+      .obligations
+      .iter()
+      .filter(|obligation| obligation.status == "satisfiable")
+      .count();
+    self.proven + satisfiable == self.obligations.len()
       && self
         .diagnostics
         .iter()

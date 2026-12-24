@@ -200,8 +200,18 @@ fn unsat_solver_proves_ensures() {
     },
   };
   let receipt = run_receipt(source, None, &solver);
-  assert_eq!(receipt.proven, 2, "{receipt:?}");
+  // The sat `requires` is satisfiable, not proven: only the
+  // ensures counts toward `proven`, but strict proof still holds.
+  assert_eq!(receipt.proven, 1, "{receipt:?}");
+  assert_eq!(receipt.obligations[0].kind, "requires", "{receipt:?}");
+  assert_eq!(receipt.obligations[0].status, "satisfiable", "{receipt:?}");
+  assert_eq!(
+    receipt.obligations[0].solver_status.as_deref(),
+    Some("sat"),
+    "{receipt:?}"
+  );
   assert_eq!(receipt.obligations[1].status, "proven", "{receipt:?}");
+  assert!(receipt.is_strictly_proven(), "{receipt:?}");
   assert!(receipt.open_goals.is_empty(), "{receipt:?}");
   assert!(receipt.spec_slop.is_empty(), "{receipt:?}");
 }
