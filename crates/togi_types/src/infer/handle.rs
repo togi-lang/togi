@@ -4,6 +4,7 @@ use super::{
   BTreeMap,
   BTreeSet,
   CallArg,
+  CapturedOpArg,
   Checker,
   DeclKey,
   EFFECT_NAME_CLASH_CODE,
@@ -157,18 +158,23 @@ impl Checker<'_> {
         }
       }
     }
+    let return_arg = return_clause.map(|_| self.capture_op_arg(expr, None, false));
     let handled_set: BTreeSet<DeclKey> = handled.iter().cloned().collect();
     if let Some(frame) = self.effect_frames.last_mut() {
       frame.handled.push(handled_set.clone());
+      frame.op_calls.push(BTreeMap::new());
     }
     let effects_before = self
       .effect_frames
       .last()
       .map_or(0, |frame| frame.effects.len());
     let expr_ty = self.infer(expr, None);
-    if let Some(frame) = self.effect_frames.last_mut() {
+    let captured_op_calls = if let Some(frame) = self.effect_frames.last_mut() {
       frame.handled.pop();
-    }
+      frame.op_calls.pop().unwrap_or_default()
+    } else {
+      BTreeMap::new()
+    };
     for name in &missing_ops {
       let mut performed: Vec<String> = Vec::new();
       if let Some(frame) = self.effect_frames.last() {
@@ -227,7 +233,10 @@ impl Checker<'_> {
       // through `apply_pattern_facts` per bound name. An operation
       // performed only inside a called function has no same-body
       // call site and likewise stays scope-only.
-      let sources = self.op_call_sources(expr, &clause.operation.name, &clause.params);
+      let calls = captured_op_calls
+        .get(&(clause.decl.decl.clone(), clause.operation.name.clone()))
+        .map_or(&[][..], Vec::as_slice);
+      let sources = Self::op_param_facts(calls, &clause.params);
       self.push_tracked_scope();
       let bind_before = self.bindings.len();
       for (index, param) in clause.params.iter().enumerate() {
@@ -239,9 +248,9 @@ impl Checker<'_> {
         let ty = param.ty.map_or(op_ty, |ty_id| {
           self.body_type(ty_id, true, IssueAt::Expr(clause.body))
         });
-        let param_sources = sources.get(index).cloned().unwrap_or_default();
+        let param_sources = sources.get(index).map_or(&[][..], Vec::as_slice);
         if !param_sources.is_empty() {
-          self.record_param_transfer(&param.name, ty, &param_sources, bind_before);
+          self.record_param_transfer(&param.name, ty, param_sources, bind_before);
         } else if let Some(scope) = self.scopes.last_mut() {
           scope.insert(param.name.clone(), ty);
         }
@@ -289,8 +298,10 @@ impl Checker<'_> {
           } else {
             self.fresh()
           };
-          if index == 0 {
-            self.record_param_transfer(&param.name, ty, &[expr], bind_before);
+          if index == 0
+            && let Some(arg) = &return_arg
+          {
+            self.record_param_transfer(&param.name, ty, std::slice::from_ref(arg), bind_before);
           } else if let Some(scope) = self.scopes.last_mut() {
             scope.insert(param.name.clone(), ty);
           }
@@ -308,27 +319,129 @@ impl Checker<'_> {
     (result, false)
   }
 
-  /// Records one plain clause parameter binding and transfers
-  /// every fact from `sources` (the values it can receive, U5
-  /// (a)): taint and fn-alias may-union slot-wise,
+  /// Captures every per-binding fact carried by `expr` against the
+  /// live scopes and `binding_facts` in effect right now.
+  fn capture_op_arg(&mut self, expr: ExprId, named: Option<String>, spread: bool) -> CapturedOpArg {
+    CapturedOpArg {
+      named,
+      spread,
+      taint: self.value_taint_entries(expr),
+      fn_alias: self.fn_alias_entries(expr),
+      genuine: self.init_genuine_extern(expr).unwrap_or(false),
+      provenance: self.init_provenance(expr),
+    }
+  }
+
+  /// Records an operation call's live argument facts onto the
+  /// innermost enclosing `handle` frame in this function frame that
+  /// handles `decl` (stopping at closure boundaries and respecting
+  /// shadowing by inner handlers of the same effect). Literal
+  /// array/tuple spreads expand element-wise; non-literal spreads
+  /// keep a single flagged entry carrying whole-collection facts.
+  pub(super) fn record_handled_op_call(
+    &mut self,
+    decl: &DeclKey,
+    operation: &str,
+    arg_refs: &[ArgRef],
+  ) {
+    let target_frame = self.effect_frames.last().and_then(|frame| {
+      frame
+        .handled
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(idx, set)| set.contains(decl).then_some(idx))
+    });
+    let Some(frame_idx) = target_frame else {
+      return;
+    };
+    let mut captured: Vec<CapturedOpArg> = Vec::new();
+    for arg in arg_refs {
+      if arg.spread {
+        match self.body.exprs.get(arg.expr.index()).cloned() {
+          Some(Expr::Array(elems) | Expr::Tuple(elems))
+            if elems
+              .iter()
+              .all(|elem| !matches!(self.body.exprs.get(elem.index()), Some(Expr::Spread(_)))) =>
+            for elem in elems {
+              captured.push(self.capture_op_arg(elem, None, false));
+            },
+          _ => captured.push(self.capture_op_arg(arg.expr, None, true)),
+        }
+      } else {
+        captured.push(self.capture_op_arg(arg.expr, arg.named.clone(), false));
+      }
+    }
+    if let Some(frame) = self.effect_frames.last_mut()
+      && let Some(slot) = frame.op_calls.get_mut(frame_idx)
+    {
+      slot
+        .entry((decl.clone(), operation.to_owned()))
+        .or_default()
+        .push(captured);
+    }
+  }
+
+  /// Maps captured call-site arguments onto each parameter of an
+  /// operation clause, by positional index or parameter name. An
+  /// unexpanded spread contributes to its own positional slot and
+  /// stops positional mapping for later arguments in that call
+  /// (named arguments still map by name).
+  fn op_param_facts(
+    calls: &[Vec<CapturedOpArg>],
+    params: &[togi_hir::Param],
+  ) -> Vec<Vec<CapturedOpArg>> {
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    let mut out: Vec<Vec<CapturedOpArg>> = vec![Vec::new(); params.len()];
+    for call in calls {
+      let mut positional = 0_usize;
+      let mut after_spread = false;
+      for arg in call {
+        if let Some(key) = arg.named.as_deref() {
+          if let Some(index) = names.iter().position(|name| *name == key) {
+            out[index].push(arg.clone());
+          }
+          continue;
+        }
+        if !after_spread && positional < out.len() {
+          out[positional].push(arg.clone());
+        }
+        if arg.spread {
+          after_spread = true;
+        } else {
+          positional += 1;
+        }
+      }
+    }
+    out
+  }
+
+  /// Records one clause parameter binding and transfers every fact
+  /// from `sources` (the captured call-site values it can receive,
+  /// U5 (a)): taint and fn-alias may-union slot-wise,
   /// genuine-extern evidence and dep provenance must-agree —
   /// the same aggregation `restore_merged_facts` applies at
-  /// branch merges — through the unified writer core. Entries
-  /// are decided before the binding records, as at a `let`.
-  fn record_param_transfer(&mut self, name: &str, ty: Type, sources: &[ExprId], before: usize) {
+  /// branch merges — through the unified writer core.
+  fn record_param_transfer(
+    &mut self,
+    name: &str,
+    ty: Type,
+    sources: &[CapturedOpArg],
+    before: usize,
+  ) {
     let mut taint: BTreeMap<TaintSlot, JsConversion> = BTreeMap::new();
     let mut aliases: BTreeMap<TaintSlot, ItemId> = BTreeMap::new();
     let mut genuine = !sources.is_empty();
     let mut provs: Vec<Option<ExternProvenance>> = Vec::new();
     for source in sources {
-      for (slot, kind) in self.value_taint_entries(*source) {
-        taint.entry(slot).or_insert(kind);
+      for (slot, kind) in &source.taint {
+        taint.entry(slot.clone()).or_insert(*kind);
       }
-      for (slot, item) in self.fn_alias_entries(*source) {
-        aliases.entry(slot).or_insert(item);
+      for (slot, item) in &source.fn_alias {
+        aliases.entry(slot.clone()).or_insert(*item);
       }
-      genuine = genuine && self.init_genuine_extern(*source).unwrap_or(false);
-      provs.push(self.init_provenance(*source));
+      genuine = genuine && source.genuine;
+      provs.push(source.provenance.clone());
     }
     let prov = match provs.first() {
       Some(first) if provs.iter().all(|candidate| candidate == first) => first.clone(),
@@ -343,87 +456,6 @@ impl Checker<'_> {
     let taint_entries: Vec<(TaintSlot, JsConversion)> = taint.into_iter().collect();
     let alias_entries: Vec<(TaintSlot, ItemId)> = aliases.into_iter().collect();
     self.apply_name_facts(name, &taint_entries, &alias_entries, genuine, prov, before);
-  }
-
-  /// The argument expressions each parameter of an `op` clause
-  /// can receive: every call to operation `op` in the handled
-  /// expression (same body), by positional index or parameter
-  /// name. Calls inside closures do not run during the handle
-  /// and are skipped; a spread stops positional collection from
-  /// that call (named arguments still map by name).
-  fn op_call_sources(
-    &self,
-    handled: ExprId,
-    op: &str,
-    params: &[togi_hir::Param],
-  ) -> Vec<Vec<ExprId>> {
-    let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
-    let mut out: Vec<Vec<ExprId>> = vec![Vec::new(); params.len()];
-    self.collect_op_sources(handled, op, &names, &mut out, 0);
-    out
-  }
-
-  fn collect_op_sources(
-    &self,
-    id: ExprId,
-    op: &str,
-    names: &[String],
-    out: &mut [Vec<ExprId>],
-    depth: usize,
-  ) {
-    if depth > 256 {
-      return;
-    }
-    let Some(expr) = self.body.exprs.get(id.index()).cloned() else {
-      return;
-    };
-    match &expr {
-      Expr::Closure { .. } => {},
-      Expr::Call { callee, args, .. } => {
-        let is_op = match self.body.exprs.get(callee.index()).cloned() {
-          Some(Expr::Name(name) | Expr::Member { name, .. }) => name == op,
-          Some(Expr::Path(segments)) => segments.last().is_some_and(|last| last == op),
-          _ => false,
-        };
-        if is_op {
-          let mut positional = 0_usize;
-          let mut after_spread = false;
-          for arg in args {
-            match arg {
-              CallArg::Positional(arg_id) => {
-                if !after_spread && positional < out.len() {
-                  out[positional].push(*arg_id);
-                }
-                positional += 1;
-              },
-              CallArg::Named { key, value } => {
-                if let Some(index) = names.iter().position(|name| name == key) {
-                  out[index].push(*value);
-                }
-              },
-              CallArg::Spread(_) => after_spread = true,
-            }
-          }
-        }
-        self.collect_op_sources(*callee, op, names, out, depth + 1);
-        for arg in args {
-          let arg_id = match arg {
-            CallArg::Positional(arg_id)
-            | CallArg::Named { value: arg_id, .. }
-            | CallArg::Spread(arg_id) => *arg_id,
-          };
-          self.collect_op_sources(arg_id, op, names, out, depth + 1);
-        }
-      },
-      // A nested handle's own clauses receive its operations;
-      // only its handled expression can propagate this `op` out.
-      Expr::Handle { expr: inner, .. } =>
-        self.collect_op_sources(*inner, op, names, out, depth + 1),
-      _ =>
-        for child in super::lookup::expr_children(&self.body, &expr) {
-          self.collect_op_sources(child, op, names, out, depth + 1);
-        },
-    }
   }
 
   pub(super) fn infer_pipe(

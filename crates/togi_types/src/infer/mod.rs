@@ -224,7 +224,7 @@ pub use callgraph::call_graph_sccs;
 pub use contracts::UNSUPPORTED_DERIVE_CODE;
 pub use diag::{infer_body_diagnostics, signature_diagnostics};
 pub use dump::dump_types;
-use helpers::{EffectFrame, PropagateCheck, Scope};
+use helpers::{CapturedOpArg, EffectFrame, PropagateCheck, Scope};
 pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
 pub use queries::{fn_effect_row, fn_return_type, infer_body};

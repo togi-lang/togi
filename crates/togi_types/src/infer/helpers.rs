@@ -10,10 +10,14 @@ use super::{
   EffectRow,
   EffectVar,
   ExprId,
+  ExternProvenance,
+  ItemId,
   PendingEdge,
   PropagateKind,
+  TaintSlot,
   Type,
   TypeData,
+  expr::JsConversion,
 };
 
 /// Whether `ty` mentions `Unknown` anywhere (an inferred binding type
@@ -293,6 +297,23 @@ pub(super) struct ResolvedClause {
   pub(super) body: ExprId,
 }
 
+/// One operation-call argument's facts captured at the call site
+/// while its enclosing bindings are live, for transfer to the
+/// enclosing `handle`'s matching operation clause parameter.
+#[derive(Debug, Clone)]
+pub(super) struct CapturedOpArg {
+  pub(super) named: Option<String>,
+  pub(super) spread: bool,
+  pub(super) taint: Vec<(TaintSlot, JsConversion)>,
+  pub(super) fn_alias: Vec<(TaintSlot, ItemId)>,
+  pub(super) genuine: bool,
+  pub(super) provenance: Option<ExternProvenance>,
+}
+
+/// Captured argument lists for every handled operation call inside
+/// one active `handle` frame, keyed by `(effect decl, op name)`.
+pub(super) type HandledOpCalls = BTreeMap<(DeclKey, String), Vec<Vec<CapturedOpArg>>>;
+
 /// The effects performed so far in one function frame (the item body
 /// or one closure body). A `handle` pushes the handled declarations
 /// onto `handled` while its expression is checked, so performing
@@ -307,6 +328,9 @@ pub(super) struct EffectFrame {
   pub(super) vars: Vec<EffectVar>,
   /// Stack of handled-effect declaration sets (nested `handle`s).
   pub(super) handled: Vec<BTreeSet<DeclKey>>,
+  /// Parallel to `handled`: argument facts captured at operation
+  /// call sites targeting each active `handle`.
+  pub(super) op_calls: Vec<HandledOpCalls>,
   /// First expression performing each declaration (for the
   /// top-level unhandled-effect diagnostic).
   pub(super) performed_at: BTreeMap<DeclKey, ExprId>,

@@ -902,3 +902,71 @@ fn handler_clause_pattern_params_resolve_and_carry_taint() {
   assert_has_code(op, "togi/type-mismatch");
   assert!(rendered(op).contains("unsafe"), "{}", rendered(op));
 }
+
+#[test]
+fn handler_op_clause_captures_call_site_facts_across_scopes_pipes_and_nested_handles() {
+  // Block-local binding inside handled expression must stay tainted
+  // when passed to an operation (captured while its scope is live).
+  let block_local = "effect Feed { fn feed(x: fn(JsArray<Int>) -> Array<Int>) -> Array<Int> }\n\
+       fn f(arr: JsArray<Int>) -> Array<Int> with Js {\n\
+         handle (if true {\n\
+           let g0 = unsafe { Array::fromJsUnchecked }\n\
+           feed(g0)\n\
+         } else { [] }) {\n\
+           feed(g) => g(arr)\n\
+         }\n\
+       }\n";
+  assert_has_code(block_local, "togi/type-mismatch");
+  assert!(
+    rendered(block_local).contains("unsafe"),
+    "{}",
+    rendered(block_local)
+  );
+  // Shadowing an outer tainted binding with a clean inner binding
+  // inside the handled expression must NOT taint the clause param.
+  assert_clean(
+    "effect Feed { fn feed(x: fn(JsArray<Int>) -> Array<Int>) -> Array<Int> }\n\
+     fn f(arr: JsArray<Int>) -> Array<Int> with Js {\n\
+       let g0 = unsafe { Array::fromJsUnchecked }\n\
+       handle (if true {\n\
+         let g0 = Array::from\n\
+         feed(g0)\n\
+       } else { [] }) {\n\
+         feed(g) => g(arr)\n\
+       }\n\
+     }\n",
+  );
+  // Piped operation call delivers the piped value as argument 0.
+  let piped = "effect Feed { fn feed(x: fn(JsArray<Int>) -> Array<Int>) -> Array<Int> }\n\
+       fn f(arr: JsArray<Int>) -> Array<Int> with Js {\n\
+         handle (unsafe { Array::fromJsUnchecked } |> feed) {\n\
+           feed(g) => g(arr)\n\
+         }\n\
+       }\n";
+  assert_has_code(piped, "togi/type-mismatch");
+  assert!(rendered(piped).contains("unsafe"), "{}", rendered(piped));
+  // Operation performed inside a nested handle's clause body
+  // reaches the outer handler for that effect.
+  let nested = "effect Ping { fn ping() -> Array<Int> }\n\
+       effect Feed { fn feed(x: fn(JsArray<Int>) -> Array<Int>) -> Array<Int> }\n\
+       fn f(arr: JsArray<Int>) -> Array<Int> with Js {\n\
+         handle (handle ping() { ping() => feed(unsafe { Array::fromJsUnchecked }) }) {\n\
+           feed(g) => g(arr)\n\
+         }\n\
+       }\n";
+  assert_has_code(nested, "togi/type-mismatch");
+  assert!(rendered(nested).contains("unsafe"), "{}", rendered(nested));
+  // Inner handle intercepting the same effect does not leak its
+  // tainted call to an outer handler for that effect.
+  assert_clean(
+    "effect Feed { fn feed(x: fn(JsArray<Int>) -> Array<Int>) -> Array<Int> }\n\
+     fn f(arr: JsArray<Int>) -> Array<Int> with Js {\n\
+       handle (if true {\n\
+         let _ = handle feed(unsafe { Array::fromJsUnchecked }) { feed(_) => [] }\n\
+         feed(Array::from)\n\
+       } else { [] }) {\n\
+         feed(g) => g(arr)\n\
+       }\n\
+     }\n",
+  );
+}

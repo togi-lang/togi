@@ -202,6 +202,12 @@ impl Checker<'_> {
       return Type::extern_();
     };
     self.expr_types.insert(callee, fn_ty.clone());
+    if let Some(decl) = fn_ty
+      .effect_row()
+      .and_then(|row| row.effects.first().map(|app| app.decl.clone()))
+    {
+      self.record_handled_op_call(&decl, &target.operation, arg_refs);
+    }
     self.apply_function(call_id, callee, &fn_ty, arg_refs, None)
   }
 

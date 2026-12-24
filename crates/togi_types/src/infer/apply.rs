@@ -2129,21 +2129,7 @@ impl Checker<'_> {
         // extracted out of them, and those must not launder the
         // cast.
         let genuine_extern = self.callee_is_genuine_extern(callee);
-        for (index, arg) in arg_refs.iter().enumerate() {
-          if genuine_extern && !arg.spread && self.cast_arguments.contains(&arg.expr) {
-            self.allowed_casts.insert(arg.expr);
-          }
-          let arg_ty = self.infer(arg.expr, None);
-          // ADR-0016: a `ctl`/`Async` function handed to a genuine
-          // extern (JS) call escapes to JavaScript, which cannot
-          // drive it (see `check_function_escapes_to_js`). The
-          // `Async` half needs the parameter's declared return,
-          // read from the import's `.d.ts` when resolvable.
-          if genuine_extern && !arg.spread {
-            let promise_ok = self.extern_param_accepts_promise(callee, arg.named.as_deref(), index);
-            self.check_function_escapes_to_js(arg.expr, &arg_ty, promise_ok);
-          }
-        }
+        self.check_extern_call_args(callee, genuine_extern, arg_refs);
         // Every call on an `Extern` value performs `Js`, except the
         // pure built-in list (one table: `is_pure_extern_callee`) and
         // imported functions known pure by annotation or config
@@ -2242,6 +2228,63 @@ impl Checker<'_> {
         .zip(fargs.iter())
         .any(|(e, f)| self.extern_fn_coercion(e, f, depth + 1)),
       _ => false,
+    }
+  }
+
+  /// Infers arguments of an `Extern` call, allows direct `as` casts
+  /// on genuine extern callees, and runs ADR-0016 escape checks —
+  /// expanding literal array/tuple spreads per element and checking
+  /// non-literal spreads unconditionally for `ctl`.
+  fn check_extern_call_args(&mut self, callee: ExprId, genuine_extern: bool, arg_refs: &[ArgRef]) {
+    let mut positional_index = 0_usize;
+    let mut after_unknown_spread = false;
+    for arg in arg_refs {
+      if genuine_extern && !arg.spread && self.cast_arguments.contains(&arg.expr) {
+        self.allowed_casts.insert(arg.expr);
+      }
+      let arg_ty = self.infer(arg.expr, None);
+      if arg.spread {
+        if genuine_extern {
+          match self.body.exprs.get(arg.expr.index()).cloned() {
+            Some(Expr::Array(elems) | Expr::Tuple(elems))
+              if elems.iter().all(|elem| {
+                !matches!(self.body.exprs.get(elem.index()), Some(Expr::Spread(_)))
+              }) =>
+              for elem in elems {
+                let elem_ty = self
+                  .expr_types
+                  .get(&elem)
+                  .cloned()
+                  .unwrap_or_else(Type::unknown);
+                let promise_ok = if after_unknown_spread {
+                  None
+                } else {
+                  self.extern_param_accepts_promise(callee, None, positional_index)
+                };
+                self.check_function_escapes_to_js(elem, &elem_ty, promise_ok);
+                positional_index += 1;
+              },
+            _ => {
+              self.check_function_escapes_to_js(arg.expr, &arg_ty, None);
+              after_unknown_spread = true;
+            },
+          }
+        } else {
+          after_unknown_spread = true;
+        }
+      } else {
+        if genuine_extern {
+          let promise_ok = if after_unknown_spread && arg.named.is_none() {
+            None
+          } else {
+            self.extern_param_accepts_promise(callee, arg.named.as_deref(), positional_index)
+          };
+          self.check_function_escapes_to_js(arg.expr, &arg_ty, promise_ok);
+        }
+        if arg.named.is_none() {
+          positional_index += 1;
+        }
+      }
     }
   }
 

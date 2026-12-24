@@ -2155,3 +2155,155 @@ fn s7_57_export_from_bare_package_is_gated() {
   let diagnostics = check_with_aa_source("export { secret } from 'aa'\n");
   assert_missing_export(&diagnostics, "secret");
 }
+
+#[test]
+fn handler_op_clause_captures_block_local_and_pre_reassign_provenance() {
+  let dual_dts = "export declare const voidApi: { register: (f: () => void) => void };\n\
+      export declare const promiseApi: { register: (f: () => Promise<void>) => void };\n";
+  // Block-local binding inside handled expression keeps dep
+  // provenance when passed to the handled operation.
+  assert_async_rejected(&check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       effect Feed<T> {{ fn feed(x: T) -> () }}\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         handle (if true {{\n\
+           let api = dep.voidApi\n\
+           feed(api)\n\
+         }} else {{ () }}) {{\n\
+           feed(x) => x.register(() => later().await)\n\
+         }}\n\
+       }}\n"
+    ),
+  ));
+  // Reassigning a mutable variable AFTER the operation call does
+  // not erase the provenance captured at the call site.
+  assert_async_rejected(&check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       effect Feed<T> {{ fn feed(x: T) -> () }}\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let mut api = dep.voidApi\n\
+         handle (if true {{\n\
+           feed(api)\n\
+           api = dep.promiseApi\n\
+           ()\n\
+         }} else {{ () }}) {{\n\
+           feed(x) => x.register(() => later().await)\n\
+         }}\n\
+       }}\n"
+    ),
+  ));
+}
+
+#[test]
+fn non_literal_spread_does_not_misalign_subsequent_positional_args() {
+  let dual_dts = "export declare const voidApi: { register: (f: () => void) => void };\n\
+      export declare const promiseApi: { register: (f: () => Promise<void>) => void };\n";
+  // `prefix` has 2 elements at runtime, so `b` receives
+  // `dep.promiseApi` (safe), NOT `dep.voidApi`.
+  let diagnostics = check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let f = (a, b, c) => b.register(() => later().await)\n\
+         let prefix = [dep.promiseApi, dep.promiseApi]\n\
+         f(...prefix, dep.voidApi)\n\
+       }}\n"
+    ),
+  );
+  assert_no_async_rejected(&diagnostics);
+  // Same guard for a nested spread inside a literal spread.
+  let diagnostics = check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let f = (a, b, c) => b.register(() => later().await)\n\
+         let prefix = [dep.promiseApi, dep.promiseApi]\n\
+         f(...[...prefix, dep.voidApi])\n\
+       }}\n"
+    ),
+  );
+  assert_no_async_rejected(&diagnostics);
+}
+
+#[test]
+fn if_let_pattern_bindings_do_not_leak_into_else_branch() {
+  let dual_dts = "export declare const voidApi: { register: (f: () => void) => void };\n\
+      export declare const promiseApi: { register: (f: () => Promise<void>) => void };\n";
+  // False negative guard: outer `p` is `voidApi`, `if let Some(p)`
+  // shadows `p` only in `then`; `else` still sees outer `p`.
+  assert_async_rejected(&check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let f = (p, q) => if let Some(p) = q {{ () }} else {{ p.register(() => later().await) }}\n\
+         f(dep.voidApi, Some({{ x: 1 }}))\n\
+       }}\n"
+    ),
+  ));
+  // False positive guard: outer `p` is `promiseApi`, `if let Some(p)`
+  // binds `voidApi` only in `then`; `else` still sees `promiseApi`.
+  let diagnostics = check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let f = (p, q) => if let Some(p) = q {{ () }} else {{ p.register(() => later().await) }}\n\
+         f(dep.promiseApi, Some(dep.voidApi))\n\
+       }}\n"
+    ),
+  );
+  assert_no_async_rejected(&diagnostics);
+}
+
+#[test]
+fn handle_provenance_accounts_for_aborting_ctl_clauses() {
+  let dual_dts = "export declare const voidApi: { register: (f: () => void) => void };\n\
+      export declare const promiseApi: { register: (f: () => Promise<void>) => void };\n";
+  // `ctl abort` aborts with `promiseApi` while `body` ends with
+  // `voidApi`: exits disagree, so must-agree drops provenance
+  // instead of falsely blaming `voidApi`.
+  let diagnostics = check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       effect Abort {{ ctl abort(reason: String) -> Never }}\n\
+       fn body() with Abort + Js {{\n\
+         Abort::abort('x')\n\
+         dep.voidApi\n\
+       }}\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let api = handle body() {{\n\
+           abort(r) => dep.promiseApi\n\
+         }}\n\
+         api.register(() => later().await)\n\
+       }}\n"
+    ),
+  );
+  assert_no_async_rejected(&diagnostics);
+  // When `body` and the `ctl` clause both agree on `voidApi`, the
+  // provenance survives and rejects the `Async` escape.
+  assert_async_rejected(&check_with_bare_dep(
+    dual_dts,
+    &format!(
+      "import * as dep from 'dep-togi'\n\
+       effect Abort {{ ctl abort(reason: String) -> Never }}\n\
+       fn body() with Abort + Js {{\n\
+         Abort::abort('x')\n\
+         dep.voidApi\n\
+       }}\n\
+       {LATER}export fn go() -> () with Js {{\n\
+         let api = handle body() {{\n\
+           abort(r) => dep.voidApi\n\
+         }}\n\
+         api.register(() => later().await)\n\
+       }}\n"
+    ),
+  ));
+}

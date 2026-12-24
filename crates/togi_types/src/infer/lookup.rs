@@ -77,8 +77,17 @@ fn arg_prov_for(args: &[ArgProv], index: usize, param: &str) -> Option<ExternPro
   if let Some(arg) = args.iter().find(|arg| arg.named.as_deref() == Some(param)) {
     return arg.prov.clone();
   }
-  let positional = args.iter().filter(|arg| arg.named.is_none()).nth(index)?;
-  positional.prov.clone()
+  for (pos, arg) in args.iter().filter(|arg| arg.named.is_none()).enumerate() {
+    if pos == index {
+      return arg.prov.clone();
+    }
+    if arg.spread {
+      // An unexpanded spread has unknown runtime arity, so later
+      // positional arguments cannot be aligned to fixed parameter slots.
+      return None;
+    }
+  }
+  None
 }
 
 /// The type a call with evaluated arguments `args` gives the
@@ -88,12 +97,15 @@ fn arg_ty_for(args: &[ArgProv], index: usize, param: &str) -> Option<Type> {
   if let Some(arg) = args.iter().find(|arg| arg.named.as_deref() == Some(param)) {
     return if arg.spread { None } else { arg.ty.clone() };
   }
-  let positional = args.iter().filter(|arg| arg.named.is_none()).nth(index)?;
-  if positional.spread {
-    None
-  } else {
-    positional.ty.clone()
+  for (pos, arg) in args.iter().filter(|arg| arg.named.is_none()).enumerate() {
+    if pos == index {
+      return if arg.spread { None } else { arg.ty.clone() };
+    }
+    if arg.spread {
+      return None;
+    }
   }
+  None
 }
 
 /// The one type every candidate carries, when they are all
@@ -1853,21 +1865,61 @@ impl Checker<'_> {
         (None, recorded.clone())
       },
       Some(Expr::Handle { expr, clauses }) => {
-        // U4: with no `return` clause a handle evaluates to its
-        // expression's value, so the provenance (and traced type)
-        // flows through. A `return` clause transforms the value
-        // through its clause body; that transfer belongs to the
-        // clause-parameter work (U5), so the provenance drops to
-        // `None` rather than resurrecting the untransformed
-        // value's verdicts on the transformed result.
+        // U4: with no `return` clause and no aborting `ctl` clause,
+        // a handle evaluates to its expression's value, so the
+        // provenance (and traced type) flows through. A `return`
+        // clause transforms the value, so provenance drops to
+        // `None`. A `ctl` clause can abort without calling `resume`
+        // and yield its own body's value as the handle result, so
+        // provenance and type must agree across `expr` and every
+        // `ctl` clause body.
         if clauses
           .iter()
           .any(|clause| matches!(clause, togi_hir::HandlerClause::Return { .. }))
         {
           (None, recorded.clone())
         } else {
-          let (prov, ty) = self.value_provenance(ctx, expr, depth + 1);
-          (prov, ty.or_else(|| recorded.clone()))
+          let ctl_clauses: Vec<(&[togi_hir::Param], ExprId)> = clauses
+            .iter()
+            .filter_map(|clause| match clause {
+              togi_hir::HandlerClause::Operation {
+                name,
+                params,
+                body: clause_body,
+              } if self.clause_is_ctl(name) => Some((params.as_slice(), *clause_body)),
+              _ => None,
+            })
+            .collect();
+          if ctl_clauses.is_empty() {
+            let (prov, ty) = self.value_provenance(ctx, expr, depth + 1);
+            (prov, ty.or_else(|| recorded.clone()))
+          } else {
+            let (expr_prov, expr_ty) = self.value_provenance(ctx, expr, depth + 1);
+            let mut provs = vec![expr_prov];
+            let mut tys = vec![expr_ty];
+            for (params, clause_body) in ctl_clauses {
+              let mut clause_ctx = ctx.clone();
+              clause_ctx.locals.insert("resume".to_owned(), None);
+              clause_ctx.type_subs.remove("resume");
+              for param in params {
+                clause_ctx.locals.insert(param.name.clone(), None);
+                clause_ctx.type_subs.remove(&param.name);
+                if let Some(pattern) = param.pattern {
+                  for bound in pattern_names(body, pattern) {
+                    clause_ctx.locals.insert(bound.clone(), None);
+                    clause_ctx.type_subs.remove(&bound);
+                  }
+                }
+              }
+              let (c_prov, c_ty) = self.value_provenance(&clause_ctx, clause_body, depth + 1);
+              provs.push(c_prov);
+              tys.push(c_ty);
+            }
+            (
+              agree_prov(provs),
+              agree_type(tys).or_else(|| recorded.clone()),
+            )
+          }
         }
       },
       Some(Expr::Jsx { .. }) => {
@@ -2031,24 +2083,21 @@ impl Checker<'_> {
         then_branch,
         else_branch: Some(else_branch),
       }) => {
-        let branch_ctx = match condition {
+        let then_ctx = match condition {
           IfCondition::Expr(_) => None,
           IfCondition::Let { pattern, value } =>
             Some(self.pattern_ctx(ctx, value, pattern, depth + 1)),
         };
-        let pair = |branch: ExprId| {
-          branch_ctx.as_ref().map_or_else(
-            || self.value_provenance(ctx, branch, depth + 1),
-            |branch_ctx| {
-              (
-                self.value_provenance(ctx, branch, depth + 1).0,
-                self.value_provenance(branch_ctx, branch, depth + 1).1,
-              )
-            },
-          )
-        };
-        let (then_prov, then_ty) = pair(then_branch);
-        let (else_prov, else_ty) = pair(else_branch);
+        let (then_prov, then_ty) = then_ctx.as_ref().map_or_else(
+          || self.value_provenance(ctx, then_branch, depth + 1),
+          |then_ctx| {
+            (
+              self.value_provenance(ctx, then_branch, depth + 1).0,
+              self.value_provenance(then_ctx, then_branch, depth + 1).1,
+            )
+          },
+        );
+        let (else_prov, else_ty) = self.value_provenance(ctx, else_branch, depth + 1);
         let prov = match (then_prov, else_prov) {
           (Some(then_prov), Some(else_prov)) if then_prov == else_prov => Some(then_prov),
           _ => None,
@@ -2449,13 +2498,13 @@ impl Checker<'_> {
         then_branch,
         else_branch,
       }) => {
-        let branch_ctx = match condition {
+        let then_ctx = match condition {
           IfCondition::Expr(_) => ctx.clone(),
           IfCondition::Let { pattern, value } => self.pattern_ctx(ctx, value, pattern, depth + 1),
         };
-        self.collect_expr_exits(&branch_ctx, then_branch, depth + 1, exits);
+        self.collect_expr_exits(&then_ctx, then_branch, depth + 1, exits);
         if let Some(else_id) = else_branch {
-          self.collect_expr_exits(&branch_ctx, else_id, depth + 1, exits);
+          self.collect_expr_exits(ctx, else_id, depth + 1, exits);
         }
       },
       Some(Expr::Match { subject, arms }) =>
@@ -2588,15 +2637,15 @@ impl Checker<'_> {
         then_branch,
         else_branch: Some(else_branch),
       } => {
-        let branch_ctx = match condition {
+        let then_ctx = match condition {
           IfCondition::Expr(_) => ctx.clone(),
           IfCondition::Let { pattern, value } => self.pattern_ctx(ctx, value, pattern, depth + 1),
         };
         let mut out = Vec::new();
-        for branch in [then_branch, else_branch] {
+        for (branch_ctx, branch) in [(&then_ctx, then_branch), (ctx, else_branch)] {
           let mut fresh = visited.clone();
           let mut resolved =
-            self.resolve_closure_value(&branch_ctx, branch, depth + 1, &mut fresh)?;
+            self.resolve_closure_value(branch_ctx, branch, depth + 1, &mut fresh)?;
           out.append(&mut resolved);
         }
         Some(out)
@@ -2678,20 +2727,33 @@ impl Checker<'_> {
   /// type (the collection type is not an element type). An
   /// unknown source carries neither, as before.
   fn spread_arg_provs(&self, ctx: &ProvCtx<'_>, source: ExprId, depth: usize) -> Vec<ArgProv> {
+    if depth > 64 {
+      return vec![ArgProv {
+        named: None,
+        prov: None,
+        ty: None,
+        spread: true,
+      }];
+    }
     let body = body_of(ctx, &self.body);
     match body.exprs.get(source.index()).cloned() {
-      Some(Expr::Array(elems) | Expr::Tuple(elems)) => elems
-        .iter()
-        .map(|elem| {
-          let (prov, ty) = self.value_provenance(ctx, *elem, depth + 1);
-          ArgProv {
-            named: None,
-            prov,
-            ty,
-            spread: false,
+      Some(Expr::Array(elems) | Expr::Tuple(elems)) => {
+        let mut out = Vec::new();
+        for elem in &elems {
+          if let Some(Expr::Spread(inner)) = body.exprs.get(elem.index()).cloned() {
+            out.extend(self.spread_arg_provs(ctx, inner, depth + 1));
+          } else {
+            let (prov, ty) = self.value_provenance(ctx, *elem, depth + 1);
+            out.push(ArgProv {
+              named: None,
+              prov,
+              ty,
+              spread: false,
+            });
           }
-        })
-        .collect(),
+        }
+        out
+      },
       _ => vec![ArgProv {
         named: None,
         prov: self.value_provenance(ctx, source, depth + 1).0,
@@ -3057,6 +3119,97 @@ impl Checker<'_> {
     }
   }
 
+  /// Whether an operation clause named `op_name` resolves to a
+  /// `ctl` operation in this module's scope.
+  fn clause_is_ctl(&self, op_name: &str) -> bool {
+    self
+      .effects_for_operation(op_name)
+      .first()
+      .is_some_and(|(decl, _, _)| {
+        decl
+          .operations
+          .iter()
+          .any(|op| op.name == op_name && op.ctl)
+      })
+  }
+
+  /// The `Promise` verdict for one parameter of a scanned `new`
+  /// callee carrying `prov`: tries the function/member verdict
+  /// first and falls back to `class <name> { constructor(…) }`
+  /// when `prov` names a top-level class object.
+  fn scanned_ctor_verdict(&self, prov: &ExternProvenance, arg_index: usize) -> Option<bool> {
+    if let Some(verdict) = self.scanned_param_verdict(prov, &[], None, arg_index) {
+      return Some(verdict);
+    }
+    let ExternProvenance::Object {
+      source,
+      object_name,
+      chain,
+    } = prov
+    else {
+      return None;
+    };
+    if !chain.is_empty() {
+      return None;
+    }
+    let text = self.read_extern_dts_text(source)?;
+    dts_ctor_verdict(&text, object_name, arg_index)
+  }
+
+  /// The escape checks of one scanned `new callee(args)` inside a
+  /// traced closure body: mirrors `infer_new` under the fold
+  /// substitution, excluding native `Map`/`Set` globals.
+  fn scan_new_escapes(&mut self, callee: ExprId, args: &[ExprId], ctx: &ProvCtx<'_>, depth: usize) {
+    let prov = self.value_provenance(ctx, callee, depth).0;
+    let is_global_collection = matches!(
+      self.body.exprs.get(callee.index()),
+      Some(Expr::Name(name)) if name == "Map" || name == "Set"
+    ) && prov.is_none();
+    if is_global_collection {
+      return;
+    }
+    if prov.is_none() && !self.callee_is_genuine_extern(callee) {
+      return;
+    }
+    let mut positional = 0_usize;
+    let mut after_unknown_spread = false;
+    for arg in args {
+      if let Some(Expr::Spread(inner)) = self.body.exprs.get(arg.index()).cloned() {
+        match self.body.exprs.get(inner.index()).cloned() {
+          Some(Expr::Array(elems) | Expr::Tuple(elems))
+            if elems
+              .iter()
+              .all(|elem| !matches!(self.body.exprs.get(elem.index()), Some(Expr::Spread(_)))) =>
+            for elem in elems {
+              let verdict = if after_unknown_spread {
+                None
+              } else {
+                prov
+                  .as_ref()
+                  .and_then(|prov| self.scanned_ctor_verdict(prov, positional))
+              };
+              self.scanned_escape_check(elem, ctx, depth, verdict);
+              positional += 1;
+            },
+          _ => {
+            self.scanned_escape_check(*arg, ctx, depth, None);
+            after_unknown_spread = true;
+          },
+        }
+      } else {
+        let verdict = if after_unknown_spread {
+          None
+        } else {
+          prov
+            .as_ref()
+            .and_then(|prov| self.scanned_ctor_verdict(prov, positional))
+        };
+        self.scanned_escape_check(*arg, ctx, depth, verdict);
+        positional += 1;
+      }
+    }
+  }
+
   /// The escape checks of one scanned call: `callee` with
   /// arguments `args` (plus a piped `prepend` value as argument
   /// 0 when present), its receiver/callee provenance resolved
@@ -3069,14 +3222,36 @@ impl Checker<'_> {
     ctx: &ProvCtx<'_>,
     depth: usize,
   ) {
-    let offset = usize::from(prepend.is_some());
-    let mut checks: Vec<(ExprId, Option<String>, usize)> = Vec::new();
+    let mut checks: Vec<(ExprId, Option<String>, Option<usize>)> = Vec::new();
+    let mut positional = 0_usize;
+    let mut after_unknown_spread = false;
     if let Some(prepend) = prepend {
-      checks.push((prepend, None, 0));
+      checks.push((prepend, None, Some(0)));
+      positional = 1;
     }
-    for (index, (expr, named, spread)) in args.iter().enumerate() {
-      if !spread {
-        checks.push((*expr, named.clone(), index + offset));
+    for (expr, named, spread) in args {
+      if *spread {
+        match self.body.exprs.get(expr.index()).cloned() {
+          Some(Expr::Array(elems) | Expr::Tuple(elems))
+            if elems
+              .iter()
+              .all(|elem| !matches!(self.body.exprs.get(elem.index()), Some(Expr::Spread(_)))) =>
+            for elem in elems {
+              let idx = (!after_unknown_spread).then_some(positional);
+              checks.push((elem, None, idx));
+              positional += 1;
+            },
+          _ => {
+            checks.push((*expr, None, None));
+            after_unknown_spread = true;
+          },
+        }
+      } else if named.is_some() {
+        checks.push((*expr, named.clone(), Some(positional)));
+      } else {
+        let idx = (!after_unknown_spread).then_some(positional);
+        checks.push((*expr, None, idx));
+        positional += 1;
       }
     }
     let Some((base, chain)) = member_chain_base(&self.body, callee) else {
@@ -3091,7 +3266,8 @@ impl Checker<'_> {
       return;
     };
     for (arg, named, index) in &checks {
-      let verdict = self.scanned_param_verdict(&prov, &rest, named.as_deref(), *index);
+      let verdict =
+        index.and_then(|idx| self.scanned_param_verdict(&prov, &rest, named.as_deref(), idx));
       self.scanned_escape_check(*arg, ctx, depth, verdict);
     }
   }
@@ -3304,12 +3480,19 @@ impl Checker<'_> {
           self.scan_traced_body_expr(tail, &current, depth + 1);
         }
       },
+      Expr::New { callee, args } => {
+        self.scan_new_escapes(callee, &args, ctx, depth);
+        self.scan_traced_body_expr(callee, ctx, depth + 1);
+        for arg in &args {
+          self.scan_traced_body_expr(*arg, ctx, depth + 1);
+        }
+      },
       Expr::If {
         condition,
         then_branch,
         else_branch,
       } => {
-        let branch_ctx = match condition {
+        let then_ctx = match condition {
           IfCondition::Expr(cond) => {
             self.scan_traced_body_expr(cond, ctx, depth + 1);
             ctx.clone()
@@ -3319,9 +3502,9 @@ impl Checker<'_> {
             self.pattern_ctx(ctx, value, pattern, depth)
           },
         };
-        self.scan_traced_body_expr(then_branch, &branch_ctx, depth + 1);
+        self.scan_traced_body_expr(then_branch, &then_ctx, depth + 1);
         if let Some(else_id) = else_branch {
-          self.scan_traced_body_expr(else_id, &branch_ctx, depth + 1);
+          self.scan_traced_body_expr(else_id, ctx, depth + 1);
         }
       },
       Expr::Match { subject, arms } => {
@@ -3734,6 +3917,7 @@ impl Checker<'_> {
       } => {
         let mut cond_ctx = ctx.clone();
         let mut cond_bound = bound.clone();
+        let mut pat_facts: Vec<(String, Option<ExternProvenance>, Option<Type>)> = Vec::new();
         match condition {
           IfCondition::Expr(cond) => {
             self.collect_writes_expr(
@@ -3756,15 +3940,18 @@ impl Checker<'_> {
               writes,
               expr_depth + 1,
             );
-            for (bound_name, prov, _) in self.pattern_facts(ctx, value, pattern, depth) {
-              cond_ctx.locals.insert(bound_name.clone(), prov);
-              cond_bound.insert(bound_name);
-            }
+            pat_facts = self.pattern_facts(&cond_ctx, value, pattern, depth);
           },
         }
         merge_locals_back(&mut ctx.locals, &cond_ctx.locals);
         let mut then_ctx = cond_ctx.clone();
         let mut then_bound = cond_bound.clone();
+        let mut shadowed_by_pattern = BTreeSet::new();
+        for (bound_name, prov, _) in pat_facts {
+          shadowed_by_pattern.insert(bound_name.clone());
+          then_ctx.locals.insert(bound_name.clone(), prov);
+          then_bound.insert(bound_name);
+        }
         self.collect_writes_expr(
           &mut then_ctx,
           &mut then_bound,
@@ -3774,10 +3961,13 @@ impl Checker<'_> {
           writes,
           expr_depth + 1,
         );
+        for name in &shadowed_by_pattern {
+          then_ctx.locals.remove(name);
+        }
         merge_locals_back(&mut ctx.locals, &then_ctx.locals);
         if let Some(else_id) = else_branch {
-          let mut else_ctx = cond_ctx.clone();
-          let mut else_bound = cond_bound.clone();
+          let mut else_ctx = cond_ctx;
+          let mut else_bound = cond_bound;
           self.collect_writes_expr(
             &mut else_ctx,
             &mut else_bound,

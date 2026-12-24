@@ -803,3 +803,134 @@ fn s7_56_extern_bound_to_fn_type_carries_js_effect() {
     "extern coerced to fn type must require `Js`, got {diagnostics:?}"
   );
 }
+
+#[test]
+fn spread_args_to_extern_calls_and_new_are_escape_checked() {
+  let dts = "export declare const api: { register: (f: () => void) => void };\n\
+      export declare const promiseApi: { register: (f: () => Promise<void>) => void };\n\
+      export declare class Foo { constructor(f: () => void); }\n\
+      export declare class PromiseFoo { constructor(f: () => Promise<void>); }\n";
+  // Direct extern call with literal spread: both `ctl` and `Async`
+  // are rejected.
+  let ctl_spread = "import * as dep from 'dep-togi'\n\
+      effect Abort { ctl abort(reason: String) -> Never }\n\
+      export fn go() -> () with Js + Abort {\n\
+        dep.api.register(...[() => Abort::abort('x')])\n\
+      }\n";
+  let diagnostics = check_with_bare_dep(dts, ctl_spread);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
+    "{diagnostics:?}"
+  );
+  // Direct extern call with non-literal spread: `ctl` still rejected.
+  let ctl_non_lit = "import * as dep from 'dep-togi'\n\
+      effect Abort { ctl abort(reason: String) -> Never }\n\
+      export fn go() -> () with Js + Abort {\n\
+        let args = [() => Abort::abort('x')]\n\
+        dep.api.register(...args)\n\
+      }\n";
+  let diagnostics = check_with_bare_dep(dts, ctl_non_lit);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
+    "{diagnostics:?}"
+  );
+  // Literal spread `Async` callback to void extern call: rejected.
+  assert_async_rejected(&check_with_bare_dep(
+    dts,
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       dep.api.register(...[() => later().await])\n\
+     }\n",
+  ));
+  // Literal spread `Async` callback to Promise-accepting extern call: clean.
+  assert_no_async_rejected(&check_with_bare_dep(
+    dts,
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       dep.promiseApi.register(...[() => later().await])\n\
+     }\n",
+  ));
+  // Literal spread `Async` callback to `new`: rejected on void, clean on Promise.
+  assert_async_rejected(&check_with_bare_dep(
+    dts,
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let _ = new dep.Foo(...[() => later().await])\n\
+     }\n",
+  ));
+  assert_no_async_rejected(&check_with_bare_dep(
+    dts,
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let _ = new dep.PromiseFoo(...[() => later().await])\n\
+     }\n",
+  ));
+}
+
+#[test]
+fn traced_closure_new_and_spread_calls_are_escape_checked() {
+  let dts = "export declare const api: { register: (f: () => void) => void };\n\
+      export declare class Foo { constructor(f: () => void); }\n\
+      export declare class PromiseFoo { constructor(f: () => Promise<void>); }\n";
+  // Traced closure forwarding callback or class into `new`, or
+  // forwarding a spread argument: both `Async` and `ctl` rejected.
+  for main in [
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let f = (cb) => new dep.Foo(cb)\n\
+       let _ = f(() => later().await)\n\
+     }\n",
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let f = (cls) => new cls(() => later().await)\n\
+       let _ = f(dep.Foo)\n\
+     }\n",
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let f = (x) => x.register(...[() => later().await])\n\
+       f(dep.api)\n\
+     }\n",
+  ] {
+    assert_async_rejected(&check_with_bare_dep(dts, main));
+  }
+  let traced_ctl_new = "import * as dep from 'dep-togi'\n\
+      effect Abort { ctl abort(reason: String) -> Never }\n\
+      export fn go() -> () with Js + Abort {\n\
+        let f = (cb) => new dep.Foo(cb)\n\
+        let _ = f(() => Abort::abort('x'))\n\
+      }\n";
+  let diagnostics = check_with_bare_dep(dts, traced_ctl_new);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
+    "{diagnostics:?}"
+  );
+  // Clean controls: traced `new` with Promise-accepting ctor or pure callback.
+  for main in [
+    "import * as dep from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js {\n\
+       let f = (cb) => new dep.PromiseFoo(cb)\n\
+       let _ = f(() => later().await)\n\
+     }\n",
+    "import * as dep from 'dep-togi'\n\
+     export fn go() -> () with Js {\n\
+       let f = (cb) => new dep.Foo(cb)\n\
+       let _ = f(() => { let _ = 1 })\n\
+     }\n",
+  ] {
+    assert_no_async_rejected(&check_with_bare_dep(dts, main));
+  }
+}

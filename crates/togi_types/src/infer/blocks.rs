@@ -132,12 +132,7 @@ impl Checker<'_> {
     // JS callback parameter), and the cast allowance above is
     // unaffected.
     if genuine_extern_callee && global_collection.is_none() {
-      for (index, (arg, arg_ty)) in args.iter().zip(&arg_tys).enumerate() {
-        let promise_ok = self
-          .extern_param_accepts_promise(callee, None, index)
-          .or_else(|| self.extern_ctor_param_accepts_promise(callee, index));
-        self.check_function_escapes_to_js(*arg, arg_ty, promise_ok);
-      }
+      self.check_new_escapes(callee, args, &arg_tys);
     }
     if let Some(name) = &global_collection
       && args.len() == 1
@@ -197,6 +192,55 @@ impl Checker<'_> {
       self.trace_native(id, EffectOriginKind::ExternNew, callee, native_js_app);
     }
     Type::extern_()
+  }
+
+  /// Runs ADR-0016 escape checks on every argument handed to a
+  /// genuine extern `new` constructor, expanding literal array/tuple
+  /// spreads per element and checking non-literal spreads
+  /// unconditionally for `ctl`.
+  fn check_new_escapes(&mut self, callee: ExprId, args: &[ExprId], arg_tys: &[Type]) {
+    let mut positional_index = 0_usize;
+    let mut after_unknown_spread = false;
+    for (arg, arg_ty) in args.iter().zip(arg_tys) {
+      if let Some(Expr::Spread(inner)) = self.body.exprs.get(arg.index()).cloned() {
+        match self.body.exprs.get(inner.index()).cloned() {
+          Some(Expr::Array(elems) | Expr::Tuple(elems))
+            if elems
+              .iter()
+              .all(|elem| !matches!(self.body.exprs.get(elem.index()), Some(Expr::Spread(_)))) =>
+            for elem in elems {
+              let elem_ty = self
+                .expr_types
+                .get(&elem)
+                .cloned()
+                .unwrap_or_else(Type::unknown);
+              let promise_ok = if after_unknown_spread {
+                None
+              } else {
+                self
+                  .extern_param_accepts_promise(callee, None, positional_index)
+                  .or_else(|| self.extern_ctor_param_accepts_promise(callee, positional_index))
+              };
+              self.check_function_escapes_to_js(elem, &elem_ty, promise_ok);
+              positional_index += 1;
+            },
+          _ => {
+            self.check_function_escapes_to_js(*arg, arg_ty, None);
+            after_unknown_spread = true;
+          },
+        }
+      } else {
+        let promise_ok = if after_unknown_spread {
+          None
+        } else {
+          self
+            .extern_param_accepts_promise(callee, None, positional_index)
+            .or_else(|| self.extern_ctor_param_accepts_promise(callee, positional_index))
+        };
+        self.check_function_escapes_to_js(*arg, arg_ty, promise_ok);
+        positional_index += 1;
+      }
+    }
   }
 
   /// Applies a built-in associated constructor (`Map::new()` /
