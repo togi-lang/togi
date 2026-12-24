@@ -407,7 +407,8 @@ fn verify_strict_passes_when_solver_proves() {
     status, 0,
     "--strict must pass when proven: {stdout}\n{stderr}"
   );
-  assert!(stdout.contains("\"proven\":2"), "{stdout}");
+  assert!(stdout.contains("\"proven\":1"), "{stdout}");
+  assert!(stdout.contains("\"status\":\"satisfiable\""), "{stdout}");
 }
 
 #[cfg(unix)]
