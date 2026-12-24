@@ -178,12 +178,18 @@ impl Checker<'_> {
     // that this handle does not handle (handled effects are
     // filtered out of the frame while it runs). `resume` re-runs
     // the continuation past the operation call, so it performs
-    // exactly this residual row.
+    // this residual row — except `Async`, which the trampoline
+    // discharges by awaiting the resumed continuation itself, so
+    // a `resume(...)` call never needs a user-written `.await`.
     let residual_row = self
       .effect_frames
       .last()
       .map_or_else(EffectRow::empty, |frame| EffectRow {
-        effects: frame.effects[effects_before ..].to_vec(),
+        effects: frame.effects[effects_before ..]
+          .iter()
+          .filter(|app| app.decl != DeclKey::core("Async"))
+          .cloned()
+          .collect(),
         vars: frame.vars[vars_before ..].to_vec(),
       });
     let captured_op_calls = if let Some(frame) = self.effect_frames.last_mut() {

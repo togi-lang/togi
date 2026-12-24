@@ -19,14 +19,23 @@ impl Checker<'_> {
     if expected.is_unknown() {
       return true;
     }
-    if found.is_unknown() {
-      return false;
-    }
     if expected == found {
       // Identical types fit trivially — in particular a variable
       // fits itself, which `bind_var` would refuse as an occurs
       // cycle (a constructor reusing the expected type's variable).
       return true;
+    }
+    // An unbound expected variable binds to whatever it is given,
+    // `Unknown` included: otherwise a fresh parameter variable
+    // checked against an `Unknown` argument (an annotation, or an
+    // error-recovery type) would report "expected Unknown, found
+    // Unknown" instead of binding.
+    if let TypeData::Var(id) = expected.data() {
+      let id = *id;
+      return self.bind_var(id, &found);
+    }
+    if found.is_unknown() {
+      return false;
     }
     match (expected.data(), found.data()) {
       (TypeData::Var(id), _) => {
