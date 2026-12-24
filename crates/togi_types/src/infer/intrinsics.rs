@@ -124,9 +124,7 @@ impl Checker<'_> {
     arg_refs: &[ArgRef],
     expected: Option<&Type>,
   ) -> Option<Type> {
-    let Some(kind) = IntrinsicCallKind::from_method(name) else {
-      return None;
-    };
+    let kind = IntrinsicCallKind::from_method(name)?;
     let pruned = self.resolve(object_ty);
     let result_only = kind.is_result_only();
     let option_only = kind.is_option_only();

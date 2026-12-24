@@ -5,9 +5,11 @@
 //! method name as a string.
 
 /// One intrinsic `Option`/`Result` method, by its written
-/// camelCase name. The name tables partition by owner: some methods
-/// exist only on `Result`, some only on `Option`, and the rest are
-/// shared (dispatched by the receiver's settled kind).
+/// camelCase name.
+///
+/// The name tables partition by owner: some methods exist only on
+/// `Result`, some only on `Option`, and the rest are shared
+/// (dispatched by the receiver's settled kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum IntrinsicCallKind {
   /// `.unwrapOr(default)`

@@ -416,7 +416,7 @@ impl<'a> Emitter<'a> {
           sink,
         );
       },
-      Some(togi_types::IntrinsicCallKind::Ok) | Some(togi_types::IntrinsicCallKind::Err) => {
+      Some(togi_types::IntrinsicCallKind::Ok | togi_types::IntrinsicCallKind::Err) => {
         let (field, want_ok) = if kind == Some(togi_types::IntrinsicCallKind::Ok) {
           ("value", true)
         } else {

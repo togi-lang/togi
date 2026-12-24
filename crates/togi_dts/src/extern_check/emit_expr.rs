@@ -907,7 +907,7 @@ impl Builder<'_> {
       && let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
       && matches!(
         recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name)),
-        Some(IntrinsicCallKind::IsSome) | Some(IntrinsicCallKind::IsNone)
+        Some(IntrinsicCallKind::IsSome | IntrinsicCallKind::IsNone)
       )
       && (recorded_option_intrinsic
         || self
