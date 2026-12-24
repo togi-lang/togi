@@ -267,16 +267,194 @@ fn div_and_mod_are_not_emitted_as_obligations() {
   );
   assert!(emit_requires_satisfiability(&function).is_none());
 
-  // The bare expression emitter models truncating semantics instead
-  // of bare Euclidean div/mod with a signed divisor.
+  // The bare expression emitter renders plain Euclidean div/mod;
+  // obligation emission above still refuses to emit any script
+  // containing them, so the rendering carries no verdict.
   let neg_mod = bin(VBinaryOp::Mod, VExpr::IntLit(-5), VExpr::IntLit(2));
   assert!(contains_div_or_mod(&neg_mod));
-  let smt = emit_smt_expr(&neg_mod);
-  assert!(smt.contains("(mod (- 5) (abs 2))"), "{smt}");
-  assert!(!smt.starts_with("(mod (- 5) 2)"), "{smt}");
+  assert_eq!(emit_smt_expr(&neg_mod), "(mod (- 5) 2)");
   let neg_div = bin(VBinaryOp::Div, VExpr::IntLit(-5), VExpr::IntLit(2));
-  let smt = emit_smt_expr(&neg_div);
-  assert!(smt.contains("(div (- 5) (abs 2))"), "{smt}");
+  assert_eq!(emit_smt_expr(&neg_div), "(div (- 5) 2)");
+}
+
+/// A `String` (opaque) parameter is declared at its own
+/// `TogiOpaque_String` sort — never collapsed to `Int` — declared
+/// exactly once, before its first use, and real z3 proves the
+/// identity obligation over that uninterpreted sort.
+#[test]
+fn string_param_declared_as_own_opaque_sort_and_proves() {
+  let function = manual_function(
+    vec![("s".to_owned(), VType::Opaque("String".to_owned()))],
+    VType::Opaque("String".to_owned()),
+    var("s"),
+    Vec::new(),
+    vec![clause(
+      "ensures",
+      bin(VBinaryOp::Eq, var("result"), var("s")),
+    )],
+  );
+  let ensures = function.ensures[0].expr.clone().unwrap();
+  let script = emit_proof_obligation(&function, &ensures).unwrap();
+  assert_eq!(
+    script.matches("(declare-sort TogiOpaque_String 0)").count(),
+    1,
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-const s TogiOpaque_String)"),
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-const result TogiOpaque_String)"),
+    "{script}"
+  );
+  assert!(!script.contains("(declare-const s Int)"), "{script}");
+  let sort_pos = script.find("(declare-sort TogiOpaque_String 0)").unwrap();
+  let const_pos = script.find("(declare-const s TogiOpaque_String)").unwrap();
+  assert!(sort_pos < const_pos, "{script}");
+  let solver = Z3Solver::default();
+  let result = solver.check(&script);
+  eprintln!("opaque_string solver_status={}", result.status_word());
+  match result {
+    SolverResult::Unavailable(_) | SolverResult::Unsat => {},
+    other => panic!("opaque identity must prove, got {other:?}:\n{script}"),
+  }
+
+  // A call over the same opaque type keeps the opaque sorts in its
+  // `declare-fun`, and the shared sort is still declared only once
+  // (a duplicate `declare-sort` is a z3 error).
+  let function = manual_function(
+    vec![("s".to_owned(), VType::Opaque("String".to_owned()))],
+    VType::Opaque("String".to_owned()),
+    call("id", vec![var("s")]),
+    Vec::new(),
+    vec![clause(
+      "ensures",
+      bin(VBinaryOp::Eq, var("result"), call("id", vec![var("s")])),
+    )],
+  );
+  let ensures = function.ensures[0].expr.clone().unwrap();
+  let script = emit_proof_obligation(&function, &ensures).unwrap();
+  assert_eq!(
+    script.matches("(declare-sort TogiOpaque_String 0)").count(),
+    1,
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-fun id (TogiOpaque_String) TogiOpaque_String)"),
+    "{script}"
+  );
+  let result = solver.check(&script);
+  eprintln!("opaque_call solver_status={}", result.status_word());
+  match result {
+    SolverResult::Unavailable(_) | SolverResult::Unsat => {},
+    other => panic!("opaque call identity must prove, got {other:?}:\n{script}"),
+  }
+}
+
+/// Two distinct opaque types get distinct sorts (the encoding is
+/// injective over `::`, spaces, and punctuation, and cannot collide
+/// with a literal name or with `Int`), and comparing values of
+/// different opaque sorts is a sort error for real z3 — `Unknown`,
+/// never a proof.
+#[test]
+fn distinct_opaque_sorts_are_not_interchangeable() {
+  assert_eq!(
+    VType::Opaque("String".to_owned()).smt_name(),
+    "TogiOpaque_String"
+  );
+  assert_ne!(
+    VType::Int.smt_name(),
+    VType::Opaque("Int".to_owned()).smt_name()
+  );
+  for (left, right) in [
+    ("a::b", "a_b"),
+    ("a b", "a_b"),
+    ("a.b", "a_b"),
+    ("odd free text!", "odd_free_text_"),
+    ("_x2e_", "."),
+  ] {
+    assert_ne!(
+      VType::Opaque(left.to_owned()).smt_name(),
+      VType::Opaque(right.to_owned()).smt_name(),
+      "{left:?} vs {right:?}"
+    );
+  }
+
+  let function = manual_function(
+    vec![
+      ("a".to_owned(), VType::Opaque("Foo".to_owned())),
+      ("b".to_owned(), VType::Opaque("Bar".to_owned())),
+    ],
+    VType::Bool,
+    bin(VBinaryOp::Eq, var("a"), var("b")),
+    Vec::new(),
+    vec![clause("ensures", var("result"))],
+  );
+  let ensures = function.ensures[0].expr.clone().unwrap();
+  let script = emit_proof_obligation(&function, &ensures).unwrap();
+  assert!(
+    script.contains("(declare-sort TogiOpaque_Foo 0)"),
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-sort TogiOpaque_Bar 0)"),
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-const a TogiOpaque_Foo)"),
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-const b TogiOpaque_Bar)"),
+    "{script}"
+  );
+  assert!(script.contains("(= a b)"), "{script}");
+  let solver = Z3Solver::default();
+  let result = solver.check(&script);
+  eprintln!("distinct_opaques solver_status={}", result.status_word());
+  match result {
+    SolverResult::Unavailable(_) | SolverResult::Unknown(_) => {},
+    other => panic!("cross-sort equality must not prove, got {other:?}:\n{script}"),
+  }
+}
+
+/// `<` over an opaque sort has no meaning in SMT-LIB: real z3
+/// rejects it (sort mismatch), so the verdict is `Unknown`
+/// (runtime-guarded downstream) rather than the wrong `Int` proof
+/// the old opaque→`Int` collapse produced. Fail-closed is intended.
+#[test]
+fn opaque_ordering_comparison_is_unknown_not_an_int_proof() {
+  let function = manual_function(
+    vec![
+      ("s".to_owned(), VType::Opaque("String".to_owned())),
+      ("t".to_owned(), VType::Opaque("String".to_owned())),
+    ],
+    VType::Bool,
+    bin(VBinaryOp::Lt, var("s"), var("t")),
+    Vec::new(),
+    vec![clause("ensures", var("result"))],
+  );
+  let ensures = function.ensures[0].expr.clone().unwrap();
+  let script = emit_proof_obligation(&function, &ensures).unwrap();
+  assert_eq!(
+    script.matches("(declare-sort TogiOpaque_String 0)").count(),
+    1,
+    "{script}"
+  );
+  assert!(
+    script.contains("(declare-const s TogiOpaque_String)"),
+    "{script}"
+  );
+  assert!(script.contains("(< s t)"), "{script}");
+  assert!(!script.contains("(declare-const s Int)"), "{script}");
+  let solver = Z3Solver::default();
+  let result = solver.check(&script);
+  eprintln!("opaque_lt solver_status={}", result.status_word());
+  match result {
+    SolverResult::Unavailable(_) | SolverResult::Unknown(_) => {},
+    other => panic!("opaque `<` must be Unknown, got {other:?}:\n{script}"),
+  }
 }
 
 #[test]

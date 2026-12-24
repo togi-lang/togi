@@ -353,10 +353,9 @@ pub fn contains_div_or_mod(expr: &VExpr) -> bool {
 
 /// Renders an IR expression as SMT-LIB 2.
 ///
-/// `/` and `%` are rendered with truncating (toward-zero) integer
-/// semantics built from Euclidean `div`/`mod` over `|b|`, matching the
-/// JavaScript `%` for nonzero divisors; proof-obligation emission
-/// refuses scripts containing them (see [`contains_div_or_mod`]), so
+/// `/` and `%` are rendered as bare Euclidean `div`/`mod`, which do
+/// not match JavaScript semantics (see [`contains_div_or_mod`]);
+/// proof-obligation emission refuses scripts containing them, so
 /// this rendering is never relied on for a verdict.
 #[must_use]
 pub fn emit_smt_expr(expr: &VExpr) -> String {
@@ -374,42 +373,22 @@ pub fn emit_smt_expr(expr: &VExpr) -> String {
     VExpr::Binary(op, left, right) => {
       let left_smt = emit_smt_expr(left);
       let right_smt = emit_smt_expr(right);
-      match op {
-        VBinaryOp::Div => {
-          // Truncating division from Euclidean div over |b|: the
-          // Euclidean quotient is one too low for negative dividends
-          // with a nonzero remainder.
-          format!(
-            "(ite (or (not (< {left_smt} 0)) (= (mod {left_smt} (abs {right_smt})) 0)) \
-             (div {left_smt} (abs {right_smt})) (+ (div {left_smt} (abs {right_smt})) 1))"
-          )
-        },
-        VBinaryOp::Mod => {
-          // Truncating remainder (sign of the dividend) from the
-          // Euclidean remainder over |b|.
-          format!(
-            "(ite (or (= (mod {left_smt} (abs {right_smt})) 0) (not (< {left_smt} 0))) \
-             (mod {left_smt} (abs {right_smt})) (- (mod {left_smt} (abs {right_smt})) (abs {right_smt})))"
-          )
-        },
-        _ => {
-          let symbol = match op {
-            VBinaryOp::Add => "+",
-            VBinaryOp::Sub => "-",
-            VBinaryOp::Mul => "*",
-            VBinaryOp::Eq => "=",
-            VBinaryOp::Ne => "distinct",
-            VBinaryOp::Lt => "<",
-            VBinaryOp::Le => "<=",
-            VBinaryOp::Gt => ">",
-            VBinaryOp::Ge => ">=",
-            VBinaryOp::And => "and",
-            VBinaryOp::Or => "or",
-            VBinaryOp::Div | VBinaryOp::Mod => unreachable!("handled above"),
-          };
-          format!("({symbol} {left_smt} {right_smt})")
-        },
-      }
+      let symbol = match op {
+        VBinaryOp::Add => "+",
+        VBinaryOp::Sub => "-",
+        VBinaryOp::Mul => "*",
+        VBinaryOp::Div => "div",
+        VBinaryOp::Mod => "mod",
+        VBinaryOp::Eq => "=",
+        VBinaryOp::Ne => "distinct",
+        VBinaryOp::Lt => "<",
+        VBinaryOp::Le => "<=",
+        VBinaryOp::Gt => ">",
+        VBinaryOp::Ge => ">=",
+        VBinaryOp::And => "and",
+        VBinaryOp::Or => "or",
+      };
+      format!("({symbol} {left_smt} {right_smt})")
     },
     VExpr::If {
       cond,
@@ -464,12 +443,33 @@ pub fn sanitize_smt_name(name: &str) -> String {
   }
 }
 
+/// Emits `(declare-sort <sort> 0)` for an opaque type's sort, unless
+/// it was already declared in this script: redeclaring a sort is an
+/// error in Z3, and every opaque sort must be declared before its
+/// first use (a parameter, `result`, or a `declare-fun`).
 #[allow(
   clippy::format_push_string,
   reason = "one formatted append per line reads clearer"
 )]
-fn header(function: &VFunction, out: &mut String) {
+fn declare_opaque_sort(ty: &VType, declared_sorts: &mut BTreeSet<String>, out: &mut String) {
+  if let VType::Opaque(_) = ty {
+    let sort = ty.smt_name();
+    if declared_sorts.insert(sort.clone()) {
+      out.push_str(&format!("(declare-sort {sort} 0)\n"));
+    }
+  }
+}
+
+#[allow(
+  clippy::format_push_string,
+  reason = "one formatted append per line reads clearer"
+)]
+fn header(function: &VFunction, declared_sorts: &mut BTreeSet<String>, out: &mut String) {
   out.push_str("(set-logic ALL)\n");
+  for (_, ty) in &function.params {
+    declare_opaque_sort(ty, declared_sorts, out);
+  }
+  declare_opaque_sort(&function.return_type, declared_sorts, out);
   for (name, ty) in &function.params {
     if name == "result" {
       continue;
@@ -519,7 +519,11 @@ fn infer_smt_type(expr: &VExpr, env: &[(String, VType)]) -> Option<VType> {
   }
 }
 
-type CallSignature = (Vec<&'static str>, &'static str);
+/// A called function's inferred signature, as IR types (rendered to
+/// sorts only at `declare-fun` time, so an opaque argument or return
+/// type keeps its own `TogiOpaque_…` sort instead of collapsing to
+/// `Int`).
+type CallSignature = (Vec<VType>, VType);
 
 fn record_call(
   signatures: &mut BTreeMap<String, CallSignature>,
@@ -527,33 +531,14 @@ fn record_call(
   args: &[VType],
   ret: &VType,
 ) {
-  let args: Vec<&'static str> = args.iter().map(VType::smt_name).collect();
-  let ret_name = ret.smt_name();
-  match signatures.get_mut(name) {
-    None => {
-      signatures.insert(name.to_owned(), (args, ret_name));
-    },
-    Some((existing_args, existing_ret)) => {
-      if existing_args.len() == args.len() {
-        for (existing, new) in existing_args.iter_mut().zip(&args) {
-          if *existing == "Int" && *new != "Int" {
-            *existing = new;
-          }
-        }
-      }
-      if *existing_ret == "Int" && ret_name != "Int" {
-        *existing_ret = ret_name;
-      }
-    },
-  }
-}
-
-fn sort_to_type(sort: &str) -> VType {
-  match sort {
-    "Bool" => VType::Bool,
-    "Real" => VType::Real,
-    _ => VType::Int,
-  }
+  // The first recording wins. There is no `Int`-sentinel upgrade: a
+  // declared `Int` is a real type, not a placeholder for "unknown"
+  // (inference defaults unknown types to `Int` before this point —
+  // see `collect_call` — while a declared opaque type arrives here
+  // as `VType::Opaque`, never conflated with that default).
+  signatures
+    .entry(name.to_owned())
+    .or_insert_with(|| (args.to_vec(), ret.clone()));
 }
 
 /// The type `name` must have at its uses in `expr`, given the type
@@ -646,8 +631,8 @@ fn infer_usage_type(
       let known = signatures.get(callee);
       args.iter().enumerate().find_map(|(index, arg)| {
         let arg_expected = known
-          .and_then(|(arg_sorts, _)| arg_sorts.get(index))
-          .map(|sort| sort_to_type(sort));
+          .and_then(|(arg_types, _)| arg_types.get(index))
+          .cloned();
         infer_usage_type(name, arg, arg_expected, env, signatures)
       })
     },
@@ -662,7 +647,7 @@ fn infer_smt_type_with_signatures(
   signatures: &BTreeMap<String, CallSignature>,
 ) -> Option<VType> {
   match expr {
-    VExpr::Call { name, .. } => signatures.get(name).map(|(_, ret)| sort_to_type(ret)),
+    VExpr::Call { name, .. } => signatures.get(name).map(|(_, ret)| ret.clone()),
     VExpr::If {
       then_branch,
       else_branch,
@@ -697,20 +682,20 @@ fn collect_call(
         .or_else(|| {
           existing
             .as_ref()
-            .and_then(|(known, _)| known.get(index).map(|sort| sort_to_type(sort)))
+            .and_then(|(known, _)| known.get(index).cloned())
         })
         .unwrap_or(VType::Int)
     })
     .collect();
   let ret = expected
-    .or_else(|| existing.as_ref().map(|(_, ret)| sort_to_type(ret)))
+    .or_else(|| existing.as_ref().map(|(_, ret)| ret.clone()))
     .unwrap_or(VType::Int);
   record_call(signatures, name, &arg_types, &ret);
   let recorded = signatures.get(name).cloned();
   for (index, arg) in args.iter().enumerate() {
     let arg_expected = recorded
       .as_ref()
-      .and_then(|(known, _)| known.get(index).map(|sort| sort_to_type(sort)));
+      .and_then(|(known, _)| known.get(index).cloned());
     collect_calls(arg, arg_expected, env, signatures);
   }
 }
@@ -810,19 +795,33 @@ fn collect_calls(
   clippy::format_push_string,
   reason = "one formatted append per line reads clearer"
 )]
-fn declare_calls(function: &VFunction, roots: &[(&VExpr, Option<VType>)], out: &mut String) {
+fn declare_calls(
+  function: &VFunction,
+  roots: &[(&VExpr, Option<VType>)],
+  declared_sorts: &mut BTreeSet<String>,
+  out: &mut String,
+) {
   let mut env = function.params.clone();
   env.push(("result".to_owned(), function.return_type.clone()));
   let mut signatures: BTreeMap<String, CallSignature> = BTreeMap::new();
   for (expr, expected) in roots {
     collect_calls(expr, (*expected).clone(), &env, &mut signatures);
   }
+  // Opaque sorts a signature introduces (not already declared for a
+  // parameter or the return type) must precede their `declare-fun`.
+  for (args, ret) in signatures.values() {
+    for ty in args {
+      declare_opaque_sort(ty, declared_sorts, out);
+    }
+    declare_opaque_sort(ret, declared_sorts, out);
+  }
   for (name, (args, ret)) in signatures {
+    let arg_sorts: Vec<String> = args.iter().map(VType::smt_name).collect();
     out.push_str(&format!(
       "(declare-fun {} ({}) {})\n",
       sanitize_smt_name(&name),
-      args.join(" "),
-      ret
+      arg_sorts.join(" "),
+      ret.smt_name()
     ));
   }
 }
@@ -1381,8 +1380,9 @@ pub fn emit_proof_obligation(function: &VFunction, clause_expr: &VExpr) -> Optio
     declare_roots.push((expr, Some(VType::Bool)));
   }
   let mut out = String::new();
-  header(function, &mut out);
-  declare_calls(function, &declare_roots, &mut out);
+  let mut declared_sorts = BTreeSet::new();
+  header(function, &mut declared_sorts, &mut out);
+  declare_calls(function, &declare_roots, &mut declared_sorts, &mut out);
   out.push_str(&format!(
     "(declare-const result {})\n",
     function.return_type.smt_name()
@@ -1431,8 +1431,9 @@ pub fn emit_requires_satisfiability(function: &VFunction) -> Option<String> {
     .map(|expr| (*expr, Some(VType::Bool)))
     .collect();
   let mut out = String::new();
-  header(function, &mut out);
-  declare_calls(function, &roots, &mut out);
+  let mut declared_sorts = BTreeSet::new();
+  header(function, &mut declared_sorts, &mut out);
+  declare_calls(function, &roots, &mut declared_sorts, &mut out);
   if hypotheses.len() == 1 {
     out.push_str(&format!("(assert {})\n", emit_smt_expr(hypotheses[0])));
   } else {
@@ -1739,7 +1740,8 @@ pub fn emit_loop_invariant_obligation(
     })
     .collect();
   let mut out = String::new();
-  header(function, &mut out);
+  let mut declared_sorts = BTreeSet::new();
+  header(function, &mut declared_sorts, &mut out);
   let mut call_roots: Vec<(&VExpr, Option<VType>)> = roots
     .iter()
     .map(|expr| (*expr, Some(VType::Bool)))
@@ -1747,7 +1749,7 @@ pub fn emit_loop_invariant_obligation(
   for expr in &extra_exprs {
     call_roots.push((expr, Some(VType::Bool)));
   }
-  declare_calls(function, &call_roots, &mut out);
+  declare_calls(function, &call_roots, &mut declared_sorts, &mut out);
   for name in bool_vars.union(&int_vars) {
     if declared.contains(name.as_str()) {
       continue;

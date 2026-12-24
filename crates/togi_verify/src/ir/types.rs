@@ -66,14 +66,36 @@ pub enum VType {
 }
 
 impl VType {
-  /// The SMT-LIB 2 sort for this type. Opaque types fall back to `Int`
-  /// (the best available approximation in the pure fragment).
+  /// The SMT-LIB 2 sort for this type. Each opaque name gets its own
+  /// sort, `TogiOpaque_<encoded>`, so two distinct opaque types are
+  /// never conflated (e.g. as `Int`): ASCII alphanumerics are kept
+  /// and every other byte of the name (including `_`) is encoded as
+  /// `_xHH_`, which is deterministic and injective over the name
+  /// bytes — `::`, spaces, and punctuation in free-text
+  /// `Unsupported` messages cannot collide with literal text. The
+  /// sort must be introduced with `(declare-sort <name> 0)` before
+  /// use (see `smt::emit`).
   #[must_use]
-  pub const fn smt_name(&self) -> &'static str {
+  pub fn smt_name(&self) -> String {
     match self {
-      Self::Int | Self::Opaque(_) => "Int",
-      Self::Bool => "Bool",
-      Self::Real => "Real",
+      Self::Int => "Int".to_owned(),
+      Self::Bool => "Bool".to_owned(),
+      Self::Real => "Real".to_owned(),
+      Self::Opaque(name) => {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut encoded = String::with_capacity(name.len());
+        for byte in name.bytes() {
+          if byte.is_ascii_alphanumeric() {
+            encoded.push(char::from(byte));
+          } else {
+            encoded.push_str("_x");
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
+            encoded.push('_');
+          }
+        }
+        format!("TogiOpaque_{encoded}")
+      },
     }
   }
 
