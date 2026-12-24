@@ -14,7 +14,11 @@ use std::{
   marker::PhantomData,
   ops::Range,
   rc::Rc,
-  sync::OnceLock,
+  sync::{
+    Arc,
+    OnceLock,
+    atomic::{AtomicU32, Ordering},
+  },
 };
 
 use ast_grep_core::{
@@ -28,14 +32,40 @@ use togi_syntax::{FileKind, TogiSyntaxElement, TogiSyntaxKind, TogiSyntaxNode, T
 /// The togi language for ast-grep: kinds come from [`TogiSyntaxKind`],
 /// metavariables use the `λ` expando because the togi lexer is happiest
 /// with it in identifier position after `$` is rewritten away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct TogiLang {
   kind: FileKind,
+  /// Chosen metavariable expando for the pattern currently being
+  /// built. `pre_process_pattern` picks a collision-free candidate
+  /// (see `choose_expando`) and `build_pattern` reads the same value
+  /// through clones sharing this cell, because ast-grep identifies
+  /// metavars in the pattern doc via `expando_char`. Pattern nodes
+  /// store the extracted variable names, so overwriting the cell for
+  /// the next pattern cannot affect already-built patterns.
+  expando: Arc<AtomicU32>,
 }
 
 impl Default for TogiLang {
   fn default() -> Self {
-    Self { kind: FileKind::Tg }
+    Self::new(FileKind::Tg)
+  }
+}
+
+/// Equality and hashing cover the file kind only: the expando cell is
+/// per-pattern scratch shared between `pre_process_pattern` and
+/// `build_pattern`, not language identity, and hashing it would
+/// change while a cloned lang lives in a collection.
+impl PartialEq for TogiLang {
+  fn eq(&self, other: &Self) -> bool {
+    self.kind == other.kind
+  }
+}
+
+impl Eq for TogiLang {}
+
+impl Hash for TogiLang {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.kind.hash(state);
   }
 }
 
@@ -43,14 +73,25 @@ impl TogiLang {
   /// The language whose patterns parse as `kind` sources (`.tg`
   /// patterns cannot spell JSX; `.tgx` patterns can).
   #[must_use]
-  pub const fn new(kind: FileKind) -> Self {
-    Self { kind }
+  pub fn new(kind: FileKind) -> Self {
+    Self {
+      kind,
+      expando: Arc::new(AtomicU32::new(u32::from(EXPANDO))),
+    }
   }
 
   /// The file kind patterns for this language parse as.
   #[must_use]
   pub const fn file_kind(&self) -> FileKind {
     self.kind
+  }
+
+  fn expando_char_value(&self) -> char {
+    char::from_u32(self.expando.load(Ordering::Relaxed)).unwrap_or(EXPANDO)
+  }
+
+  fn set_expando(&self, expando: char) {
+    self.expando.store(u32::from(expando), Ordering::Relaxed);
   }
 }
 
@@ -97,12 +138,20 @@ impl TogiDoc {
   /// Parses `src` as the given file kind (`.tg` or `.tgx`).
   #[must_use]
   pub fn new(src: String, kind: FileKind) -> Self {
+    Self::with_lang(src, TogiLang::new(kind))
+  }
+
+  /// A document carrying `lang` (instead of a fresh one), so a
+  /// pattern doc shares the expando cell `pre_process_pattern` set
+  /// on the language the pattern was compiled with.
+  fn with_lang(src: String, lang: TogiLang) -> Self {
+    let kind = lang.file_kind();
     let root = togi_syntax::parse(&src, kind).syntax();
     Self {
       text: Rc::from(src.as_str()),
       src,
       kind,
-      lang: TogiLang::new(kind),
+      lang,
       root,
     }
   }
@@ -122,6 +171,266 @@ impl TogiDoc {
 
 /// Metavariable expando: `$X` in a pattern becomes `λX` before parsing.
 const EXPANDO: char = '\u{3bb}';
+
+/// Expando candidates in preference order. Every candidate is a
+/// Unicode `ID_Start` character (so the togi lexer accepts it in
+/// identifier position, like `λ`); `choose_expando` picks the first
+/// candidate absent from the pattern so a literal `λ` in user code
+/// is never mistaken for a metavariable.
+const EXPANDO_CANDIDATES: &[char] = &[
+  '\u{3bb}', // λ
+  '\u{b5}',  // µ
+  '\u{3a9}', // Ω
+  '\u{3c0}', // π
+  '\u{3b8}', // θ
+  '\u{3c6}', // φ
+  '\u{3c8}', // ψ
+  '\u{3c9}', // ω
+  '\u{39b}', // Λ
+  '\u{394}', // Δ
+];
+
+/// The first expando candidate not occurring anywhere in `query`
+/// (conservatively including inside strings and comments), or
+/// `None` when the pattern uses every candidate.
+fn choose_expando(query: &str) -> Option<char> {
+  EXPANDO_CANDIDATES
+    .iter()
+    .copied()
+    .find(|candidate| !query.contains(*candidate))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StrKind {
+  /// `'...'`: escapes and `{...}` interpolations are code again.
+  Single,
+  /// `"..."`: no interpolation.
+  Double,
+  /// `` `...` ``: escapes and `${...}` interpolations are code again.
+  Backtick,
+  /// `'''...'''`: like `Single`, but line breaks are content.
+  Triple,
+  /// `r'...'` / `r'''...'''` with `hashes` `#`s after the opening
+  /// quote: no escapes, no interpolation.
+  Raw { hashes: usize, triple: bool },
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Frame {
+  /// Ordinary code. An interpolation frame ends at its matching `}`.
+  Code {
+    interp: bool,
+    depth: usize,
+  },
+  Str(StrKind),
+}
+
+/// Rewrites every `$` in code position to `expando`, leaving `$`
+/// inside string literals and comments untouched (a pattern for the
+/// literal text `'$5'` must match that text, not a capture).
+/// String interpolations (`{...}` in `'...'`/`'''...'''`, `${...}`
+/// in `` `...` ``) switch back to code, matching the togi lexer.
+/// Returns the rewritten text and whether any code `$` was found.
+/// This is a simple scan, not the togi lexer: JSX text and other
+/// context-sensitive shapes are treated as code.
+#[allow(
+  clippy::too_many_lines,
+  reason = "one scan loop over code/string/comment contexts; splitting it would thread the frame stack through every helper"
+)]
+fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
+  let chars: Vec<char> = query.chars().collect();
+  let starts_with = |at: usize, pat: &str| {
+    pat
+      .chars()
+      .enumerate()
+      .all(|(offset, c)| chars.get(at + offset) == Some(&c))
+  };
+  let mut out = String::with_capacity(query.len());
+  let mut has_code_dollar = false;
+  let mut stack: Vec<Frame> = vec![Frame::Code {
+    interp: false,
+    depth: 0,
+  }];
+  let mut i = 0_usize;
+  while i < chars.len() {
+    let Some(frame) = stack.last().copied() else {
+      break;
+    };
+    let c = chars[i];
+    match frame {
+      Frame::Code { interp, depth } =>
+        if starts_with(i, "//") {
+          while i < chars.len() && chars[i] != '\n' {
+            out.push(chars[i]);
+            i += 1;
+          }
+        } else if starts_with(i, "/*") {
+          out.push_str("/*");
+          i += 2;
+          while i < chars.len() && !starts_with(i, "*/") {
+            out.push(chars[i]);
+            i += 1;
+          }
+          if i < chars.len() {
+            out.push_str("*/");
+            i += 2;
+          }
+        } else if c == '$' {
+          out.push(expando);
+          has_code_dollar = true;
+          i += 1;
+        } else if c == '\'' && starts_with(i, "'''") {
+          out.push_str("'''");
+          i += 3;
+          stack.push(Frame::Str(StrKind::Triple));
+        } else if c == '\'' {
+          out.push(c);
+          i += 1;
+          stack.push(Frame::Str(StrKind::Single));
+        } else if c == '"' {
+          out.push(c);
+          i += 1;
+          stack.push(Frame::Str(StrKind::Double));
+        } else if c == '`' {
+          out.push(c);
+          i += 1;
+          stack.push(Frame::Str(StrKind::Backtick));
+        } else if c == 'r'
+          && !out
+            .chars()
+            .next_back()
+            .is_some_and(|prev| prev.is_alphanumeric() || prev == '_' || prev == '$')
+          && let Some(raw) = raw_string_prefix(&chars, i)
+        {
+          let (prefix_len, kind) = raw;
+          out.extend(&chars[i .. i + prefix_len]);
+          i += prefix_len;
+          stack.push(Frame::Str(kind));
+        } else if c == '{' {
+          out.push(c);
+          i += 1;
+          if interp && let Some(Frame::Code { depth: d, .. }) = stack.last_mut() {
+            *d += 1;
+          }
+        } else if c == '}' && interp {
+          out.push(c);
+          i += 1;
+          if depth == 0 {
+            stack.pop();
+          } else if let Some(Frame::Code { depth: d, .. }) = stack.last_mut() {
+            *d -= 1;
+          }
+        } else {
+          out.push(c);
+          i += 1;
+        },
+      Frame::Str(StrKind::Raw { hashes, triple }) => {
+        if triple && starts_with(i, "'''") {
+          out.push_str("'''");
+          i += 3;
+          stack.pop();
+        } else if !triple && c == '\'' && (0 .. hashes).all(|n| chars.get(i + 1 + n) == Some(&'#'))
+        {
+          // Closing quote followed by at least `hashes` `#`s;
+          // consume exactly the delimiter the lexer would.
+          out.push('\'');
+          out.extend(std::iter::repeat_n('#', hashes));
+          i += 1 + hashes;
+          stack.pop();
+        } else if !triple && c == '\n' {
+          out.push(c);
+          i += 1;
+          stack.pop();
+        } else {
+          out.push(c);
+          i += 1;
+        }
+      },
+      Frame::Str(kind) => {
+        if c == '\\' {
+          out.push(c);
+          i += 1;
+          if i < chars.len() {
+            let escaped = chars[i];
+            out.push(escaped);
+            i += 1;
+            // `\u{...}` in a single-quoted string is an escape, not
+            // an interpolation opener.
+            if escaped == 'u' && chars.get(i) == Some(&'{') {
+              while i < chars.len() {
+                let inner = chars[i];
+                out.push(inner);
+                i += 1;
+                if inner == '}' {
+                  break;
+                }
+              }
+            }
+          }
+        } else if kind == StrKind::Triple && starts_with(i, "'''") {
+          out.push_str("'''");
+          i += 3;
+          stack.pop();
+        } else if (kind == StrKind::Single && c == '\'')
+          || (kind == StrKind::Double && c == '"')
+          || (kind == StrKind::Backtick && c == '`')
+        {
+          out.push(c);
+          i += 1;
+          stack.pop();
+        } else if matches!(kind, StrKind::Single | StrKind::Triple) && c == '{' {
+          out.push(c);
+          i += 1;
+          stack.push(Frame::Code {
+            interp: true,
+            depth: 0,
+          });
+        } else if kind == StrKind::Backtick && c == '$' && chars.get(i + 1) == Some(&'{') {
+          out.push_str("${");
+          i += 2;
+          stack.push(Frame::Code {
+            interp: true,
+            depth: 0,
+          });
+        } else if !matches!(kind, StrKind::Triple) && c == '\n' {
+          // Unterminated single-line string: the lexer errors, but
+          // resuming in code keeps the scan total.
+          out.push(c);
+          i += 1;
+          stack.pop();
+        } else {
+          out.push(c);
+          i += 1;
+        }
+      },
+    }
+  }
+  out.extend(&chars[i ..]);
+  (out, has_code_dollar)
+}
+
+/// If a raw-string prefix (`r'`, `r#'`, `r'''`, ...) starts at
+/// `chars[i]` (which is `r`), its length in chars and string kind.
+fn raw_string_prefix(chars: &[char], i: usize) -> Option<(usize, StrKind)> {
+  let mut j = i + 1;
+  while chars.get(j) == Some(&'#') {
+    j += 1;
+  }
+  let hashes = j - (i + 1);
+  if chars[j ..].starts_with(&['\'', '\'', '\'']) {
+    Some((j + 3 - i, StrKind::Raw {
+      hashes,
+      triple: true,
+    }))
+  } else if chars.get(j) == Some(&'\'') {
+    Some((j + 1 - i, StrKind::Raw {
+      hashes,
+      triple: false,
+    }))
+  } else {
+    None
+  }
+}
 
 /// Display name for a kind: the token text for punctuation/keywords,
 /// otherwise the variant name (unique per kind).
@@ -383,7 +692,15 @@ impl Language for TogiLang {
   }
 
   fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
+    let expando = self.expando_char_value();
     builder.build(|src| {
+      if expando == '\0' {
+        return Err(
+          "pattern uses every metavariable expando candidate, \
+           so no collision-free expando exists"
+            .to_owned(),
+        );
+      }
       // A pattern that does not parse in this kind is a rule error,
       // not a pattern that silently matches nothing: togi's parser
       // is error-recovering, so without this check bogus fragments
@@ -396,7 +713,7 @@ impl Language for TogiLang {
         .iter()
         .find(|diagnostic| !diagnostic.code().starts_with("togi/habit-"))
       {
-        let shown = src.replace(EXPANDO, "$");
+        let shown = src.replace(expando, "$");
         let ext = match self.kind {
           FileKind::Tg => ".tg",
           FileKind::Tgx => ".tgx",
@@ -407,19 +724,33 @@ impl Language for TogiLang {
           diagnostic.message()
         ));
       }
-      Ok(TogiDoc::new(src.to_owned(), self.kind))
+      Ok(TogiDoc::with_lang(src.to_owned(), self.clone()))
     })
   }
 
   fn expando_char(&self) -> char {
-    EXPANDO
+    self.expando_char_value()
   }
 
   fn pre_process_pattern<'q>(&self, query: &'q str) -> Cow<'q, str> {
-    if query.contains('$') {
-      Cow::Owned(query.replace('$', &EXPANDO.to_string()))
+    // Pick a collision-free expando (one absent from the whole
+    // pattern) and remember it on this language instance for
+    // `build_pattern`: ast-grep re-reads `expando_char` from the
+    // pattern doc's language when extracting metavariables. The
+    // `'\0'` sentinel means every candidate occurs in the pattern;
+    // `build_pattern` turns it into an error instead of silently
+    // matching a literal candidate as a metavariable.
+    let chosen = choose_expando(query);
+    let (rewritten, has_code_dollar) = rewrite_metavar_dollars(query, chosen.unwrap_or(EXPANDO));
+    self.set_expando(if has_code_dollar {
+      chosen.unwrap_or('\0')
     } else {
+      chosen.unwrap_or(EXPANDO)
+    });
+    if rewritten == query {
       Cow::Borrowed(query)
+    } else {
+      Cow::Owned(rewritten)
     }
   }
 }
@@ -509,6 +840,44 @@ mod tests {
     // it as RootMultiMetaVar); the error must surface, not panic.
     assert!(Pattern::try_new("$$$ARGS", TogiLang::default()).is_err());
     assert!(Pattern::try_new("$$$", TogiLang::default()).is_err());
+  }
+
+  #[test]
+  fn rewrite_leaves_dollars_in_strings_and_comments_alone() {
+    // `$` is literal inside strings/comments; interpolations are
+    // code again, so their `$` still becomes the expando.
+    let (rewritten, has_code_dollar) =
+      rewrite_metavar_dollars("'$A' \"$B\" `$C ${$D} '$E' /* $F */ // $G\n$H", EXPANDO);
+    assert!(has_code_dollar);
+    assert_eq!(
+      rewritten,
+      "'$A' \"$B\" `$C ${\u{3bb}D} '$E' /* $F */ // $G\n\u{3bb}H"
+    );
+    let (only_literal, has_code_dollar) = rewrite_metavar_dollars("foo('$5') // $X", EXPANDO);
+    assert!(!has_code_dollar);
+    assert_eq!(only_literal, "foo('$5') // $X");
+    // A lone `'` inside a `'''...'''` string is content, not the end.
+    let (triple, _) = rewrite_metavar_dollars("'''don't $A''' $B", EXPANDO);
+    assert_eq!(triple, "'''don't $A''' \u{3bb}B");
+  }
+
+  #[test]
+  fn literal_dollar_in_pattern_string_matches_literally() {
+    let target = "fn main() {\n  foo('cost $5', 42)\n}\n";
+    let env = find_tg("foo('cost $5', $X)", target).expect("literal $ must match");
+    assert_eq!(env.get("X"), Some(&"42".to_owned()));
+    assert!(find_tg("foo('cost $5', $X)", &target.replace("$5", "$6")).is_none());
+  }
+
+  #[test]
+  fn literal_lambda_identifier_is_not_a_metavar() {
+    // `λX` in the pattern is a literal identifier: a second
+    // expando candidate must be chosen so `$Y` still captures.
+    let target = "fn main() {\n  foo(λX, 42)\n}\n";
+    let env = find_tg("foo(λX, $Y)", target).expect("must match");
+    assert_eq!(env.get("Y"), Some(&"42".to_owned()));
+    assert!(!env.contains_key("X"), "{env:?}");
+    assert!(find_tg("foo(λX, $Y)", "fn main() {\n  foo(99, 42)\n}\n").is_none());
   }
 
   #[test]

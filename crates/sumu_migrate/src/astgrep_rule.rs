@@ -207,8 +207,26 @@ impl AstGrepRule {
           )
         })
         .collect();
-      edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+      edits
+        .sort_by_key(|(range, _)| (std::cmp::Reverse(range.start), std::cmp::Reverse(range.end)));
+      // Descending order: every edit applied so far starts at or
+      // after the current edit's start. An expanded fix range
+      // (`expandStart`/`expandEnd`) may reach into an already
+      // applied edit; applying it would splice into replacement
+      // text (or panic on stale offsets), so skip any edit whose
+      // end passes the last applied edit's start. Ranges that are
+      // not char boundaries in the current text are skipped too.
+      let mut last_start: Option<usize> = None;
       for (range, replacement) in edits {
+        if range.start > range.end
+          || range.end > current.len()
+          || !current.is_char_boundary(range.start)
+          || !current.is_char_boundary(range.end)
+          || last_start.is_some_and(|start| range.end > start)
+        {
+          continue;
+        }
+        last_start = Some(range.start);
         let delta = replacement.len().saturating_sub(range.end - range.start);
         let delta = if replacement.len() >= range.end - range.start {
           isize::try_from(delta).unwrap_or(isize::MAX)
@@ -304,12 +322,79 @@ pub fn parse_astgrep_rule(yaml: &str) -> Result<AstGrepRule, String> {
 /// Appended at the end (rather than prepended) so the original
 /// lines keep their numbers in later error messages.
 fn with_language_injected(yaml: &str) -> String {
-  let has_language = yaml.lines().any(|line| line.starts_with("language:"));
-  if has_language {
-    yaml.to_owned()
-  } else {
-    format!("{yaml}\nlanguage: Togi\n")
+  // No YAML AST is available in this crate's dependencies, so this
+  // is a line-oriented heuristic (it cannot add `serde_yaml`
+  // without a workspace dependency): block-scalar content (blank
+  // or indented lines after a `|`/`>` header) never counts as a
+  // `language:` key or a `...` document-end marker, and a trailing
+  // `...` gets the injected line *before* it — appending after
+  // `...` would start a second document that lacks the rule. A
+  // block scalar whose content is dedented to column 0 is invalid
+  // YAML anyway, so ending the scalar there is safe.
+  let mut has_language = false;
+  let mut trailing_doc_end: Option<usize> = None;
+  let mut in_block_scalar = false;
+  let mut offset = 0_usize;
+  for segment in yaml.split_inclusive('\n') {
+    let line = segment.strip_suffix('\n').unwrap_or(segment);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if in_block_scalar && (line.trim().is_empty() || line.starts_with([' ', '\t'])) {
+      offset += segment.len();
+      continue;
+    }
+    in_block_scalar = false;
+    if is_yaml_doc_end(line) {
+      if trailing_doc_end.is_none() {
+        trailing_doc_end = Some(offset);
+      }
+    } else if !line.trim().is_empty() && !line.starts_with('#') {
+      trailing_doc_end = None;
+      if line.starts_with("language:") {
+        has_language = true;
+      }
+      in_block_scalar = is_yaml_block_scalar_header(line);
+    }
+    offset += segment.len();
   }
+  if has_language {
+    return yaml.to_owned();
+  }
+  let insertion = trailing_doc_end.unwrap_or(yaml.len());
+  let mut injected = String::with_capacity(yaml.len() + "language: Togi\n".len());
+  injected.push_str(&yaml[.. insertion]);
+  if insertion > 0 && !injected.ends_with('\n') {
+    injected.push('\n');
+  }
+  injected.push_str("language: Togi\n");
+  injected.push_str(&yaml[insertion ..]);
+  injected
+}
+
+/// A column-0 `...` document-end marker line.
+fn is_yaml_doc_end(line: &str) -> bool {
+  line == "..."
+    || line
+      .strip_prefix("...")
+      .is_some_and(|rest| rest.starts_with([' ', '\t']))
+}
+
+/// Heuristic block-scalar header: a line ending in `|` or `>`
+/// plus optional chomping/indent modifiers (`|+`, `|-2`, ...),
+/// ignoring a trailing comment.
+fn is_yaml_block_scalar_header(line: &str) -> bool {
+  let without_comment = line.split(" #").next().unwrap_or(line).trim_end();
+  let mut reversed = without_comment.chars().rev();
+  let mut saw_indicator = false;
+  for c in &mut reversed {
+    if matches!(c, '|' | '>') {
+      saw_indicator = true;
+      break;
+    }
+    if !matches!(c, '+' | '-' | '0' ..= '9') {
+      break;
+    }
+  }
+  saw_indicator
 }
 
 /// Bound on bottom-up rewrite passes in [`AstGrepRule::apply`],
@@ -349,7 +434,13 @@ fn unchanged(source: &str) -> MigrationResult {
 }
 
 fn has_parse_errors(source: &str, kind: FileKind) -> bool {
-  !togi_syntax::parse(source, kind).diagnostics().is_empty()
+  // Habit diagnostics (`togi/habit-…`, JS-isms the grammar still
+  // trees) do not block diagnosis or rewriting, matching the
+  // pattern gate in `TogiLang::build_pattern`.
+  togi_syntax::parse(source, kind)
+    .diagnostics()
+    .iter()
+    .any(|diagnostic| !diagnostic.code().starts_with("togi/habit-"))
 }
 
 #[cfg(test)]
@@ -493,6 +584,65 @@ mod tests {
     let diagnostics = rule.diagnose(&source, FileKind::Tg);
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].message, "call foo");
+  }
+
+  #[test]
+  fn overlapping_expanded_fix_ranges_do_not_corrupt() {
+    // Both matches expand over the shared `+`: applying the
+    // left match's expanded range after the right match would
+    // splice into the replacement text, so it must be skipped
+    // for this pass (a later pass rewrites it cleanly).
+    let rule = rule(
+      "id: bar-to-baz\nrule:\n  pattern: bar($X)\nfix:\n  template: baz($X)\n  \
+       expandStart:\n    regex: '\\+'\n    stopBy: neighbor\n  expandEnd:\n    \
+       regex: '\\+'\n    stopBy: neighbor\n",
+    );
+    let source = "fn f() = bar(1) + bar(2)\n";
+    let result = rule.apply(source, FileKind::Tg);
+    assert_eq!(result.output, "fn f() = baz(1) baz(2)\n");
+    assert_eq!(result.edits, 2);
+  }
+
+  #[test]
+  fn habit_diagnostics_do_not_block_diagnose_or_apply() {
+    let rule = rule("id: bar-to-baz\nrule:\n  pattern: bar($X)\nfix: baz($X)\n");
+    // The semicolon is a `togi/habit-semicolon` diagnostic, but
+    // the grammar still trees the file.
+    let source = "fn main() {\n  bar(1);\n}\n";
+    assert_eq!(rule.diagnose(source, FileKind::Tg).len(), 1);
+    let result = rule.apply(source, FileKind::Tg);
+    assert_eq!(result.output, "fn main() {\n  baz(1);\n}\n");
+  }
+
+  #[test]
+  fn trailing_yaml_doc_end_keeps_injected_language() {
+    let rule =
+      rule("id: no-foo\nmessage: \"do not call foo($X)\"\nrule:\n  pattern: foo($X)\n...\n");
+    let source = "fn main() {\n  foo(42)\n}\n";
+    let diagnostics = rule.diagnose(source, FileKind::Tg);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].message, "do not call foo(42)");
+  }
+
+  #[test]
+  fn block_scalar_language_and_doc_end_lines_are_content() {
+    // The indented `language:`/`...` lines are message text, not
+    // keys/markers; injection must still happen (before the real
+    // trailing `...`).
+    let rule = rule(
+      "id: no-foo\nmessage: |\n  language: bogus\n  ...\n  do not call foo\nrule:\n  \
+       pattern: foo($X)\n...\n",
+    );
+    let source = "fn main() {\n  foo(42)\n}\n";
+    let diagnostics = rule.diagnose(source, FileKind::Tg);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(
+      diagnostics[0].message.contains("language: bogus")
+        && diagnostics[0].message.contains("...")
+        && diagnostics[0].message.contains("do not call foo"),
+      "{:?}",
+      diagnostics[0].message
+    );
   }
 
   #[test]
