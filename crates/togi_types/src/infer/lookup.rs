@@ -1133,7 +1133,13 @@ impl Checker<'_> {
         || std::path::Path::new(".").to_path_buf(),
         std::path::Path::to_path_buf,
       );
-      return crate::pkg_interface::relative_fn_is_pure(&from_dir, source, &imported);
+      return crate::pkg_interface::relative_fn_is_pure(
+        self.db,
+        self.package,
+        &from_dir,
+        source,
+        &imported,
+      );
     }
     false
   }

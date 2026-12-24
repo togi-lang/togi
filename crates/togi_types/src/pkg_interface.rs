@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde_json::Value as Json;
-use togi_db::{Db, Package};
+use togi_db::{Db, Package, external_is_file, external_text};
 
 use crate::ty::{DeclKey, EffectApp, EffectRow, Type};
 
@@ -29,6 +29,26 @@ pub const SUPPORTED_INTERFACE_VERSION: u32 = 1;
 
 /// The previous interface-format version, still read precisely.
 pub const PREVIOUS_INTERFACE_VERSION: u32 = 0;
+
+/// The tracked-external context for filesystem reads: `Some` routes
+/// through the `togi_db` extern queries (cached per `Package` epoch);
+/// `None` is the path-only form ([`resolved_dts_in`]) with no
+/// `Db`/`Package`, which reads directly.
+type ExtCtx<'a> = Option<(&'a dyn Db, Package)>;
+
+fn ext_text(ctx: ExtCtx<'_>, path: &Path) -> Option<String> {
+  match ctx {
+    Some((db, package)) => external_text(db, package, togi_db::external::path_key(path)),
+    None => std::fs::read_to_string(path).ok(),
+  }
+}
+
+fn ext_is_file(ctx: ExtCtx<'_>, path: &Path) -> bool {
+  match ctx {
+    Some((db, package)) => external_is_file(db, package, togi_db::external::path_key(path)),
+    None => path.is_file(),
+  }
+}
 
 // ---------- package.json value ----------
 
@@ -70,14 +90,14 @@ pub fn split_bare(specifier: &str) -> Option<(String, String)> {
   }
 }
 
-fn find_pkg_dir(root: &str, pkg: &str) -> Option<PathBuf> {
+fn find_pkg_dir(root: &str, pkg: &str, ctx: ExtCtx<'_>) -> Option<PathBuf> {
   if root.is_empty() {
     return None;
   }
   let base = Path::new(root);
   for anc in base.ancestors() {
     let cand = anc.join("node_modules").join(pkg);
-    if cand.join("package.json").is_file() || cand.is_dir() {
+    if ext_is_file(ctx, &cand.join("package.json")) || cand.is_dir() {
       return Some(cand);
     }
   }
@@ -191,10 +211,15 @@ fn add_candidate(cands: &mut Vec<PathBuf>, pkg_dir: &Path, rel: &str) {
 /// wins. When `exports` is present and does not match `sub`, there is
 /// no fallback to direct-path / `index.d.ts` resolution (the exports
 /// boundary).
-fn resolve_dts(pkg_dir: &Path, pkg_json: Option<&Json>, sub: &str) -> Option<PathBuf> {
+fn resolve_dts(
+  pkg_dir: &Path,
+  pkg_json: Option<&Json>,
+  sub: &str,
+  ctx: ExtCtx<'_>,
+) -> Option<PathBuf> {
   dts_candidates(pkg_dir, pkg_json, sub)
     .into_iter()
-    .find(|p| p.is_file() && is_dts_path(p))
+    .find(|p| ext_is_file(ctx, p) && is_dts_path(p))
 }
 
 /// The `.d.ts` path for `sub` under `pkg_dir`.
@@ -214,7 +239,7 @@ pub fn resolved_dts_in(
   pkg_json: Option<&serde_json::Value>,
   sub: &str,
 ) -> Option<PathBuf> {
-  resolve_dts(pkg_dir, pkg_json, sub)
+  resolve_dts(pkg_dir, pkg_json, sub, None)
 }
 
 /// The ordered `.d.ts` candidates for `sub` (see [`resolve_dts`]);
@@ -344,10 +369,11 @@ pub fn bare_pkg_fn_type(
 /// instead of scanning the whole package.
 #[must_use]
 pub fn bare_pkg_resolved_dts(db: &dyn Db, package: Package, specifier: &str) -> Option<PathBuf> {
+  let ctx = Some((db, package));
   let (pkg, sub) = split_bare(specifier)?;
-  let pkg_dir = find_pkg_dir(package.root(db), &pkg)?;
-  let pkg_json = fs_read_json(&pkg_dir.join("package.json"));
-  resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub)
+  let pkg_dir = find_pkg_dir(package.root(db), &pkg, ctx)?;
+  let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"));
+  resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub, ctx)
 }
 
 /// Like [`bare_pkg_fn_type`], but also returns its `.d.ts` path.
@@ -453,12 +479,13 @@ fn bare_pkg_interface_text(
   package: Package,
   specifier: &str,
 ) -> Option<(String, PathBuf, String)> {
+  let ctx = Some((db, package));
   let (pkg, sub) = split_bare(specifier)?;
   let root = package.root(db);
-  let pkg_dir = find_pkg_dir(root, &pkg)?;
-  let pkg_json = fs_read_json(&pkg_dir.join("package.json"));
-  let dts = resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub)?;
-  let text = std::fs::read_to_string(&dts).ok()?;
+  let pkg_dir = find_pkg_dir(root, &pkg, ctx)?;
+  let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"));
+  let dts = resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub, ctx)?;
+  let text = external_text(db, package, togi_db::external::path_key(&dts))?;
   let readable =
     |version: u32| (PREVIOUS_INTERFACE_VERSION ..= SUPPORTED_INTERFACE_VERSION).contains(&version);
   match interface_version(&text) {
@@ -483,12 +510,12 @@ fn bare_pkg_interface_text(
 /// `package.json` `name` is `pkg` (Node self-referencing), if any:
 /// the nearest such `package.json` decides, as for the other
 /// per-package readers in this crate.
-fn self_pkg_dir(root: &str, pkg: &str) -> Option<PathBuf> {
+fn self_pkg_dir(root: &str, pkg: &str, ctx: ExtCtx<'_>) -> Option<PathBuf> {
   if root.is_empty() {
     return None;
   }
   for anc in Path::new(root).ancestors() {
-    let Some(json) = fs_read_json(&anc.join("package.json")) else {
+    let Some(json) = fs_read_json(ctx, &anc.join("package.json")) else {
       continue;
     };
     if json.get("name").and_then(Json::as_str) == Some(pkg) {
@@ -522,7 +549,12 @@ fn all_strings(value: &Json, out: &mut Vec<String>) {
 /// captures substituted and the extension/index candidates tried
 /// in the same order the dead-code roots use. Empty when `exports`
 /// is absent, does not match `sub`, or names no togi source file.
-fn exports_source_targets(pkg_dir: &Path, pkg_json: &Json, sub: &str) -> Vec<PathBuf> {
+fn exports_source_targets(
+  pkg_dir: &Path,
+  pkg_json: &Json,
+  sub: &str,
+  ctx: ExtCtx<'_>,
+) -> Vec<PathBuf> {
   let key = if sub.is_empty() {
     ".".to_owned()
   } else {
@@ -589,7 +621,7 @@ fn exports_source_targets(pkg_dir: &Path, pkg_json: &Json, sub: &str) -> Vec<Pat
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| matches!(ext, "tg" | "tgx"));
-      if is_togi_source && candidate.is_file() && !targets.contains(&candidate) {
+      if is_togi_source && ext_is_file(ctx, &candidate) && !targets.contains(&candidate) {
         targets.push(candidate);
         break;
       }
@@ -652,7 +684,7 @@ fn cst_name(name: &togi_syntax::TogiName) -> String {
 /// The `.tg`/`.tgx` file a relative specifier written in `from_file`
 /// names, trying the exact path, then the togi extensions and index
 /// forms. `None` for bare specifiers and misses alike.
-fn resolve_relative_source(from_file: &Path, specifier: &str) -> Option<PathBuf> {
+fn resolve_relative_source(from_file: &Path, specifier: &str, ctx: ExtCtx<'_>) -> Option<PathBuf> {
   if !specifier.starts_with("./") && !specifier.starts_with("../") {
     return None;
   }
@@ -665,7 +697,7 @@ fn resolve_relative_source(from_file: &Path, specifier: &str) -> Option<PathBuf>
   candidates.push(base.join("index.tg"));
   candidates.push(base.join("index.tgx"));
   candidates.into_iter().find(|candidate| {
-    candidate.is_file()
+    ext_is_file(ctx, candidate)
       && candidate
         .extension()
         .and_then(|ext| ext.to_str())
@@ -680,6 +712,8 @@ fn resolve_relative_source(from_file: &Path, specifier: &str) -> Option<PathBuf>
 /// bounds re-export cycles; `depth` bounds the recursion.
 #[allow(clippy::too_many_lines, reason = "one branch per declaration kind")]
 fn source_file_exports(
+  db: &dyn Db,
+  package: Package,
   path: &Path,
   visited: &mut BTreeSet<PathBuf>,
   depth: usize,
@@ -712,7 +746,7 @@ fn source_file_exports(
   else {
     return out;
   };
-  let Ok(text) = std::fs::read_to_string(path) else {
+  let Some(text) = external_text(db, package, togi_db::external::path_key(path)) else {
     return out;
   };
   let root = togi_syntax::parse(&text, kind).syntax();
@@ -797,9 +831,9 @@ fn source_file_exports(
           if let Some(name) = decl.name() {
             out.insert(cst_name(&name));
           } else if let Some(specifier) = clause_specifier(decl.source_clause())
-            && let Some(target) = resolve_relative_source(path, &specifier)
+            && let Some(target) = resolve_relative_source(path, &specifier, Some((db, package)))
           {
-            for name in source_file_exports(&target, visited, depth + 1) {
+            for name in source_file_exports(db, package, &target, visited, depth + 1) {
               if name != "default" {
                 out.insert(name);
               }
@@ -831,11 +865,12 @@ pub fn relative_source_entry_exports(
   file: togi_db::SourceFile,
   specifier: &str,
 ) -> Option<BTreeSet<String>> {
+  let ctx = Some((db, package));
   let from_file = Path::new(package.root(db)).join(file.path(db));
-  let target = resolve_relative_source(&from_file, specifier)?;
+  let target = resolve_relative_source(&from_file, specifier, ctx)?;
   let mut pkg_dir: Option<PathBuf> = None;
   for ancestor in target.ancestors() {
-    if ancestor.join("package.json").is_file() {
+    if ext_is_file(ctx, &ancestor.join("package.json")) {
       pkg_dir = Some(ancestor.to_path_buf());
       break;
     }
@@ -851,15 +886,15 @@ pub fn relative_source_entry_exports(
   if root_norm.starts_with(norm(&pkg_dir)) {
     return None;
   }
-  let pkg_json = fs_read_json(&pkg_dir.join("package.json"))?;
-  let targets = exports_source_targets(&pkg_dir, &pkg_json, "");
+  let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"))?;
+  let targets = exports_source_targets(&pkg_dir, &pkg_json, "", ctx);
   if targets.is_empty() {
     return None;
   }
   let mut visited = BTreeSet::new();
   let mut out = BTreeSet::new();
   for target in &targets {
-    out.extend(source_file_exports(target, &mut visited, 0));
+    out.extend(source_file_exports(db, package, target, &mut visited, 0));
   }
   Some(out)
 }
@@ -895,25 +930,25 @@ pub fn bare_source_entry_exports(
   package: Package,
   specifier: &str,
 ) -> Option<BTreeSet<String>> {
+  let ctx = Some((db, package));
   let (pkg, sub) = split_bare(specifier)?;
   let root = package.root(db);
-  let pkg_dir = self_pkg_dir(root, &pkg).or_else(|| find_pkg_dir(root, &pkg))?;
-  let pkg_json = fs_read_json(&pkg_dir.join("package.json"))?;
-  let targets = exports_source_targets(&pkg_dir, &pkg_json, &sub);
+  let pkg_dir = self_pkg_dir(root, &pkg, ctx).or_else(|| find_pkg_dir(root, &pkg, ctx))?;
+  let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"))?;
+  let targets = exports_source_targets(&pkg_dir, &pkg_json, &sub, ctx);
   if targets.is_empty() {
     return None;
   }
   let mut visited = BTreeSet::new();
   let mut out = BTreeSet::new();
   for target in &targets {
-    out.extend(source_file_exports(target, &mut visited, 0));
+    out.extend(source_file_exports(db, package, target, &mut visited, 0));
   }
   Some(out)
 }
 
-fn fs_read_json(path: &Path) -> Option<Json> {
-  let text = std::fs::read_to_string(path).ok()?;
-  parse_json(&text)
+fn fs_read_json(ctx: ExtCtx<'_>, path: &Path) -> Option<Json> {
+  ext_text(ctx, path).and_then(|text| parse_json(&text))
 }
 
 fn interface_version(dts: &str) -> Option<u32> {
@@ -1634,12 +1669,12 @@ fn pure_function_entries(json: &Json) -> Vec<String> {
 /// above `root` (the importing package's own config, mirroring the
 /// `strictContracts` reader in `togi_cli`): the first readable
 /// `package.json` decides, even when it carries no list.
-fn app_pure_functions(root: &str) -> Vec<String> {
+fn app_pure_functions(root: &str, ctx: ExtCtx<'_>) -> Vec<String> {
   if root.is_empty() {
     return Vec::new();
   }
   for dir in Path::new(root).ancestors() {
-    if let Some(json) = fs_read_json(&dir.join("package.json")) {
+    if let Some(json) = fs_read_json(ctx, &dir.join("package.json")) {
       return pure_function_entries(&json);
     }
   }
@@ -1761,8 +1796,13 @@ fn js_siblings(path: &Path) -> Vec<PathBuf> {
 /// file exists, the selected `.d.ts` itself. Files resolution did not
 /// select (other conditions, stale `index.js` fallbacks, `.ts`
 /// shadows) never count.
-fn selected_annotation_file(pkg_dir: &Path, pkg_json: Option<&Json>, sub: &str) -> Option<PathBuf> {
-  let selected_dts = resolve_dts(pkg_dir, pkg_json, sub);
+fn selected_annotation_file(
+  pkg_dir: &Path,
+  pkg_json: Option<&Json>,
+  sub: &str,
+  ctx: ExtCtx<'_>,
+) -> Option<PathBuf> {
+  let selected_dts = resolve_dts(pkg_dir, pkg_json, sub, ctx);
   let mut candidates: Vec<PathBuf> = Vec::new();
   let mut push = |path: PathBuf| {
     if !candidates.contains(&path) {
@@ -1793,7 +1833,7 @@ fn selected_annotation_file(pkg_dir: &Path, pkg_json: Option<&Json>, sub: &str) 
       }
     }
   }
-  if let Some(hit) = candidates.into_iter().find(|p| p.is_file()) {
+  if let Some(hit) = candidates.into_iter().find(|p| ext_is_file(ctx, p)) {
     return Some(hit);
   }
   selected_dts
@@ -2315,8 +2355,8 @@ fn annotated_pure_names(text: &str) -> BTreeSet<String> {
   direct
 }
 
-fn file_annotates_pure(path: &Path, imported: &str) -> bool {
-  std::fs::read_to_string(path).is_ok_and(|text| annotated_pure_names(&text).contains(imported))
+fn file_annotates_pure(ctx: ExtCtx<'_>, path: &Path, imported: &str) -> bool {
+  ext_text(ctx, path).is_some_and(|text| annotated_pure_names(&text).contains(imported))
 }
 
 /// Whether the bare package's `imported` export is known pure.
@@ -2332,20 +2372,21 @@ fn file_annotates_pure(path: &Path, imported: &str) -> bool {
 /// `/* */` marker is not a `JSDoc` node there.
 #[must_use]
 pub fn bare_pkg_fn_is_pure(db: &dyn Db, package: Package, specifier: &str, imported: &str) -> bool {
+  let ctx = Some((db, package));
   let Some((pkg, sub)) = split_bare(specifier) else {
     return false;
   };
   let root = package.root(db);
-  if app_pure_functions(root)
+  if app_pure_functions(root, ctx)
     .iter()
     .any(|entry| pure_entry_names(entry, specifier, imported))
   {
     return true;
   }
-  let Some(pkg_dir) = find_pkg_dir(root, &pkg) else {
+  let Some(pkg_dir) = find_pkg_dir(root, &pkg, ctx) else {
     return false;
   };
-  let pkg_json = fs_read_json(&pkg_dir.join("package.json"));
+  let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"));
   if let Some(json) = &pkg_json
     && pure_function_entries(json).iter().any(|entry| {
       entry == imported
@@ -2355,10 +2396,10 @@ pub fn bare_pkg_fn_is_pure(db: &dyn Db, package: Package, specifier: &str, impor
   {
     return true;
   }
-  let Some(selected) = selected_annotation_file(&pkg_dir, pkg_json.as_ref(), &sub) else {
+  let Some(selected) = selected_annotation_file(&pkg_dir, pkg_json.as_ref(), &sub, ctx) else {
     return false;
   };
-  file_annotates_pure(&selected, imported)
+  file_annotates_pure(ctx, &selected, imported)
 }
 
 /// Whether the relative specifier's `imported` export is annotated
@@ -2368,10 +2409,17 @@ pub fn bare_pkg_fn_is_pure(db: &dyn Db, package: Package, specifier: &str, impor
 /// Relative targets carry no package config of their own, so only
 /// the annotation counts.
 #[must_use]
-pub fn relative_fn_is_pure(from_dir: &Path, specifier: &str, imported: &str) -> bool {
+pub fn relative_fn_is_pure(
+  db: &dyn Db,
+  package: Package,
+  from_dir: &Path,
+  specifier: &str,
+  imported: &str,
+) -> bool {
   if !specifier.starts_with("./") && !specifier.starts_with("../") {
     return false;
   }
+  let ctx = Some((db, package));
   let base = from_dir.join(specifier);
   let mut candidates = vec![base.clone()];
   for ext in ["js", "mjs", "cjs", "ts", "d.ts"] {
@@ -2380,10 +2428,10 @@ pub fn relative_fn_is_pure(from_dir: &Path, specifier: &str, imported: &str) -> 
   for file in ["index.js", "index.mjs", "index.d.ts"] {
     candidates.push(base.join(file));
   }
-  let Some(selected) = candidates.iter().find(|p| p.is_file()) else {
+  let Some(selected) = candidates.iter().find(|p| ext_is_file(ctx, p)) else {
     return false;
   };
-  file_annotates_pure(selected, imported)
+  file_annotates_pure(ctx, selected, imported)
 }
 
 /// The `.d.ts` text `specifier` resolves to.
@@ -2400,11 +2448,12 @@ pub fn dts_text_for_specifier(
   file_path: &str,
   specifier: &str,
 ) -> Option<String> {
+  let ctx = Some((db, package));
   if let Some((pkg, sub)) = split_bare(specifier) {
-    let pkg_dir = find_pkg_dir(package.root(db), &pkg)?;
-    let pkg_json = fs_read_json(&pkg_dir.join("package.json"));
-    let dts = resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub)?;
-    std::fs::read_to_string(dts).ok()
+    let pkg_dir = find_pkg_dir(package.root(db), &pkg, ctx)?;
+    let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"));
+    let dts = resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub, ctx)?;
+    ext_text(ctx, &dts)
   } else {
     let file_abs = Path::new(package.root(db)).join(file_path);
     let from_dir = file_abs
@@ -2419,8 +2468,10 @@ pub fn dts_text_for_specifier(
     } else {
       add_candidate(&mut cands, &from_dir, specifier);
     }
-    let selected = cands.into_iter().find(|p| p.is_file() && is_dts_path(p))?;
-    std::fs::read_to_string(selected).ok()
+    let selected = cands
+      .into_iter()
+      .find(|p| ext_is_file(ctx, p) && is_dts_path(p))?;
+    ext_text(ctx, &selected)
   }
 }
 
@@ -2833,16 +2884,16 @@ mod pure_tests {
        \"import\":\"./node.js\",\"default\":\"./node.js\"}}}",
     )
     .unwrap();
-    let selected = selected_annotation_file(&dir, Some(&json), "").unwrap();
+    let selected = selected_annotation_file(&dir, Some(&json), "", None).unwrap();
     assert_eq!(selected, dir.join("node.js"));
-    assert!(!file_annotates_pure(&selected, "sel"));
+    assert!(!file_annotates_pure(None, &selected, "sel"));
 
     write(
       "node.js",
       "/* @__NO_SIDE_EFFECTS__ */ export function sel(a) { return a }\n",
     );
-    let selected = selected_annotation_file(&dir, Some(&json), "").unwrap();
-    assert!(file_annotates_pure(&selected, "sel"));
+    let selected = selected_annotation_file(&dir, Some(&json), "", None).unwrap();
+    assert!(file_annotates_pure(None, &selected, "sel"));
 
     std::fs::create_dir_all(dir.join("dist")).unwrap();
     std::fs::write(
@@ -2854,9 +2905,9 @@ mod pure_tests {
       "{\"exports\":{\".\":{\"types\":\"./index.d.ts\",\"import\":\"./dist/index.js\"}}}",
     )
     .unwrap();
-    let selected = selected_annotation_file(&dir, Some(&dist_json), "").unwrap();
+    let selected = selected_annotation_file(&dir, Some(&dist_json), "", None).unwrap();
     assert_eq!(selected, dir.join("dist/index.js"));
-    assert!(!file_annotates_pure(&selected, "sel"));
+    assert!(!file_annotates_pure(None, &selected, "sel"));
     let _ = std::fs::remove_dir_all(&dir);
   }
 
@@ -3034,6 +3085,8 @@ mod interface_tests {
 mod entry_tests {
   use std::collections::BTreeSet;
 
+  use togi_db::{Database, Package};
+
   use super::{exports_source_targets, parse_json, source_file_exports};
 
   fn write(dir: &std::path::Path, rel: &str, text: &str) -> std::path::PathBuf {
@@ -3051,6 +3104,8 @@ mod entry_tests {
   fn source_entry_exports_expand_reexports() {
     let dir = std::env::temp_dir().join(format!("togi-types-entry-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let db = Database::default();
+    let package = Package::new(&db, String::new(), Vec::new());
     write(
       &dir,
       "internal.tg",
@@ -3063,7 +3118,7 @@ mod entry_tests {
        export { secret as renamed } from './internal.tg'\n\
        export struct Point { x: Int }\n",
     );
-    let exports = source_file_exports(&entry, &mut BTreeSet::new(), 0);
+    let exports = source_file_exports(&db, package, &entry, &mut BTreeSet::new(), 0);
     // The entry's own exports plus its named re-export; the
     // sibling's `default` does not leak through a named re-export.
     assert_eq!(names(&exports), ["Point", "pubFn", "renamed"]);
@@ -3073,7 +3128,9 @@ mod entry_tests {
       "index.tg",
       "export * from './internal.tg'\nexport default 4\n",
     );
-    let exports = source_file_exports(&entry, &mut BTreeSet::new(), 0);
+    // A rewritten file needs a new Package epoch (see `togi_db::external`).
+    let package = Package::new(&db, String::new(), Vec::new());
+    let exports = source_file_exports(&db, package, &entry, &mut BTreeSet::new(), 0);
     // Star brings `secret` but never `default`; the entry's own
     // default export counts.
     assert_eq!(names(&exports), ["default", "secret"]);
@@ -3082,11 +3139,11 @@ mod entry_tests {
     write(&dir, "dist/index.js", "export const x = 1;\n");
     let json =
       parse_json("{\"exports\":{\".\":\"./index.tg\",\"./built\":\"./dist/index.js\"}}").unwrap();
-    let targets = exports_source_targets(&dir, &json, "");
+    let targets = exports_source_targets(&dir, &json, "", None);
     assert_eq!(targets, [dir.join("index.tg")]);
-    assert_eq!(exports_source_targets(&dir, &json, "built"), []
+    assert_eq!(exports_source_targets(&dir, &json, "built", None), []
       as [std::path::PathBuf; 0]);
-    assert_eq!(exports_source_targets(&dir, &json, "missing"), []
+    assert_eq!(exports_source_targets(&dir, &json, "missing", None), []
       as [std::path::PathBuf; 0]);
     let _ = std::fs::remove_dir_all(&dir);
   }
@@ -3199,7 +3256,7 @@ mod resolve_dts_tests {
     );
     let js_json = parse_json("{\"exports\":{\".\":{\"import\":\"./dist/index.js\"}}}").unwrap();
     assert_eq!(
-      resolve_dts(&dir, Some(&js_json), ""),
+      resolve_dts(&dir, Some(&js_json), "", None),
       Some(dir.join("dist/index.d.ts"))
     );
 
@@ -3208,12 +3265,12 @@ mod resolve_dts_tests {
     write(&dir, "dist/esm.d.ts", "export declare const x: number;\n");
     let mjs_json = parse_json("{\"exports\":{\".\":{\"import\":\"./dist/esm.mjs\"}}}").unwrap();
     assert_eq!(
-      resolve_dts(&dir, Some(&mjs_json), ""),
+      resolve_dts(&dir, Some(&mjs_json), "", None),
       Some(dir.join("dist/esm.d.ts"))
     );
     write(&dir, "dist/esm.d.mts", "export declare const x: number;\n");
     assert_eq!(
-      resolve_dts(&dir, Some(&mjs_json), ""),
+      resolve_dts(&dir, Some(&mjs_json), "", None),
       Some(dir.join("dist/esm.d.mts"))
     );
 
@@ -3222,12 +3279,12 @@ mod resolve_dts_tests {
     write(&dir, "dist/cjs.d.ts", "export declare const x: number;\n");
     let cjs_json = parse_json("{\"exports\":{\".\":{\"require\":\"./dist/cjs.cjs\"}}}").unwrap();
     assert_eq!(
-      resolve_dts(&dir, Some(&cjs_json), ""),
+      resolve_dts(&dir, Some(&cjs_json), "", None),
       Some(dir.join("dist/cjs.d.ts"))
     );
     write(&dir, "dist/cjs.d.cts", "export declare const x: number;\n");
     assert_eq!(
-      resolve_dts(&dir, Some(&cjs_json), ""),
+      resolve_dts(&dir, Some(&cjs_json), "", None),
       Some(dir.join("dist/cjs.d.cts"))
     );
 
@@ -3235,12 +3292,12 @@ mod resolve_dts_tests {
     write(&dir, "dist/only.js", "export const y = 1;\n");
     let js_without_dts =
       parse_json("{\"exports\":{\".\":{\"import\":\"./dist/only.js\"}}}").unwrap();
-    assert_eq!(resolve_dts(&dir, Some(&js_without_dts), ""), None);
+    assert_eq!(resolve_dts(&dir, Some(&js_without_dts), "", None), None);
 
     write(&dir, "src/only.ts", "export const y: number = 1;\n");
     let ts_source_only =
       parse_json("{\"exports\":{\".\":{\"import\":\"./src/only.ts\"}}}").unwrap();
-    assert_eq!(resolve_dts(&dir, Some(&ts_source_only), ""), None);
+    assert_eq!(resolve_dts(&dir, Some(&ts_source_only), "", None), None);
 
     let _ = std::fs::remove_dir_all(&dir);
   }
@@ -3264,7 +3321,7 @@ mod resolve_dts_tests {
     let str_json =
       parse_json("{\"types\":\"./types/index.d.ts\",\"exports\":\"./dist/index.js\"}").unwrap();
     assert_eq!(
-      resolve_dts(&dir, Some(&str_json), ""),
+      resolve_dts(&dir, Some(&str_json), "", None),
       Some(dir.join("types/index.d.ts"))
     );
 
@@ -3274,11 +3331,11 @@ mod resolve_dts_tests {
     )
     .unwrap();
     assert_eq!(
-      resolve_dts(&dir, Some(&obj_json), ""),
+      resolve_dts(&dir, Some(&obj_json), "", None),
       Some(dir.join("types/index.d.ts"))
     );
     // Unmatched subpath still respects the `exports` boundary.
-    assert_eq!(resolve_dts(&dir, Some(&obj_json), "internal"), None);
+    assert_eq!(resolve_dts(&dir, Some(&obj_json), "internal", None), None);
 
     // Once a sibling `.d.ts` exists beside the exported JS entry,
     // `exports` wins over top-level `types`.
@@ -3288,7 +3345,7 @@ mod resolve_dts_tests {
       "export function f(x: number): number;\n",
     );
     assert_eq!(
-      resolve_dts(&dir, Some(&obj_json), ""),
+      resolve_dts(&dir, Some(&obj_json), "", None),
       Some(dir.join("dist/index.d.ts"))
     );
 
@@ -3315,7 +3372,7 @@ mod resolve_dts_tests {
       Some(dir.join("a-a.d.ts"))
     );
     assert_eq!(
-      resolve_dts(&dir, Some(&json), "ab-cd"),
+      resolve_dts(&dir, Some(&json), "ab-cd", None),
       Some(dir.join("a-a.d.ts"))
     );
     let _ = std::fs::remove_dir_all(&dir);
