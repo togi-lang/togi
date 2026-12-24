@@ -28,7 +28,7 @@ use dprint_core::formatting::{
   ir_helpers::InfoRegion,
   print,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use togi_syntax::{TogiSyntaxKind, TogiSyntaxNode};
 
 use super::{
@@ -61,10 +61,12 @@ struct Snapshot {
 pub struct Formatter<'a> {
   pub toks: Vec<Tok>,
   pub pairs: Vec<Pair>,
-  /// Union of every pair's `drop_commas`, cached so `emit_range`
-  /// does not rebuild it per token. Refreshed wherever a pair's
-  /// `drop_commas` is mutated at runtime (measured arms expansion).
-  pub drop_set: FxHashSet<usize>,
+  /// Per-token count of pairs whose `drop_commas` contain it (the
+  /// union `emit_range` consults, as counts so a runtime swap of
+  /// one pair's drops is a delta insert/remove of just that pair's
+  /// commas instead of an all-pairs rebuild). Zero counts are
+  /// pruned, so presence means "some pair drops this token".
+  pub drop_counts: FxHashMap<usize, usize>,
   pub open_to_pair: FxHashMap<usize, usize>,
   pub close_to_pair: FxHashMap<usize, usize>,
   pub eof_comments: Vec<Comment>,
@@ -99,14 +101,16 @@ impl<'a> Formatter<'a> {
     let (mut toks, eof_comments, block_counts) = collect_tokens(root);
     let (mut pairs, open_to_pair, close_to_pair) = match_pairs(&mut toks);
     finish_pairs(&toks, &mut pairs, &block_counts);
-    let drop_set = pairs
-      .iter()
-      .flat_map(|pair| pair.drop_commas.iter().copied())
-      .collect();
+    let mut drop_counts: FxHashMap<usize, usize> = FxHashMap::default();
+    for pair in &pairs {
+      for &comma in &pair.drop_commas {
+        *drop_counts.entry(comma).or_insert(0) += 1;
+      }
+    }
     Self {
       toks,
       pairs,
-      drop_set,
+      drop_counts,
       open_to_pair,
       close_to_pair,
       eof_comments,
@@ -218,7 +222,7 @@ impl<'a> Formatter<'a> {
   pub fn emit_range(&mut self, from: usize, to_exclusive: usize) {
     let mut index = from;
     while index < to_exclusive {
-      if self.drop_set.contains(&index) {
+      if self.drop_counts.contains_key(&index) {
         // A dropped comma's comments must survive: emit its leading
         // comments (in source order, before the trailing ones) at the
         // nearest valid position — inline after the previous token for
@@ -438,8 +442,16 @@ impl<'a> Formatter<'a> {
           let saved_multiline = self.pairs[pair_index].multiline;
           self.pairs[pair_index].multiline = true;
           if self.pairs[pair_index].category == super::tokens::PairCategory::Arms {
+            // Delta-update the cached union: uncount the pair's
+            // saved drops, count its expansion drops (restored
+            // symmetrically after the closer).
+            for &comma in &saved_drops {
+              self.remove_drop(comma);
+            }
             self.pairs[pair_index].drop_commas.clone_from(&top_commas);
-            self.refresh_drop_set();
+            for &comma in &top_commas {
+              self.add_drop(comma);
+            }
           }
           restore_multiline = Some((saved_multiline, saved_drops));
           self.emit_range(open + 1, close);
@@ -454,8 +466,17 @@ impl<'a> Formatter<'a> {
     self.emit_token(close);
     if let Some((saved_multiline, saved_drops)) = restore_multiline {
       self.pairs[pair_index].multiline = saved_multiline;
+      // Undo the expansion delta above, count for count.
+      if self.pairs[pair_index].category == super::tokens::PairCategory::Arms {
+        let expanded_drops = std::mem::take(&mut self.pairs[pair_index].drop_commas);
+        for &comma in &expanded_drops {
+          self.remove_drop(comma);
+        }
+        for &comma in &saved_drops {
+          self.add_drop(comma);
+        }
+      }
       self.pairs[pair_index].drop_commas = saved_drops;
-      self.refresh_drop_set();
     }
     close + 1
   }
@@ -491,15 +512,20 @@ impl<'a> Formatter<'a> {
     }
   }
 
-  /// Rebuilds the cached union of every pair's `drop_commas`. Called
-  /// only where a pair's `drop_commas` changes at runtime (measured
-  /// arms expansion swaps in the top commas, then restores them).
-  pub fn refresh_drop_set(&mut self) {
-    self.drop_set = self
-      .pairs
-      .iter()
-      .flat_map(|pair| pair.drop_commas.iter().copied())
-      .collect();
+  /// Counts one more pair dropping `comma` (expansion delta).
+  pub fn add_drop(&mut self, comma: usize) {
+    *self.drop_counts.entry(comma).or_insert(0) += 1;
+  }
+
+  /// Counts one fewer pair dropping `comma`, pruning the entry at
+  /// zero so presence in `drop_counts` stays the union test.
+  pub fn remove_drop(&mut self, comma: usize) {
+    if let Some(count) = self.drop_counts.get_mut(&comma) {
+      *count -= 1;
+      if *count == 0 {
+        self.drop_counts.remove(&comma);
+      }
+    }
   }
 
   pub fn write_text(&mut self, text: &str) {
