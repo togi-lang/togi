@@ -5,9 +5,11 @@ use togi_syntax::FileKind;
 use super::{
   ARCHITECTURE_CODE,
   ArchitectureRule,
+  INVALID_ALLOW_CODE,
   LintConfig,
   NAMING_CODE,
   PEDANTIC_COPY_CODE,
+  PLACEHOLDER_REASON_CODE,
   Severity,
   UNNECESSARY_MUT_CODE,
   UNUSED_BINDING_CODE,
@@ -179,6 +181,66 @@ fn unused_import_not_flagged_for_enum_used_only_in_variant_pattern() {
 }
 
 #[test]
+fn unused_import_shadowed_by_parameter_is_still_unused() {
+  // The `helper` references read the parameter, not the import.
+  let source = "import { helper } from './helper.tg'\n\
+                fn f(helper: Int) -> Int = helper + 1\n";
+  let diags = lint(source, "main.tg");
+  assert_eq!(
+    diags
+      .iter()
+      .filter(|d| d.code == UNUSED_IMPORT_CODE && d.message.contains("helper"))
+      .count(),
+    1,
+    "{diags:?}"
+  );
+}
+
+#[test]
+fn unused_binding_shadowed_by_later_let_is_flagged() {
+  // `let value = 1` is never read: the only later reference reads
+  // the shadowing `let value = 2`.
+  let source = "fn f() -> Int {\n  let value = 1\n  let value = 2\n  value\n}\n";
+  let diags = lint(source, "main.tg");
+  let unused: Vec<_> = diags
+    .iter()
+    .filter(|d| d.code == UNUSED_BINDING_CODE)
+    .collect();
+  assert_eq!(unused.len(), 1, "{diags:?}");
+  assert!(unused[0].message.contains("value"), "{diags:?}");
+
+  // Read before the shadow, the first binding does count as used.
+  let source =
+    "fn f() -> Int {\n  let value = 1\n  let total = value\n  let value = 2\n  value + total\n}\n";
+  let diags = lint(source, "main.tg");
+  assert!(
+    !diags.iter().any(|d| d.code == UNUSED_BINDING_CODE),
+    "{diags:?}"
+  );
+}
+
+#[test]
+fn unused_pascal_case_let_binding_warns_like_lowercase() {
+  let unused = "fn f() -> Int {\n  let Value = 1\n  2\n}\n";
+  let diags = lint(unused, "main.tg");
+  assert_eq!(
+    diags
+      .iter()
+      .filter(|d| d.code == UNUSED_BINDING_CODE && d.message.contains("Value"))
+      .count(),
+    1,
+    "{diags:?}"
+  );
+
+  let used = "fn f() -> Int {\n  let Value = 1\n  Value\n}\n";
+  let diags = lint(used, "main.tg");
+  assert!(
+    !diags.iter().any(|d| d.code == UNUSED_BINDING_CODE),
+    "{diags:?}"
+  );
+}
+
+#[test]
 fn used_import_via_jsx_component_is_not_flagged() {
   let source = "import { Card } from './card.tgx'\nfn page() = <Card />\n";
   assert!(
@@ -252,6 +314,61 @@ fn allow_without_reason_does_not_suppress_and_says_so() {
 fn allow_with_empty_reason_does_not_suppress() {
   let source = "#[allow(naming, reason: '')]\nfn bad_name() = 1\n";
   assert_eq!(codes(&lint(source, "main.tg")), vec![NAMING_CODE]);
+}
+
+#[test]
+fn bare_allow_names_no_code_and_suppresses_nothing() {
+  for source in [
+    "#[allow(reason: 'because')]\nfn bad_name() = 1\n",
+    "#[allow()]\nfn bad_name() = 1\n",
+  ] {
+    let diags = lint(source, "main.tg");
+    assert_eq!(
+      diags
+        .iter()
+        .filter(|d| d.code == INVALID_ALLOW_CODE)
+        .count(),
+      1,
+      "{source:?}: {diags:?}"
+    );
+    assert_eq!(
+      diags.iter().filter(|d| d.code == NAMING_CODE).count(),
+      1,
+      "{source:?}: {diags:?}"
+    );
+  }
+  // Explicit `all` is the way to suppress everything.
+  let explicit_all = "#[allow(all, reason: 'because')]\nfn bad_name() = 1\n";
+  assert!(lint(explicit_all, "main.tg").is_empty(), "{explicit_all:?}");
+}
+
+#[test]
+fn placeholder_reason_reported_once_for_multi_code_allow() {
+  let source = "#[allow(sumu/naming, sumu/unused-binding, reason: 'TODO')]\n\
+                fn bad_name() {\n  let unusedValue = 1\n  2\n}\n";
+  let diags = lint(source, "main.tg");
+  assert_eq!(
+    diags
+      .iter()
+      .filter(|d| d.code == PLACEHOLDER_REASON_CODE)
+      .count(),
+    1,
+    "{diags:?}"
+  );
+  // The placeholder still does not suppress the named rules.
+  assert_eq!(
+    diags.iter().filter(|d| d.code == NAMING_CODE).count(),
+    1,
+    "{diags:?}"
+  );
+  assert_eq!(
+    diags
+      .iter()
+      .filter(|d| d.code == UNUSED_BINDING_CODE)
+      .count(),
+    1,
+    "{diags:?}"
+  );
 }
 
 #[test]
@@ -778,6 +895,50 @@ fn ast_grep_rule_set_reports_unparseable_rule_file() {
   assert_eq!(set.errors.len(), 1, "{set:?}");
   assert!(set.errors[0].contains("rules/bad.yaml"), "{set:?}");
   assert!(set.errors[0].contains("does not parse"), "{set:?}");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ast_grep_rule_set_reports_malformed_package_json() {
+  let dir = std::env::temp_dir().join(format!(
+    "sumu-lint-astgrep-malformed-{}",
+    std::process::id()
+  ));
+  let set = super::ast_grep_rule_set_from_package_json("{not json", &dir);
+  assert!(set.rules.is_empty(), "{set:?}");
+  assert_eq!(set.errors.len(), 1, "{set:?}");
+  assert!(set.errors[0].contains("invalid ast-grep config"), "{set:?}");
+}
+
+#[test]
+fn ast_grep_rule_set_rejects_unknown_severity() {
+  let dir = std::env::temp_dir().join(format!("sumu-lint-astgrep-severity-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(dir.join("rules")).expect("create rules dir");
+  std::fs::write(
+    dir.join("rules/no-panic.yaml"),
+    "id: no-panic\nmessage: \"no panic\"\nrule:\n  pattern: panic($M)\n",
+  )
+  .expect("write rule");
+  for severity in ["\"warn\"", "\"off\"", "42"] {
+    let text = format!(
+      "{{\"togi\":{{\"lint\":{{\"rules\":[{{\"file\":\"./rules/no-panic.yaml\",\"severity\":{severity}}}]}}}}}}"
+    );
+    let set = super::ast_grep_rule_set_from_package_json(&text, &dir);
+    assert!(set.rules.is_empty(), "severity {severity}: {set:?}");
+    assert_eq!(set.errors.len(), 1, "severity {severity}: {set:?}");
+    assert!(
+      set.errors[0].contains("unknown severity"),
+      "severity {severity}: {set:?}"
+    );
+  }
+  // `"error"` spells the default explicitly.
+  let text = "{\"togi\":{\"lint\":{\"rules\":[\
+    {\"file\":\"./rules/no-panic.yaml\",\"severity\":\"error\"}]}}}";
+  let set = super::ast_grep_rule_set_from_package_json(text, &dir);
+  assert!(set.errors.is_empty(), "{set:?}");
+  assert_eq!(set.rules.len(), 1, "{set:?}");
+  assert_eq!(set.rules[0].severity, Severity::Error);
   let _ = std::fs::remove_dir_all(&dir);
 }
 

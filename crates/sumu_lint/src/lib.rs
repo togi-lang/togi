@@ -34,6 +34,8 @@
 //!   `Some(...)` expression statement (not a block's tail expression).
 //! - `sumu/placeholder-reason`: an `#[allow(...)]` whose `reason:` is a
 //!   placeholder (`TODO`, `FIXME`, `...`, ...) instead of a concrete reason.
+//! - `sumu/invalid-allow`: an `#[allow(...)]` naming no rule code;
+//!   name explicit codes, or `all` to suppress everything.
 //! - `sumu/unproven-contract`: a `#[requires]` / `#[ensures]` /
 //!   `#[invariant]` clause the verification receipt (ADR-0029) does
 //!   not report as proven; it stays runtime-guarded.
@@ -100,6 +102,9 @@ pub const REDUNDANT_CLOSURE_CODE: &str = "sumu/redundant-closure";
 pub const UNUSED_MUST_USE_CODE: &str = "sumu/unused-must-use";
 /// The `sumu/placeholder-reason` rule code (ADR-0002 reason hygiene).
 pub const PLACEHOLDER_REASON_CODE: &str = "sumu/placeholder-reason";
+/// The `sumu/invalid-allow` rule code: an `#[allow(...)]` naming no
+/// rule code (and not the explicit `all`).
+pub const INVALID_ALLOW_CODE: &str = "sumu/invalid-allow";
 /// The `sumu/unproven-contract` rule code (ADR-0029 pedantic lint).
 pub const UNPROVEN_CONTRACT_CODE: &str = "sumu/unproven-contract";
 /// The `sumu/tsdoc-param` rule code (ADR-0010).
@@ -437,7 +442,7 @@ fn lint_file_with_receipt(
   check_naming(&root, &mut state);
   check_unused_bindings(&root, &mut state);
   check_pedantic_copies(db, package, &root, &mut state);
-  check_unused_imports(&mut state);
+  check_unused_imports(&root, &mut state);
   // Configuration problems fail closed: a package.json that could
   // not be honoured is named on every linted file rather than
   // silently disabling the architecture rules. Reported directly

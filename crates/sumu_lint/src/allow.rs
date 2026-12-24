@@ -10,6 +10,7 @@ use togi_syntax::{
 };
 
 use crate::{
+  INVALID_ALLOW_CODE,
   LintDiagnostic,
   PLACEHOLDER_REASON_CODE,
   Severity,
@@ -79,8 +80,10 @@ impl State {
 }
 
 fn allow_matches(allow_code: &str, short: &str) -> bool {
+  // A code-less `#[allow(...)]` (the empty sentinel kept by
+  // `collect_allows` so it can be diagnosed) never suppresses:
+  // suppressing everything requires the explicit `all` code.
   allow_code == "all"
-    || allow_code.is_empty()
     || allow_code == short
     || (allow_code == "unused" && short.starts_with("unused-"))
     || (allow_code == "dead-code" && short.starts_with("unused-"))
@@ -150,6 +153,9 @@ pub fn collect_allows(root: &TogiSyntaxNode) -> Vec<AllowDirective> {
       }
     }
     if codes.is_empty() {
+      // Sentinel for a code-less allow: kept so
+      // `check_placeholder_reasons` can diagnose it as
+      // `sumu/invalid-allow`; it never matches in `allow_matches`.
       codes.push(String::new());
     }
     let range = item.text_range_with_trivia();
@@ -175,11 +181,29 @@ fn is_placeholder_reason(text: &str) -> bool {
   )
 }
 
-/// `sumu/placeholder-reason`: one diagnostic per placeholder `reason:`.
-/// Pushed directly (not through `State::push`) so the placeholder
-/// suppression itself can never silence it; `has_reason` is already
-/// false for placeholders, so the suppressed rule still fires too.
+/// `sumu/placeholder-reason`: one diagnostic per placeholder `reason:`,
+/// however many codes the attribute names (one directive per code
+/// shares its `reason_range`, so dedupe on that range). Also
+/// `sumu/invalid-allow`: one diagnostic per code-less `#[allow(...)]`,
+/// which suppresses nothing. Pushed directly (not through
+/// `State::push`) so neither diagnostic can be silenced by the
+/// suppression it faults; `has_reason` is already false for
+/// placeholders, so the suppressed rule still fires too.
 pub fn check_placeholder_reasons(state: &mut State) {
+  for allow in &state.allows {
+    if allow.code.is_empty() {
+      state.diagnostics.push(
+        LintDiagnostic::new(
+          INVALID_ALLOW_CODE,
+          Severity::Warning,
+          "`#[allow(...)]` names no rule code and suppresses nothing".to_owned(),
+          allow.reason_range,
+        )
+        .with_hint("name explicit rule codes, or `all` to suppress every rule on the item"),
+      );
+    }
+  }
+  let mut seen_ranges: Vec<TextRange> = Vec::new();
   let placeholders: Vec<(String, TextRange)> = state
     .allows
     .iter()
@@ -189,6 +213,13 @@ pub fn check_placeholder_reasons(state: &mut State) {
         .as_ref()
         .filter(|text| is_placeholder_reason(text))
         .map(|text| (text.clone(), allow.reason_range))
+    })
+    .filter(|(_, range)| {
+      let fresh = !seen_ranges.contains(range);
+      if fresh {
+        seen_ranges.push(*range);
+      }
+      fresh
     })
     .collect();
   for (reason, range) in placeholders {

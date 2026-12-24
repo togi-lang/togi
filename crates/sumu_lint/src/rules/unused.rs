@@ -5,6 +5,7 @@ use togi_syntax::{
   AnyTogiPattern,
   AstNode as _,
   TextRange,
+  TextSize,
   TogiEffect,
   TogiIdentifierPattern,
   TogiImportDeclaration,
@@ -120,9 +121,13 @@ pub fn collect_usages(root: &TogiSyntaxNode, state: &mut State) {
         }
       },
       TogiSyntaxKind::TOGI_IDENTIFIER_PATTERN => {
-        // A bare PascalCase pattern name refers to a variant/constant
-        // rather than binding (ADR-0008), so it counts as a use.
-        if let Some(pattern) = TogiIdentifierPattern::cast(node.clone())
+        // A bare PascalCase pattern name in a match arm refers to a
+        // variant/constant rather than binding (ADR-0008), so it
+        // counts as a use. In a binding position (`let`, parameter,
+        // `for`, …) it binds a name instead and is not a use — see
+        // `is_binding_pattern`.
+        if !is_binding_pattern(&node)
+          && let Some(pattern) = TogiIdentifierPattern::cast(node.clone())
           && let Ok(name_node) = pattern.name()
         {
           let (text, range) = name_info(&name_node);
@@ -272,6 +277,216 @@ fn pattern_bindings(pattern: &AnyTogiPattern) -> Vec<Binding> {
   bindings
 }
 
+/// Whether `node` (an identifier pattern) sits in a binding
+/// position — a `let`, parameter, `for`, or `if let`/`while let`
+/// pattern — as opposed to a match-arm pattern, where a bare
+/// `PascalCase` name is a variant/constant reference (ADR-0008).
+/// The first decisive ancestor wins, mirroring the naming rule's
+/// match-arm context check.
+fn is_binding_pattern(node: &TogiSyntaxNode) -> bool {
+  for ancestor in node.ancestors() {
+    match ancestor.kind() {
+      TogiSyntaxKind::TOGI_MATCH_ARM => return false,
+      TogiSyntaxKind::TOGI_LET_STATEMENT
+      | TogiSyntaxKind::TOGI_PARAMETER
+      | TogiSyntaxKind::TOGI_FOR_STATEMENT
+      | TogiSyntaxKind::TOGI_LET_CONDITION
+      | TogiSyntaxKind::TOGI_FN_DECLARATION
+      | TogiSyntaxKind::TOGI_CLOSURE_EXPRESSION => return true,
+      _ => {},
+    }
+  }
+  false
+}
+
+/// One name bound by a scope-introducing construct — a `let`,
+/// parameter, `for`, match-arm, or `if let`/`while let` pattern —
+/// collected textually so a reference can be attributed to its
+/// nearest enclosing binding (this crate is syntax-layer; see the
+/// crate docs on its HIR exception). `effective` is the first
+/// position from which the binding can be referenced: the end of
+/// the `let` statement (so its own initializer still reads an
+/// outer same-name binding), the name itself for parameters, and
+/// the pattern end for match/`for` bindings.
+struct ShadowBinding {
+  name: String,
+  range: TextRange,
+  scope: TextRange,
+  effective: TextSize,
+}
+
+fn collect_shadow_bindings(root: &TogiSyntaxNode) -> Vec<ShadowBinding> {
+  let mut shadows = Vec::new();
+  for node in root.descendants() {
+    match node.kind() {
+      TogiSyntaxKind::TOGI_LET_STATEMENT => {
+        let Some(let_stmt) = TogiLetStatement::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(pattern) = let_stmt.pattern() else {
+          continue;
+        };
+        let scope = enclosing_scope_range(&node);
+        let effective = node.text_range_with_trivia().end();
+        for binding in pattern_bindings(&pattern) {
+          shadows.push(ShadowBinding {
+            name: binding.name,
+            range: binding.range,
+            scope,
+            effective,
+          });
+        }
+      },
+      TogiSyntaxKind::TOGI_PARAMETER => {
+        let Some(param) = togi_syntax::TogiParameter::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(pattern) = param.pattern() else {
+          continue;
+        };
+        let scope = enclosing_scope_range(&node);
+        for binding in pattern_bindings(&pattern) {
+          shadows.push(ShadowBinding {
+            effective: binding.range.end(),
+            name: binding.name,
+            range: binding.range,
+            scope,
+          });
+        }
+      },
+      TogiSyntaxKind::TOGI_PIPE_PARAMETER => {
+        let Some(param) = togi_syntax::TogiPipeParameter::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(name_node) = param.name() else {
+          continue;
+        };
+        let (name, range) = name_info(&name_node);
+        shadows.push(ShadowBinding {
+          effective: range.end(),
+          name,
+          range,
+          scope: enclosing_scope_range(&node),
+        });
+      },
+      TogiSyntaxKind::TOGI_FOR_STATEMENT => {
+        let Some(stmt) = togi_syntax::TogiForStatement::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(pattern) = stmt.pattern() else {
+          continue;
+        };
+        let scope = stmt.body().ok().map_or_else(
+          || enclosing_scope_range(&node),
+          |body| body.syntax().text_range_with_trivia(),
+        );
+        let effective = pattern.syntax().text_range_with_trivia().end();
+        for binding in pattern_bindings(&pattern) {
+          shadows.push(ShadowBinding {
+            name: binding.name,
+            range: binding.range,
+            scope,
+            effective,
+          });
+        }
+      },
+      TogiSyntaxKind::TOGI_MATCH_ARM => {
+        let Some(arm) = togi_syntax::TogiMatchArm::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(pattern) = arm.pattern() else {
+          continue;
+        };
+        let effective = pattern.syntax().text_range_with_trivia().end();
+        let scope = node.text_range_with_trivia();
+        push_pattern_shadows(&pattern, scope, effective, true, &mut shadows);
+      },
+      TogiSyntaxKind::TOGI_LET_CONDITION => {
+        let Some(condition) = togi_syntax::TogiLetCondition::cast(node.clone()) else {
+          continue;
+        };
+        let Ok(pattern) = condition.pattern() else {
+          continue;
+        };
+        let effective = node.text_range_with_trivia().end();
+        let scope = let_condition_scope(&node);
+        push_pattern_shadows(&pattern, scope, effective, true, &mut shadows);
+      },
+      _ => {},
+    }
+  }
+  shadows
+}
+
+fn push_pattern_shadows(
+  pattern: &AnyTogiPattern,
+  scope: TextRange,
+  effective: TextSize,
+  skip_variant_refs: bool,
+  shadows: &mut Vec<ShadowBinding>,
+) {
+  for binding in pattern_bindings(pattern) {
+    // A bare PascalCase name in a match/`let`-condition pattern is
+    // a variant/constant reference, not a binding (ADR-0008).
+    if skip_variant_refs
+      && binding.name.chars().next().is_some_and(char::is_uppercase)
+      && !binding.name.contains('_')
+    {
+      continue;
+    }
+    shadows.push(ShadowBinding {
+      name: binding.name,
+      range: binding.range,
+      scope,
+      effective,
+    });
+  }
+}
+
+/// The range an `if let`/`while let` pattern binding is visible
+/// over: the `then` branch of the `if`, or the body of the `while`.
+fn let_condition_scope(node: &TogiSyntaxNode) -> TextRange {
+  if let Some(parent) = node.parent() {
+    match parent.kind() {
+      TogiSyntaxKind::TOGI_IF_EXPRESSION => {
+        if let Some(if_expression) = togi_syntax::TogiIfExpression::cast(parent)
+          && let Ok(branch) = if_expression.then_branch()
+        {
+          return branch.syntax().text_range_with_trivia();
+        }
+      },
+      TogiSyntaxKind::TOGI_WHILE_STATEMENT => {
+        if let Some(while_statement) = togi_syntax::TogiWhileStatement::cast(parent)
+          && let Ok(body) = while_statement.body()
+        {
+          return body.syntax().text_range_with_trivia();
+        }
+      },
+      _ => {},
+    }
+  }
+  node.text_range_with_trivia()
+}
+
+/// The name range of the binding a reference at `pos` belongs to:
+/// the nearest preceding same-name shadow binding whose scope
+/// contains `pos`, or `None` when no local binding shadows the
+/// name there (the reference then reads an import or a module
+/// item).
+fn nearest_shadow_range(shadows: &[ShadowBinding], name: &str, pos: TextSize) -> Option<TextRange> {
+  shadows
+    .iter()
+    .filter(|shadow| {
+      shadow.name == name
+        && shadow.range.start() < pos
+        && shadow.effective <= pos
+        && shadow.scope.start() <= pos
+        && pos <= shadow.scope.end()
+    })
+    .max_by_key(|shadow| (shadow.effective, shadow.range.start()))
+    .map(|shadow| shadow.range)
+}
+
 pub fn enclosing_scope_range(node: &TogiSyntaxNode) -> TextRange {
   for ancestor in node.ancestors() {
     if matches!(
@@ -289,6 +504,7 @@ pub fn enclosing_scope_range(node: &TogiSyntaxNode) -> TextRange {
 }
 
 pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
+  let shadows = collect_shadow_bindings(root);
   for node in root.descendants() {
     if node.kind() != TogiSyntaxKind::TOGI_LET_STATEMENT {
       continue;
@@ -305,20 +521,21 @@ pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
       if ignored_name(&binding.name) {
         continue;
       }
-      // A bare PascalCase pattern name is a variant reference, not a
-      // binding (see the naming rule); nested snake_case names from a
-      // destructuring still count.
-      if binding.name.chars().next().is_some_and(char::is_uppercase) && !binding.name.contains('_')
-      {
-        continue;
-      }
+      // A PascalCase `let` name is a local binding like any other
+      // (the variant-reference reading applies to match arms, not
+      // `let`); the naming rule separately asks for camelCase.
       let after_let = let_range.end();
       let (scope_start, scope_end) = (scope.start(), scope.end());
+      // A reference counts for this binding only when it is the
+      // nearest same-name binding there: a later `let`, parameter,
+      // or pattern binding of the same name claims references
+      // after it instead of this one.
       let used = state.references.iter().any(|(name, range)| {
         *name == binding.name
           && range.start() >= after_let
           && range.start() >= scope_start
           && range.end() <= scope_end
+          && nearest_shadow_range(&shadows, &binding.name, range.start()) == Some(binding.range)
       });
       if !used {
         state.push(
@@ -345,7 +562,11 @@ pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
           .assignments
           .iter()
           .chain(state.mutating_calls.iter())
-          .any(|(name, range)| *name == binding.name && in_scope(range));
+          .any(|(name, range)| {
+            *name == binding.name
+              && in_scope(range)
+              && nearest_shadow_range(&shadows, &binding.name, range.start()) == Some(binding.range)
+          });
         if !mutated {
           state.push(
             LintDiagnostic::new(
@@ -368,16 +589,20 @@ pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
   }
 }
 
-pub fn check_unused_imports(state: &mut State) {
+pub fn check_unused_imports(root: &TogiSyntaxNode, state: &mut State) {
+  let shadows = collect_shadow_bindings(root);
   let imports = state.imports.clone();
   for import in &imports {
     if ignored_name(&import.local_name) {
       continue;
     }
-    let used = state
-      .references
-      .iter()
-      .any(|(name, _)| *name == import.local_name);
+    // A reference shadowed by a parameter or local
+    // binding of the same name reads that binding, not the
+    // import, so it does not count as an import use.
+    let used = state.references.iter().any(|(name, range)| {
+      *name == import.local_name
+        && nearest_shadow_range(&shadows, &import.local_name, range.start()).is_none()
+    });
     if !used {
       state.push(
         LintDiagnostic::new(

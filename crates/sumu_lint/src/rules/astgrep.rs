@@ -8,7 +8,7 @@ use crate::{
   LintDiagnostic,
   Severity,
   allow::State,
-  json::{Json, parse_json},
+  json::{Json, parse_json_strict},
   rules::architecture::{json_get, nearest_package_json},
 };
 
@@ -73,7 +73,8 @@ fn default_code(relative: &str) -> String {
 /// `togi.lint.rules` is a list of entries: a path string
 /// (`"./rules/no-panic.yaml"`, code `custom/no-panic`, error severity)
 /// or an object `{file, code?, severity?}` (`severity` is `"warning"`
-/// or `"error"`, defaulting to error). A package.json without a
+/// or `"error"`, defaulting to error; any other value is an error
+/// here, not coerced). A package.json without a
 /// `togi.lint.rules` section carries no ast-grep configuration and
 /// yields no rules and no errors.
 #[must_use]
@@ -81,8 +82,14 @@ pub fn ast_grep_rule_set_from_package_json(text: &str, dir: &Path) -> AstGrepRul
   let mut set = AstGrepRuleSet::default();
   let package_json = dir.join("package.json");
   let source = package_json.display().to_string();
-  let Some(parsed) = parse_json(text) else {
-    return set;
+  let parsed = match parse_json_strict(text) {
+    Ok(parsed) => parsed,
+    Err(error) => {
+      set
+        .errors
+        .push(format!("invalid ast-grep config in {source}: {error}"));
+      return set;
+    },
   };
   let Some(togi) = parsed
     .as_object()
@@ -115,8 +122,16 @@ pub fn ast_grep_rule_set_from_package_json(text: &str, dir: &Path) -> AstGrepRul
           _ => default_code(relative),
         };
         let severity = match json_get(fields, "severity") {
+          None => Severity::Error,
           Some(Json::String(text)) if text == "warning" => Severity::Warning,
-          _ => Severity::Error,
+          Some(Json::String(text)) if text == "error" => Severity::Error,
+          Some(value) => {
+            set.errors.push(format!(
+              "invalid ast-grep rule entry `togi.lint.rules[{index}]` in {source}: \
+               unknown severity `{value}` (expected \"warning\" or \"error\")"
+            ));
+            continue;
+          },
         };
         (relative.clone(), code, severity)
       },

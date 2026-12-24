@@ -246,7 +246,7 @@ impl PersistentCompiler {
   /// goes through `set_text` on the existing handle, and new
   /// files get a fresh handle.
   fn upsert(&mut self, abs: &Path, rel: &str) -> Result<(togi_db::SourceFile, String), String> {
-    let forced = self.invalidated.contains(abs);
+    let forced = self.invalidated.remove(abs);
     let mtime = fs::metadata(abs).ok().and_then(|meta| meta.modified().ok());
     let key = (abs.to_path_buf(), rel.to_owned());
     if let Some(cached) = self.files.get(&key)
@@ -289,4 +289,54 @@ struct GraphFile {
   rel: String,
   text: String,
   id: togi_db::SourceFile,
+}
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+
+  use super::*;
+
+  #[test]
+  fn invalidate_is_consumed_by_the_next_upsert() {
+    let nanos = SystemTime::now()
+      .duration_since(SystemTime::UNIX_EPOCH)
+      .map_or(0, |duration| duration.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+      "togi-napi-invalidate-test-{}-{nanos}",
+      std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let abs = dir.join("main.tg");
+    fs::write(&abs, "export fn value() -> Int = 1\n").expect("write fixture");
+
+    let mut compiler = PersistentCompiler::default();
+    compiler.upsert(&abs, "main.tg").expect("first upsert");
+    compiler.invalidate(&abs.display().to_string());
+    assert!(compiler.invalidated.contains(&abs));
+
+    compiler.upsert(&abs, "main.tg").expect("forced upsert");
+    // The invalidation is spent: later compiles trust the mtime
+    // fast path again instead of re-reading on every call.
+    assert!(
+      !compiler.invalidated.contains(&abs),
+      "invalidate must not stay sticky"
+    );
+    compiler.upsert(&abs, "main.tg").expect("cached upsert");
+    assert!(!compiler.invalidated.contains(&abs));
+
+    // `invalidate_all` still forces a re-read via cleared mtimes
+    // (and keeps salsa handles), independent of the set above.
+    compiler.invalidate_all();
+    assert!(compiler.invalidated.is_empty());
+    assert!(
+      compiler.files.values().all(|cached| cached.mtime.is_none()),
+      "invalidate_all clears cached mtimes"
+    );
+    compiler
+      .upsert(&abs, "main.tg")
+      .expect("upsert after invalidate_all");
+
+    let _ = fs::remove_dir_all(dir);
+  }
 }
