@@ -27,7 +27,24 @@ use ast_grep_core::{
   matcher::{Pattern, PatternBuilder, PatternError},
   source::{Doc, Edit, SgNode},
 };
-use togi_syntax::{FileKind, TogiSyntaxElement, TogiSyntaxKind, TogiSyntaxNode, TogiSyntaxToken};
+use togi_syntax::{
+  AstNode as _,
+  FileKind,
+  TogiBinaryExpression,
+  TogiCallExpression,
+  TogiFnDeclaration,
+  TogiForStatement,
+  TogiIfExpression,
+  TogiIndexExpression,
+  TogiLetStatement,
+  TogiMatchArm,
+  TogiMemberExpression,
+  TogiParameter,
+  TogiSyntaxElement,
+  TogiSyntaxKind,
+  TogiSyntaxNode,
+  TogiSyntaxToken,
+};
 
 /// The togi language for ast-grep: kinds come from [`TogiSyntaxKind`],
 /// metavariables use the `λ` expando because the togi lexer is happiest
@@ -452,6 +469,63 @@ fn kind_table() -> &'static BTreeMap<String, u16> {
   })
 }
 
+/// Field labels for the core kinds dispatched in
+/// `TogiNode::child_by_field_label`. A label's index is its field id:
+/// `field_to_id` and `child_by_field_id` are inverse over this table.
+/// Labels are the generated accessor names on those kinds (token
+/// accessors included, e.g. `operator`, `dot_token`).
+const FIELD_LABELS: &[&str] = &[
+  "callee",
+  "arguments",
+  "object",
+  "dot_token",
+  "member",
+  "type_arguments",
+  "l_brack_token",
+  "index",
+  "r_brack_token",
+  "let_token",
+  "pattern",
+  "type_annotation",
+  "eq_token",
+  "initializer",
+  "else_clause",
+  "attributes",
+  "export_token",
+  "fn_token",
+  "receiver",
+  "name",
+  "type_parameters",
+  "parameters",
+  "return_type",
+  "effects",
+  "body",
+  "guard",
+  "fat_arrow_token",
+  "comma_token",
+  "for_token",
+  "in_token",
+  "iterable",
+  "if_token",
+  "condition",
+  "then_branch",
+  "else_branch",
+  "left",
+  "operator",
+  "right",
+];
+
+fn field_id_for_label(label: &str) -> Option<u16> {
+  FIELD_LABELS
+    .iter()
+    .position(|&known| known == label)
+    .map(|index| u16::try_from(index).unwrap_or(u16::MAX))
+}
+
+fn field_label(field_id: u16) -> Option<&'static str> {
+  FIELD_LABELS.get(usize::from(field_id)).copied()
+}
+
 #[derive(Clone)]
 enum El {
   Node(TogiSyntaxNode),
@@ -480,11 +554,200 @@ impl TogiNode<'_> {
   fn elem(src: &Rc<str>, element: TogiSyntaxElement) -> Self {
     match element {
       TogiSyntaxElement::Node(node) => Self::node(node, src),
-      TogiSyntaxElement::Token(token) => Self {
-        el: El::Token(token),
-        src: src.clone(),
-        _marker: PhantomData,
+      TogiSyntaxElement::Token(token) => Self::token(token, src),
+    }
+  }
+
+  fn token(token: TogiSyntaxToken, src: &Rc<str>) -> Self {
+    Self {
+      el: El::Token(token),
+      src: src.clone(),
+      _marker: PhantomData,
+    }
+  }
+
+  fn wrap_node(&self, node: TogiSyntaxNode) -> Self {
+    Self::node(node, &self.src)
+  }
+
+  fn wrap_token(&self, token: TogiSyntaxToken) -> Self {
+    Self::token(token, &self.src)
+  }
+
+  /// The child for `label` on a core kind, via the generated node
+  /// accessors. Ungram slot indices are not child indices (absent
+  /// optionals are slot 255), so this dispatches by cast + accessor
+  /// rather than by position. Unknown kind or label yields `None`;
+  /// list fields (e.g. `arguments`, `parameters`) yield the list node.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one match arm per core kind, one line per accessor"
+  )]
+  fn child_by_field_label(&self, label: &str) -> Option<Self> {
+    let El::Node(node) = &self.el else {
+      return None;
+    };
+    let node = node.clone();
+    match node.kind() {
+      TogiSyntaxKind::TOGI_CALL_EXPRESSION => {
+        let call = TogiCallExpression::cast(node)?;
+        match label {
+          "callee" => call.callee().ok().map(|value| self.wrap_node(value.into())),
+          "arguments" => call
+            .arguments()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
       },
+      TogiSyntaxKind::TOGI_MEMBER_EXPRESSION => {
+        let member = TogiMemberExpression::cast(node)?;
+        match label {
+          "object" => member
+            .object()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "dot_token" => member.dot_token().ok().map(|value| self.wrap_token(value)),
+          "member" => member
+            .member()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "type_arguments" => member
+            .type_arguments()
+            .map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_INDEX_EXPRESSION => {
+        let index = TogiIndexExpression::cast(node)?;
+        match label {
+          "object" => index
+            .object()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "l_brack_token" => index
+            .l_brack_token()
+            .ok()
+            .map(|value| self.wrap_token(value)),
+          "index" => index.index().ok().map(|value| self.wrap_node(value.into())),
+          "r_brack_token" => index
+            .r_brack_token()
+            .ok()
+            .map(|value| self.wrap_token(value)),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_LET_STATEMENT => {
+        let stmt = TogiLetStatement::cast(node)?;
+        match label {
+          "let_token" => stmt.let_token().ok().map(|value| self.wrap_token(value)),
+          "pattern" => stmt
+            .pattern()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "type_annotation" => stmt
+            .type_annotation()
+            .map(|value| self.wrap_node(value.into())),
+          "eq_token" => stmt.eq_token().ok().map(|value| self.wrap_token(value)),
+          "initializer" => stmt
+            .initializer()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "else_clause" => stmt.else_clause().map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_FN_DECLARATION => {
+        let func = TogiFnDeclaration::cast(node)?;
+        match label {
+          "attributes" => func.attributes().map(|value| self.wrap_node(value.into())),
+          "export_token" => func.export_token().map(|value| self.wrap_token(value)),
+          "fn_token" => func.fn_token().ok().map(|value| self.wrap_token(value)),
+          "receiver" => func.receiver().map(|value| self.wrap_node(value.into())),
+          "name" => func.name().ok().map(|value| self.wrap_node(value.into())),
+          "type_parameters" => func
+            .type_parameters()
+            .map(|value| self.wrap_node(value.into())),
+          "parameters" => func
+            .parameters()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "return_type" => func.return_type().map(|value| self.wrap_node(value.into())),
+          "effects" => func.effects().map(|value| self.wrap_node(value.into())),
+          "body" => func.body().ok().map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_PARAMETER => {
+        let param = TogiParameter::cast(node)?;
+        match label {
+          "pattern" => param
+            .pattern()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "type_annotation" => param
+            .type_annotation()
+            .map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_MATCH_ARM => {
+        let arm = TogiMatchArm::cast(node)?;
+        match label {
+          "pattern" => arm.pattern().ok().map(|value| self.wrap_node(value.into())),
+          "guard" => arm.guard().map(|value| self.wrap_node(value.into())),
+          "fat_arrow_token" => arm
+            .fat_arrow_token()
+            .ok()
+            .map(|value| self.wrap_token(value)),
+          "body" => arm.body().ok().map(|value| self.wrap_node(value.into())),
+          "comma_token" => arm.comma_token().map(|value| self.wrap_token(value)),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_FOR_STATEMENT => {
+        let stmt = TogiForStatement::cast(node)?;
+        match label {
+          "for_token" => stmt.for_token().ok().map(|value| self.wrap_token(value)),
+          "pattern" => stmt
+            .pattern()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "in_token" => stmt.in_token().ok().map(|value| self.wrap_token(value)),
+          "iterable" => stmt
+            .iterable()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "body" => stmt.body().ok().map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_IF_EXPRESSION => {
+        let expr = TogiIfExpression::cast(node)?;
+        match label {
+          "if_token" => expr.if_token().ok().map(|value| self.wrap_token(value)),
+          "condition" => expr
+            .condition()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "then_branch" => expr
+            .then_branch()
+            .ok()
+            .map(|value| self.wrap_node(value.into())),
+          "else_branch" => expr.else_branch().map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      TogiSyntaxKind::TOGI_BINARY_EXPRESSION => {
+        let expr = TogiBinaryExpression::cast(node)?;
+        match label {
+          "left" => expr.left().ok().map(|value| self.wrap_node(value.into())),
+          "operator" => expr.operator().ok().map(|value| self.wrap_token(value)),
+          "right" => expr.right().ok().map(|value| self.wrap_node(value.into())),
+          _ => None,
+        }
+      },
+      _ => None,
     }
   }
 
@@ -618,16 +881,18 @@ impl<'r> SgNode<'r> for TogiNode<'r> {
     )
   }
 
-  fn field(&self, _name: &str) -> Option<Self> {
-    None
+  fn field(&self, name: &str) -> Option<Self> {
+    self.child_by_field_label(name)
   }
 
-  fn field_children(&self, _field_id: Option<u16>) -> impl Iterator<Item = Self> {
-    std::iter::empty()
+  fn field_children(&self, field_id: Option<u16>) -> impl Iterator<Item = Self> {
+    field_id
+      .and_then(|id| self.child_by_field_id(id))
+      .into_iter()
   }
 
-  fn child_by_field_id(&self, _field_id: u16) -> Option<Self> {
-    None
+  fn child_by_field_id(&self, field_id: u16) -> Option<Self> {
+    self.child_by_field_label(field_label(field_id)?)
   }
 }
 
@@ -687,8 +952,8 @@ impl Language for TogiLang {
     kind_table().get(kind).copied().unwrap_or(u16::MAX)
   }
 
-  fn field_to_id(&self, _field: &str) -> Option<u16> {
-    None
+  fn field_to_id(&self, field: &str) -> Option<u16> {
+    field_id_for_label(field)
   }
 
   fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
@@ -878,6 +1143,244 @@ mod tests {
     assert_eq!(env.get("Y"), Some(&"42".to_owned()));
     assert!(!env.contains_key("X"), "{env:?}");
     assert!(find_tg("foo(λX, $Y)", "fn main() {\n  foo(99, 42)\n}\n").is_none());
+  }
+
+  fn find_kind<'r>(node: &TogiNode<'r>, want: &str) -> Option<TogiNode<'r>> {
+    if <TogiNode<'_> as SgNode<'_>>::kind(node).as_ref() == want {
+      return Some(node.clone());
+    }
+    node.children().find_map(|child| find_kind(&child, want))
+  }
+
+  fn field_text(src: &str, parent_kind: &str, field: &str) -> Option<String> {
+    let doc = TogiDoc::new(src.to_owned(), FileKind::Tg);
+    let parent = find_kind(&doc.root_node(), parent_kind)?;
+    let child = parent.field(field)?;
+    Some(src[child.range()].to_owned())
+  }
+
+  #[test]
+  #[allow(
+    clippy::too_many_lines,
+    reason = "table-driven dispatch cases over the core kinds"
+  )]
+  fn field_dispatch_core_kinds_round_trips_through_ids() {
+    let lang = TogiLang::default();
+    // (source, parent kind, field, expected trimmed text)
+    let cases: &[(&str, &str, &str, &str)] = &[
+      (
+        "fn main() { foo(42) }\n",
+        "TOGI_CALL_EXPRESSION",
+        "callee",
+        "foo",
+      ),
+      (
+        "fn main() { foo(42, 43) }\n",
+        "TOGI_CALL_EXPRESSION",
+        "arguments",
+        "(42, 43)",
+      ),
+      (
+        "fn main() { let y = obj.member }\n",
+        "TOGI_MEMBER_EXPRESSION",
+        "object",
+        "obj",
+      ),
+      (
+        "fn main() { let y = obj.member }\n",
+        "TOGI_MEMBER_EXPRESSION",
+        "member",
+        "member",
+      ),
+      (
+        "fn main() { let y = obj.member }\n",
+        "TOGI_MEMBER_EXPRESSION",
+        "dot_token",
+        ".",
+      ),
+      (
+        "fn main() { let y = arr[idx] }\n",
+        "TOGI_INDEX_EXPRESSION",
+        "object",
+        "arr",
+      ),
+      (
+        "fn main() { let y = arr[idx] }\n",
+        "TOGI_INDEX_EXPRESSION",
+        "index",
+        "idx",
+      ),
+      (
+        "fn main() { let x = 1 }\n",
+        "TOGI_LET_STATEMENT",
+        "pattern",
+        "x",
+      ),
+      (
+        "fn main() { let x = 1 }\n",
+        "TOGI_LET_STATEMENT",
+        "initializer",
+        "1",
+      ),
+      ("fn foo(a) { a }\n", "TOGI_FN_DECLARATION", "name", "foo"),
+      (
+        "fn foo(a) { a }\n",
+        "TOGI_FN_DECLARATION",
+        "parameters",
+        "(a)",
+      ),
+      ("fn foo(a) { a }\n", "TOGI_FN_DECLARATION", "body", "{ a }"),
+      ("fn foo(a) { a }\n", "TOGI_PARAMETER", "pattern", "a"),
+      (
+        "fn main() { let y = match v { Some(x) => x, _ => 0 } }\n",
+        "TOGI_MATCH_ARM",
+        "pattern",
+        "Some(x)",
+      ),
+      (
+        "fn main() { let y = match v { Some(x) => x, _ => 0 } }\n",
+        "TOGI_MATCH_ARM",
+        "body",
+        "x",
+      ),
+      (
+        "fn main() { for item in items { print(item) } }\n",
+        "TOGI_FOR_STATEMENT",
+        "pattern",
+        "item",
+      ),
+      (
+        "fn main() { for item in items { print(item) } }\n",
+        "TOGI_FOR_STATEMENT",
+        "iterable",
+        "items",
+      ),
+      (
+        "fn main() { for item in items { print(item) } }\n",
+        "TOGI_FOR_STATEMENT",
+        "body",
+        "{ print(item) }",
+      ),
+      (
+        "fn main() { let y = if cond { 1 } }\n",
+        "TOGI_IF_EXPRESSION",
+        "condition",
+        "cond",
+      ),
+      (
+        "fn main() { let y = if cond { 1 } }\n",
+        "TOGI_IF_EXPRESSION",
+        "then_branch",
+        "{ 1 }",
+      ),
+      (
+        "fn main() { let y = a + b }\n",
+        "TOGI_BINARY_EXPRESSION",
+        "left",
+        "a",
+      ),
+      (
+        "fn main() { let y = a + b }\n",
+        "TOGI_BINARY_EXPRESSION",
+        "operator",
+        "+",
+      ),
+      (
+        "fn main() { let y = a + b }\n",
+        "TOGI_BINARY_EXPRESSION",
+        "right",
+        "b",
+      ),
+    ];
+    for &(src, parent_kind, field, expected) in cases {
+      assert_eq!(
+        field_text(src, parent_kind, field).as_deref(),
+        Some(expected),
+        "{parent_kind}.{field} in {src:?}"
+      );
+      // field_to_id -> child_by_field_id round-trip agrees with field().
+      let id = lang
+        .field_to_id(field)
+        .unwrap_or_else(|| panic!("known field {field}"));
+      let doc = TogiDoc::new(src.to_owned(), FileKind::Tg);
+      let parent = find_kind(&doc.root_node(), parent_kind).expect("parent kind present");
+      let by_id = parent.child_by_field_id(id).expect("child by id");
+      assert_eq!(&src[by_id.range()], expected, "{parent_kind}.{field} by id");
+      let by_name = parent.field(field).expect("child by name");
+      assert_eq!(by_id.kind(), by_name.kind());
+      assert_eq!(by_id.range(), by_name.range());
+      // field_children(Some(id)) yields the single child (list node once).
+      let children: Vec<_> = parent.field_children(Some(id)).collect();
+      assert_eq!(children.len(), 1, "{parent_kind}.{field} field_children");
+      assert_eq!(children[0].range(), by_id.range());
+    }
+    assert!(lang.field_to_id("no_such_field").is_none());
+  }
+
+  #[test]
+  fn field_optional_absence_and_unknowns_yield_none() {
+    // Absent optionals: no type annotation / return type / turbofish.
+    assert_eq!(
+      field_text(
+        "fn main() { let x = 1 }\n",
+        "TOGI_LET_STATEMENT",
+        "type_annotation"
+      ),
+      None
+    );
+    assert_eq!(
+      field_text("fn foo() { 1 }\n", "TOGI_FN_DECLARATION", "return_type"),
+      None
+    );
+    assert_eq!(
+      field_text("fn foo() { 1 }\n", "TOGI_FN_DECLARATION", "effects"),
+      None
+    );
+    assert_eq!(
+      field_text(
+        "fn main() { let y = obj.member }\n",
+        "TOGI_MEMBER_EXPRESSION",
+        "type_arguments"
+      ),
+      None
+    );
+    assert_eq!(
+      field_text("fn foo(a) { a }\n", "TOGI_PARAMETER", "type_annotation"),
+      None
+    );
+    assert_eq!(
+      field_text(
+        "fn main() { let y = match v { Some(x) => x, _ => 0 } }\n",
+        "TOGI_MATCH_ARM",
+        "guard"
+      ),
+      None
+    );
+    assert_eq!(
+      field_text(
+        "fn main() { let y = if cond { 1 } }\n",
+        "TOGI_IF_EXPRESSION",
+        "else_branch"
+      ),
+      None
+    );
+    // Unknown label / id and non-core kinds yield None / empty.
+    let lang = TogiLang::default();
+    let doc = TogiDoc::new("fn main() { foo(42) }\n".to_owned(), FileKind::Tg);
+    let call = find_kind(&doc.root_node(), "TOGI_CALL_EXPRESSION").expect("call present");
+    assert!(call.field("no_such_field").is_none());
+    assert!(call.child_by_field_id(u16::MAX).is_none());
+    assert_eq!(call.field_children(Some(u16::MAX)).count(), 0);
+    assert_eq!(call.field_children(None).count(), 0);
+    // A label that exists globally but not on this kind.
+    let callee_id = lang.field_to_id("callee").expect("callee id");
+    let binary_doc = TogiDoc::new("fn main() { let y = a + b }\n".to_owned(), FileKind::Tg);
+    let binary = find_kind(&binary_doc.root_node(), "TOGI_BINARY_EXPRESSION").expect("binary");
+    assert!(binary.child_by_field_id(callee_id).is_none());
+    // Token nodes have no fields.
+    let operator = binary.field("operator").expect("operator token");
+    assert!(operator.field("left").is_none());
+    assert!(operator.child_by_field_id(callee_id).is_none());
   }
 
   #[test]
