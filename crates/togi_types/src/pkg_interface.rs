@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde_json::Value as Json;
-use togi_db::{Db, Package, external_is_file, external_text};
+use togi_db::{Db, Package, dts_surface, external_is_file, external_text};
 
 use crate::ty::{DeclKey, EffectApp, EffectRow, Type};
 
@@ -952,77 +952,13 @@ fn fs_read_json(ctx: ExtCtx<'_>, path: &Path) -> Option<Json> {
 }
 
 fn interface_version(dts: &str) -> Option<u32> {
-  let after = dts.split("@togi-interface").nth(1)?;
-  let rest = after.trim_start();
-  let digits_len = rest.chars().take_while(char::is_ascii_digit).count();
-  if digits_len == 0 {
-    return None;
-  }
-  // Strict: the integer must be the whole token (`1.5` / `1x` are not `1`).
-  let next = rest.chars().nth(digits_len);
-  if next.is_some_and(|c| !(c.is_whitespace() || c == '*')) {
-    return None;
-  }
-  rest[.. digits_len].parse().ok()
+  dts_surface::interface_version(dts, true)
 }
 
-/// Whether `text` carries any `@togi` tag (the `@togi-interface`
-/// header itself does not count): a dependency whose tags survive
-/// while its version header was stripped still reads as a togi
-/// package that lost its precise interface.
-///
-/// Only tag-shaped occurrences count, as actually emitted: an
-/// `@togi` anchored at the start of a `/** … */` block (`/**
-/// @togi … */`, or a ` * @togi …` continuation line of a multiline
-/// block) and followed by a declaration signature (`fn`/`struct`/
-/// `enum`/`effect`/`type`, after any `#[…]` attributes). A bare
-/// `@togi` in prose (`Compiled with @togi.`) is not a tag and
-/// never triggers the upgrade warning on a plain dependency.
+/// Whether `text` carries any `@togi` tag; see
+/// `togi_db::dts_surface::has_togi_tags`.
 fn has_togi_tags(text: &str) -> bool {
-  let mut rest = text;
-  while let Some(relative) = rest.find("@togi") {
-    let index = text.len() - rest.len() + relative;
-    let after = &text[index + "@togi".len() ..];
-    if is_comment_anchored(text, index) && tag_body_is_signature(after) {
-      return true;
-    }
-    rest = after;
-  }
-  false
-}
-
-/// Whether the `@togi` at `index` is anchored to the start of a
-/// `/** … */` comment: right after the opening `/**` (with
-/// whitespace between), or after the `*` continuation marker of a
-/// multiline block's line.
-fn is_comment_anchored(text: &str, index: usize) -> bool {
-  let prefix = &text[.. index];
-  if !prefix.ends_with(|ch: char| ch.is_whitespace()) {
-    return false;
-  }
-  if prefix.trim_end().ends_with("/**") {
-    return true;
-  }
-  let line_start = prefix.rfind('\n').map_or(0, |at| at + 1);
-  prefix[line_start ..].trim() == "*"
-}
-
-/// Whether `after` (the text following `@togi`) carries a
-/// declaration signature as emitted: whitespace, any `#[…]`
-/// attributes, then one of the declaration keywords followed by
-/// whitespace.
-fn tag_body_is_signature(after: &str) -> bool {
-  if !after.starts_with(|ch: char| ch.is_whitespace()) {
-    return false;
-  }
-  let body = strip_attrs(after.trim_start());
-  ["fn", "struct", "enum", "effect", "type"]
-    .iter()
-    .any(|keyword| {
-      body
-        .strip_prefix(keyword)
-        .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_whitespace()))
-    })
+  dts_surface::has_togi_tags(text)
 }
 
 /// The one-time (per process, per `.d.ts`) upgrade warning for a
@@ -1054,45 +990,16 @@ fn warn_unreadable_interface(pkg: &str, dts: &Path) {
 
 /// Every `@togi fn …` tag body, in source order.
 fn fn_tag_signatures(dts: &str) -> Vec<String> {
-  tag_signatures(dts, "fn")
+  dts_surface::fn_tag_signatures(dts)
 }
 
 /// Every `@togi <keyword> …` tag body, in source order.
 fn tag_signatures(dts: &str, keyword: &str) -> Vec<String> {
-  let mut out = Vec::new();
-  let mut rest = dts;
-  while let Some(index) = rest.find("@togi") {
-    let after = &rest[index + "@togi".len() ..];
-    if after.starts_with('-')
-      || after
-        .chars()
-        .next()
-        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-    {
-      rest = after;
-      continue;
-    }
-    let line_end = after.find('\n').unwrap_or(after.len());
-    let comment_end = after.find("*/").unwrap_or(after.len());
-    let end = line_end.min(comment_end);
-    let text = after[.. end].trim().trim_start_matches('*').trim();
-    let body = strip_attrs(text);
-    if body.starts_with(keyword) && body[keyword.len() ..].starts_with(char::is_whitespace) {
-      out.push(text.to_owned());
-    }
-    rest = &after[end ..];
-  }
-  out
+  dts_surface::tag_signatures(dts, keyword)
 }
 
 fn strip_attrs(signature: &str) -> &str {
-  let mut body = signature.trim_start();
-  while let Some(rest) = body.strip_prefix("#[")
-    && let Some(end) = rest.find(']')
-  {
-    body = rest[end + 1 ..].trim_start();
-  }
-  body
+  dts_surface::strip_attrs(signature)
 }
 
 fn fn_signature_name(signature: &str) -> Option<String> {
@@ -1115,53 +1022,14 @@ fn fn_signature_name(signature: &str) -> Option<String> {
 
 // ---------- togi signature text -> Type ----------
 fn split_top_level(text: &str, sep: char) -> Vec<String> {
-  let mut parts = Vec::new();
-  let mut depth: i32 = 0;
-  let mut cur = String::new();
-  let mut prev: Option<char> = None;
-  for ch in text.chars() {
-    match ch {
-      '<' | '(' | '{' | '[' => {
-        depth += 1;
-        cur.push(ch);
-      },
-      '>' if prev == Some('-') => cur.push(ch),
-      '>' | ')' | '}' | ']' => {
-        depth -= 1;
-        cur.push(ch);
-      },
-      _ if ch == sep && depth <= 0 => {
-        parts.push(cur.trim().to_owned());
-        cur.clear();
-      },
-      _ => cur.push(ch),
-    }
-    prev = Some(ch);
-  }
-  if !cur.trim().is_empty() || parts.is_empty() {
-    parts.push(cur.trim().to_owned());
-  }
-  parts
+  dts_surface::split_top_level_trimmed(text, sep)
 }
 
 /// The text after the top-level ` with ` in `text`, if any.
 fn split_with(text: &str) -> (&str, Option<&str>) {
-  let mut depth: i32 = 0;
-  let bytes = text.as_bytes();
-  let mut i = 0;
-  while i < text.len() {
-    match bytes[i] {
-      b'<' | b'(' | b'{' | b'[' => depth += 1,
-      b'>' if i > 0 && bytes[i - 1] == b'-' => {},
-      b'>' | b')' | b'}' | b']' => depth -= 1,
-      _ if depth <= 0 && text[i ..].starts_with(" with ") => {
-        return (&text[.. i], Some(text[i + 6 ..].trim()));
-      },
-      _ => {},
-    }
-    i += text[i ..].chars().next().map_or(1, char::len_utf8);
-  }
-  (text, None)
+  dts_surface::find_top_level_str(text, " with ").map_or((text, None), |index| {
+    (&text[.. index], Some(text[index + 6 ..].trim()))
+  })
 }
 
 struct TypeCtx {
@@ -1308,38 +1176,11 @@ fn parse_type(text: &str, ctx: &TypeCtx) -> Type {
 }
 
 fn matching(text: &str, open: usize, open_ch: char, close_ch: char) -> Option<usize> {
-  let mut depth: i32 = 0;
-  let mut prev: Option<char> = None;
-  for (i, ch) in text.char_indices().skip_while(|(i, _)| *i < open) {
-    // The `>` of `->` (e.g. inside `Array<fn() -> Int>`) does not close `<…>`.
-    let is_arrow_gt = close_ch == '>' && ch == '>' && prev == Some('-');
-    if ch == open_ch {
-      depth += 1;
-    } else if ch == close_ch && !is_arrow_gt {
-      depth -= 1;
-      if depth == 0 {
-        return Some(i);
-      }
-    }
-    prev = Some(ch);
-  }
-  None
+  dts_surface::matching(text, open, open_ch, close_ch)
 }
 
 fn top_level_colon(text: &str) -> Option<usize> {
-  let mut depth: i32 = 0;
-  let mut prev: Option<char> = None;
-  for (i, ch) in text.char_indices() {
-    match ch {
-      '<' | '(' | '{' | '[' => depth += 1,
-      '>' if prev == Some('-') => {},
-      '>' | ')' | '}' | ']' => depth -= 1,
-      ':' if depth <= 0 => return Some(i),
-      _ => {},
-    }
-    prev = Some(ch);
-  }
-  None
+  dts_surface::find_top_level_arrow_aware(text, ':')
 }
 
 /// The type text of one parameter (`name: T`, `mut name: T`, or a
@@ -2638,7 +2479,7 @@ fn param_return_accepts_promise(
 }
 
 fn param_name(param: &str) -> Option<&str> {
-  let colon = find_top_level(param, ':')?;
+  let colon = dts_surface::find_top_level(param, ':')?;
   let name = param[.. colon]
     .trim()
     .trim_start_matches("...")
@@ -2652,60 +2493,9 @@ fn param_name(param: &str) -> Option<&str> {
 }
 
 fn param_type_of(param: &str) -> Option<&str> {
-  let colon = find_top_level(param, ':')?;
+  let colon = dts_surface::find_top_level(param, ':')?;
   let ty = param[colon + 1 ..].trim().trim_start_matches("...");
   Some(ty.trim())
-}
-
-/// The byte index of the first top-level `target` in `text`
-/// (depth over `()`, `[]`, `{}`, `<>`).
-fn find_top_level(text: &str, target: char) -> Option<usize> {
-  let mut depth: i32 = 0;
-  for (index, ch) in text.char_indices() {
-    match ch {
-      '(' | '[' | '{' | '<' => depth += 1,
-      ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
-      c if c == target && depth <= 0 => return Some(index),
-      _ => {},
-    }
-  }
-  None
-}
-
-/// The byte index of the top-level `=>` in a function type.
-fn find_top_level_arrow(text: &str) -> Option<usize> {
-  let mut depth: i32 = 0;
-  let chars: Vec<(usize, char)> = text.char_indices().collect();
-  for (position, (index, ch)) in chars.iter().enumerate() {
-    match ch {
-      '(' | '[' | '{' | '<' => depth += 1,
-      ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
-      '='
-        if depth <= 0
-          && chars
-            .get(position + 1)
-            .is_some_and(|(_, next)| *next == '>') =>
-      {
-        return Some(*index);
-      },
-      _ => {},
-    }
-  }
-  None
-}
-
-fn strip_outer_parens(mut text: &str) -> &str {
-  loop {
-    let text_trimmed = text.trim();
-    if text_trimmed.starts_with('(')
-      && let Some(close) = matching(text_trimmed, 0, '(', ')')
-      && text_trimmed[close + 1 ..].trim().is_empty()
-    {
-      text = &text_trimmed[1 .. close];
-    } else {
-      return text_trimmed;
-    }
-  }
 }
 
 /// Whether a function-type text's declared return accepts a
@@ -2714,18 +2504,18 @@ fn strip_outer_parens(mut text: &str) -> &str {
 /// the concrete `void` family, `None` for anything else (aliases,
 /// generics, `any`/`unknown`, non-function shapes).
 fn fn_type_return_accepts_promise(ty: &str) -> Option<bool> {
-  let ty = strip_outer_parens(ty.trim().trim_end_matches(';'));
-  let arrow = find_top_level_arrow(ty)?;
+  let ty = dts_surface::strip_outer_parens(ty.trim().trim_end_matches(';'));
+  let arrow = dts_surface::find_top_level_arrow(ty)?;
   let ret = ty[arrow + 2 ..].trim();
   for part in split_top_level(ret, '|') {
-    let part = strip_outer_parens(part.trim().trim_end_matches(';'));
+    let part = dts_surface::strip_outer_parens(part.trim().trim_end_matches(';'));
     if is_promise_name_start(part) {
       return Some(true);
     }
   }
   let ret_parts = split_top_level(ret, '|');
   let single = ret_parts.first().map_or(ret, |part| part.trim());
-  let single = strip_outer_parens(single.trim_end_matches(';'));
+  let single = dts_surface::strip_outer_parens(single.trim_end_matches(';'));
   match single {
     "void" | "undefined" | "null" | "never" | "number" | "string" | "boolean" | "bigint"
     | "symbol" | "object" => Some(false),
