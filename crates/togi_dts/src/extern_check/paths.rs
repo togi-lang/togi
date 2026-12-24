@@ -65,11 +65,9 @@ pub(super) fn is_ident(name: &str) -> bool {
 }
 
 pub(super) fn key_text(name: &str) -> String {
-  if is_ident(name) {
-    name.to_owned()
-  } else {
-    quote_string(name)
-  }
+  // The shared record-key spelling (`crate::ts_render`); kept as
+  // this module's entry point for its existing callers.
+  crate::ts_render::ts_record_key(name)
 }
 
 /// A double-quoted, escaped string literal.

@@ -6,173 +6,81 @@ use super::{
   effects::substitute_effect_args,
   util::{key, param_name},
 };
+use crate::ts_render::{TsTypeSink, render_ts_type, ts_record_key};
+
+/// The `.d.ts` emission policy for the shared renderer
+/// (`crate::ts_render`); see `TsTypeSink` for the numbered
+/// divergences this choice fixes.
+struct EmitSink<'c>(&'c Ctx<'c>);
+
+impl TsTypeSink for EmitSink<'_> {
+  fn depth_cap(&self) -> Option<usize> {
+    None
+  }
+
+  fn param_text(&self, name: &str) -> String {
+    name.to_owned()
+  }
+
+  fn wrap_union(&self, _nested: bool, _parts_len: usize) -> bool {
+    false
+  }
+
+  fn option_symbol_on_nested(&self) -> bool {
+    // ADR-0015: `Some(None)` is the `Symbol.for('togi.none:1')`
+    // marker at runtime, so the union must include `symbol` —
+    // flattening to `T | undefined` would let a strict consumer
+    // narrow that symbol to `T`.
+    true
+  }
+
+  fn option_symbol_on_unit(&self) -> bool {
+    true
+  }
+
+  fn ref_text(&self, inner: &str) -> String {
+    // The shared mutable cell is a plain `{ value: T }` object.
+    format!("{{ value: {inner} }}")
+  }
+
+  fn jsx_text(&self) -> String {
+    // `Jsx` is the configured JSX runtime's element type
+    // (ADR-0018). With a `jsxImportSource` configured, name that
+    // runtime's `JSX.Element` (imported in `import_lines`) so
+    // `.tsx` consumers can use the component as JSX. Without one,
+    // render self-contained `unknown` (never `any`, like `Extern`)
+    // so the declaration file stays valid under `tsc --strict`
+    // with no JSX runtime types installed.
+    if self.0.jsx_import_source.is_some() {
+      self.0.jsx_used.set(true);
+      format!("{}.Element", self.0.jsx_alias)
+    } else {
+      "unknown".to_owned()
+    }
+  }
+
+  fn handlers_suffix(&self, effects: &EffectRow) -> Option<String> {
+    self.0.handlers_type(effects)
+  }
+
+  fn fn_ret_nested(&self, promised: bool) -> bool {
+    promised
+  }
+
+  fn nominal_name(&self, decl: &DeclKey) -> Option<String> {
+    Some(self.0.ts_name(decl))
+  }
+
+  fn record_key(&self, name: &str) -> String {
+    ts_record_key(name)
+  }
+}
 
 impl Ctx<'_> {
   /// Renders a lowered type as TypeScript. `nested` parenthesizes
   /// function types (generic arguments, union members).
   pub(super) fn ty(&self, ty: &Type, nested: bool) -> String {
-    match ty.data() {
-      TypeData::Never => "never".to_owned(),
-      TypeData::Unknown | TypeData::Extern | TypeData::Var(_) => "unknown".to_owned(),
-      TypeData::Unit => "void".to_owned(),
-      TypeData::Bool => "boolean".to_owned(),
-      TypeData::Number | TypeData::Int => "number".to_owned(),
-      TypeData::BigInt => "bigint".to_owned(),
-      TypeData::Str => "string".to_owned(),
-      TypeData::Array(elem) => format!("Array<{}>", self.ty(elem, true)),
-      TypeData::Map(key, value) => {
-        format!("Map<{}, {}>", self.ty(key, true), self.ty(value, true))
-      },
-      TypeData::Set(elem) => format!("Set<{}>", self.ty(elem, true)),
-      TypeData::Promise(inner) => format!("Promise<{}>", self.ty(inner, true)),
-      TypeData::Tuple(elems) => {
-        let elems: Vec<String> = elems.iter().map(|elem| self.ty(elem, true)).collect();
-        format!("[{}]", elems.join(", "))
-      },
-      TypeData::Function {
-        params,
-        ret,
-        effects,
-      } => {
-        let mut texts: Vec<String> = params
-          .iter()
-          .enumerate()
-          .map(|(index, param)| format!("arg{index}: {}", self.ty(param, true)))
-          .collect();
-        if let Some(handlers) = self.handlers_type(effects) {
-          texts.push(format!("handlers: {handlers}"));
-        }
-        let rendered = format!(
-          "({}) => {}",
-          texts.join(", "),
-          self.promise_ret(ret, effects)
-        );
-        if nested {
-          format!("({rendered})")
-        } else {
-          rendered
-        }
-      },
-      TypeData::Record { fields, .. } =>
-        if fields.is_empty() {
-          "{}".to_owned()
-        } else {
-          let members: Vec<String> = fields
-            .iter()
-            .map(|(name, field_ty)| format!("{}: {}", key(name), self.ty(field_ty, false)))
-            .collect();
-          format!("{{ {} }}", members.join("; "))
-        },
-      TypeData::Nominal { decl, args, .. } => self.nominal(decl, args),
-      TypeData::Param { name, .. } => name.clone(),
-      TypeData::Literal(text) => text.trim().to_owned(),
-      TypeData::Union(members) => {
-        let mut parts: Vec<String> = Vec::new();
-        for member in members {
-          let part = self.ty(member, true);
-          if !parts.contains(&part) {
-            parts.push(part);
-          }
-        }
-        parts.join(" | ")
-      },
-    }
-  }
-
-  /// A nominal application: `Option`/`Result` get their ADR-0015
-  /// shapes, everything else is its (possibly imported) name.
-  pub(super) fn nominal(&self, decl: &DeclKey, args: &[Type]) -> String {
-    if decl.module == "core" && decl.name == "Jsx" {
-      // `Jsx` is the configured JSX runtime's element type (ADR-0018).
-      // With a `jsxImportSource` configured, name that runtime's
-      // `JSX.Element` (imported in `import_lines`) so `.tsx`
-      // consumers can use the component as JSX. Without one, render
-      // self-contained `unknown` (never `any`, like `Extern`) so the
-      // declaration file stays valid under `tsc --strict` with no
-      // JSX runtime types installed.
-      if self.jsx_import_source.is_some() {
-        self.jsx_used.set(true);
-        return format!("{}.Element", self.jsx_alias);
-      }
-      return "unknown".to_owned();
-    }
-    if decl.module == "core" && decl.name == "Option" {
-      let inner = args.first().cloned().unwrap_or_else(Type::unknown);
-      let mut parts = self.option_parts(&inner);
-      if !parts.iter().any(|part| part == "undefined") {
-        parts.push("undefined".to_owned());
-      }
-      return parts.join(" | ");
-    }
-    if decl.module == "core" && decl.name == "JsArray" {
-      // ADR-0024: a live JS array is a plain TS `Array<T>` at the
-      // declaration boundary (the `@togi` tag keeps the exact
-      // `JsArray<T>` for togi readers); emitting the nominal name
-      // would be an undefined TS name downstream.
-      let inner = args.first().cloned().unwrap_or_else(Type::unknown);
-      return format!("Array<{}>", self.ty(&inner, true));
-    }
-    if decl.module == "core" && decl.name == "JsMap" {
-      // As `JsArray`: the runtime object is a JS `Map`, declared
-      // `Map<K, V>` (the `@togi` tag keeps `JsMap<K, V>`).
-      let key = args.first().cloned().unwrap_or_else(Type::unknown);
-      let value = args.get(1).cloned().unwrap_or_else(Type::unknown);
-      return format!("Map<{}, {}>", self.ty(&key, true), self.ty(&value, true));
-    }
-    if decl.module == "core" && decl.name == "Ref" {
-      // The shared mutable cell is a plain `{ value: T }` object.
-      let inner = args.first().cloned().unwrap_or_else(Type::unknown);
-      return format!("{{ value: {} }}", self.ty(&inner, true));
-    }
-    if decl.module == "core" && decl.name == "Result" {
-      let ok = args.first().cloned().unwrap_or_else(Type::unknown);
-      let err = args.get(1).cloned().unwrap_or_else(Type::unknown);
-      return format!(
-        "{{ readonly ok: true; readonly value: {} }} | {{ readonly ok: false; readonly error: {} }}",
-        self.ty(&ok, true),
-        self.ty(&err, true)
-      );
-    }
-    let name = self.ts_name(decl);
-    if args.is_empty() {
-      name
-    } else {
-      let args: Vec<String> = args.iter().map(|arg| self.ty(arg, true)).collect();
-      format!("{name}<{}>", args.join(", "))
-    }
-  }
-
-  /// The union parts of an `Option<T>` payload. When `T` may itself
-  /// be empty (a nested `Option` or `()`), `Some(None)` is the
-  /// `Symbol.for('togi.none:1')` marker at runtime (ADR-0015), so
-  /// the union must include `symbol` — flattening to `T | undefined`
-  /// would let a strict consumer narrow that symbol to `T`.
-  pub(super) fn option_parts(&self, ty: &Type) -> Vec<String> {
-    if let TypeData::Nominal { decl, args, .. } = ty.data()
-      && decl.module == "core"
-      && decl.name == "Option"
-    {
-      let inner = args.first().cloned().unwrap_or_else(Type::unknown);
-      let mut parts = self.option_parts(&inner);
-      if !parts.iter().any(|part| part == "symbol") {
-        parts.push("symbol".to_owned());
-      }
-      if !parts.iter().any(|part| part == "undefined") {
-        parts.push("undefined".to_owned());
-      }
-      return parts;
-    }
-    if matches!(ty.data(), TypeData::Unit) {
-      // `Option<()>` (and any other empty-carrying payload): `()` is
-      // `void` here, but `Some(())` is the marker symbol, not
-      // `undefined`, so include `symbol` alongside.
-      let mut parts = vec![self.ty(ty, true)];
-      if !parts.iter().any(|part| part == "symbol") {
-        parts.push("symbol".to_owned());
-      }
-      return parts;
-    }
-    vec![self.ty(ty, true)]
+    render_ts_type(&EmitSink(self), ty, nested)
   }
 
   /// The trailing `handlers` parameter type for a row needing

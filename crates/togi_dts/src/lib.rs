@@ -24,6 +24,7 @@ pub mod extern_check;
 /// Parsing ADR-0028 `@togi` interface tags back from `.d.ts` text.
 pub mod interface;
 pub mod shadow;
+mod ts_render;
 
 pub use crate::{
   emit::emit_dts,

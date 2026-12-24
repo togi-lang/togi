@@ -148,6 +148,22 @@ fn emits_aliases_option_result_and_primitives() {
   assert!(!dts.contains("any"), "{dts}");
 }
 
+/// `Option<()>` in `.d.ts` emission (ADR-0015): `Some(())` is the
+/// runtime none-marker symbol, not `undefined`, so the union names
+/// `symbol` alongside `void` (pinned before the shared-renderer
+/// extraction; the shadow renderer intentionally differs).
+#[test]
+fn emits_option_unit_with_symbol() {
+  let dts = emit(
+    "export fn f(x: Option<()>, y: Option<Option<Int>>) -> Option<()> = None\n",
+    &[],
+  )
+  .unwrap();
+  assert!(dts.contains("x: void | symbol | undefined"), "{dts}");
+  assert!(dts.contains("y: number | symbol | undefined"), "{dts}");
+  assert!(dts.contains("): void | symbol | undefined;"), "{dts}");
+}
+
 #[test]
 fn emits_jsx_as_unknown() {
   // `Jsx` (ADR-0018) renders self-contained: `unknown`, never `any`

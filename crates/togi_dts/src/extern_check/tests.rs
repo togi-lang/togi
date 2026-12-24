@@ -1,7 +1,11 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::{
+  path::Path,
+  sync::atomic::{AtomicU32, Ordering},
+};
 
 use togi_db::{Database, Package, SourceFile};
 use togi_syntax::FileKind;
+use togi_types::Type;
 
 use super::{EXTERN_TYPE_ERROR_CODE, check_module_externs};
 
@@ -1876,5 +1880,37 @@ fn use_ref_none_passes_input_ref() {
   assert!(
     diagnostics.is_empty(),
     "useRef(None) input ref must pass, got {diagnostics:?}"
+  );
+}
+
+/// The shadow spelling of a type, via a checker over an empty module.
+fn shadow_text(ty: &Type, generics: &[String], nested: bool) -> String {
+  let db = Database::default();
+  let file = SourceFile::new(&db, "main.tg".to_owned(), String::new(), FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let checker = super::ModuleChecker::new(&db, package, file, Path::new("."));
+  checker.ts_type(ty, generics, nested)
+}
+
+/// Shadow `Option` policy (pinned before the shared-renderer
+/// extraction; `.d.ts` emission intentionally differs): recursion
+/// only, no `symbol` part, nested unions parenthesized.
+#[test]
+fn shadow_option_spellings() {
+  assert_eq!(
+    shadow_text(&Type::option(Type::option(Type::string())), &[], false),
+    "string | undefined"
+  );
+  assert_eq!(
+    shadow_text(&Type::option(Type::unit()), &[], false),
+    "void | undefined"
+  );
+  assert_eq!(
+    shadow_text(&Type::option(Type::string()), &[], true),
+    "(string | undefined)"
+  );
+  assert_eq!(
+    shadow_text(&Type::array(Type::option(Type::string())), &[], false),
+    "Array<(string | undefined)>"
   );
 }
