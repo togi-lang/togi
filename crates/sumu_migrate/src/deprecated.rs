@@ -84,7 +84,7 @@ pub fn deprecated_replacements_edits(source: &str, kind: FileKind) -> Vec<Edit> 
   }
   let bindings = collect_shadow_bindings(&root, ShadowBindingOptions {
     include_bogus_owner: true,
-    skip_variant_refs: false,
+    skip_variant_refs: true,
   });
   let mut edits = Vec::new();
   for node in root.descendants() {
@@ -293,7 +293,7 @@ fn cross_file_edits(
 ) -> Vec<Edit> {
   let bindings = collect_shadow_bindings(root, ShadowBindingOptions {
     include_bogus_owner: true,
-    skip_variant_refs: false,
+    skip_variant_refs: true,
   });
   let local_decls = top_level_fn_names(root);
   let bound_names = bound_names(root);

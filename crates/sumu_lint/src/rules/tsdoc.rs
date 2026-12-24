@@ -134,7 +134,7 @@ pub fn check_tsdoc(root: &TogiSyntaxNode, imported: &ImportedDeprecated, state: 
   }
   let bindings = collect_shadow_bindings(root, ShadowBindingOptions {
     include_bogus_owner: false,
-    skip_variant_refs: false,
+    skip_variant_refs: true,
   });
   check_tagged_calls(root, &deprecated, &throws, imported, &bindings, state);
 }

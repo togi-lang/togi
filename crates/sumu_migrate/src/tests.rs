@@ -294,6 +294,52 @@ fn deprecated_replacements_skip_sites_where_the_replacement_is_shadowed() {
 }
 
 #[test]
+fn deprecated_replacements_ignore_variant_ref_shadowing_of_replacement() {
+  // ADR-0008: a bare PascalCase name in a match-arm or
+  // `if let` pattern is a variant/constant reference, not a
+  // binding, so it does not shadow the replacement name and the
+  // rewrite proceeds (aligned with the lint warning). Before
+  // alignment these sites were skipped as shadowed.
+  let match_arm = "/** @deprecated use NewThing instead */\n\
+                   export fn oldFn(x: Int) -> Int = x\n\
+                   export fn NewThing(x: Int) -> Int = x * 10\n\
+                   export fn useIt(v: Int) -> Int {\n  \
+                   match v {\n    NewThing => oldFn(1),\n    _ => 0,\n  }\n}\n";
+  let result =
+    apply_migration("deprecated-replacements", match_arm, FileKind::Tg).expect("known migration");
+  assert_eq!(result.edits, 1, "{}", result.output);
+  assert!(
+    result.output.contains("NewThing => NewThing(1)"),
+    "{}",
+    result.output
+  );
+
+  let if_let = "/** @deprecated use NewThing instead */\n\
+                export fn oldFn(x: Int) -> Int = x\n\
+                export fn NewThing(x: Int) -> Int = x * 10\n\
+                export fn useIt(maybe: Int) -> Int {\n  \
+                if let NewThing = maybe { oldFn(1) } else { 0 }\n}\n";
+  let result =
+    apply_migration("deprecated-replacements", if_let, FileKind::Tg).expect("known migration");
+  assert_eq!(result.edits, 1, "{}", result.output);
+  assert!(
+    result.output.contains("{ NewThing(1) }"),
+    "{}",
+    result.output
+  );
+
+  // A PascalCase `let` name still binds (as in the lint rule and
+  // the unused-binding rule), so the rewrite stays suppressed.
+  let let_bound = "/** @deprecated use NewThing instead */\n\
+                   export fn oldFn(x: Int) -> Int = x\n\
+                   export fn NewThing(x: Int) -> Int = x * 10\n\
+                   export fn useIt() -> Int {\n  let NewThing = 1\n  oldFn(2)\n}\n";
+  let result =
+    apply_migration("deprecated-replacements", let_bound, FileKind::Tg).expect("known migration");
+  assert!(!result.changed, "{}", result.output);
+}
+
+#[test]
 fn deprecated_replacements_ignore_nested_fn_tags() {
   // A block-local `@deprecated fn` must not rewrite sibling calls to
   // a same-named import (nor the nested call itself, file-globally).

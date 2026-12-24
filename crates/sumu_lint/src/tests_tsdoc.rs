@@ -255,6 +255,60 @@ fn if_let_shadowed_calls_are_clean_but_else_calls_warn() {
 }
 
 #[test]
+fn variant_ref_patterns_do_not_shadow_deprecated_calls() {
+  // ADR-0008: a bare PascalCase name in a match-arm or
+  // `if let` pattern is a variant/constant reference, not a
+  // binding, so it does not shadow the deprecated callee there.
+  // (Alignment with `sumu/unused-binding`; before alignment these
+  // collected the name as a binding and over-suppressed.)
+  let match_arm = "/** @deprecated use newFn instead */\n\
+                   export fn OldFn(x: Int) -> Int = x\n\
+                   export fn newFn(x: Int) -> Int = x\n\
+                   export fn useIt(v: Int) -> Int {\n  \
+                   match v {\n    OldFn => OldFn(1),\n    _ => 0,\n  }\n}\n";
+  let diags = lint(match_arm, "main.tg");
+  assert!(
+    diags.iter().any(|diag| diag.code == DEPRECATED_CODE),
+    "{diags:?}"
+  );
+
+  let if_let = "/** @deprecated use newFn instead */\n\
+                export fn OldFn(x: Int) -> Int = x\n\
+                export fn newFn(x: Int) -> Int = x\n\
+                export fn useIt(maybe: Int) -> Int {\n  \
+                if let OldFn = maybe { OldFn(1) } else { 0 }\n}\n";
+  let diags = lint(if_let, "main.tg");
+  assert!(
+    diags.iter().any(|diag| diag.code == DEPRECATED_CODE),
+    "{diags:?}"
+  );
+
+  // A lowercase match-arm binding still shadows the callee.
+  let lower = "/** @deprecated use newFn instead */\n\
+               export fn oldFn(x: Int) -> Int = x\n\
+               export fn newFn(x: Int) -> Int = x\n\
+               export fn useIt(v: Int) -> Int {\n  \
+               match v {\n    oldFn => oldFn(1),\n    _ => 0,\n  }\n}\n";
+  let diags = lint(lower, "main.tg");
+  assert!(
+    diags.iter().all(|diag| diag.code != DEPRECATED_CODE),
+    "{diags:?}"
+  );
+
+  // A PascalCase `let` name is a local binding like any other
+  // (matching the unused-binding rule), so it still shadows.
+  let let_bound = "/** @deprecated use newFn instead */\n\
+                   export fn OldFn(x: Int) -> Int = x\n\
+                   export fn newFn(x: Int) -> Int = x\n\
+                   export fn useIt() -> Int {\n  let OldFn = 1\n  OldFn(2)\n}\n";
+  let diags = lint(let_bound, "main.tg");
+  assert!(
+    diags.iter().all(|diag| diag.code != DEPRECATED_CODE),
+    "{diags:?}"
+  );
+}
+
+#[test]
 fn nested_fn_shadowed_calls_are_clean_but_outside_scope_warns() {
   let source = "/** @deprecated use newFn instead */\n\
                 export fn oldFn(x: Int) -> Int = x\n\
