@@ -7,6 +7,7 @@
 //! the same queries once; the LSP will keep one database alive between edits.
 
 pub mod diagnostic;
+pub mod dts_surface;
 pub mod external;
 pub mod manifest;
 
