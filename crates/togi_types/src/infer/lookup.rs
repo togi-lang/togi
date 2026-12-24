@@ -5034,10 +5034,9 @@ mod promise_verdict_characterization_tests {
     assert_eq!(dts_ret_verdict("Custom"), None);
     assert_eq!(dts_ret_verdict("number | Promise<void>"), Some(true));
     assert_eq!(dts_ret_verdict("Promise<void> | Custom"), Some(true));
-    // Pre-unification pin of the bare-prefix bug: `PromiseFoo`
-    // currently counts as `Promise` on this path (fixed by the
-    // boundary unification in a later commit).
-    assert_eq!(dts_ret_verdict("PromiseFoo<void>"), Some(true));
+    // Boundary fix: `PromiseFoo` is not `Promise` (was `Some(true)`
+    // under the lookup path's bare-prefix test before unification).
+    assert_eq!(dts_ret_verdict("PromiseFoo<void>"), None);
     assert_eq!(dts_ret_verdict("PromiseLike<void>"), Some(true));
   }
 

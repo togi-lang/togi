@@ -491,16 +491,6 @@ pub fn is_promise_name_start(text: &str) -> bool {
   false
 }
 
-/// Whether a returned type text is a `Promise` name under `mode`
-/// (the lookup mode historically used a bare prefix test; see
-/// [`PromiseUnionMode`]).
-fn is_promise_name_for_mode(text: &str, mode: PromiseUnionMode) -> bool {
-  match mode {
-    PromiseUnionMode::AllVoid => text.starts_with("PromiseLike") || text.starts_with("Promise"),
-    PromiseUnionMode::AnyPromiseFirst => is_promise_name_start(text),
-  }
-}
-
 /// The `Promise`-acceptance verdict for a declared return type text.
 ///
 /// `Some(true)` when any top-level union member is a
@@ -515,7 +505,7 @@ pub fn return_accepts_promise(ret: &str, mode: PromiseUnionMode) -> Option<bool>
       let parts = split_top_level(ret, '|');
       for part in &parts {
         let part = strip_outer_parens(part.trim().trim_end_matches(';'));
-        if is_promise_name_for_mode(part, mode) {
+        if is_promise_name_start(part) {
           return Some(true);
         }
       }
@@ -537,7 +527,7 @@ pub fn return_accepts_promise(ret: &str, mode: PromiseUnionMode) -> Option<bool>
           continue;
         }
         saw = true;
-        if is_promise_name_for_mode(part, mode) {
+        if is_promise_name_start(part) {
           return Some(true);
         }
         let token: String = part
@@ -879,6 +869,9 @@ mod tests {
       return_accepts_promise("Custom | PromiseLike<void>", any_first),
       Some(true)
     );
+    // Boundary: `PromiseFoo` is not `Promise` under either mode.
+    assert_eq!(return_accepts_promise("PromiseFoo<void>", all_void), None);
+    assert_eq!(return_accepts_promise("PromiseFoo<void>", any_first), None);
     // The boundary-aware name test itself.
     assert!(is_promise_name_start("Promise<void>"));
     assert!(is_promise_name_start("Promise"));
