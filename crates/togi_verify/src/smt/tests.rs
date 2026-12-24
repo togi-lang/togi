@@ -119,6 +119,7 @@ fn manual_function(
     refinements: Vec::new(),
     loop_invariants: Vec::new(),
     callee_contracts: Vec::new(),
+    callee_imports: std::collections::BTreeMap::new(),
   }
 }
 
@@ -482,9 +483,15 @@ fn requires_satisfiability_script_and_mock_verdicts() {
 }
 
 fn contract(name: &str, requires: Vec<VExpr>, ensures: Vec<VExpr>) -> VContract {
+  contract_in("main.tg", name, requires, ensures)
+}
+
+fn contract_in(file: &str, name: &str, requires: Vec<VExpr>, ensures: Vec<VExpr>) -> VContract {
   VContract {
     names: vec![name.to_owned()],
+    file: file.to_owned(),
     function: name.to_owned(),
+    imports: std::collections::BTreeMap::new(),
     params: vec![("x".to_owned(), VType::Int)],
     requires,
     ensures,
@@ -759,5 +766,129 @@ fn let_bound_overflow_guard_stays_inside_let_scope() {
       "(let ((y (abs_val x))) (and (>= (+ y 1) (- 9007199254740991)) (<= (+ y 1) 9007199254740991)))"
     ),
     "overflow guard inside the let scope:\n{script}"
+  );
+}
+
+/// Item 3: a `let` shadowing an `Int` parameter must not turn the
+/// let's (computed, out-of-range) value into a safe-range
+/// *hypothesis* — that asserted the shadowed value in range and
+/// proved even `#[ensures(false)]` vacuously. The shadowed operand
+/// contributes only scoped goal conditions; the script is sat, not
+/// unsat, so the false ensures must not prove.
+#[test]
+fn shadowed_int_param_is_not_a_safe_range_hypothesis() {
+  let source = "#[ensures(false)]\n\
+                fn unsound(x: Int) -> Int {\n\
+                  let x = 9007199254740991 + 1\n\
+                  x + 0\n\
+                }\n";
+  let function = lower(source, "unsound");
+  let script = emit_proof_obligation(&function, &function.ensures[0].expr.clone().unwrap())
+    .expect("obligation emits");
+  assert!(
+    !script.contains("(assert (let ((x (+ 9007199254740991 1)))"),
+    "shadowed x range must not be asserted as a hypothesis:\n{script}"
+  );
+  let solver = Z3Solver::default();
+  match solver.check(&script) {
+    SolverResult::Unavailable(_) | SolverResult::Sat(_) => {},
+    other => panic!("false ensures over shadowed x must not prove, got {other:?}:\n{script}"),
+  }
+}
+
+/// Item 3 (context capture): a branch condition reading the outer
+/// parameter `x` must stay outside an inner `let x` binder in the
+/// scoped range conditions, or the binder captures it.
+#[test]
+fn branch_context_stays_outside_shadowing_let_binder() {
+  let source = "#[ensures(result >= 0)]\n\
+                fn f(x: Int) -> Int = if x > 0 {\n\
+                  let x = 9007199254740991 + 1\n\
+                  x + 0\n\
+                } else { 0 }\n";
+  let function = lower(source, "f");
+  let script = emit_proof_obligation(&function, &function.ensures[0].expr.clone().unwrap())
+    .expect("obligation emits");
+  assert!(
+    script.contains("(=> (> x 0) (let ((x (+ 9007199254740991 1)))"),
+    "context outside the shadowing binder:\n{script}"
+  );
+  assert!(
+    !script.contains("(let ((x (+ 9007199254740991 1))) (=> (> x 0)"),
+    "context must not be captured by the shadowing binder:\n{script}"
+  );
+}
+
+/// Item 4: arithmetic containing a call still owes its safe-range
+/// goal — skipping call-containing nodes let `big(x) + 1` overflow
+/// at `2^53` unproved. The call is declared (existing
+/// `declare_calls` support) and the range conjunct names its term.
+#[test]
+fn arithmetic_containing_call_owes_safe_range_goal() {
+  let function = manual_function(
+    vec![("x".to_owned(), VType::Int)],
+    VType::Int,
+    bin(
+      VBinaryOp::Add,
+      call("big", vec![var("x")]),
+      VExpr::IntLit(1),
+    ),
+    Vec::new(),
+    vec![clause(
+      "ensures",
+      bin(VBinaryOp::Gt, var("result"), var("x")),
+    )],
+  );
+  let script = emit_proof_obligation(&function, &function.ensures[0].expr.clone().unwrap())
+    .expect("obligation emits");
+  assert!(script.contains("(declare-fun big"), "{script}");
+  assert!(
+    script.contains("(<= (+ (big x) 1) 9007199254740991)"),
+    "call arithmetic range goal:\n{script}"
+  );
+  let solver = Z3Solver::default();
+  match solver.check(&script) {
+    SolverResult::Unavailable(_) | SolverResult::Sat(_) => {},
+    other => panic!("unconstrained call result must not prove, got {other:?}:\n{script}"),
+  }
+}
+
+/// Item 5 (contract registry): two files declaring a same-named
+/// callee keep separate contracts; a call site resolves by
+/// `(file, name)` identity, never the first bare-name match.
+#[test]
+fn same_named_contracts_resolve_by_file_identity() {
+  let mut function = manual_function(
+    vec![("x".to_owned(), VType::Int)],
+    VType::Int,
+    call("tick", vec![var("x")]),
+    Vec::new(),
+    vec![clause(
+      "ensures",
+      bin(VBinaryOp::Gt, var("result"), var("x")),
+    )],
+  );
+  function.file = "b.tg".to_owned();
+  function.callee_contracts = vec![
+    contract_in("a.tg", "tick", Vec::new(), vec![bin(
+      VBinaryOp::Ge,
+      var("result"),
+      VExpr::IntLit(0),
+    )]),
+    contract_in("b.tg", "tick", Vec::new(), vec![bin(
+      VBinaryOp::Gt,
+      var("result"),
+      VExpr::IntLit(100),
+    )]),
+  ];
+  let script = emit_proof_obligation(&function, &function.ensures[0].expr.clone().unwrap())
+    .expect("obligation emits");
+  assert!(
+    script.contains("(> (tick x) 100)"),
+    "same-file contract must win:\n{script}"
+  );
+  assert!(
+    !script.contains("(>= (tick x) 0)"),
+    "other-file same-named contract must not be assumed:\n{script}"
   );
 }

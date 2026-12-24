@@ -444,3 +444,39 @@ fn match_open_goal_binds_result_to_call() {
     goal.target
   );
 }
+
+/// Item 14: negative integer literals print parenthesized, so a
+/// literal after an operator or in application position cannot be
+/// misparsed against Lean's unary `-`.
+#[test]
+fn lean_negative_int_literal_is_parenthesized() {
+  assert_eq!(emit_lean_term(&VExpr::IntLit(-5)), "(-5)");
+  let expr = bin(
+    VBinaryOp::Add,
+    VExpr::Var("x".to_owned()),
+    VExpr::IntLit(-5),
+  );
+  assert_eq!(emit_lean_term(&expr), "(x + (-5))");
+}
+
+/// Item 14: `substitute` is capture-avoiding — substituting a term
+/// referencing `y` under a `let y` alpha-renames the binder
+/// instead of silently rebinding the inserted variable.
+#[test]
+fn lean_substitute_alpha_renames_capturing_let_binder() {
+  let expr = VExpr::Let {
+    name: "y".to_owned(),
+    value: Box::new(VExpr::IntLit(1)),
+    body: Box::new(VExpr::Var("x".to_owned())),
+  };
+  let substituted = expr.substitute("x", &VExpr::Var("y".to_owned()));
+  let VExpr::Let { name, body, .. } = &substituted else {
+    panic!("expected let: {substituted:?}");
+  };
+  assert_ne!(
+    name, "y",
+    "capturing binder must be renamed: {substituted:?}"
+  );
+  assert_eq!(**body, VExpr::Var("y".to_owned()));
+  assert_eq!(emit_lean_term(&substituted), "(let y_0 := 1; y)");
+}

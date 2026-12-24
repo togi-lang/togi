@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use togi_hir::{BinaryOp, Body, ExprId, Pattern, UnaryOp};
 
-use super::types::{AxiomEntry, VBinaryOp, VExpr, VUnaryOp};
+use super::types::{AxiomEntry, CalleeImports, VBinaryOp, VExpr, VUnaryOp, resolve_callee_key};
 
 /// Parses a rewritten integer literal (`1_000`, `0xFF`, `-3`) to `i64`.
 pub(super) fn parse_int_literal(text: &str) -> Option<i64> {
@@ -69,11 +69,16 @@ fn callee_name(body: &Body, id: ExprId) -> Option<String> {
 }
 
 /// Lowering context: the pure callees a call may stay a `Call`, and
-/// the axioms collected along the way.
+/// the axioms collected along the way. Pure callees are keyed by
+/// resolved `(file, name)` identity, never a bare name: a same-named
+/// function in another file must not admit this file's call.
 pub(super) struct Lowerer<'a> {
   pub(super) file: &'a str,
   pub(super) function: &'a str,
-  pub(super) pure_callees: &'a BTreeSet<String>,
+  pub(super) pure_callees: &'a BTreeSet<(String, String)>,
+  /// The lowered file's resolved togi imports, for resolving a
+  /// written callee name to its `(file, name)` identity.
+  pub(super) imports: &'a CalleeImports,
   /// Callee names (as written at the call site) whose purity/typing
   /// was taken from another package's `@togi` tags (ADR-0028/0029):
   /// calls to them are axioms with a package-tag reason naming the
@@ -166,7 +171,10 @@ impl Lowerer<'_> {
             },
           }
         }
-        if self.pure_callees.contains(&name) {
+        if self
+          .pure_callees
+          .contains(&resolve_callee_key(self.file, self.imports, &name))
+        {
           Ok(VExpr::Call {
             name,
             args: lowered_args,

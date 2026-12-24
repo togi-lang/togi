@@ -1,4 +1,56 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Resolved import bindings of one file, keyed by local name.
+///
+/// `local -> (declaring file, exported name)`. Namespace imports use
+/// `"*"` as the exported name (the written member selects the rest).
+/// Only relative `.tg`/`.tgx` specifiers that resolve inside the
+/// package are recorded; anything else stays unresolved, which the
+/// pure-callee admission treats conservatively as impure.
+pub type CalleeImports = BTreeMap<String, (String, String)>;
+
+/// The resolved identity of a written callee name.
+///
+/// The identity is `(declaring file, exported name)` for a name
+/// written in `caller_file`'s file, given that file's
+/// [`CalleeImports`]. A plain name with no import entry is a
+/// same-file reference; `Type::method` stays as written (its head
+/// resolves through an import of `Type`, when present); `ns.member`
+/// and `ns::member` take `member` in the namespace's file.
+///
+/// This is the best identity available in this crate: HIR carries no
+/// resolved target for plain function calls (`ResolvedBody` only
+/// classifies constructors/methods/etc.), so same-file and direct
+/// togi-import references are exact, while re-export chains are not
+/// followed (they resolve to the re-exporting file and simply miss).
+#[must_use]
+pub fn resolve_callee_key(
+  caller_file: &str,
+  imports: &CalleeImports,
+  written: &str,
+) -> (String, String) {
+  if let Some(pos) = written.find("::") {
+    let head = &written[.. pos];
+    if let Some((file, imported)) = imports.get(head) {
+      if imported == "*" {
+        return (file.clone(), written[pos + 2 ..].to_owned());
+      }
+      return (file.clone(), written.to_owned());
+    }
+    return (caller_file.to_owned(), written.to_owned());
+  }
+  if let Some(pos) = written.find('.') {
+    let head = &written[.. pos];
+    if let Some((file, _imported)) = imports.get(head) {
+      return (file.clone(), written[pos + 1 ..].to_owned());
+    }
+    return (caller_file.to_owned(), written.to_owned());
+  }
+  match imports.get(written) {
+    Some((file, imported)) if imported != "*" => (file.clone(), imported.clone()),
+    _ => (caller_file.to_owned(), written.to_owned()),
+  }
+}
 
 /// A type in the Core Verification IR.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -226,8 +278,85 @@ impl VExpr {
     }
   }
 
+  /// Every name occurring here, free or bound (variable occurrences
+  /// plus `let` binder names): the exclusion set for alpha-renaming.
+  fn all_names(&self, out: &mut BTreeSet<String>) {
+    match self {
+      Self::Var(name) => {
+        out.insert(name.clone());
+      },
+      Self::IntLit(_) | Self::BoolLit(_) => {},
+      Self::Unary(_, operand) => operand.all_names(out),
+      Self::Binary(_, left, right) => {
+        left.all_names(out);
+        right.all_names(out);
+      },
+      Self::If {
+        cond,
+        then_branch,
+        else_branch,
+      } => {
+        cond.all_names(out);
+        then_branch.all_names(out);
+        else_branch.all_names(out);
+      },
+      Self::Let { name, value, body } => {
+        out.insert(name.clone());
+        value.all_names(out);
+        body.all_names(out);
+      },
+      Self::Call { args, .. } =>
+        for arg in args {
+          arg.all_names(out);
+        },
+    }
+  }
+
+  /// Renames the variable `old` to `new` where it refers to an
+  /// enclosing binding of `old` (a nested `let old` shadows, so its
+  /// body is untouched). Only used with a `new` occurring nowhere in
+  /// `self`, so no rename can be captured.
+  fn rename_var(&self, old: &str, new: &str) -> Self {
+    match self {
+      Self::Var(name) if name == old => Self::Var(new.to_owned()),
+      Self::Var(_) | Self::IntLit(_) | Self::BoolLit(_) => self.clone(),
+      Self::Unary(op, operand) => Self::Unary(*op, Box::new(operand.rename_var(old, new))),
+      Self::Binary(op, left, right) => Self::Binary(
+        *op,
+        Box::new(left.rename_var(old, new)),
+        Box::new(right.rename_var(old, new)),
+      ),
+      Self::If {
+        cond,
+        then_branch,
+        else_branch,
+      } => Self::If {
+        cond: Box::new(cond.rename_var(old, new)),
+        then_branch: Box::new(then_branch.rename_var(old, new)),
+        else_branch: Box::new(else_branch.rename_var(old, new)),
+      },
+      Self::Let { name, value, body } => Self::Let {
+        name: name.clone(),
+        value: Box::new(value.rename_var(old, new)),
+        body: if name == old {
+          Box::new((**body).clone())
+        } else {
+          Box::new(body.rename_var(old, new))
+        },
+      },
+      Self::Call { name, args } => Self::Call {
+        name: name.clone(),
+        args: args.iter().map(|arg| arg.rename_var(old, new)).collect(),
+      },
+    }
+  }
+
   /// A copy of this expression with every variable named `from`
   /// replaced by `to` (used to inline `result` / `self` bindings).
+  /// Capture-avoiding: when `to` references a `let` binder in scope
+  /// at a substituted occurrence, that binder is alpha-renamed to a
+  /// fresh name (occurring nowhere in the expression or in `to`)
+  /// instead of silently rebinding the inserted reference.
   #[must_use]
   pub fn substitute(&self, from: &str, to: &Self) -> Self {
     match self {
@@ -248,14 +377,44 @@ impl VExpr {
         then_branch: Box::new(then_branch.substitute(from, to)),
         else_branch: Box::new(else_branch.substitute(from, to)),
       },
-      Self::Let { name, value, body } => Self::Let {
-        name: name.clone(),
-        value: Box::new(value.substitute(from, to)),
-        body: if name == from {
-          Box::new(body.as_ref().clone())
+      Self::Let { name, value, body } => {
+        let value = Box::new(value.substitute(from, to));
+        if name == from {
+          // The binder shadows `from` in the body: no substitution
+          // reaches there.
+          Self::Let {
+            name: name.clone(),
+            value,
+            body: Box::new((**body).clone()),
+          }
+        } else if to.references(name) && body.references(from) {
+          // Inserting `to` under this binder would capture its
+          // reference to `name`: alpha-rename the binder first.
+          let mut taken: BTreeSet<String> = BTreeSet::new();
+          self.all_names(&mut taken);
+          to.all_names(&mut taken);
+          taken.insert(from.to_owned());
+          let mut index = 0_usize;
+          let fresh = loop {
+            let candidate = format!("{name}_{index}");
+            if !taken.contains(&candidate) {
+              break candidate;
+            }
+            index += 1;
+          };
+          let renamed_body = body.rename_var(name, &fresh);
+          Self::Let {
+            name: fresh,
+            value,
+            body: Box::new(renamed_body.substitute(from, to)),
+          }
         } else {
-          Box::new(body.substitute(from, to))
-        },
+          Self::Let {
+            name: name.clone(),
+            value,
+            body: Box::new(body.substitute(from, to)),
+          }
+        }
       },
       Self::Call { name, args } => Self::Call {
         name: name.clone(),
@@ -366,9 +525,19 @@ pub struct VLoopInvariant {
 pub struct VContract {
   /// Names a call site may use for this callee: the display name
   /// (`Type::method`) and the plain name, mirroring `pure_callees`.
+  /// Matching is by resolved `(file, name)` identity first (see
+  /// [`resolve_callee_key`]); these names are only the fallback for
+  /// a name that matches exactly one contract package-wide.
   pub names: Vec<String>,
+  /// Package-relative path of the file declaring the callee: half
+  /// of its resolved identity. Two files may declare same-named
+  /// callees with different contracts; the file keeps them apart.
+  pub file: String,
   /// The callee's display name (`Type::method` for a method).
   pub function: String,
+  /// The callee file's resolved togi imports, used to resolve the
+  /// written names in `calls` against this contract's file.
+  pub imports: CalleeImports,
   /// Callee parameters, in order: name and IR type.
   pub params: Vec<(String, VType)>,
   /// Premises: lowered `#[requires]` expressions followed by
@@ -416,6 +585,11 @@ pub struct VFunction {
   /// receipt's `functions` (e.g. `--emit-smt`) with no extra
   /// parameter threaded through callers.
   pub callee_contracts: Vec<VContract>,
+  /// Resolved togi imports of this function's file (see
+  /// [`CalleeImports`]), used by SMT emission to resolve a written
+  /// callee name to its `(file, name)` identity for contract
+  /// matching. Empty for standalone lowering.
+  pub callee_imports: CalleeImports,
 }
 
 impl VFunction {

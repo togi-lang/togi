@@ -52,6 +52,8 @@ struct PendingFunction {
   /// from another package's `@togi` tags, mapped to the receipt
   /// axiom reason naming that package and tag origin file.
   package_tags: BTreeMap<String, String>,
+  /// This file's resolved togi imports (see `CalleeImports`).
+  imports: crate::ir::CalleeImports,
 }
 
 struct Collected {
@@ -182,6 +184,34 @@ fn package_tags_of(
   tags
 }
 
+/// The resolved togi imports of one file: local name ->
+/// (declaring file, exported name), for relative `.tg`/`.tgx`
+/// specifiers only (bare packages and non-togi specifiers resolve
+/// to nothing here, so their callees are never admitted pure).
+/// Re-export chains are not followed (see `resolve_callee_key`).
+fn callee_imports_of(file_path: &str, tree: &togi_hir::ModuleItemTree) -> crate::ir::CalleeImports {
+  let mut imports = crate::ir::CalleeImports::new();
+  for item in &tree.items {
+    let togi_hir::Item::Import(import) = item else {
+      continue;
+    };
+    let Some(source) = import.source.as_deref() else {
+      continue;
+    };
+    let Some(declared_in) = togi_hir::resolve_togi_specifier(file_path, source) else {
+      continue;
+    };
+    for binding in &import.bindings {
+      let exported = match binding.kind {
+        togi_hir::ImportBindingKind::Namespace => "*".to_owned(),
+        _ => binding.imported.clone(),
+      };
+      imports.insert(binding.local.clone(), (declared_in.clone(), exported));
+    }
+  }
+  imports
+}
+
 fn collect(
   db: &dyn togi_db::Db,
   package: togi_db::Package,
@@ -217,6 +247,7 @@ fn collect(
     error_ranges_by_file.push(error_ranges);
     let tree = togi_hir::module_item_tree(db, file);
     let package_tags = package_tags_of(db, package, &tree);
+    let imports = callee_imports_of(&file_path, &tree);
     for item in &tree.items {
       // Struct invariants (ADR-0029) are runtime-guarded at
       // construction; list each one explicitly so `sumu verify`
@@ -264,6 +295,7 @@ fn collect(
         decreases: item.decreases.clone(),
         is_method: item.receiver.is_some(),
         package_tags: package_tags.clone(),
+        imports: imports.clone(),
       });
       bodies.push(togi_hir::function_body_with_source_map(db, file, item.id));
     }
@@ -314,7 +346,7 @@ fn hir_body_call_names(body: &togi_hir::Body) -> Vec<Option<String>> {
 fn pure_callees(
   pending: &[PendingFunction],
   bodies: &[togi_hir::BodyWithSourceMap],
-) -> BTreeSet<String> {
+) -> BTreeSet<(String, String)> {
   let mut candidates: BTreeSet<usize> = BTreeSet::new();
   for (index, with) in bodies.iter().enumerate() {
     let has_effects = with
@@ -326,22 +358,39 @@ fn pure_callees(
       candidates.insert(index);
     }
   }
-  let names_of = |candidates: &BTreeSet<usize>| -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
+  // Resolved `(file, name)` identities (plain and display forms) of
+  // the candidates: a bare name must never admit a call, or a pure
+  // `tick` in one file would admit an impure same-named `tick` in
+  // another.
+  let names_of = |candidates: &BTreeSet<usize>| -> BTreeSet<(String, String)> {
+    let mut names: BTreeSet<(String, String)> = BTreeSet::new();
     for &index in candidates {
-      names.insert(pending[index].plain_name.clone());
-      names.insert(pending[index].display_name.clone());
+      names.insert((
+        pending[index].file.clone(),
+        pending[index].plain_name.clone(),
+      ));
+      names.insert((
+        pending[index].file.clone(),
+        pending[index].display_name.clone(),
+      ));
     }
-    names.remove("result");
+    names.retain(|(_, name)| name != "result");
     names
   };
   loop {
     let names = names_of(&candidates);
     let mut impure: Vec<usize> = Vec::new();
     for &index in &candidates {
-      let calls_foreign = hir_body_call_names(&bodies[index].body)
-        .iter()
-        .any(|name| name.as_ref().is_none_or(|name| !names.contains(name)));
+      let entry = &pending[index];
+      let calls_foreign = hir_body_call_names(&bodies[index].body).iter().any(|name| {
+        name.as_ref().is_none_or(|name| {
+          !names.contains(&crate::ir::resolve_callee_key(
+            &entry.file,
+            &entry.imports,
+            name,
+          ))
+        })
+      });
       if calls_foreign {
         impure.push(index);
       }
@@ -363,7 +412,10 @@ fn pure_callees(
 /// an unlowered contract is never assumed. This reuses the
 /// existing whole-package `lower_all` seam; no new salsa query or
 /// per-file registry is introduced.
-fn callee_contracts(functions: &[VFunction], pure_callees: &BTreeSet<String>) -> Vec<VContract> {
+fn callee_contracts(
+  functions: &[VFunction],
+  pure_callees: &BTreeSet<(String, String)>,
+) -> Vec<VContract> {
   let mut contracts = Vec::new();
   for function in functions {
     let plain = function
@@ -371,7 +423,8 @@ fn callee_contracts(functions: &[VFunction], pure_callees: &BTreeSet<String>) ->
       .rsplit("::")
       .next()
       .unwrap_or(&function.function);
-    if !pure_callees.contains(&function.function) && !pure_callees.contains(plain) {
+    let admitted = |name: &str| pure_callees.contains(&(function.file.clone(), name.to_owned()));
+    if !admitted(&function.function) && !admitted(plain) {
       continue;
     }
     if function.params.iter().any(|(name, _)| name == "result") {
@@ -425,7 +478,9 @@ fn callee_contracts(functions: &[VFunction], pure_callees: &BTreeSet<String>) ->
     }
     contracts.push(VContract {
       names,
+      file: function.file.clone(),
       function: function.function.clone(),
+      imports: function.callee_imports.clone(),
       params: function.params.clone(),
       requires,
       ensures,
@@ -441,7 +496,7 @@ fn callee_contracts(functions: &[VFunction], pure_callees: &BTreeSet<String>) ->
 fn lower_all(
   pending: &[PendingFunction],
   bodies: &[togi_hir::BodyWithSourceMap],
-  pure_callees: &BTreeSet<String>,
+  pure_callees: &BTreeSet<(String, String)>,
   receipt: &mut VerificationReceipt,
 ) -> Vec<VFunction> {
   let mut axioms: Vec<AxiomEntry> = Vec::new();
@@ -452,6 +507,7 @@ fn lower_all(
       &entry.display_name,
       &with.body,
       pure_callees,
+      &entry.imports,
       &mut axioms,
       &entry.package_tags,
     ));

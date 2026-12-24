@@ -24,6 +24,18 @@
 //! be ambiguous when the module defines its own `max`). Defs stay
 //! at the root under their `lean_ident` name, so `_root_.max`
 //! unambiguously denotes the module's `def max`.
+//!
+//! `/` and `%` divergence (documented, not guarded): source `/` is
+//! floating-point division and `%` truncates toward zero, while
+//! Lean `Int` `/`/`%` are Euclidean — they differ for negative
+//! operands with a nonzero remainder, and division by zero is
+//! `Infinity`/`NaN` in JavaScript but `0` in Lean. No sound general
+//! alignment exists at this seam (a truncating wrapper would need
+//! to diverge on zero and duplicate its operands), so `/`/`%` print
+//! as the bare Lean operators and any theorem over them may state
+//! a Euclidean fact the source does not. The SMT side refuses such
+//! obligations outright (`smt::contains_div_or_mod`); Lean export
+//! keeps them as labeled `STUB`s, never `PROVEN`.
 
 use std::collections::BTreeMap;
 
@@ -187,12 +199,17 @@ fn emit_term(
 ) -> String {
   match expr {
     VExpr::Var(name) => lean_ident(name),
+    // Parenthesized: a bare `-5` after an operator or in application
+    // position parses unpredictably against Lean's unary `-`.
+    VExpr::IntLit(value) if *value < 0 => format!("({value})"),
     VExpr::IntLit(value) => value.to_string(),
     VExpr::BoolLit(value) => value.to_string(),
-    VExpr::Unary(VUnaryOp::Neg, operand) =>
-      format!("(-{})", emit_term(operand, env, callees, defs)),
-    VExpr::Unary(VUnaryOp::Not, operand) =>
-      format!("(!{})", emit_term(operand, env, callees, defs)),
+    VExpr::Unary(VUnaryOp::Neg, operand) => {
+      format!("(-{})", emit_term(operand, env, callees, defs))
+    },
+    VExpr::Unary(VUnaryOp::Not, operand) => {
+      format!("(!{})", emit_term(operand, env, callees, defs))
+    },
     VExpr::Binary(op, left, right) => {
       let left = emit_term(left, env, callees, defs);
       let right = emit_term(right, env, callees, defs);
@@ -286,8 +303,9 @@ fn emit_prop(
         emit_term(right, env, callees, defs)
       )
     },
-    VExpr::Unary(VUnaryOp::Not, operand) =>
-      format!("(¬ {})", emit_prop(operand, env, callees, defs)),
+    VExpr::Unary(VUnaryOp::Not, operand) => {
+      format!("(¬ {})", emit_prop(operand, env, callees, defs))
+    },
     VExpr::If {
       cond,
       then_branch,

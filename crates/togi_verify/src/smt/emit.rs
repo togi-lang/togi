@@ -20,21 +20,28 @@ fn int_range_condition(rendered: &str) -> String {
   format!("(and (>= {rendered} (- {MAX_SAFE_INTEGER})) (<= {rendered} {MAX_SAFE_INTEGER}))")
 }
 
-/// Wraps `condition` in an implication from the execution context
-/// (the conjunction of branch/short-circuit conditions under which
-/// `expr` evaluates), when there is one.
-fn contextual_condition(context: Option<&VExpr>, condition: String) -> String {
-  match context {
-    None => condition,
-    Some(context) => format!("(=> {} {condition})", emit_smt_expr(context)),
-  }
+/// An execution context (the conjunction of branch/short-circuit
+/// conditions under which an expression evaluates) together with
+/// the `let`-scope depth in effect when it was created: conditions
+/// created at depth `d` may reference the first `d` scope binders,
+/// so the implication must sit inside those binders but outside
+/// any inner binder entered afterwards (which might shadow a name
+/// the context reads — see `scoped_contextual_condition`).
+struct RangeContext {
+  expr: VExpr,
+  scope_depth: usize,
 }
 
-fn and_context(context: Option<&VExpr>, added: VExpr) -> VExpr {
-  match context {
+fn and_context(context: Option<&RangeContext>, added: VExpr, scope_depth: usize) -> RangeContext {
+  let expr = match context {
     None => added,
-    Some(existing) => VExpr::Binary(VBinaryOp::And, Box::new(existing.clone()), Box::new(added)),
-  }
+    Some(existing) => VExpr::Binary(
+      VBinaryOp::And,
+      Box::new(existing.expr.clone()),
+      Box::new(added),
+    ),
+  };
+  RangeContext { expr, scope_depth }
 }
 
 /// Safe-range conditions split by role. Conditions on the
@@ -79,6 +86,31 @@ fn scope_condition(scope: &[(String, String)], condition: String) -> String {
   })
 }
 
+/// Wraps `condition` in the implication from `context` (when there
+/// is one) and in the `let` binders in scope where it was collected
+/// (see [`scope_condition`]), splitting the binders at the depth
+/// the context was created: the implication sits *outside* the
+/// inner binders entered after the context (an inner `let x` must
+/// not capture the outer `x` the context reads) and *inside* the
+/// binders already in scope then (which the context may itself
+/// reference, e.g. a branch condition under `let y = …` reading
+/// `y`). The condition itself sits inside every binder.
+fn scoped_contextual_condition(
+  scope: &[(String, String)],
+  context: Option<&RangeContext>,
+  condition: String,
+) -> String {
+  match context {
+    None => scope_condition(scope, condition),
+    Some(context) => {
+      let depth = context.scope_depth.min(scope.len());
+      let inner = scope_condition(&scope[depth ..], condition);
+      let implied = format!("(=> {} {inner})", emit_smt_expr(&context.expr));
+      scope_condition(&scope[.. depth], implied)
+    },
+  }
+}
+
 /// Adds the safe-range condition for a free variable occurring as
 /// a direct operand of an arithmetic node, when the variable is
 /// one of `bound_vars` (the free `Int` vars the script declares)
@@ -97,7 +129,7 @@ fn collect_operand_var_condition(
   operand: &VExpr,
   env: &[(String, VType)],
   bound_vars: &BTreeSet<String>,
-  context: Option<&VExpr>,
+  context: Option<&RangeContext>,
   scope: &[(String, String)],
   out: &mut RangeConditions,
 ) {
@@ -105,9 +137,10 @@ fn collect_operand_var_condition(
     && bound_vars.contains(name)
     && matches!(lookup_declared_type(env, name), Some(VType::Int))
   {
-    let condition = scope_condition(
+    let condition = scoped_contextual_condition(
       scope,
-      contextual_condition(context, int_range_condition(&sanitize_smt_name(name))),
+      context,
+      int_range_condition(&sanitize_smt_name(name)),
     );
     if name == "result" {
       out.push_goal(condition);
@@ -129,11 +162,13 @@ fn collect_operand_var_condition(
 /// conditions refine the context for `if` branches and `&&`/`||`
 /// right operands, which JavaScript evaluates conditionally;
 /// subexpressions of a call are collected (arguments evaluate),
-/// but a node containing a call is skipped: a pure callee's
-/// result safety is its own obligation's concern (see the modular
-/// semantics on `VContract`), and the caller's script cannot
-/// re-derive it from an `ensures` clause that states no upper
-/// bound.
+/// and a node *containing* a call still contributes its own
+/// safe-range goal: the call term is declared by `declare_calls`
+/// and constrained by instantiated callee contracts where
+/// available, so the caller must prove the arithmetic result in
+/// range from those hypotheses (a contract stating no upper bound
+/// simply does not prove it). The callee's *internal* arithmetic
+/// remains its own obligation's concern.
 #[allow(
   clippy::too_many_arguments,
   reason = "one recursive walk over an obligation expression with its context and bound vars"
@@ -142,7 +177,7 @@ fn collect_int_range_conditions(
   expr: &VExpr,
   env: &[(String, VType)],
   bound_vars: &BTreeSet<String>,
-  context: Option<&VExpr>,
+  context: Option<&RangeContext>,
   scope: &[(String, String)],
   out: &mut RangeConditions,
 ) {
@@ -150,18 +185,14 @@ fn collect_int_range_conditions(
     VExpr::Var(_) | VExpr::BoolLit(_) => {},
     VExpr::IntLit(value) =>
       if !togi_kernel::is_safe_int(*value) {
-        let condition = scope_condition(
-          scope,
-          contextual_condition(context, int_range_condition(&emit_smt_expr(expr))),
-        );
+        let condition =
+          scoped_contextual_condition(scope, context, int_range_condition(&emit_smt_expr(expr)));
         out.push_goal(condition);
       },
     VExpr::Unary(VUnaryOp::Neg, operand) => {
-      if infer_smt_type(expr, env) == Some(VType::Int) && expr.calls().is_empty() {
-        let condition = scope_condition(
-          scope,
-          contextual_condition(context, int_range_condition(&emit_smt_expr(expr))),
-        );
+      if infer_smt_type(expr, env) == Some(VType::Int) {
+        let condition =
+          scoped_contextual_condition(scope, context, int_range_condition(&emit_smt_expr(expr)));
         out.push_goal(condition);
         collect_operand_var_condition(operand, env, bound_vars, context, scope, out);
       }
@@ -172,11 +203,9 @@ fn collect_int_range_conditions(
     },
     VExpr::Binary(op, left, right) => match op {
       VBinaryOp::Add | VBinaryOp::Sub | VBinaryOp::Mul => {
-        if infer_smt_type(expr, env) == Some(VType::Int) && expr.calls().is_empty() {
-          let condition = scope_condition(
-            scope,
-            contextual_condition(context, int_range_condition(&emit_smt_expr(expr))),
-          );
+        if infer_smt_type(expr, env) == Some(VType::Int) {
+          let condition =
+            scoped_contextual_condition(scope, context, int_range_condition(&emit_smt_expr(expr)));
           out.push_goal(condition);
           collect_operand_var_condition(left, env, bound_vars, context, scope, out);
           collect_operand_var_condition(right, env, bound_vars, context, scope, out);
@@ -186,7 +215,7 @@ fn collect_int_range_conditions(
       },
       VBinaryOp::And => {
         collect_int_range_conditions(left, env, bound_vars, context, scope, out);
-        let right_context = and_context(context, (**left).clone());
+        let right_context = and_context(context, (**left).clone(), scope.len());
         collect_int_range_conditions(right, env, bound_vars, Some(&right_context), scope, out);
       },
       VBinaryOp::Or => {
@@ -194,6 +223,7 @@ fn collect_int_range_conditions(
         let right_context = and_context(
           context,
           VExpr::Unary(VUnaryOp::Not, Box::new((**left).clone())),
+          scope.len(),
         );
         collect_int_range_conditions(right, env, bound_vars, Some(&right_context), scope, out);
       },
@@ -208,7 +238,7 @@ fn collect_int_range_conditions(
       else_branch,
     } => {
       collect_int_range_conditions(cond, env, bound_vars, context, scope, out);
-      let then_context = and_context(context, (**cond).clone());
+      let then_context = and_context(context, (**cond).clone(), scope.len());
       collect_int_range_conditions(
         then_branch,
         env,
@@ -220,6 +250,7 @@ fn collect_int_range_conditions(
       let else_context = and_context(
         context,
         VExpr::Unary(VUnaryOp::Not, Box::new((**cond).clone())),
+        scope.len(),
       );
       collect_int_range_conditions(
         else_branch,
@@ -237,7 +268,17 @@ fn collect_int_range_conditions(
       inner.push((name.clone(), value_ty));
       let mut inner_scope: Vec<(String, String)> = scope.to_vec();
       inner_scope.push((sanitize_smt_name(name), emit_smt_expr(value)));
-      collect_int_range_conditions(body, &inner, bound_vars, context, &inner_scope, out);
+      // A `let` binder that shadows a declared variable rebinds the
+      // name: occurrences in the body denote the let value, a
+      // computed value, never the declared input. Removing the name
+      // from `bound_vars` keeps its operand condition out of the
+      // hypotheses (where it would assert the let value safe and
+      // prove obligations vacuously — e.g. `let x = 2^53; ensures
+      // false`); the arithmetic nodes using it still contribute
+      // scoped goal conditions on the let value itself.
+      let mut inner_bound_vars = bound_vars.clone();
+      inner_bound_vars.remove(name);
+      collect_int_range_conditions(body, &inner, &inner_bound_vars, context, &inner_scope, out);
     },
     VExpr::Call { args, .. } =>
       for arg in args {
@@ -801,60 +842,86 @@ struct Instantiation {
   conclusion: VExpr,
 }
 
+/// The contract a written callee name in `caller_file` (with its
+/// resolved `imports`) refers to, by `(file, name)` identity (see
+/// `resolve_callee_key`): an exact identity match wins, so a
+/// same-named callee in another file never supplies the contract.
+/// With no exact match, a name matching exactly one contract
+/// package-wide (the imported-callee case, where the caller file
+/// differs) still resolves; an ambiguous plain name resolves to
+/// none instead of guessing.
+fn find_contract(
+  contracts: &[VContract],
+  caller_file: &str,
+  imports: &crate::ir::CalleeImports,
+  written: &str,
+) -> Option<usize> {
+  let key = crate::ir::resolve_callee_key(caller_file, imports, written);
+  let exact = contracts.iter().position(|contract| {
+    contract.file == key.0
+      && (contract.function == key.1 || contract.names.iter().any(|name| name == &key.1))
+  });
+  if exact.is_some() {
+    return exact;
+  }
+  let plain = plain_segment(written);
+  let mut candidates = contracts.iter().enumerate().filter(|(_, contract)| {
+    contract.function == written
+      || contract
+        .names
+        .iter()
+        .any(|name| name == written || name == plain)
+      || plain_segment(&contract.function) == plain
+  });
+  match (candidates.next(), candidates.next()) {
+    (Some((index, _)), None) => Some(index),
+    _ => None,
+  }
+}
+
 /// Lookup context for modular instantiation over one function's
 /// registry.
 struct ModularContext<'a> {
   contracts: &'a [VContract],
-  by_name: BTreeMap<String, usize>,
-  /// Display names of contracts that can reach the caller through
-  /// the call graph (including the caller itself): instantiating
-  /// those would let a function assume its own (or a mutually
-  /// recursive partner's) ensures circularly, so they stay
-  /// uninterpreted in the caller's obligation.
-  excluded: BTreeSet<String>,
+  /// `(file, display name)` identities of contracts that can reach
+  /// the caller through the call graph (including the caller
+  /// itself): instantiating those would let a function assume its
+  /// own (or a mutually recursive partner's) ensures circularly,
+  /// so they stay uninterpreted in the caller's obligation.
+  excluded: BTreeSet<(String, String)>,
 }
 
 impl<'a> ModularContext<'a> {
   fn new(function: &'a VFunction) -> Self {
     let contracts = &function.callee_contracts;
-    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
-    for (index, contract) in contracts.iter().enumerate() {
-      for name in &contract.names {
-        by_name.entry(name.clone()).or_insert(index);
-      }
-    }
+    let target = (function.file.clone(), function.function.clone());
     let mut excluded = BTreeSet::new();
     for (index, contract) in contracts.iter().enumerate() {
-      if reaches_contract(index, &function.function, contracts, &by_name) {
-        excluded.insert(contract.function.clone());
+      if reaches_contract(index, &target, contracts) {
+        excluded.insert((contract.file.clone(), contract.function.clone()));
       }
     }
     Self {
       contracts,
-      by_name,
       excluded,
     }
   }
 
-  fn contract_for(&self, name: &str) -> Option<usize> {
-    self
-      .by_name
-      .get(name)
-      .or_else(|| self.by_name.get(plain_segment(name)))
-      .copied()
+  fn contract_for(
+    &self,
+    caller_file: &str,
+    imports: &crate::ir::CalleeImports,
+    name: &str,
+  ) -> Option<usize> {
+    find_contract(self.contracts, caller_file, imports, name)
   }
 }
 
 /// Whether the contract at `start` is, or can reach by following
-/// body call names through the registry, the contract for
-/// `target_display`.
-fn reaches_contract(
-  start: usize,
-  target_display: &str,
-  contracts: &[VContract],
-  by_name: &BTreeMap<String, usize>,
-) -> bool {
-  let target_plain = plain_segment(target_display);
+/// body call names through the registry, the contract with
+/// identity `target` (`(file, display name)`).
+fn reaches_contract(start: usize, target: &(String, String), contracts: &[VContract]) -> bool {
+  let target_plain = plain_segment(&target.1);
   let mut visited: BTreeSet<usize> = BTreeSet::new();
   let mut stack = vec![start];
   while let Some(index) = stack.pop() {
@@ -862,17 +929,19 @@ fn reaches_contract(
       continue;
     }
     let contract = &contracts[index];
-    if contract.function == target_display || plain_segment(&contract.function) == target_plain {
+    if contract.file == target.0
+      && (contract.function == target.1 || plain_segment(&contract.function) == target_plain)
+    {
       return true;
     }
     for call in &contract.calls {
-      if let Some(&next) = by_name
-        .get(call)
-        .or_else(|| by_name.get(plain_segment(call)))
-      {
+      if let Some(next) = find_contract(contracts, &contract.file, &contract.imports, call) {
         stack.push(next);
-      } else if call == target_display || plain_segment(call) == target_plain {
-        return true;
+      } else {
+        let key = crate::ir::resolve_callee_key(&contract.file, &contract.imports, call);
+        if key.0 == target.0 && (key.1 == target.1 || plain_segment(&key.1) == target_plain) {
+          return true;
+        }
       }
     }
   }
@@ -996,16 +1065,19 @@ fn instantiation_key(instantiation: &Instantiation) -> String {
 fn collect_from(
   expr: &VExpr,
   ctx: &ModularContext<'_>,
-  stack: &mut Vec<String>,
+  file: &str,
+  imports: &crate::ir::CalleeImports,
+  stack: &mut Vec<(String, String)>,
   out: &mut Vec<Instantiation>,
   seen: &mut BTreeSet<String>,
 ) {
   match expr {
     VExpr::Call { name, args } => {
-      if let Some(index) = ctx.contract_for(name) {
+      if let Some(index) = ctx.contract_for(file, imports, name) {
         let contract = &ctx.contracts[index];
-        if !ctx.excluded.contains(&contract.function)
-          && !stack.iter().any(|active| active == &contract.function)
+        let identity = (contract.file.clone(), contract.function.clone());
+        if !ctx.excluded.contains(&identity)
+          && !stack.contains(&identity)
           && args.len() == contract.params.len()
           && let Some(instantiations) = instantiate(contract, expr)
         {
@@ -1018,37 +1090,53 @@ fn collect_from(
           for instantiation in &fresh {
             out.push(instantiation.clone());
           }
-          stack.push(contract.function.clone());
+          stack.push(identity);
           for instantiation in &fresh {
             for premise in &instantiation.premises {
-              collect_from(premise, ctx, stack, out, seen);
+              collect_from(
+                premise,
+                ctx,
+                &contract.file,
+                &contract.imports,
+                stack,
+                out,
+                seen,
+              );
             }
-            collect_from(&instantiation.conclusion, ctx, stack, out, seen);
+            collect_from(
+              &instantiation.conclusion,
+              ctx,
+              &contract.file,
+              &contract.imports,
+              stack,
+              out,
+              seen,
+            );
           }
           stack.pop();
         }
       }
       for arg in args {
-        collect_from(arg, ctx, stack, out, seen);
+        collect_from(arg, ctx, file, imports, stack, out, seen);
       }
     },
-    VExpr::Unary(_, operand) => collect_from(operand, ctx, stack, out, seen),
+    VExpr::Unary(_, operand) => collect_from(operand, ctx, file, imports, stack, out, seen),
     VExpr::Binary(_, left, right) => {
-      collect_from(left, ctx, stack, out, seen);
-      collect_from(right, ctx, stack, out, seen);
+      collect_from(left, ctx, file, imports, stack, out, seen);
+      collect_from(right, ctx, file, imports, stack, out, seen);
     },
     VExpr::If {
       cond,
       then_branch,
       else_branch,
     } => {
-      collect_from(cond, ctx, stack, out, seen);
-      collect_from(then_branch, ctx, stack, out, seen);
-      collect_from(else_branch, ctx, stack, out, seen);
+      collect_from(cond, ctx, file, imports, stack, out, seen);
+      collect_from(then_branch, ctx, file, imports, stack, out, seen);
+      collect_from(else_branch, ctx, file, imports, stack, out, seen);
     },
     VExpr::Let { value, body, .. } => {
-      collect_from(value, ctx, stack, out, seen);
-      collect_from(body, ctx, stack, out, seen);
+      collect_from(value, ctx, file, imports, stack, out, seen);
+      collect_from(body, ctx, file, imports, stack, out, seen);
     },
     VExpr::Var(_) | VExpr::IntLit(_) | VExpr::BoolLit(_) => {},
   }
@@ -1061,12 +1149,24 @@ fn collect_from(
 /// under its requires — discharging those requires from the
 /// caller's hypotheses is therefore the caller's obligation, not
 /// an assumption (see [`VContract`]).
-fn collect_instantiations(ctx: &ModularContext<'_>, roots: &[&VExpr]) -> Vec<Instantiation> {
+fn collect_instantiations(
+  ctx: &ModularContext<'_>,
+  function: &VFunction,
+  roots: &[&VExpr],
+) -> Vec<Instantiation> {
   let mut out = Vec::new();
   let mut seen = BTreeSet::new();
   let mut stack = Vec::new();
   for root in roots {
-    collect_from(root, ctx, &mut stack, &mut out, &mut seen);
+    collect_from(
+      root,
+      ctx,
+      &function.file,
+      &function.callee_imports,
+      &mut stack,
+      &mut out,
+      &mut seen,
+    );
   }
   out
 }
@@ -1264,7 +1364,7 @@ pub fn emit_proof_obligation(function: &VFunction, clause_expr: &VExpr) -> Optio
   // declarations, so their expressions join the declare roots.
   let ctx = ModularContext::new(function);
   let root_exprs: Vec<&VExpr> = roots.iter().map(|(expr, _)| *expr).collect();
-  let instantiations = collect_instantiations(&ctx, &root_exprs);
+  let instantiations = collect_instantiations(&ctx, function, &root_exprs);
   let extra_exprs: Vec<VExpr> = instantiations
     .iter()
     .flat_map(|instantiation| {
@@ -1626,7 +1726,7 @@ pub fn emit_loop_invariant_obligation(
   // G4: same modular instantiation as proof obligations, over the
   // invariant/guard/hypothesis roots.
   let ctx = ModularContext::new(function);
-  let instantiations = collect_instantiations(&ctx, &roots);
+  let instantiations = collect_instantiations(&ctx, function, &roots);
   let extra_exprs: Vec<VExpr> = instantiations
     .iter()
     .flat_map(|instantiation| {

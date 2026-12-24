@@ -1342,3 +1342,53 @@ fn unbounded_int_inc_is_not_proven_but_bounded_inc_proves() {
   assert_eq!(obligation_status(&receipt, "inc"), "proven", "{receipt:?}");
   assert!(receipt.is_strictly_proven(), "{receipt:?}");
 }
+
+fn run_receipt_files(
+  sources: &[(&str, &str)],
+  solver: &dyn super::Solver,
+) -> super::VerificationReceipt {
+  let db = Database::default();
+  let files: Vec<SourceFile> = sources
+    .iter()
+    .map(|(path, source)| {
+      SourceFile::new(&db, (*path).to_owned(), (*source).to_owned(), FileKind::Tg)
+    })
+    .collect();
+  let package = Package::new(&db, String::new(), files);
+  verify_package_with_solver(&db, package, None, solver)
+}
+
+/// Item 5: a pure `tick` in one file must not admit an impure
+/// same-named `tick` (effectful body, no declared row) in another
+/// file's calls as a pure callable. Resolution is by
+/// `(file, name)` identity, so `useTick`'s call to its own file's
+/// `tick` stays unverified even though `a.tg`'s `tick` is pure.
+#[test]
+fn pure_same_named_callee_in_other_file_does_not_admit_impure_call() {
+  let pure = "fn tick(x: Int) -> Int = x + 1\n";
+  let impure = "effect Counter { fn next() -> Int }\n\
+                fn tick(seed: Int) -> Int { next() + seed }\n\
+                #[ensures(result >= 0)]\n\
+                fn useTick(x: Int) -> Int = tick(x)\n";
+  let solver = super::FnSolver {
+    check_fn: |_smt: &str| SolverResult::Unsat,
+  };
+  let receipt = run_receipt_files(&[("a.tg", pure), ("b.tg", impure)], &solver);
+  assert_eq!(
+    obligation_status(&receipt, "useTick"),
+    "runtime-guarded",
+    "{receipt:?}"
+  );
+  let use_tick = receipt
+    .functions
+    .iter()
+    .find(|function| function.function == "useTick")
+    .unwrap_or_else(|| panic!("useTick lowered: {receipt:?}"));
+  assert!(
+    use_tick
+      .unsupported_reason
+      .as_deref()
+      .is_some_and(|reason| reason.contains("unverified")),
+    "b.tg tick call must lower as unverified: {receipt:?}"
+  );
+}

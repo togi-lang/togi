@@ -4,7 +4,16 @@ use togi_hir::{Body, TypeId};
 
 use super::{
   lower::{Lowerer, binary_op, parse_int_literal},
-  types::{AxiomEntry, VClause, VExpr, VFunction, VLoopInvariant, VRefinement, VType},
+  types::{
+    AxiomEntry,
+    CalleeImports,
+    VClause,
+    VExpr,
+    VFunction,
+    VLoopInvariant,
+    VRefinement,
+    VType,
+  },
 };
 
 /// Lowers a HIR type into the IR.
@@ -47,7 +56,11 @@ pub fn lower_type(body: &Body, ty: Option<TypeId>) -> VType {
 /// Covers `#[requires]`, `#[ensures]`, refinements, and the
 /// expression body, recording extern / effectful calls into
 /// `axioms`. `pure_callees` are the names a call may target while
-/// staying inside the pure fragment.
+/// staying inside the pure fragment; a bare name here means
+/// `(file, name)` — the same-file identity — so this standalone
+/// entry point cannot admit a cross-file callee. Package lowering
+/// uses [`lower_function_with_package_tags`] with resolved
+/// `(file, name)` keys.
 pub fn lower_function(
   file: &str,
   function: &str,
@@ -55,20 +68,40 @@ pub fn lower_function(
   pure_callees: &BTreeSet<String>,
   axioms: &mut Vec<AxiomEntry>,
 ) -> VFunction {
-  lower_function_with_package_tags(file, function, body, pure_callees, axioms, &BTreeMap::new())
+  let qualified: BTreeSet<(String, String)> = pure_callees
+    .iter()
+    .map(|name| (file.to_owned(), name.clone()))
+    .collect();
+  lower_function_with_package_tags(
+    file,
+    function,
+    body,
+    &qualified,
+    &CalleeImports::new(),
+    axioms,
+    &BTreeMap::new(),
+  )
 }
 
-/// Lowers one function body like [`lower_function`].
+/// Lowers one function body like [`lower_function`], with pure
+/// callees keyed by resolved `(file, name)` identity and the lowered
+/// file's resolved togi `imports` for resolving written callee
+/// names.
 ///
 /// Additionally records a package-tag axiom (ADR-0028/0029) for
 /// calls whose callee name (as written) is in `package_tags`: the
 /// map value is the axiom reason, naming the package and the
 /// `@togi` tag origin file the callee's type/purity was taken from.
+#[allow(
+  clippy::too_many_lines,
+  reason = "one function lowering: signature, body, clauses, refinements, loop invariants"
+)]
 pub fn lower_function_with_package_tags(
   file: &str,
   function: &str,
   body: &Body,
-  pure_callees: &BTreeSet<String>,
+  pure_callees: &BTreeSet<(String, String)>,
+  imports: &CalleeImports,
   axioms: &mut Vec<AxiomEntry>,
   package_tags: &BTreeMap<String, String>,
 ) -> VFunction {
@@ -82,6 +115,7 @@ pub fn lower_function_with_package_tags(
     file,
     function,
     pure_callees,
+    imports,
     package_tags,
     axioms,
     substitutions: Vec::new(),
@@ -177,6 +211,7 @@ pub fn lower_function_with_package_tags(
     loop_invariants,
     // Attached later by `verify_package` (see `VFunction`).
     callee_contracts: Vec::new(),
+    callee_imports: imports.clone(),
   }
 }
 
