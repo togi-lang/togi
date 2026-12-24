@@ -61,6 +61,10 @@ struct Snapshot {
 pub struct Formatter<'a> {
   pub toks: Vec<Tok>,
   pub pairs: Vec<Pair>,
+  /// Union of every pair's `drop_commas`, cached so `emit_range`
+  /// does not rebuild it per token. Refreshed wherever a pair's
+  /// `drop_commas` is mutated at runtime (measured arms expansion).
+  pub drop_set: FxHashSet<usize>,
   pub open_to_pair: FxHashMap<usize, usize>,
   pub close_to_pair: FxHashMap<usize, usize>,
   pub eof_comments: Vec<Comment>,
@@ -95,9 +99,14 @@ impl<'a> Formatter<'a> {
     let (mut toks, eof_comments, block_counts) = collect_tokens(root);
     let (mut pairs, open_to_pair, close_to_pair) = match_pairs(&mut toks);
     finish_pairs(&toks, &mut pairs, &block_counts);
+    let drop_set = pairs
+      .iter()
+      .flat_map(|pair| pair.drop_commas.iter().copied())
+      .collect();
     Self {
       toks,
       pairs,
+      drop_set,
       open_to_pair,
       close_to_pair,
       eof_comments,
@@ -209,7 +218,7 @@ impl<'a> Formatter<'a> {
   pub fn emit_range(&mut self, from: usize, to_exclusive: usize) {
     let mut index = from;
     while index < to_exclusive {
-      if self.drop_set().contains(&index) {
+      if self.drop_set.contains(&index) {
         // A dropped comma's comments must survive: emit its leading
         // comments (in source order, before the trailing ones) at the
         // nearest valid position — inline after the previous token for
@@ -430,6 +439,7 @@ impl<'a> Formatter<'a> {
           self.pairs[pair_index].multiline = true;
           if self.pairs[pair_index].category == super::tokens::PairCategory::Arms {
             self.pairs[pair_index].drop_commas.clone_from(&top_commas);
+            self.refresh_drop_set();
           }
           restore_multiline = Some((saved_multiline, saved_drops));
           self.emit_range(open + 1, close);
@@ -445,6 +455,7 @@ impl<'a> Formatter<'a> {
     if let Some((saved_multiline, saved_drops)) = restore_multiline {
       self.pairs[pair_index].multiline = saved_multiline;
       self.pairs[pair_index].drop_commas = saved_drops;
+      self.refresh_drop_set();
     }
     close + 1
   }
@@ -480,12 +491,15 @@ impl<'a> Formatter<'a> {
     }
   }
 
-  pub fn drop_set(&self) -> FxHashSet<usize> {
-    self
+  /// Rebuilds the cached union of every pair's `drop_commas`. Called
+  /// only where a pair's `drop_commas` changes at runtime (measured
+  /// arms expansion swaps in the top commas, then restores them).
+  pub fn refresh_drop_set(&mut self) {
+    self.drop_set = self
       .pairs
       .iter()
       .flat_map(|pair| pair.drop_commas.iter().copied())
-      .collect()
+      .collect();
   }
 
   pub fn write_text(&mut self, text: &str) {

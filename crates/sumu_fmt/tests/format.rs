@@ -115,6 +115,31 @@ fn jsx_adjacent_expression_children_stay_glued() {
 }
 
 #[test]
+fn jsx_line_comments_and_expr_after_text_keep_indent_stack() {
+  // P0#8: the JSX-text branch returned without pushing the `{`
+  // opener, so the matching `}` dedented to column 0. A `//`
+  // comment trailing that `{` must also not swallow the tokens
+  // after it.
+  let source = "fn view(a) {\n  <div>hi {\n    a\n  }</div>\n}\n";
+  assert_eq!(assert_idempotent(source, FileKind::Tgx), source);
+
+  let source = "fn view(a) {\n  <div>hi { // c\n    a\n  }</div>\n}\n";
+  let out = assert_idempotent(source, FileKind::Tgx);
+  assert_eq!(out, source);
+
+  // `//` before an `{expr}` child and before the closing tag: the
+  // comment, the expression and the closing tag all survive.
+  let source = "fn view(a) = <div>\n  // c\n  {a}\n</div>\n";
+  let out = assert_idempotent(source, FileKind::Tgx);
+  assert!(out.contains("// c\n  {a}\n"), "{out}");
+  assert!(out.contains("</div>"), "{out}");
+
+  let source = "fn view(a) = <div>{a}\n  // c\n</div>\n";
+  let out = assert_idempotent(source, FileKind::Tgx);
+  assert!(out.contains("// c\n</div>"), "{out}");
+}
+
+#[test]
 fn line_comment_before_closer_or_else_breaks_instead_of_refusing() {
   // F-2: a closer/`else` glued onto a line comment was swallowed.
   let out = assert_idempotent(

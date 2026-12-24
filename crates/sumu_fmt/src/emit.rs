@@ -56,6 +56,45 @@ impl Formatter<'_> {
       .unwrap_or_else(|| self.continuation_level())
   }
 
+  /// Emits a JSX text token, or the token right after one, verbatim:
+  /// no break or spacing decision may glue or split JSX children.
+  fn emit_jsx_token(&mut self, index: usize, tok: &super::tokens::Tok, is_jsx_text: bool) {
+    self.line_pending_indent = None;
+    for comment in &tok.leading_comments {
+      self.write_space_if_needed();
+      self.write_text(&comment.text);
+      if comment.line {
+        // A line comment owns the rest of its line: without a
+        // break, the token text below would be swallowed by it.
+        let level = self.cur_line_level;
+        self.newline(level, false);
+      }
+    }
+    self.write_text(&tok.effective_text);
+    // Keep the indent stack in sync (as the non-JSX path in
+    // `emit_token` does): `{` after JSX text opens a pair and its
+    // `}`-side neighbours look the opener's level up on this stack.
+    if let Some(&pair_index) = self.open_to_pair.get(&index) {
+      self.stack.push((pair_index, self.cur_line_level));
+    }
+    if self.close_to_pair.contains_key(&index) {
+      self
+        .stack
+        .retain(|&(pair_index, _)| self.pairs[pair_index].close != index);
+    }
+    self.emit_trailing_comments(index);
+    // A following JSX token is emitted here without a break
+    // decision, so a trailing line comment would swallow it;
+    // break at this line's level and consume the forced break.
+    let next_is_jsx_branch = index + 1 < self.toks.len()
+      && (is_jsx_text || self.toks[index + 1].kind == TogiSyntaxKind::JSX_TEXT_LITERAL);
+    if next_is_jsx_branch && tok.trailing_comments.iter().any(|comment| comment.line) {
+      let level = self.cur_line_level;
+      self.newline(level, false);
+      self.force_break = false;
+    }
+  }
+
   pub fn emit_token(&mut self, index: usize) {
     let tok = self.toks[index].clone();
     let prev_is_jsx_text =
@@ -63,13 +102,7 @@ impl Formatter<'_> {
     let is_jsx_text = tok.kind == TogiSyntaxKind::JSX_TEXT_LITERAL;
 
     if is_jsx_text || prev_is_jsx_text {
-      self.line_pending_indent = None;
-      for comment in &tok.leading_comments {
-        self.write_space_if_needed();
-        self.write_text(&comment.text);
-      }
-      self.write_text(&tok.effective_text);
-      self.emit_trailing_comments(index);
+      self.emit_jsx_token(index, &tok, is_jsx_text);
       return;
     }
 
