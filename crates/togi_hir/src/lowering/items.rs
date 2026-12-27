@@ -410,15 +410,21 @@ pub(super) fn lower_effect_header(
     let Some(operation) = AnyTogiEffectOperation::cast(operation_node.clone()) else {
       continue;
     };
-    let (ctl, name, parameters, return_type) = match &operation {
+    let (ctl, name, parameters, return_type, effects) = match &operation {
       AnyTogiEffectOperation::TogiEffectFnOperation(op) => (
         false,
         op.name().ok(),
         op.parameters().ok(),
         op.return_type(),
+        op.effects(),
       ),
-      AnyTogiEffectOperation::TogiEffectCtlOperation(op) =>
-        (true, op.name().ok(), op.parameters().ok(), op.return_type()),
+      AnyTogiEffectOperation::TogiEffectCtlOperation(op) => (
+        true,
+        op.name().ok(),
+        op.parameters().ok(),
+        op.return_type(),
+        op.effects(),
+      ),
     };
     let (params, _) = parameters.map_or_else(
       || (Vec::new(), Vec::new()),
@@ -427,11 +433,47 @@ pub(super) fn lower_effect_header(
     let return_type = return_type
       .and_then(|ret| ret.ty().ok())
       .map(|ty| types.lower_type(&ty));
+    // ADR-0016: only the native effects may be declared on an
+    // operation; anything else is an error at the row term.
+    if let Some(row) = &effects {
+      for node in row.syntax().descendants() {
+        if node.kind() != togi_syntax::TogiSyntaxKind::TOGI_EFFECT {
+          continue;
+        }
+        let Some(term_name) = node.children().find_map(|child| {
+          togi_syntax::TogiName::cast(child).and_then(|name| name.value_token().ok())
+        }) else {
+          continue;
+        };
+        let term_text = term_name.text_trimmed();
+        let has_args = node
+          .children()
+          .any(|child| child.kind() == togi_syntax::TogiSyntaxKind::TOGI_TYPE_ARGUMENTS);
+        if !matches!(term_text, "Async" | "Js") || has_args {
+          let range = togi_syntax::TogiEffect::cast(node)
+            .map_or_else(|| term_name.text_range(), |term| term.range());
+          diagnostics.push(
+            Diagnostic::new(
+              togi_db::EFFECT_MISMATCH_CODE,
+              format!(
+                "an operation may declare only the native effects `Async` and `Js`, not `{term_text}`"
+              ),
+              range,
+            )
+            .with_hint("declare `with Async` or `with Js` on the operation, or nothing"),
+          );
+        }
+      }
+    }
+    let effects = effects
+      .and_then(|row| row.effects().ok())
+      .map_or_else(Vec::new, |term| lower_effect_terms(&term, types));
     operations.push(EffectOperation {
       name: name.map_or_else(String::new, |name| name_text(&name)),
       ctl,
       params,
       return_type,
+      effects,
     });
   }
   Item::Effect(EffectItem {

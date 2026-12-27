@@ -152,6 +152,43 @@ fn effect_declarations_and_aliases_are_typed() {
 }
 
 #[test]
+fn operation_rows_are_typed() {
+  // ADR-0016: an operation may declare a native-effect row after its
+  // return type (`with Async`, `with Js`), on `fn` and `ctl` alike.
+  let source = "effect Http {\n\
+                  fn get(url: String) -> String with Async\n\
+                  fn send(url: String) -> () with Async + Js\n\
+                  ctl flush() -> Never with Async\n\
+                }\n";
+  let parse = parse(source, FileKind::Tg);
+  assert!(!parse.has_errors(), "{:?}", parse.diagnostics());
+
+  let items: Vec<_> = parse.tree().items().iter().collect();
+  let [AnyTogiItem::TogiEffectDeclaration(http)] = items.as_slice() else {
+    panic!("expected an effect declaration, got {items:?}");
+  };
+  let operations: Vec<_> = http.operations().iter().collect();
+  let [
+    AnyTogiEffectOperation::TogiEffectFnOperation(get),
+    AnyTogiEffectOperation::TogiEffectFnOperation(send),
+    AnyTogiEffectOperation::TogiEffectCtlOperation(flush),
+  ] = operations.as_slice()
+  else {
+    panic!("expected three operations, got {operations:?}");
+  };
+  let row_names = |row: &togi_syntax::TogiEffectRow| {
+    let mut names = Vec::new();
+    sum_names(&row.effects().expect("the row"), &mut names);
+    names
+  };
+  assert_eq!(row_names(&get.effects().expect("get's row")), ["Async"]);
+  assert_eq!(row_names(&send.effects().expect("send's row")), [
+    "Async", "Js"
+  ]);
+  assert_eq!(row_names(&flush.effects().expect("flush's row")), ["Async"]);
+}
+
+#[test]
 fn handler_clauses_are_typed() {
   let source = "fn run() =\n\
                   handle work() {\n\

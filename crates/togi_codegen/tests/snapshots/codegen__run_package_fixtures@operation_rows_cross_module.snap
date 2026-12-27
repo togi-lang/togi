@@ -1,0 +1,35 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "--- http.tg\nexport effect Http {\n  fn get(url: String) -> String with Async\n}\n\nexport fn page(id: Int) -> String with Http + Async = get('u{id}').await\n\n--- main.tg\nimport { Http, page } from './http.tg'\n\nfn main() -> String with Async + Js = handle page(2).await {\n  get(url) => Promise.resolve('cross {url}').await\n}\nconsole.log(main().await)\n"
+---
+## http.tg → http.js
+
+export async function page(id, $h) {
+  return await $h.Http.get(`u${id}`);
+}
+//# sourceMappingURL=http.js.map
+
+## main.tg → main.js
+
+import { page } from './http.js';
+async function main() {
+  {
+    const $h = { Http: { get: async (url) => await Promise.resolve(`cross ${url}`) } };
+    return await page(2, $h);
+  }
+}
+console.log(await main());
+//# sourceMappingURL=main.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+cross u2
+```
+
+stderr:
+```
+```

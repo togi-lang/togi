@@ -1,0 +1,15 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Http { fn get(url: String) -> String }\nfn page(id: Int) -> String with Http = get('u{id}')\nfn main() -> String with Async + Js = handle page(1) {\n  get(url) => Promise.resolve('got {url}').await\n}\nconsole.log(main().await)\n"
+input_file: crates/togi_codegen/tests/fixtures/err/operation_rows_undeclared.tg
+---
+togi/effect-mismatch
+
+  × the `fn` clause for operation `get` performs `Async`, but operation `get`
+  │ does not declare it; help: add `with Async` to operation `get`
+   ╭─[operation_rows_undeclared.tg:4:15]
+ 3 │ fn main() -> String with Async + Js = handle page(1) {
+ 4 │   get(url) => Promise.resolve('got {url}').await
+   ·               ──────────────────────────────────
+ 5 │ }
+   ╰────

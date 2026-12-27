@@ -86,6 +86,8 @@ impl<'a> Checker<'a> {
       explain: false,
       edges: BTreeMap::new(),
       pending_async: BTreeSet::new(),
+      fn_clause_trackers: Vec::new(),
+      fn_clause_checks: BTreeMap::new(),
       call_rows: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
@@ -160,6 +162,8 @@ impl<'a> Checker<'a> {
       instantiate_row_vars: BTreeMap::new(),
       effect_frames: Vec::new(),
       pending_async: BTreeSet::new(),
+      fn_clause_trackers: Vec::new(),
+      fn_clause_checks: BTreeMap::new(),
       call_rows: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
@@ -1182,6 +1186,9 @@ impl<'a> Checker<'a> {
     let performed = self.prune_row(&performed_raw);
     if self.explain {
       self.settle_frame();
+    }
+    for check in std::mem::take(&mut self.fn_clause_checks).into_values() {
+      self.check_fn_clause_effects(check);
     }
     for id in std::mem::take(&mut self.pending_async) {
       self.issues.push(TypeIssue::new(

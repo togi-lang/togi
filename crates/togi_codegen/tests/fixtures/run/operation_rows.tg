@@ -1,0 +1,6 @@
+effect Http { fn get(url: String) -> String with Async }
+fn page(id: Int) -> String with Http + Async = get('u{id}').await
+fn main() -> String with Async + Js = handle page(1).await {
+  get(url) => Promise.resolve('got {url}').await
+}
+console.log(main().await)

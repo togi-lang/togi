@@ -389,6 +389,7 @@ pub fn togi_effect_ctl_operation(
     name,
     parameters,
     return_type: None,
+    effects: None,
   }
 }
 pub struct TogiEffectCtlOperationBuilder {
@@ -396,10 +397,16 @@ pub struct TogiEffectCtlOperationBuilder {
   name: TogiName,
   parameters: TogiParameters,
   return_type: Option<TogiReturnType>,
+  effects: Option<TogiEffectRow>,
 }
 impl TogiEffectCtlOperationBuilder {
   pub fn with_return_type(mut self, return_type: TogiReturnType) -> Self {
     self.return_type = Some(return_type);
+    self
+  }
+
+  pub fn with_effects(mut self, effects: TogiEffectRow) -> Self {
+    self.effects = Some(effects);
     self
   }
 
@@ -412,6 +419,9 @@ impl TogiEffectCtlOperationBuilder {
         Some(SyntaxElement::Node(self.parameters.into_syntax())),
         self
           .return_type
+          .map(|token| SyntaxElement::Node(token.into_syntax())),
+        self
+          .effects
           .map(|token| SyntaxElement::Node(token.into_syntax())),
       ],
     ))
@@ -491,6 +501,7 @@ pub fn togi_effect_fn_operation(
     name,
     parameters,
     return_type: None,
+    effects: None,
   }
 }
 pub struct TogiEffectFnOperationBuilder {
@@ -498,10 +509,16 @@ pub struct TogiEffectFnOperationBuilder {
   name: TogiName,
   parameters: TogiParameters,
   return_type: Option<TogiReturnType>,
+  effects: Option<TogiEffectRow>,
 }
 impl TogiEffectFnOperationBuilder {
   pub fn with_return_type(mut self, return_type: TogiReturnType) -> Self {
     self.return_type = Some(return_type);
+    self
+  }
+
+  pub fn with_effects(mut self, effects: TogiEffectRow) -> Self {
+    self.effects = Some(effects);
     self
   }
 
@@ -514,6 +531,9 @@ impl TogiEffectFnOperationBuilder {
         Some(SyntaxElement::Node(self.parameters.into_syntax())),
         self
           .return_type
+          .map(|token| SyntaxElement::Node(token.into_syntax())),
+        self
+          .effects
           .map(|token| SyntaxElement::Node(token.into_syntax())),
       ],
     ))

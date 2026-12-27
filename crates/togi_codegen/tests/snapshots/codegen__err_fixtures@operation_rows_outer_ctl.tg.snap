@@ -1,0 +1,16 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Abort { ctl abort(reason: String) -> Never }\neffect Log { fn log(message: String) -> String }\nfn work() -> String with Log = log('x')\nfn main() -> String =\n  handle handle work() {\n    log(message) => abort('inner')\n  } {\n    abort(reason) => reason\n  }\nconsole.log(main())\n"
+input_file: crates/togi_codegen/tests/fixtures/err/operation_rows_outer_ctl.tg
+---
+togi/effect-mismatch
+
+  × the `fn` clause for operation `log` performs the `ctl` effect `Abort`;
+  │ help: make operation `log` a `ctl` operation so its clause runs as code of
+  │ the enclosing function
+   ╭─[operation_rows_outer_ctl.tg:6:21]
+ 5 │   handle handle work() {
+ 6 │     log(message) => abort('inner')
+   ·                     ──────────────
+ 7 │   } {
+   ╰────

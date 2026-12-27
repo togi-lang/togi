@@ -145,11 +145,13 @@ impl Ctx<'_> {
         );
         params.push(format!("{name}: {}", self.ty(ty, false)));
       }
+      // ADR-0016: an operation declaring `with Async` returns a
+      // Promise from its handler, like an `Async` function.
       members.push(format!(
         "{}({}): {};",
         operation.name,
         params.join(", "),
-        self.ty(&operation.ret, false)
+        self.promise_ret(&operation.ret, &operation.effects)
       ));
     }
     let body = if members.is_empty() {

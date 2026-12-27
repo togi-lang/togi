@@ -254,6 +254,31 @@ impl Checker<'_> {
   /// Performs one concrete effect in the current frame, unless an
   /// enclosing `handle` in this frame handles its declaration.
   pub(super) fn add_effect(&mut self, app: EffectApp, at: ExprId) {
+    // ADR-0016: while an `fn` handler clause body is inferred, record
+    // effects performed directly in its frame (even ones an enclosing
+    // `handle` handles, which never reach the frame's row), tagged
+    // with whether a `handle` inside the clause handled them.
+    let depth = self.effect_frames.len();
+    if depth > 0 && !self.fn_clause_trackers.is_empty() {
+      let mut records: Vec<(usize, bool)> = Vec::new();
+      for (index, tracker) in self.fn_clause_trackers.iter().enumerate() {
+        if tracker.frame_depth != depth {
+          continue;
+        }
+        let handled_inner = self.effect_frames.last().is_some_and(|frame| {
+          frame
+            .handled
+            .get(tracker.handled_len ..)
+            .is_some_and(|sets| sets.iter().any(|handled| handled.contains(&app.decl)))
+        });
+        records.push((index, handled_inner));
+      }
+      for (index, handled_inner) in records {
+        self.fn_clause_trackers[index]
+          .performed
+          .push((app.clone(), handled_inner));
+      }
+    }
     let Some(frame) = self.effect_frames.last_mut() else {
       return;
     };
@@ -275,6 +300,24 @@ impl Checker<'_> {
     let resolved = self.resolve_row(row);
     for app in resolved.effects {
       self.add_effect(app, at);
+    }
+    let depth = self.effect_frames.len();
+    for tracker in &mut self.fn_clause_trackers {
+      if tracker.frame_depth != depth {
+        continue;
+      }
+      let inner: BTreeSet<DeclKey> = self
+        .effect_frames
+        .last()
+        .and_then(|frame| frame.handled.get(tracker.handled_len ..))
+        .unwrap_or_default()
+        .iter()
+        .flatten()
+        .cloned()
+        .collect();
+      for var in &resolved.vars {
+        tracker.performed_vars.push((var.clone(), inner.clone()));
+      }
     }
     if let Some(frame) = self.effect_frames.last_mut() {
       for var in resolved.vars {

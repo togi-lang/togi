@@ -748,7 +748,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
       },
       TOGI_EFFECT_CTL_OPERATION => {
         let mut elements = (&children).into_iter();
-        let mut slots: RawNodeSlots<4usize> = RawNodeSlots::default();
+        let mut slots: RawNodeSlots<5usize> = RawNodeSlots::default();
         let mut current_element = elements.next();
         if let Some(element) = &current_element {
           if element.kind() == T![ctl] {
@@ -773,6 +773,13 @@ impl SyntaxFactory for TogiSyntaxFactory {
         slots.next_slot();
         if let Some(element) = &current_element {
           if TogiReturnType::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if TogiEffectRow::can_cast(element.kind()) {
             slots.mark_present();
             current_element = elements.next();
           }
@@ -856,7 +863,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
       },
       TOGI_EFFECT_FN_OPERATION => {
         let mut elements = (&children).into_iter();
-        let mut slots: RawNodeSlots<4usize> = RawNodeSlots::default();
+        let mut slots: RawNodeSlots<5usize> = RawNodeSlots::default();
         let mut current_element = elements.next();
         if let Some(element) = &current_element {
           if element.kind() == T![fn] {
@@ -881,6 +888,13 @@ impl SyntaxFactory for TogiSyntaxFactory {
         slots.next_slot();
         if let Some(element) = &current_element {
           if TogiReturnType::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if TogiEffectRow::can_cast(element.kind()) {
             slots.mark_present();
             current_element = elements.next();
           }

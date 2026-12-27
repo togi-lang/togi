@@ -41,6 +41,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/effects.tg
               0: L_PAREN@71..72 "(" [] []
               1: TOGI_TUPLE_TYPE_ELEMENT_LIST@72..72
               2: R_PAREN@72..73 ")" [] []
+          4: (empty)
       7: R_CURLY@73..75 "}" [Newline("\n")] []
     1: TOGI_EFFECT_DECLARATION@75..130
       0: (empty)
@@ -78,6 +79,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/effects.tg
                 0: TOGI_NAME@123..128
                   0: IDENT@123..128 "Never" [] []
               1: (empty)
+          4: (empty)
       7: R_CURLY@128..130 "}" [Newline("\n")] []
     2: TOGI_EFFECT_DECLARATION@130..268
       0: (empty)
@@ -123,6 +125,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/effects.tg
                         0: IDENT@179..185 "String" [] []
                     1: (empty)
                 2: R_ANGLE@185..186 ">" [] []
+          4: (empty)
         1: TOGI_EFFECT_FN_OPERATION@186..229
           0: FN_KW@186..192 "fn" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
           1: TOGI_NAME@192..195
@@ -162,6 +165,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/effects.tg
               0: L_PAREN@227..228 "(" [] []
               1: TOGI_TUPLE_TYPE_ELEMENT_LIST@228..228
               2: R_PAREN@228..229 ")" [] []
+          4: (empty)
         2: TOGI_EFFECT_CTL_OPERATION@229..266
           0: CTL_KW@229..236 "ctl" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
           1: TOGI_NAME@236..244
@@ -189,6 +193,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/effects.tg
                 0: TOGI_NAME@261..266
                   0: IDENT@261..266 "Never" [] []
               1: (empty)
+          4: (empty)
       7: R_CURLY@266..268 "}" [Newline("\n")] []
     3: TOGI_EFFECT_ALIAS_DECLARATION@268..306
       0: (empty)

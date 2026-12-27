@@ -287,6 +287,47 @@ fn emits_async_effects_and_function_types() {
 }
 
 #[test]
+fn emits_async_operation_rows_as_promises_and_carries_them_in_the_tag() {
+  // ADR-0016: an operation declaring `with Async` returns a Promise
+  // in the handler interface, and the `@togi` tag carries the row so
+  // it round-trips across packages.
+  let dts = emit(
+    "export effect Http { fn get(url: String) -> String with Async }\n\
+     export fn page(id: Int) -> String with Http + Async = get('u{id}').await\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("export interface Http {\n  get(url: string): Promise<string>;\n}"),
+    "{dts}"
+  );
+  assert!(
+    dts.contains("/** @togi effect Http { fn get(url: String) -> String with Async } */"),
+    "{dts}"
+  );
+  let interface = crate::parse_togi_dts_interface(&dts).expect("emitted .d.ts carries the header");
+  assert!(
+    interface.items.iter().any(|item| matches!(
+      item,
+      crate::TogiDtsItem::Effect { signature }
+        if signature == "effect Http { fn get(url: String) -> String with Async }"
+    )),
+    "{interface:?}"
+  );
+  // The inlined shape of an unexported effect promises likewise.
+  let dts = emit(
+    "effect Http { fn get(url: String) -> String with Async }\n\
+     export fn page(id: Int) -> String with Http + Async = get('u{id}').await\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("handlers: { Http: { get(url: string): Promise<string>; } }"),
+    "{dts}"
+  );
+}
+
+#[test]
 fn inlines_unexported_effect_in_exported_signature() {
   // An exported function using a non-exported effect must not
   // reference the unexported interface name in its signature.

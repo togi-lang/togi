@@ -179,9 +179,16 @@ impl Ctx<'_> {
           })
           .collect();
         // Audit #58/M-H: a `ctl` operation must keep its kind in
-        // the tag, not degrade to a plain `fn`.
+        // the tag, not degrade to a plain `fn`. ADR-0016: a declared
+        // native row (`with Async`) rides in the tag too, so the row
+        // round-trips across packages.
+        let with = if operation.effects.is_empty() {
+          String::new()
+        } else {
+          format!(" with {}", operation.effects.display())
+        };
         format!(
-          "{} {}({}) -> {}",
+          "{} {}({}) -> {}{with}",
           if operation.ctl { "ctl" } else { "fn" },
           operation.name,
           params.join(", "),

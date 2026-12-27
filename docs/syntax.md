@@ -1477,6 +1477,32 @@ of `fn`; performing or handling one still reports
 effect variable from its parameter type, as in
 `fn retry<T, e>(action: fn() -> T with e) -> T with e`.
 
+An operation may declare the native effects its handler can
+perform, after its return type. Only `Async` and `Js` may be
+declared; anything else is an error at the row term.
+Performing the operation adds the declared effects to the
+caller's row, so the call is written `get(url).await` like any
+other `Async` call, and in `.d.ts` the handler returns a
+`Promise`. An `fn` clause may perform `Async` only when its
+operation declares it, and may not perform an outer `ctl`
+effect or an effect variable; these are `togi/effect-mismatch` on the clause, with
+help naming the operation (add `with Async`, or make the
+operation `ctl`). `Js` and outer `fn` effects need no
+declaration: they join the row of the function containing the
+`handle`.
+
+```togi build
+effect Http { fn get(url: String) -> String with Async }
+
+fn page(id: Int) -> String with Http + Async = get('u{id}').await
+
+fn main() -> String with Async + Js = handle page(1).await {
+  get(url) => Promise.resolve('got {url}').await
+}
+
+console.log(main().await)
+```
+
 A function type carries an effect row: `fn(T) -> U with e`. The
 empty row is pure, and a type written without `with` is pure —
 passing an effectful closure there is an error that names the

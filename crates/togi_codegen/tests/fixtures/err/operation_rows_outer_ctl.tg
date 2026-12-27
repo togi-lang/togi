@@ -1,0 +1,10 @@
+effect Abort { ctl abort(reason: String) -> Never }
+effect Log { fn log(message: String) -> String }
+fn work() -> String with Log = log('x')
+fn main() -> String =
+  handle handle work() {
+    log(message) => abort('inner')
+  } {
+    abort(reason) => reason
+  }
+console.log(main())

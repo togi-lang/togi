@@ -1138,6 +1138,7 @@ impl TogiEffectCtlOperation {
       name: self.name(),
       parameters: self.parameters(),
       return_type: self.return_type(),
+      effects: self.effects(),
     }
   }
 
@@ -1156,6 +1157,10 @@ impl TogiEffectCtlOperation {
   pub fn return_type(&self) -> Option<TogiReturnType> {
     support::node(&self.syntax, 3usize)
   }
+
+  pub fn effects(&self) -> Option<TogiEffectRow> {
+    support::node(&self.syntax, 4usize)
+  }
 }
 impl Serialize for TogiEffectCtlOperation {
   fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1171,6 +1176,7 @@ pub struct TogiEffectCtlOperationFields {
   pub name: SyntaxResult<TogiName>,
   pub parameters: SyntaxResult<TogiParameters>,
   pub return_type: Option<TogiReturnType>,
+  pub effects: Option<TogiEffectRow>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiEffectDeclaration {
@@ -1272,6 +1278,7 @@ impl TogiEffectFnOperation {
       name: self.name(),
       parameters: self.parameters(),
       return_type: self.return_type(),
+      effects: self.effects(),
     }
   }
 
@@ -1290,6 +1297,10 @@ impl TogiEffectFnOperation {
   pub fn return_type(&self) -> Option<TogiReturnType> {
     support::node(&self.syntax, 3usize)
   }
+
+  pub fn effects(&self) -> Option<TogiEffectRow> {
+    support::node(&self.syntax, 4usize)
+  }
 }
 impl Serialize for TogiEffectFnOperation {
   fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1305,6 +1316,7 @@ pub struct TogiEffectFnOperationFields {
   pub name: SyntaxResult<TogiName>,
   pub parameters: SyntaxResult<TogiParameters>,
   pub return_type: Option<TogiReturnType>,
+  pub effects: Option<TogiEffectRow>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiEffectRow {
@@ -9218,6 +9230,7 @@ impl std::fmt::Debug for TogiEffectCtlOperation {
         "return_type",
         &support::DebugOptionalElement(self.return_type()),
       )
+      .field("effects", &support::DebugOptionalElement(self.effects()))
       .finish()
   }
 }
@@ -9335,6 +9348,7 @@ impl std::fmt::Debug for TogiEffectFnOperation {
         "return_type",
         &support::DebugOptionalElement(self.return_type()),
       )
+      .field("effects", &support::DebugOptionalElement(self.effects()))
       .finish()
   }
 }

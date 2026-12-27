@@ -4,6 +4,8 @@ use super::{
   DeclKey,
   DeclKind,
   DeclOrigin,
+  EffectApp,
+  EffectRow,
   FieldSig,
   Item,
   ItemId,
@@ -32,6 +34,9 @@ pub struct OperationSig {
   pub params: Vec<Type>,
   /// The return type (`()` when omitted).
   pub ret: Type,
+  /// The declared native effects (`with Async` / `with Js`, ADR-0016):
+  /// performing the operation adds them to the performer's row.
+  pub effects: EffectRow,
 }
 
 /// A lowered `effect` declaration.
@@ -90,11 +95,27 @@ pub fn effect_decl(db: &dyn Db, package: Package, file: SourceFile, item: ItemId
     let ret = operation
       .return_type
       .map_or_else(Type::unit, |ty| ctx.lower(&tree, file, ty, false));
+    // ADR-0016: only the natives may be declared (HIR lowering already
+    // errors on any other term); keep just those here.
+    let mut effects = EffectRow::empty();
+    for term in &operation.effects {
+      if matches!(term.name.as_str(), "Async" | "Js") {
+        let app = EffectApp {
+          decl: DeclKey::core(term.name.clone()),
+          name: term.name.clone(),
+          args: Vec::new(),
+        };
+        if !effects.effects.contains(&app) {
+          effects.effects.push(app);
+        }
+      }
+    }
     operations.push(OperationSig {
       name: operation.name.clone(),
       ctl: operation.ctl,
       params,
       ret,
+      effects,
     });
   }
   let mut issues = ctx.issues;

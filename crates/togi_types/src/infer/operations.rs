@@ -161,8 +161,16 @@ impl Checker<'_> {
       name: decl.name.clone(),
       args,
     };
+    // ADR-0016: the operation's declared native effects (`with Async`)
+    // join the performer's row alongside the effect itself.
+    let mut effects = vec![app];
+    for declared in &operation.effects.effects {
+      if !effects.contains(declared) {
+        effects.push(declared.clone());
+      }
+    }
     Some(Type::function_with_effects(params, ret, EffectRow {
-      effects: vec![app],
+      effects,
       vars: Vec::new(),
     }))
   }

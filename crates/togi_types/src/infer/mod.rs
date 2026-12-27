@@ -229,7 +229,7 @@ pub use callgraph::call_graph_sccs;
 pub use contracts::UNSUPPORTED_DERIVE_CODE;
 pub use diag::{infer_body_diagnostics, signature_diagnostics};
 pub use dump::dump_types;
-use helpers::{CapturedOpArg, EffectFrame, PropagateCheck, Scope};
+use helpers::{CapturedOpArg, EffectFrame, FnClauseCheck, FnClauseTracker, PropagateCheck, Scope};
 pub use intrinsic_kind::IntrinsicCallKind;
 pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
@@ -359,6 +359,14 @@ struct Checker<'a> {
   /// Calls whose row definitely includes `Async` and were not yet
   /// `.await`ed (drained as missing-await issues at the body end).
   pending_async: BTreeSet<ExprId>,
+  /// `fn` handler clauses whose bodies are being inferred (ADR-0016):
+  /// effects performed directly in the clause are recorded here so
+  /// an undeclared `Async` or an outer `ctl` effect can be reported
+  /// on the clause. Empty outside clause inference.
+  fn_clause_trackers: Vec<FnClauseTracker>,
+  /// Finished `fn` clauses, keyed by clause body, waiting for the
+  /// check at the body end.
+  fn_clause_checks: BTreeMap<ExprId, FnClauseCheck>,
   /// The (instantiated) row of each call expression, for the
   /// `.await` rule.
   call_rows: BTreeMap<ExprId, EffectRow>,

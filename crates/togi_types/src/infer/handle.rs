@@ -7,11 +7,16 @@ use super::{
   CapturedOpArg,
   Checker,
   DeclKey,
+  EFFECT_MISMATCH_CODE,
   EFFECT_NAME_CLASH_CODE,
+  EffectApp,
   EffectRow,
+  EffectVar,
   Expr,
   ExprId,
   ExternProvenance,
+  FnClauseCheck,
+  FnClauseTracker,
   HandlerClause,
   IssueAt,
   ItemId,
@@ -301,7 +306,30 @@ impl Checker<'_> {
       } else {
         ret_ty
       };
+      // ADR-0016: an `fn` clause returns to the operation's caller, so
+      // it may perform `Async` only when the operation declares it,
+      // and it may not perform a `ctl` effect (an outer one reaches
+      // this clause through no handler it can yield to).
+      let track_clause = !clause.operation.ctl;
+      if track_clause {
+        self.fn_clause_trackers.push(FnClauseTracker {
+          frame_depth: self.effect_frames.len(),
+          handled_len: self
+            .effect_frames
+            .last()
+            .map_or(0, |frame| frame.handled.len()),
+          performed: Vec::new(),
+          performed_vars: Vec::new(),
+        });
+      }
       let _ = self.infer(clause.body, Some(&body_expected));
+      if track_clause && let Some(tracker) = self.fn_clause_trackers.pop() {
+        self.fn_clause_checks.insert(clause.body, FnClauseCheck {
+          tracker,
+          operation: clause.operation.clone(),
+          body: clause.body,
+        });
+      }
       clause_ends.push(self.facts_snapshot());
       self.pop_tracked_scope();
     }
@@ -344,6 +372,74 @@ impl Checker<'_> {
     clause_ends.push(before_clauses);
     self.restore_merged_facts(&clause_ends);
     (result, false)
+  }
+
+  /// ADR-0016 clause check for an `fn` operation clause, run once the
+  /// whole body is inferred: the effects the clause performed directly
+  /// (see [`FnClauseTracker`]) must not include `Async` unless the
+  /// operation declares it, a `ctl` effect no `handle` inside the
+  /// clause handles, or a declared effect variable, which may stand
+  /// for either. `Js` and outer `fn` effects need no declaration: they
+  /// join the row of the function containing the `handle`.
+  pub(super) fn check_fn_clause_effects(&mut self, check: FnClauseCheck) {
+    let FnClauseCheck {
+      tracker,
+      operation,
+      body,
+    } = check;
+    let async_decl = DeclKey::core("Async");
+    let mut performed: Vec<EffectApp> = tracker
+      .performed
+      .into_iter()
+      .filter_map(|(app, handled_inner)| (!handled_inner).then_some(app))
+      .collect();
+    let mut params: BTreeSet<String> = BTreeSet::new();
+    for (var, handled_inner) in tracker.performed_vars {
+      let row = self.resolve_row(&EffectRow {
+        effects: Vec::new(),
+        vars: vec![var],
+      });
+      performed.extend(
+        row
+          .effects
+          .into_iter()
+          .filter(|app| !handled_inner.contains(&app.decl)),
+      );
+      for var in row.vars {
+        if let EffectVar::Param { name, .. } = var {
+          params.insert(name);
+        }
+      }
+    }
+    let name = &operation.name;
+    let mut messages: BTreeSet<String> = BTreeSet::new();
+    if performed.iter().any(|app| app.decl == async_decl)
+      && !operation.effects.contains_decl(&async_decl)
+    {
+      messages.insert(format!(
+        "the `fn` clause for operation `{name}` performs `Async`, but operation `{name}` does not declare it; help: add `with Async` to operation `{name}`"
+      ));
+    }
+    for app in &performed {
+      if !app.is_native() && crate::signatures::effect_has_ctl(self.db, self.package, &app.decl) {
+        messages.insert(format!(
+          "the `fn` clause for operation `{name}` performs the `ctl` effect `{}`; help: make operation `{name}` a `ctl` operation so its clause runs as code of the enclosing function",
+          app.name
+        ));
+      }
+    }
+    for param in params {
+      messages.insert(format!(
+        "the `fn` clause for operation `{name}` performs the effect variable `{param}`, which may stand for `Async` or a `ctl` effect; help: make operation `{name}` a `ctl` operation so its clause runs as code of the enclosing function"
+      ));
+    }
+    for message in messages {
+      self.issues.push(TypeIssue::new(
+        EFFECT_MISMATCH_CODE,
+        message,
+        IssueAt::Expr(body),
+      ));
+    }
   }
 
   /// Captures every per-binding fact carried by `expr` against the

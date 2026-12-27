@@ -1,0 +1,31 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Http { fn get(url: String) -> String with Async }\nfn page(id: Int) -> String with Http + Async = get('u{id}').await\nfn main() -> String with Async + Js = handle page(1).await {\n  get(url) => Promise.resolve('got {url}').await\n}\nconsole.log(main().await)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/operation_rows.tg
+---
+## JavaScript
+
+async function page(id, $h) {
+  return await $h.Http.get(`u${id}`);
+}
+async function main() {
+  {
+    const $h = { Http: { get: async (url) => await Promise.resolve(`got ${url}`) } };
+    return await page(1, $h);
+  }
+}
+console.log(await main());
+//# sourceMappingURL=operation_rows.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+got u1
+```
+
+stderr:
+```
+```

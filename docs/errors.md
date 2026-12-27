@@ -703,7 +703,11 @@ eight steps, they show the first four and the last four.
 
 ### `togi/effect-mismatch`
 
-An effect row does not match the handled/declared row.
+An effect row does not match the handled/declared row. Also on operation
+rows: an operation declaring anything but the native effects `Async` and
+`Js`; an `fn` handler clause performing `Async` its operation does not
+declare (add `with Async` to the operation); an `fn` clause performing an
+outer `ctl` effect (make the operation `ctl`).
 
 <a id="togi-missing-await"></a>
 

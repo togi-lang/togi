@@ -537,6 +537,153 @@ fn resume_carries_the_residual_unhandled_row() {
 }
 
 #[test]
+fn operation_rows_declare_async_and_js() {
+  // ADR-0016: performing an operation that declares `with Async`
+  // performs `Async`, so the call needs `.await` like any other
+  // `Async` call; a declared `with Js` joins the performer's row.
+  let declared = "\
+effect Http { fn get(url: String) -> String with Async }
+fn page() -> String with Http + Async = get('u').await
+export fn main() -> String with Async + Js = handle page().await {
+  get(url) => Promise.resolve(url).await
+}
+console.log(main().await)
+";
+  let diagnostics = check(declared);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+  let unawaited = "\
+effect Http { fn get(url: String) -> String with Async }
+export fn page() -> String with Http + Async = get('u')
+";
+  let diagnostics = check(unawaited);
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/missing-await")),
+    "{diagnostics:?}"
+  );
+
+  let js = "\
+effect Http { fn get(url: String) -> String with Js }
+export fn page() -> String with Http = get('u')
+";
+  let diagnostics = check(js);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Js")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn fn_clause_performing_undeclared_async_is_an_effect_mismatch() {
+  // ADR-0016: an `fn` clause returns to the operation's caller, so
+  // it may perform `Async` only when the operation declares it.
+  let diagnostics = check(
+    "effect Http { fn get(url: String) -> String }\n\
+     fn page() -> String with Http = get('u')\n\
+     fn main() -> String with Async + Js = handle page() {\n\
+       get(url) => Promise.resolve(url).await\n\
+     }\n\
+     console.log(main().await)\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch")
+        && d.contains("`get`")
+        && d.contains("with Async")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn fn_clause_performing_an_outer_ctl_effect_is_an_effect_mismatch() {
+  // ADR-0016: an `fn` clause cannot yield to an outer `ctl` handler;
+  // the operation must be `ctl` for its clause to run as enclosing
+  // code. A `ctl` effect handled inside the clause itself is fine.
+  let diagnostics = check(
+    "effect Abort { ctl abort(reason: String) -> Never }\n\
+     effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     fn main() -> String =\n\
+       handle handle work() {\n\
+         log(message) => abort('inner')\n\
+       } {\n\
+         abort(reason) => reason\n\
+       }\n\
+     console.log(main())\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch")
+        && d.contains("`log`")
+        && d.contains("ctl")
+        && d.contains("Abort")),
+    "{diagnostics:?}"
+  );
+
+  let diagnostics = check(
+    "effect Abort { ctl abort(reason: String) -> Never }\n\
+     effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     fn main() -> String = handle work() {\n\
+       log(message) => handle abort('x') { abort(r) => r }\n\
+     }\n\
+     console.log(main())\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn fn_clause_performing_an_effect_variable_is_an_effect_mismatch() {
+  // `e` may be `Async` or `ctl`, which the clause cannot perform.
+  let diagnostics = check(
+    "effect Http { fn get(url: String) -> String }\n\
+     fn page() -> Int with Http = get('abc').length\n\
+     export fn withGet<e>(f: fn(String) -> String with e) -> Int with e =\n\
+       handle page() { get(u) => f(u) }\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("effect variable `e`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn fn_clause_calling_a_pure_closure_parameter_is_accepted() {
+  let diagnostics = check(
+    "effect Http { fn get(url: String) -> String }\n\
+     fn page() -> Int with Http = get('abc').length\n\
+     export fn withGet(f: fn(String) -> String) -> Int = handle page() { get(u) => f(u) }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn operation_row_terms_other_than_async_and_js_are_rejected() {
+  // ADR-0016: only the native effects may be declared on an operation.
+  let diagnostics = check(
+    "effect Log { fn log(message: String) -> () }\n\
+     effect Http { fn get(url: String) -> String with Log }\n\
+     fn page() -> String with Http = get('u')\n\
+     console.log(handle page() { get(url) => url })\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch")
+        && d.contains("`Log`")
+        && d.contains("`Async`")
+        && d.contains("`Js`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn calling_an_unbound_callee_variable_stays_effect_polymorphic() {
   // Item #12: calling a value whose type is still an unbound
   // variable binds a fresh row variable, not a pure row, so an

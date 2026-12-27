@@ -182,7 +182,7 @@ impl Ctx<'_> {
         "{}({}): {};",
         operation.name,
         params.join(", "),
-        self.ty(&ret, false)
+        self.promise_ret(&ret, &operation.effects)
       ));
     }
     if members.is_empty() {

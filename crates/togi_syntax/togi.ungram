@@ -331,12 +331,15 @@ AnyTogiEffectOperation =
   TogiEffectFnOperation
   | TogiEffectCtlOperation
 
-// fn log(message: String) -> ()
+// fn log(message: String) -> ()  |  fn get(url: String) -> String with Async
+// (ADR-0016: an operation may declare the native effects its handlers
+// can perform; only `Async` and `Js` may be declared)
 TogiEffectFnOperation =
   'fn'
   name: TogiName
   parameters: TogiParameters
   return_type: TogiReturnType?
+  effects: TogiEffectRow?
 
 // ctl abort(reason: String) -> Never
 TogiEffectCtlOperation =
@@ -344,6 +347,7 @@ TogiEffectCtlOperation =
   name: TogiName
   parameters: TogiParameters
   return_type: TogiReturnType?
+  effects: TogiEffectRow?
 
 // effect App = Async + Js + Log
 TogiEffectAliasDeclaration =

@@ -22,6 +22,16 @@ fn fn_decl_no_space_before_paren_and_indent() {
 }
 
 #[test]
+fn effect_operation_rows_are_kept() {
+  // ADR-0016: `with Async` / `with Js` on an operation survives
+  // formatting, on `fn` and `ctl` operations alike.
+  let source = "effect Http{fn get(url:String)->String with Async\nfn send(url:String)->()with Async+Js\nctl flush()->Never with Async}\n";
+  let expected = "effect Http {\n  fn get(url: String) -> String with Async\n  fn send(url: String) -> () with Async + Js\n  ctl flush() -> Never with Async\n}\n";
+  assert_eq!(fmt(source), expected);
+  assert_eq!(fmt(&fmt(source)), expected, "formatting is idempotent");
+}
+
+#[test]
 fn else_joins_closing_brace() {
   let source = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  }\n  else if x == 0 {\n    'z'\n  }\n  else {\n    'n'\n  }\n}\n";
   let expected = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  } else if x == 0 {\n    'z'\n  } else {\n    'n'\n  }\n}\n";

@@ -192,6 +192,36 @@ pub(super) struct PropagateCheck {
   pub(super) ret: Type,
 }
 
+/// Effects performed directly in the frame of an `fn` handler clause
+/// while its body is inferred (ADR-0016): `add_effect` records each
+/// one with whether a `handle` inside the clause handled it (those
+/// are the clause's own business). Effects performed only through a
+/// nested closure land in that closure's frame, not this tracker.
+#[derive(Debug, Clone)]
+pub(super) struct FnClauseTracker {
+  /// `effect_frames.len()` when the clause started: only performances
+  /// in that frame count.
+  pub(super) frame_depth: usize,
+  /// The enclosing frame's `handled` stack length when the clause
+  /// started: sets past this were pushed by `handle`s inside the
+  /// clause.
+  pub(super) handled_len: usize,
+  /// `(effect, handled by an inner handle)` per performance.
+  pub(super) performed: Vec<(EffectApp, bool)>,
+  /// Effect variables performed, each with the effects a `handle`
+  /// inside the clause handles there. What a variable stands for is
+  /// known only once the whole body is inferred.
+  pub(super) performed_vars: Vec<(EffectVar, BTreeSet<DeclKey>)>,
+}
+
+/// An `fn` clause whose performed effects are checked when the body
+/// is fully inferred.
+pub(super) struct FnClauseCheck {
+  pub(super) tracker: FnClauseTracker,
+  pub(super) operation: crate::signatures::OperationSig,
+  pub(super) body: ExprId,
+}
+
 /// The native `Async` effect application.
 pub(super) fn native_async_app() -> EffectApp {
   EffectApp {

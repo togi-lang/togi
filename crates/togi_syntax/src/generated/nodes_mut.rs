@@ -547,6 +547,13 @@ impl TogiEffectCtlOperation {
       once(element.map(|element| element.into_syntax().into())),
     ))
   }
+
+  pub fn with_effects(self, element: Option<TogiEffectRow>) -> Self {
+    Self::unwrap_cast(self.syntax.splice_slots(
+      4usize ..= 4usize,
+      once(element.map(|element| element.into_syntax().into())),
+    ))
+  }
 }
 impl TogiEffectDeclaration {
   pub fn with_attributes(self, element: Option<TogiAttributes>) -> Self {
@@ -638,6 +645,13 @@ impl TogiEffectFnOperation {
   pub fn with_return_type(self, element: Option<TogiReturnType>) -> Self {
     Self::unwrap_cast(self.syntax.splice_slots(
       3usize ..= 3usize,
+      once(element.map(|element| element.into_syntax().into())),
+    ))
+  }
+
+  pub fn with_effects(self, element: Option<TogiEffectRow>) -> Self {
+    Self::unwrap_cast(self.syntax.splice_slots(
+      4usize ..= 4usize,
       once(element.map(|element| element.into_syntax().into())),
     ))
   }

@@ -357,7 +357,8 @@ impl ParseNodeList for EffectOperationList {
 }
 /// `fn log(message: String) -> ()` or `ctl abort(reason: String) -> Never`.
 /// An operation is a signature only: typed parameters and an optional return
-/// type (an omitted `-> ()` reads the same as on functions, ADR-0008).
+/// type (an omitted `-> ()` reads the same as on functions, ADR-0008), plus
+/// an optional native-effect row `with Async` / `with Js` (ADR-0016).
 pub(super) fn parse_effect_operation(p: &mut TogiParser) -> ParsedSyntax {
   let kind = match p.cur() {
     T![fn] => TOGI_EFFECT_FN_OPERATION,
@@ -369,5 +370,6 @@ pub(super) fn parse_effect_operation(p: &mut TogiParser) -> ParsedSyntax {
   parse_name(p).or_add_diagnostic(p, |p, range| expected_node("operation name", range, p));
   parse_parameters(p);
   parse_return_type(p).ok();
+  parse_effect_row(p).ok();
   Present(m.complete(p, kind))
 }

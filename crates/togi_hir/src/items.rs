@@ -193,6 +193,9 @@ pub struct EffectOperation {
   pub params: Vec<Param>,
   /// The `->` return type, if any.
   pub return_type: Option<TypeId>,
+  /// The declared native-effect row (`with Async`, `with Js`, ADR-0016),
+  /// in the item tree's arena; empty when none is written.
+  pub effects: Vec<EffectTermHir>,
 }
 
 /// An `effect alias` declaration (`effect App = Async + Js + Log`,

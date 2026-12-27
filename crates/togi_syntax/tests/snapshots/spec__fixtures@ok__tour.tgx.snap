@@ -1449,6 +1449,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/tour.tgx
               0: L_PAREN@4190..4191 "(" [] []
               1: TOGI_TUPLE_TYPE_ELEMENT_LIST@4191..4191
               2: R_PAREN@4191..4192 ")" [] []
+          4: (empty)
       7: R_CURLY@4192..4194 "}" [Newline("\n")] []
     23: TOGI_EFFECT_DECLARATION@4194..4249
       0: (empty)
@@ -1486,6 +1487,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/tour.tgx
                 0: TOGI_NAME@4242..4247
                   0: IDENT@4242..4247 "Never" [] []
               1: (empty)
+          4: (empty)
       7: R_CURLY@4247..4249 "}" [Newline("\n")] []
     24: TOGI_EFFECT_ALIAS_DECLARATION@4249..4366
       0: (empty)
