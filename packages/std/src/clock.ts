@@ -1,3 +1,5 @@
+import { waitMs } from './wait'
+
 /** The `Clock` effect operations: reading the time and sleeping. */
 export interface ClockHandler {
   now: () => number
@@ -15,20 +17,29 @@ export interface FakeClock extends ClockHandler {
   readonly pending: number
 }
 
-/** The default {@link ClockHandler}, backed by `Date.now()` and timers. */
+const sleepRangeError = (ms: number): RangeError =>
+  new RangeError(`sleep: ms must be finite, got ${ms}`)
+
+/**
+ * The default {@link ClockHandler}, backed by `Date.now()` and timers.
+ * `sleep` rejects a non-finite duration with a `RangeError`.
+ */
 export const clockHandler: ClockHandler = {
   now: () => Date.now(),
-  sleep: async ms => new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    void timer
-  }),
+  sleep: async (ms) => {
+    if (!Number.isFinite(ms)) {
+      throw sleepRangeError(ms)
+    }
+    await waitMs(ms)
+  },
 }
 
 /**
  * Creates a fake clock starting at `initialMs` (default `0`, the epoch).
  * `sleep(ms)` resolves only once `advance` has moved time to or past the
- * deadline; a non-positive sleep resolves immediately. `advance` rejects
- * negative or non-finite amounts with a `RangeError`.
+ * deadline; a non-positive sleep resolves immediately and a non-finite
+ * one rejects with a `RangeError`. `advance` throws a `RangeError` for
+ * negative or non-finite amounts.
  */
 export const createFakeClock = (initialMs: number = 0): FakeClock => {
   if (!Number.isFinite(initialMs)) {
@@ -44,6 +55,9 @@ export const createFakeClock = (initialMs: number = 0): FakeClock => {
     // the deadline order `advance` resolved them in.
     // eslint-disable-next-line ts/promise-function-async
     sleep: (ms) => {
+      if (!Number.isFinite(ms)) {
+        return Promise.reject(sleepRangeError(ms))
+      }
       const due = ms > 0 ? current + ms : current
       if (due <= current) {
         return Promise.resolve()

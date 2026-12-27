@@ -42,8 +42,7 @@ const stateFromSeedString = (seed: string): number => {
     hash ^= byte
     hash = Math.imul(hash, 0x0100_0193)
   }
-  const state = hash >>> 0
-  return state === 0 ? 0x9E37_79B9 : state
+  return hash >>> 0
 }
 
 /**
@@ -52,10 +51,10 @@ const stateFromSeedString = (seed: string): number => {
  * inclusive at both ends; an empty or non-finite range is a
  * `RangeError`.
  *
- * A numeric seed keeps the legacy `seed >>> 0` derivation (so existing
- * small-seed sequences are unchanged), except integers above
- * `0xFFFF_FFFF`, which are hashed from their full decimal string
- * instead of truncating. Pass a string seed for exact precision
+ * An unsigned 32-bit integer seed is the generator's initial state, so
+ * any two of them give different sequences. Every other number
+ * (negative, fractional or above `0xFFFF_FFFF`) is hashed from its full
+ * decimal string instead of being truncated onto one of those. Pass a string seed for exact precision
  * beyond the safe-integer range (`Number` values above `2^53` are
  * already rounded before they reach this handler).
  */
@@ -67,14 +66,9 @@ export const createSeededRandom = (seed: number | string): SeededRandom => {
   else if (!Number.isFinite(seed)) {
     throw new RangeError(`createSeededRandom: seed must be finite, got ${seed}`)
   }
-  else if (Number.isInteger(seed) && seed > 0xFFFF_FFFF) {
-    state = stateFromSeedString(String(seed))
-  }
   else {
-    state = seed >>> 0
-    if (state === 0) {
-      state = 0x9E37_79B9
-    }
+    const unsigned = seed >>> 0
+    state = unsigned === seed ? unsigned : stateFromSeedString(String(seed))
   }
   const next = (): number => {
     state = (state + 0x6D2B_79F5) | 0

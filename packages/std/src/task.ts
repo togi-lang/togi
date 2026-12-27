@@ -1,4 +1,5 @@
 import { createSeededRandom } from './random'
+import { waitMs } from './wait'
 
 /**
  * A unit of work a {@link TaskHandler} runs. It receives the task's abort
@@ -30,8 +31,9 @@ export interface TaskHandler {
   allMap: <A, B>(items: readonly A[], f: (item: A) => B | Promise<B>) => Promise<B[]>
   join: <T>(handle: TaskHandle<T>) => Promise<T>
   /**
-   * The first task to succeed. When every task fails it rejects with
-   * the first task's error, and with a `RangeError` for no tasks.
+   * Settles as the first task to settle, whether it succeeds or fails,
+   * and ignores how the others end. Rejects with a `RangeError` for no
+   * tasks.
    */
   race: <T>(tasks: readonly TaskFunction<T>[]) => Promise<T>
   sleep: (ms: number) => Promise<void>
@@ -48,14 +50,9 @@ const assertSleepMs = (ms: number): void => {
 /** Starts `task` now; a synchronous throw becomes a rejection. */
 const startTask = async <T>(task: TaskFunction<T>, signal: AbortSignal): Promise<T> => task(signal)
 
-const firstSuccess = async <T>(tasks: readonly Promise<T>[]): Promise<T> => {
-  try {
-    return await Promise.any(tasks)
-  }
-  catch (error) {
-    throw error instanceof AggregateError ? error.errors[0] : error
-  }
-}
+/** Starts a task of `all` or `race`, which nothing aborts. */
+const startUnaborted = async <T>(task: TaskFunction<T>): Promise<T> =>
+  startTask(task, new AbortController().signal)
 
 const assertRaceTasks = (tasks: readonly unknown[]): void => {
   if (tasks.length > 0) {
@@ -64,77 +61,42 @@ const assertRaceTasks = (tasks: readonly unknown[]): void => {
   throw new RangeError('race: at least one task is required')
 }
 
-/** The longest delay `setTimeout` accepts; a longer one would fire at once. */
-const MAX_TIMEOUT_MS = 2_147_483_647
-
-const waitMs = async (ms: number): Promise<void> => {
-  let remaining = ms
-  do {
-    const step = Math.min(remaining, MAX_TIMEOUT_MS)
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, step)
-      void timer
-    })
-    remaining -= step
-  } while (remaining > 0)
-}
-
 /**
- * Creates a {@link TaskHandler} over the JavaScript event loop: tasks
+ * The default {@link TaskHandler}, on the JavaScript event loop: tasks
  * start in input order before any is awaited, and `sleep` waits in real
  * time. The rejection of a spawned task that nobody joins or cancels is
  * left unhandled on purpose, so the host reports it like any other
  * unhandled rejection (Node prints it and exits with code 1).
- *
- * `options.onSleep` links a virtual clock: when a sleep ends it receives
- * the time that sleep adds beyond the sleeps that already ended, so two
- * concurrent 50 ms sleeps move the clock by 50 ms, not 100.
  */
-export const createTaskHandler = (
-  options: { onSleep?: (ms: number) => void } = {},
-): TaskHandler => {
-  let elapsed = 0
-  const start = async <T>(task: TaskFunction<T>): Promise<T> =>
-    startTask(task, new AbortController().signal)
-  return {
-    all: async tasks => Promise.all(tasks.map(start)),
-    allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
-    join: async handle => handle.join(),
-    race: async (tasks) => {
-      assertRaceTasks(tasks)
-      return firstSuccess(tasks.map(start))
-    },
-    sleep: async (ms) => {
-      assertSleepMs(ms)
-      const due = elapsed + ms
-      await waitMs(ms)
-      if (due > elapsed) {
-        const advanced = due - elapsed
-        elapsed = due
-        options.onSleep?.(advanced)
-      }
-    },
-    spawn: (task) => {
-      const controller = new AbortController()
-      const promise = startTask(task, controller.signal)
-      return {
-        cancel: () => {
-          controller.abort()
-          void promise.catch(() => undefined)
-        },
-        // Not `async`: a wrapper promise nobody awaits would be a
-        // second unhandled rejection for the same failure.
-        // eslint-disable-next-line ts/promise-function-async
-        join: () => promise,
-        promise,
-        signal: controller.signal,
-      }
-    },
-  }
+export const taskHandler: TaskHandler = {
+  all: async tasks => Promise.all(tasks.map(startUnaborted)),
+  allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
+  join: async handle => handle.join(),
+  race: async (tasks) => {
+    assertRaceTasks(tasks)
+    return Promise.race(tasks.map(startUnaborted))
+  },
+  sleep: async (ms) => {
+    assertSleepMs(ms)
+    await waitMs(ms)
+  },
+  spawn: (task) => {
+    const controller = new AbortController()
+    const promise = startTask(task, controller.signal)
+    return {
+      cancel: () => {
+        controller.abort()
+        void promise.catch(() => undefined)
+      },
+      // Not `async`: a wrapper promise nobody awaits would be a
+      // second unhandled rejection for the same failure.
+      // eslint-disable-next-line ts/promise-function-async
+      join: () => promise,
+      promise,
+      signal: controller.signal,
+    }
+  },
 }
-
-/** The default {@link TaskHandler}, on the event loop (see {@link createTaskHandler}). */
-export const taskHandler: TaskHandler = createTaskHandler()
 
 /**
  * A deterministic, cancellable {@link TaskHandler} for tests: a scheduler
@@ -233,7 +195,7 @@ const createScheduler = (options: {
  * seed always replays one interleaving, and different seeds try different
  * ones. Without a seed, such events run in the order they were queued.
  * `all` cancels the tasks that have not started on the first failure, and
- * `race` does so on the first success. `options.onSleep` is called with
+ * `race` does so once a task settles. `options.onSleep` is called with
  * each step virtual time takes (`createTestHandlers` advances its fake
  * clock with it).
  */
@@ -315,7 +277,7 @@ export const createTestTaskHandler = (
       assertRaceTasks(tasks)
       const handles = tasks.map(task => enqueue(task, true))
       try {
-        return await firstSuccess(handles.map(async handle => handle.promise))
+        return await Promise.race(handles.map(async handle => handle.promise))
       }
       finally {
         cancelHandles(handles)

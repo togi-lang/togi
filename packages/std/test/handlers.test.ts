@@ -1,3 +1,7 @@
+import type { AddressInfo } from 'node:net'
+
+import { createServer } from 'node:http'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -11,6 +15,7 @@ import {
   defaultHandlers,
   netHandler,
   randomHandler,
+  refusingNetHandler,
   stdVersion,
   taskHandler,
   version,
@@ -28,20 +33,27 @@ describe('@togi-lang/std', () => {
     expect(stdVersion()).toBe(version)
   })
 
-  it('binds the default handlers under defaultHandlers', () => {
-    expect(defaultHandlers.Console).toBe(consoleHandler)
-    expect(defaultHandlers.Random).toBe(randomHandler)
-    expect(defaultHandlers.Net).toBe(netHandler)
-    // Clock/Task are the linked deterministic pair (Task.sleep
-    // advances Clock.now()), not the unlinked singletons.
-    expect(defaultHandlers.Clock).not.toBe(clockHandler)
-    expect(defaultHandlers.Task).not.toBe(taskHandler)
+  it('binds each effect to its real implementation under defaultHandlers', () => {
+    expect(defaultHandlers).toEqual({
+      Clock: clockHandler,
+      Console: consoleHandler,
+      Net: netHandler,
+      Random: randomHandler,
+      Task: taskHandler,
+    })
   })
 
-  it('defaultHandlers: Task.sleep advances Clock.now() by the slept amount', async () => {
+  it('defaultHandlers.Clock follows the wall clock', async () => {
+    const resumeAt = performance.now() + 20
+    const before = Date.now()
     const started = defaultHandlers.Clock.now()
-    await defaultHandlers.Task.sleep(100)
-    expect(defaultHandlers.Clock.now() - started).toBe(100)
+    expect(started).toBeGreaterThanOrEqual(before)
+    // Time passes with no `Task.sleep` to advance it.
+    while (performance.now() < resumeAt) {
+      await tick()
+    }
+    expect(defaultHandlers.Clock.now() - started).toBeGreaterThanOrEqual(15)
+    expect(defaultHandlers.Clock.now()).toBeLessThanOrEqual(Date.now())
   })
 })
 
@@ -101,9 +113,13 @@ describe('clockHandler', () => {
     expect(now).toBeLessThanOrEqual(after)
   })
 
-  it('sleep resolves after the delay', async () => {
-    await expect(clockHandler.sleep(1)).resolves.toBeUndefined()
+  it('sleep waits in real time and refuses a non-finite duration', async () => {
+    const started = performance.now()
+    await expect(clockHandler.sleep(20)).resolves.toBeUndefined()
+    expect(performance.now() - started).toBeGreaterThanOrEqual(15)
     await expect(clockHandler.sleep(0)).resolves.toBeUndefined()
+    await expect(clockHandler.sleep(Number.NaN)).rejects.toThrow(RangeError)
+    await expect(clockHandler.sleep(Number.POSITIVE_INFINITY)).rejects.toThrow(RangeError)
   })
 })
 
@@ -166,10 +182,17 @@ describe('createFakeClock', () => {
     await clock.sleep(-10)
     expect(clock.pending).toBe(0)
   })
+
+  it('refuses a non-finite sleep', async () => {
+    const clock = createFakeClock()
+    await expect(clock.sleep(Number.NaN)).rejects.toThrow(RangeError)
+    await expect(clock.sleep(Number.POSITIVE_INFINITY)).rejects.toThrow(RangeError)
+    expect(clock.pending).toBe(0)
+  })
 })
 
-/** Runs `task` while capturing the process's unhandled rejections. */
-const unhandledRejectionsOf = async (task: () => void): Promise<unknown[]> => {
+/** Runs `task` and waits, capturing the process's unhandled rejections. */
+const unhandledRejectionsOf = async (task: () => void, waitMs = 0): Promise<unknown[]> => {
   const reasons: unknown[] = []
   const record = (reason: unknown): void => {
     reasons.push(reason)
@@ -180,6 +203,7 @@ const unhandledRejectionsOf = async (task: () => void): Promise<unknown[]> => {
   try {
     task()
     await tick()
+    await taskHandler.sleep(waitMs)
     await tick()
   }
   finally {
@@ -217,12 +241,6 @@ describe('taskHandler', () => {
     expect(took).toBeLessThan(90)
   })
 
-  it('concurrent sleeps advance the linked clock once', async () => {
-    const started = defaultHandlers.Clock.now()
-    await defaultHandlers.Task.allMap([5, 10, 10], async ms => defaultHandlers.Task.sleep(ms))
-    expect(defaultHandlers.Clock.now() - started).toBe(10)
-  })
-
   it('all rejects with the failure of an async or a plain task', async () => {
     await expect(taskHandler.all([
       () => 1,
@@ -237,21 +255,23 @@ describe('taskHandler', () => {
     ])).rejects.toThrow('plain')
   })
 
-  it('race returns the first task to succeed', async () => {
-    const winner = await taskHandler.race([
-      () => {
-        throw new Error('first failed')
-      },
-      async () => {
-        await taskHandler.sleep(20)
-        return 'slow'
-      },
-      async () => {
-        await taskHandler.sleep(1)
-        return 'fast'
-      },
-    ])
-    expect(winner).toBe('fast')
+  it('race settles as the first task to settle, and ignores later failures', async () => {
+    const after = (ms: number, end: () => string) => async (): Promise<string> => {
+      await taskHandler.sleep(ms)
+      return end()
+    }
+    const fail = (message: string) => (): string => {
+      throw new Error(message)
+    }
+    await expect(taskHandler.race([after(20, () => 'slow'), fail('first failed')]))
+      .rejects
+      .toThrow('first failed')
+    let outcome: Promise<string> | undefined
+    const unhandled = await unhandledRejectionsOf(() => {
+      outcome = taskHandler.race([after(0, () => 'fast'), after(1, fail('late'))])
+    }, 10)
+    await expect(outcome).resolves.toBe('fast')
+    expect(unhandled).toEqual([])
     await expect(taskHandler.race([])).rejects.toThrow(RangeError)
   })
 
@@ -448,40 +468,43 @@ describe('createTestTaskHandler', () => {
     expect(tasks.pending).toBe(0)
   })
 
-  it('race returns the first success in order', async () => {
-    const tasks = createTestTaskHandler()
-    const order: string[] = []
-    const winner = await tasks.race([
-      () => {
-        order.push('first')
-        throw new Error('first failed')
-      },
-      () => {
-        order.push('second')
-        return 'won'
-      },
-      () => {
-        order.push('third')
-        return 'lost'
-      },
-    ])
-    expect(winner).toBe('won')
-    expect(order).toEqual(['first', 'second'])
-    expect(tasks.pending).toBe(0)
+  it('race settles as the first task to settle and cancels the unstarted ones', async () => {
+    const run = async (first: () => string): Promise<{ order: string[], outcome: string }> => {
+      const tasks = createTestTaskHandler()
+      const order: string[] = []
+      const outcome = await tasks.race([
+        () => {
+          order.push('first')
+          return first()
+        },
+        () => {
+          order.push('second')
+          return 'lost'
+        },
+      ]).catch((error: unknown) => String(error))
+      expect(tasks.pending).toBe(0)
+      await tasks.runAll()
+      return { order, outcome }
+    }
+    expect(await run(() => 'won')).toEqual({ order: ['first'], outcome: 'won' })
+    expect(await run(() => {
+      throw new Error('first failed')
+    })).toEqual({ order: ['first'], outcome: 'Error: first failed' })
   })
 
-  it('race throws the first error when every task fails', async () => {
+  it('race ignores a failure after the first task settled', async () => {
     const tasks = createTestTaskHandler()
-    await expect(
-      tasks.race([
-        () => {
-          throw new Error('first')
-        },
-        () => {
-          throw new Error('second')
-        },
-      ]),
-    ).rejects.toThrow('first')
+    expect(await tasks.race([
+      async () => {
+        await tasks.sleep(1)
+        return 'won'
+      },
+      async () => {
+        await tasks.sleep(2)
+        throw new Error('late')
+      },
+    ])).toBe('won')
+    await expect(tasks.runAll()).resolves.toBeUndefined()
   })
 
   it('race requires at least one task', async () => {
@@ -604,6 +627,15 @@ describe('createSeededRandom', () => {
     expect(() => createSeededRandom(Number.POSITIVE_INFINITY)).toThrow(RangeError)
   })
 
+  it('gives every distinct numeric seed its own sequence', () => {
+    const seeds = [0, 0.5, -1, 1, 1.9, 2_654_435_769, 4_294_967_295]
+    const sequences = seeds.map((seed) => {
+      const random = createSeededRandom(seed)
+      return [random.next(), random.next()].join(' ')
+    })
+    expect(new Set(sequences).size).toBe(seeds.length)
+  })
+
   it('does not alias seeds 0 and 2^32 by 32-bit truncation', () => {
     const sequence = (seed: number | string): number[] => {
       const random = createSeededRandom(seed)
@@ -620,8 +652,30 @@ describe('createSeededRandom', () => {
 })
 
 describe('netHandler', () => {
-  it('refuses by default', async () => {
-    await expect(netHandler.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
+  it('fetches the body text, whatever the status, and rejects without a response', async () => {
+    const server = createServer((request, response) => {
+      response.statusCode = request.url === '/missing' ? 404 : 200
+      response.end(`body of ${request.url}`)
+    })
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    try {
+      await expect(defaultHandlers.Net.fetch(`${base}/page`)).resolves.toBe('body of /page')
+      await expect(netHandler.fetch(`${base}/missing`)).resolves.toBe('body of /missing')
+    }
+    finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      })
+    }
+    await expect(netHandler.fetch(base)).rejects.toThrow(TypeError)
+  })
+
+  it('refusingNetHandler refuses', async () => {
+    await expect(refusingNetHandler.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
   })
 })
 
@@ -665,7 +719,7 @@ describe('createTestHandlers', () => {
     await tick()
     expect(slept).toBe(true)
     expect(await test.handlers.Task.all([() => 1, () => 2])).toEqual([1, 2])
-    expect(test.handlers.Net).toBe(netHandler)
+    expect(test.handlers.Net).toBe(refusingNetHandler)
     await expect(test.handlers.Net.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
     const roll = test.handlers.Random.randomInt(0, 100)
     expect(roll).toBeGreaterThanOrEqual(0)

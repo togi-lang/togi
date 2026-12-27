@@ -5,26 +5,24 @@ import type { RandomHandler } from './random'
 import type { TaskHandler } from './task'
 
 import { consoleHandler } from './console'
-import { netHandler } from './net'
-import { createTaskHandler } from './task'
+import { taskHandler } from './task'
 
 /**
  * Record/replay effect handlers (ADR-0007, row 7.15): a recording
  * wrapper delegates to live handlers and appends one trace entry per
  * intercepted effect call; a replaying handler set answers from the
  * trace instead of any live source, so a recorded run reproduces
- * byte-identically (for `Random`/`Clock` results) with live handlers
- * absent. Record/replay covers the `Random`, `Clock`, and
- * `Task.sleep` operations; `Console` passes through to the live
- * console in both modes (its output is the program's stdout, never
- * recorded) and `Net` refuses in both modes (see `netHandler`), so
- * neither is ever fabricated. Compound `Task` operations
+ * byte-identically (for `Random`/`Clock`/`Net` results) with live
+ * handlers absent. Record/replay covers the `Random`, `Clock`,
+ * `Net.fetch` and `Task.sleep` operations; `Console` passes through to
+ * the live console in both modes (its output is the program's stdout,
+ * never recorded). Compound `Task` operations
  * (`spawn`/`all`/`allMap`/`race`/`join`) execute their closures
  * through the same handler set in both modes — only the effect calls
  * the closures perform are recorded/replayed, in execution order. A
- * sleep is recorded when it ends, so the trace holds the order in
- * which concurrent tasks woke, and a replay wakes them in that order
- * without waiting in real time.
+ * sleep or a fetch is recorded when it ends, so the trace holds the
+ * order in which concurrent tasks woke, and a replay wakes them in that
+ * order without waiting in real time or reaching the network.
  *
  * Divergence fails loudly, never fabricates a value: when the
  * program's next intercepted call does not match the next trace
@@ -42,19 +40,35 @@ import { createTaskHandler } from './task'
  * {"args":[0,100],"effect":"Random","op":"randomInt","result":42}
  * {"args":[],"effect":"Clock","op":"now","result":1712345678901}
  * {"args":[10],"effect":"Task","op":"sleep","result":null}
+ * {"args":["http://a/"],"effect":"Net","op":"fetch","result":"body"}
+ * {"args":["http://b/"],"effect":"Net","error":{"message":"fetch failed","name":"TypeError"},"op":"fetch"}
  * ```
  *
  * `result` is the JSON value the live handler returned (`null` for
- * the `void` operations). Calls whose live handler throws are not
- * recorded: there is no result to replay.
+ * the `void` operations). A failed `Net.fetch` has `error` instead, and
+ * replays as a rejection with that name and message. Any other call
+ * whose live handler throws is not recorded: it failed on its own
+ * arguments, before any outside source answered.
+ *
+ * A trace may be old or edited by hand, so the replaying side checks
+ * every result against its operation's result type before the program
+ * runs.
  */
 
 /** One recorded effect call: the JSONL trace line's object shape. */
 export interface TraceEntry {
   args: readonly unknown[]
   effect: string
+  /** How the call failed; the entry then has no `result`. */
+  error?: TraceFailure
   op: string
-  result: unknown
+  result?: unknown
+}
+
+/** The error a recorded call rejected with. */
+export interface TraceFailure {
+  message: string
+  name: string
 }
 
 /**
@@ -62,16 +76,30 @@ export interface TraceEntry {
  * the recording sink owns line termination).
  */
 export const formatTraceEntry = (entry: TraceEntry): string =>
-  JSON.stringify({
-    args: entry.args,
-    effect: entry.effect,
-    op: entry.op,
-    result: entry.result === undefined ? null : entry.result,
-  })
+  JSON.stringify(entry.error === undefined
+    ? {
+        args: entry.args,
+        effect: entry.effect,
+        op: entry.op,
+        result: entry.result === undefined ? null : entry.result,
+      }
+    : {
+        args: entry.args,
+        effect: entry.effect,
+        error: { message: entry.error.message, name: entry.error.name },
+        op: entry.op,
+      })
+
+const isTraceFailure = (value: unknown): value is TraceFailure =>
+  typeof value === 'object'
+  && value !== null
+  && 'message' in value && typeof value.message === 'string'
+  && 'name' in value && typeof value.name === 'string'
 
 /**
  * Parses JSONL trace text into entries, skipping blank lines. A
- * malformed line (not JSON, or missing `effect`/`op`/`args`) throws
+ * malformed line (not JSON, missing `effect`/`op`/`args`, or without
+ * exactly one of `result` and a well-formed `error`) throws
  * an `Error` naming the 1-based line number — a corrupt trace must
  * fail before the program runs, not halfway through a replay.
  */
@@ -96,19 +124,17 @@ export const parseTrace = (text: string): TraceEntry[] => {
       || !('effect' in parsed) || typeof parsed.effect !== 'string'
       || !('op' in parsed) || typeof parsed.op !== 'string'
       || !('args' in parsed) || !Array.isArray(parsed.args)
-      || !('result' in parsed)
+      || ('result' in parsed) === ('error' in parsed)
+      || ('error' in parsed && !isTraceFailure(parsed.error))
     ) {
       throw new Error(
-        `invalid trace line ${index + 1}: expected {"effect","op","args","result"}: ${line}`,
+        `invalid trace line ${index + 1}: expected {"effect","op","args"} and "result" or "error": ${line}`,
       )
     }
-    const candidate = parsed as { args: unknown[], effect: string, op: string, result: unknown }
-    entries.push({
-      args: candidate.args,
-      effect: candidate.effect,
-      op: candidate.op,
-      result: candidate.result,
-    })
+    const { args, effect, error, op, result } = parsed as TraceEntry
+    entries.push(error === undefined
+      ? { args, effect, op, result }
+      : { args, effect, error: { message: error.message, name: error.name }, op })
   }
   return entries
 }
@@ -121,6 +147,41 @@ const describeCall = (effect: string, op: string, args: readonly unknown[]): str
 
 const describeEntry = (entry: TraceEntry): string =>
   describeCall(entry.effect, entry.op, entry.args)
+
+/** Whether `entry` holds an outcome its operation can have. */
+const hasValidOutcome = ({ args, effect, error, op, result }: TraceEntry): boolean => {
+  const call = `${effect}.${op}`
+  if (error !== undefined) {
+    return call === 'Net.fetch'
+  }
+  switch (call) {
+    case 'Clock.now':
+      return Number.isFinite(result)
+    case 'Clock.sleep':
+    case 'Task.sleep':
+      return result === null || result === undefined
+    case 'Net.fetch':
+      return typeof result === 'string'
+    case 'Random.randomInt':
+      return typeof result === 'number'
+        && Number.isInteger(result)
+        && typeof args[0] === 'number' && args[0] <= result
+        && typeof args[1] === 'number' && result <= args[1]
+    default:
+      // No handler makes this call, so no program sees its result.
+      return true
+  }
+}
+
+/** The recorded outcome of `entry`: its result, or its failure thrown. */
+const replayOutcome = (entry: TraceEntry): unknown => {
+  if (entry.error !== undefined) {
+    const error = new Error(entry.error.message)
+    error.name = entry.error.name
+    throw error
+  }
+  return entry.result
+}
 
 /**
  * Wraps a live `Random` handler: each call delegates, then appends
@@ -158,6 +219,35 @@ export const createRecordingClockHandler = (
 })
 
 /**
+ * Wraps a live `Net` handler: `fetch` delegates, then appends the body
+ * it got, or the error it rejected with, when it ends.
+ */
+export const createRecordingNetHandler = (
+  base: NetHandler,
+  sink: TraceSink,
+): NetHandler => ({
+  fetch: async (url) => {
+    let result: string
+    try {
+      result = await base.fetch(url)
+    }
+    catch (error) {
+      sink({
+        args: [url],
+        effect: 'Net',
+        error: error instanceof Error
+          ? { message: error.message, name: error.name }
+          : { message: String(error), name: 'Error' },
+        op: 'fetch',
+      })
+      throw error
+    }
+    sink({ args: [url], effect: 'Net', op: 'fetch', result })
+    return result
+  },
+})
+
+/**
  * Wraps a live `Task` handler's `sleep` only: compound operations
  * delegate unchanged, so the effect calls spawned closures perform
  * are intercepted by their own recording wrappers, in execution
@@ -189,10 +279,10 @@ export interface RecordableHandlers {
 }
 
 /**
- * Wraps a live handler set for recording: `Random`/`Clock`/
+ * Wraps a live handler set for recording: `Random`/`Clock`/`Net`/
  * `Task.sleep` calls append to `sink` in execution order; every
- * other operation (including `Console` output and `Net`) behaves
- * exactly as the base handlers do.
+ * other operation (including `Console` output) behaves exactly as
+ * the base handlers do.
  */
 export const wrapRecordingHandlers = (
   base: RecordableHandlers,
@@ -200,7 +290,7 @@ export const wrapRecordingHandlers = (
 ): RecordableHandlers => ({
   Clock: createRecordingClockHandler(base.Clock, sink),
   Console: base.Console,
-  Net: base.Net,
+  Net: createRecordingNetHandler(base.Net, sink),
   Random: createRecordingRandomHandler(base.Random, sink),
   Task: wrapRecordingTaskHandler(base.Task, sink),
 })
@@ -220,7 +310,7 @@ export interface TraceCursor {
   /**
    * Consumes the next entry, requiring it to match the call about
    * to be answered (effect, operation, and arguments). Returns the
-   * recorded result. Throws a `replay divergence` error on mismatch
+   * recorded result, or throws the recorded failure. Throws a `replay divergence` error on mismatch
    * or exhaustion — never a fabricated value.
    */
   take: (effect: string, op: string, args: readonly unknown[]) => unknown
@@ -233,10 +323,20 @@ export interface TraceCursor {
   takeInTurn: (effect: string, op: string, args: readonly unknown[]) => Promise<unknown>
 }
 
-/** Creates a {@link TraceCursor} over a parsed trace. */
+/**
+ * Creates a {@link TraceCursor} over a parsed trace. Throws when an
+ * entry of a `std` operation holds a result that operation cannot
+ * return.
+ */
 export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => {
+  const invalid = trace.findIndex(entry => !hasValidOutcome(entry))
+  if (invalid >= 0) {
+    throw new Error(
+      `invalid trace entry ${invalid + 1}: not a possible outcome of its operation: ${formatTraceEntry(trace[invalid])}`,
+    )
+  }
   let index = 0
-  const waiting: { call: string, resolve: (result: unknown) => void }[] = []
+  const waiting: { call: string, resolve: (entry: TraceEntry) => void }[] = []
 
   const wakeNext = (): void => {
     const entry = trace.at(index)
@@ -248,7 +348,7 @@ export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => 
     }
     const [waiter] = waiting.splice(position, 1)
     index += 1
-    waiter.resolve(entry.result)
+    waiter.resolve(entry)
     if (waiting.length > 0) {
       setImmediate(wakeNext)
     }
@@ -293,7 +393,7 @@ export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => 
       }
       index += 1
       scheduleWake()
-      return entry.result
+      return replayOutcome(entry)
     },
     takeInTurn: async (effect, op, args) => {
       const call = describeCall(effect, op, args)
@@ -301,10 +401,10 @@ export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => 
       if (recorded <= waiting.filter(waiter => waiter.call === call).length) {
         throw divergence(call)
       }
-      return new Promise<unknown>((resolve) => {
+      return replayOutcome(await new Promise<TraceEntry>((resolve) => {
         waiting.push({ call, resolve })
         scheduleWake()
-      })
+      }))
     },
   })
 }
@@ -322,16 +422,21 @@ export const createReplayingClockHandler = (cursor: TraceCursor): ClockHandler =
   },
 })
 
+/** A `Net` handler answering solely from the trace cursor. */
+export const createReplayingNetHandler = (cursor: TraceCursor): NetHandler => ({
+  fetch: async url => await cursor.takeInTurn('Net', 'fetch', [url]) as string,
+})
+
 /**
  * A `Task` handler for replay: `sleep` consumes its trace entry in
  * its turn, without waiting in real time (advancing no live clock — `Clock.now()` answers come from the
  * trace), while the compound operations delegate to `base`
- * (default: a fresh {@link createTaskHandler}), so
+ * (default: {@link taskHandler}), so
  * closures run and their own effect calls consume trace entries.
  */
 export const createReplayingTaskHandler = (
   cursor: TraceCursor,
-  base: TaskHandler = createTaskHandler(),
+  base: TaskHandler = taskHandler,
 ): TaskHandler => ({
   ...base,
   sleep: async (ms) => {
@@ -349,9 +454,8 @@ export interface ReplayingHandlers {
 
 /**
  * Creates a full replaying handler set over `trace`: `Random`,
- * `Clock`, and `Task.sleep` answer from the trace in order (live
- * sources are never consulted); `Console` writes to the real
- * console; `Net` refuses exactly as in a live run.
+ * `Clock`, `Net` and `Task.sleep` answer from the trace in order (live
+ * sources are never consulted); `Console` writes to the real console.
  */
 export const createReplayingHandlers = (
   trace: readonly TraceEntry[],
@@ -363,7 +467,7 @@ export const createReplayingHandlers = (
     handlers: {
       Clock: createReplayingClockHandler(cursor),
       Console: consoleHandler,
-      Net: netHandler,
+      Net: createReplayingNetHandler(cursor),
       Random: createReplayingRandomHandler(cursor),
       Task: createReplayingTaskHandler(cursor),
     },

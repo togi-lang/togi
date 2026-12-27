@@ -170,6 +170,7 @@ pub(super) fn resolve_with_root_ranges(
     pattern_root: WriteRootKind::Pattern,
     write_roots: Vec::new(),
     write_root_ranges: BTreeMap::new(),
+    fetch_handled: false,
   };
   resolver.push_scope();
   for (index, param) in body.params.iter().enumerate() {
@@ -291,4 +292,7 @@ pub(super) struct Resolver<'a> {
   pub(super) write_roots: Vec<(ExprId, WriteRoot)>,
   /// Where each recorded root's binding is declared.
   pub(super) write_root_ranges: BTreeMap<ExprId, TextRange>,
+  /// Whether the current expression is handled by a `fetch` clause
+  /// with no declared row in between (see `classify_name`).
+  pub(super) fetch_handled: bool,
 }

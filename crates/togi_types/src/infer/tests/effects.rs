@@ -953,3 +953,85 @@ fn go2() -> Array<Int> with Ask {\n  handle lib.mapEff([1], incAsk) { ask() => r
   );
   assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn handle_replaces_the_std_effects() {
+  let diagnostics = check(
+    "fn work() -> Number with Clock = now()\n\
+     fn page() -> String with Net + Async = fetch('u').await\n\
+     export fn main() -> Number with Async + Js {\n\
+       let body = handle page().await { fetch(url) => Promise.resolve(url).await }\n\
+       handle work() { now() => body.length }\n\
+     }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn std_handler_clauses_are_checked_like_user_ones() {
+  let missing = check(
+    "fn work() with Console { log('x') }\n\
+     handle work() { log(message) => () }\n",
+  );
+  for operation in ["error", "warn"] {
+    assert!(
+      missing
+        .iter()
+        .any(|d| d.contains("togi/missing-handler-clause")
+          && d.contains("`Console`")
+          && d.contains(&format!("operation `{operation}`"))),
+      "{missing:?}"
+    );
+  }
+  let wrong = check(
+    "fn work() -> Number with Clock = now()\n\
+     handle work() { now() => 'noon' }\n",
+  );
+  assert!(
+    wrong.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{wrong:?}"
+  );
+  // Only `Net.fetch` declares `Async`.
+  let waits = check(
+    "fn work() -> Number with Clock = now()\n\
+     handle work() { now() => Promise.resolve(1).await }\n",
+  );
+  assert!(
+    waits
+      .iter()
+      .any(|d| d.contains("togi/effect-mismatch") && d.contains("`now`")),
+    "{waits:?}"
+  );
+}
+
+#[test]
+fn a_clause_for_a_task_operation_says_task_cannot_be_handled() {
+  for (operation, params) in [
+    ("all", "tasks"),
+    ("allMap", "items, f"),
+    ("race", "tasks"),
+    ("sleep", "ms"),
+    ("spawn", "task"),
+  ] {
+    let diagnostics = check(&format!(
+      "fn work() with Task + Async {{ sleep(1).await }}\n\
+       export fn main() with Task + Async = handle work().await {{ {operation}({params}) => () }}\n"
+    ));
+    assert!(
+      diagnostics.iter().any(|d| d.contains(&format!(
+        "`{operation}` is an operation of the std effect `Task`, which `handle` cannot replace"
+      ))),
+      "{diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn a_declared_effect_shadows_the_std_one_in_a_handle() {
+  let diagnostics = check(
+    "effect Clock { fn now() -> String }\n\
+     fn work() -> String with Clock = now()\n\
+     export fn main() -> String = handle work() { now() => 'noon' }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

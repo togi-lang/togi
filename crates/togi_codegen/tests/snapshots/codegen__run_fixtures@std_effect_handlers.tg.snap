@@ -1,0 +1,82 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn stamp(label: String) -> String with Clock + Console + Random {\n  log('at {now()}')\n  warn('w')\n  '{label} {randomInt(1, 6)}'\n}\n\nfn page(url: String) -> Int with Net + Async {\n  let body = fetch(url).await\n  body.length\n}\n\nfn quiet() -> String with Js = handle stamp('dice') {\n  now() => 42\n  log(message) => {\n    console.log('log {message}')\n  }\n  warn(message) => {\n    console.log('warn {message}')\n  }\n  error(message) => ()\n  randomInt(min, max) => max - min\n}\n\n// A nested `handle` replaces one effect and leaves the outer ones.\nfn nested() -> String = handle handle '{now()} {randomInt(0, 9)}' {\n  now() => 1\n} {\n  now() => 2\n  randomInt(min, max) => max\n}\n\nconsole.log(quiet())\nconsole.log(nested())\n// `Net.fetch` declares `Async`, so its clause may wait.\nconsole.log(handle page('abc').await {\n  fetch(url) => Promise.resolve('{url}!').await\n})\n// The handled expression's own `fetch` is the operation, not the global.\nconsole.log(handle fetch('direct').await { fetch(url) => 'got {url}' })\n"
+input_file: crates/togi_codegen/tests/fixtures/run/std_effect_handlers.tg
+---
+## JavaScript
+
+function stamp(label, $h) {
+  $h.Console.log(`at ${$h.Clock.now()}`);
+  $h.Console.warn('w');
+  return `${label} ${$h.Random.randomInt(1, 6)}`;
+}
+async function page(url, $h) {
+  const body = await $h.Net.fetch(url);
+  return body.length;
+}
+function quiet() {
+  {
+    const $h = {
+      Clock: { now: () => 42 },
+      Console: {
+        log: (message) => {
+          return console.log(`log ${message}`);
+        },
+        warn: (message) => {
+          return console.log(`warn ${message}`);
+        },
+        error: (message) => undefined
+      },
+      Random: { randomInt: (min, max) => max - min }
+    };
+    return stamp('dice', $h);
+  }
+}
+function nested() {
+  {
+    const $h = {
+      Clock: { now: () => 2 },
+      Random: { randomInt: (min, max) => max }
+    };
+    {
+      const $h1 = {
+        ...$h,
+        Clock: { now: () => 1 }
+      };
+      return `${$h1.Clock.now()} ${$h1.Random.randomInt(0, 9)}`;
+    }
+  }
+}
+console.log(quiet());
+console.log(nested());
+let _t0;
+{
+  const $h = { Net: { fetch: async (url) => await Promise.resolve(`${url}!`) } };
+  _t0 = await page('abc', $h);
+}
+console.log(_t0);
+let _t1;
+{
+  const $h = { Net: { fetch: (url) => `got ${url}` } };
+  _t1 = await $h.Net.fetch('direct');
+}
+console.log(_t1);
+//# sourceMappingURL=std_effect_handlers.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+log at 42
+warn w
+dice 5
+1 9
+4
+got direct
+```
+
+stderr:
+```
+```

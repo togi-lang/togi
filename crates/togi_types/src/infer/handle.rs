@@ -67,6 +67,16 @@ impl Checker<'_> {
             continue;
           }
           let candidates = self.effects_for_operation(name);
+          if candidates.is_empty() && self.is_std_task_operation(name) {
+            self.issues.push(TypeIssue::new(
+              TYPE_MISMATCH_CODE,
+              format!(
+                "`{name}` is an operation of the std effect `Task`, which `handle` cannot replace: its operations are generic; help: pass another `Task` handler from the JavaScript that calls the program"
+              ),
+              IssueAt::Expr(id),
+            ));
+            continue;
+          }
           if candidates.is_empty() {
             // Deferred until the handled expression is inferred
             // below, so the diagnostic can hint at the effects it

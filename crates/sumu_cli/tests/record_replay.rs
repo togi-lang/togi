@@ -1,6 +1,6 @@
 //! `sumu run --record/--replay <trace> <file>` (ADR-0007, row
 //! 7.15): recording wraps the live `std` handlers and appends one
-//! JSONL entry per intercepted `Random`/`Clock`/`Task.sleep` call;
+//! JSONL entry per intercepted `Random`/`Clock`/`Net`/`Task.sleep` call;
 //! replaying answers from the trace alone and reproduces stdout
 //! byte-identically. Divergence (wrong call, exhausted trace,
 //! unconsumed entries) fails loudly instead of fabricating values.
@@ -8,8 +8,9 @@
 use std::{
   env,
   fs,
+  io::{BufRead as _, BufReader},
   path::{Path, PathBuf},
-  process::Command,
+  process::{Child, Command, Stdio},
   time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -301,80 +302,276 @@ fn now_results(recorded: &str) -> Vec<i64> {
 }
 
 #[test]
-fn record_mode_sleep_advances_clock_like_production() {
-  // LOW regression: record mode must wrap the production linked
-  // `Clock`/`Task` pair — a virtual clock seeded from `Date.now()`
-  // at first use and advanced by sleeps, exactly like
-  // `@togi-lang/std`'s `defaultHandlers` — not a live `Date.now()`
-  // per `now()` call with inert sleep. So `sleep(50)` then
-  // `now() - start` measures exactly the slept amount (50).
+fn record_mode_reads_the_wall_clock() {
+  // `now()` moves with real time, also while no task sleeps: the loop
+  // below would never end on a clock that only `sleep` advances.
   if !has_node() {
-    eprintln!("skipping record/replay virtual-clock test: no node on PATH");
+    eprintln!("skipping record/replay wall-clock test: no node on PATH");
     return;
   }
-  let dir = root("virtual-clock");
+  let dir = root("wall-clock");
   write(
     &dir,
     "m.tg",
     "let start = now()\n\
+     while now() - start < 5 {}\n\
+     let slept = now()\n\
      sleep(50).await\n\
-     console.log(now() - start >= 50)\n\
-     console.log(now() - start)\n",
+     console.log(now() - slept >= 45)\n",
   );
   let trace = dir.join("trace.jsonl");
   let trace_text = trace.to_string_lossy().into_owned();
-  let prog = dir.join("m.tg");
-  let prog_text = prog.to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  let wall_millis = || {
+    i64::try_from(
+      SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("wall clock after epoch")
+        .as_millis(),
+    )
+    .expect("wall millis fit in i64")
+  };
 
-  let window_start = i64::try_from(
-    SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .expect("wall clock after epoch")
-      .as_millis(),
-  )
-  .expect("wall millis fit in i64");
+  let window_start = wall_millis();
   let (status, stdout, stderr) = run_sumu(&dir, &["run", "--record", &trace_text, &prog_text]);
-  let window_end = i64::try_from(
-    SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .expect("wall clock after epoch")
-      .as_millis(),
-  )
-  .expect("wall millis fit in i64");
+  let window_end = wall_millis();
   assert_eq!(status, 0, "recording run failed:\n{stdout}\n{stderr}");
-  assert_eq!(
-    stdout, "true\n50\n",
-    "sleep-then-now must measure the slept amount:\n{stdout}"
-  );
-
+  assert_eq!(stdout, "true\n");
   let recorded = fs::read_to_string(&trace).expect("trace file was written");
   let results = now_results(&recorded);
   assert!(
-    results.len() >= 2,
-    "expected recorded now() calls:\n{recorded}"
-  );
-  assert!(
-    results.windows(2).all(|pair| pair[1] >= pair[0]),
-    "recorded now() values must be non-decreasing:\n{recorded}"
-  );
-  let delta = results.last().expect("at least two results") - results[0];
-  assert!(
-    delta >= 50,
-    "recorded now() values must advance by the slept amount (delta {delta}):\n{recorded}"
-  );
-  assert!(
-    results[0] >= window_start - 1000 && results[0] <= window_end + 1000,
-    "first recorded now() ({}) must be seeded from the wall clock in [{window_start}, {window_end}]",
-    results[0]
+    results
+      .iter()
+      .all(|now| (window_start - 1 ..= window_end + 1).contains(now)),
+    "every recorded now() must be the wall clock in [{window_start}, {window_end}]:\n{recorded}"
   );
 
   let (status, replay_stdout, stderr) =
     run_sumu(&dir, &["run", "--replay", &trace_text, &prog_text]);
   assert_eq!(status, 0, "replay run failed:\n{replay_stdout}\n{stderr}");
-  assert_eq!(
-    replay_stdout, stdout,
-    "replay stdout differs from the recorded run"
+  assert_eq!(replay_stdout, stdout);
+}
+
+/// A `node:http` server answering `body of <path>`, killed on drop.
+struct Server {
+  child: Child,
+  base: String,
+}
+
+impl Server {
+  fn start() -> Self {
+    let mut child = Command::new("node")
+      .args([
+        "-e",
+        "const server = require('node:http').createServer((request, response) => {\n\
+           response.end('body of ' + request.url);\n\
+         });\n\
+         server.listen(0, '127.0.0.1', () => console.log(server.address().port));",
+      ])
+      .stdout(Stdio::piped())
+      .spawn()
+      .unwrap();
+    let mut port = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+      .read_line(&mut port)
+      .unwrap();
+    Self {
+      child,
+      base: format!("http://127.0.0.1:{}", port.trim()),
+    }
+  }
+}
+
+impl Drop for Server {
+  fn drop(&mut self) {
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
+}
+
+#[test]
+fn fetch_bodies_and_failures_replay_without_the_network() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("fetch");
+  let server = Server::start();
+  // Nothing may connect to port 1, so this fetch fails at once.
+  write(
+    &dir,
+    "m.tg",
+    &format!(
+      "fn load(url: String) -> String with Net + Async + Js =\n\
+         match fetch(url).await.try {{\n\
+           Ok(body) => body\n\
+           Err(error) => 'failed: {{error}}'\n\
+         }}\n\
+       console.log(load('{base}/one').await)\n\
+       console.log(load('http://127.0.0.1:1/').await)\n\
+       console.log(allMap(['{base}/two', '{base}/three'], load).await.join(', '))\n",
+      base = server.base
+    ),
   );
+  let trace = dir.join("trace.jsonl");
+  let trace_text = trace.to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  let (status, stdout, stderr) = run_sumu(&dir, &["run", "--record", &trace_text, &prog_text]);
+  assert_eq!(status, 0, "recording run failed:\n{stdout}\n{stderr}");
+  assert_eq!(
+    stdout,
+    "body of /one\nfailed: TypeError: fetch failed\nbody of /two, body of /three\n"
+  );
+  let recorded = fs::read_to_string(&trace).expect("trace file was written");
+  assert!(
+    recorded.contains("\"op\":\"fetch\",\"result\":\"body of /one\"")
+      && recorded.contains("\"error\":{\"message\":\"fetch failed\",\"name\":\"TypeError\"}"),
+    "{recorded}"
+  );
+
+  drop(server);
+  let (status, replay_stdout, stderr) =
+    run_sumu(&dir, &["run", "--replay", &trace_text, &prog_text]);
+  assert_eq!(status, 0, "replay run failed:\n{replay_stdout}\n{stderr}");
+  assert_eq!(replay_stdout, stdout);
+}
+
+#[test]
+fn a_caught_divergence_still_fails_the_replay() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("caught-divergence");
+  write(&dir, "trace.jsonl", "");
+  let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  // Top-level `fetch` is the JavaScript global, so `Net` needs a row.
+  let program = "fn main() with Net + Async + Js {\n\
+       match fetch('http://127.0.0.1:1/').await.try {\n\
+         Ok(body) => console.log(body)\n\
+         Err(_) => console.log('offline')\n\
+       }\n\
+     }\n\
+     main().await\n";
+  write(&dir, "m.tg", program);
+  let (status, stdout, stderr) = run_sumu(&dir, &["run", "--replay", &trace_text, &prog_text]);
+  assert_eq!(status, 1, "got:\n{stdout}\n{stderr}");
+  assert!(stderr.contains("replay divergence"), "got:\n{stderr}");
+}
+
+#[test]
+fn a_race_settles_with_the_first_task_and_ignores_later_failures() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("race");
+  write(
+    &dir,
+    "m.tg",
+    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\n\
+       sleep(ms).await\n\
+       if fails { panic('failed after {ms}') }\n\
+       ms\n\
+     }\n\
+     fn first(fast: Bool, slow: Bool) -> String with Task + Async + Js =\n\
+       match race([() => after(30, slow).await, () => after(1, fast).await]).await.try {\n\
+         Ok(ms) => 'done after {ms}'\n\
+         Err(error) => '{error}'\n\
+       }\n\
+     console.log(first(false, true).await)\n\
+     console.log(first(true, false).await)\n",
+  );
+  let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  for mode in ["--record", "--replay"] {
+    let (status, stdout, stderr) = run_sumu(&dir, &["run", mode, &trace_text, &prog_text]);
+    assert_eq!(status, 0, "{mode}, got:\n{stdout}\n{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{mode}, got:\n{stdout}");
+    assert_eq!(lines[0], "done after 1", "{mode}");
+    assert!(
+      lines[1].contains("failed after 1"),
+      "{mode}, got:\n{stdout}"
+    );
+  }
+}
+
+#[test]
+fn the_test_runner_race_settles_by_the_same_rule() {
+  if !has_node() {
+    eprintln!("skipping std-effect test-runner test: no node on PATH");
+    return;
+  }
+  let dir = root("std-task-race");
+  write(
+    &dir,
+    "race.tg",
+    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\n\
+       sleep(ms).await\n\
+       if fails { panic('failed after {ms}') }\n\
+       ms\n\
+     }\n\n\
+     #[test]\n\
+     fn lateFailure() with Task + Async {\n\
+       inspect(race([() => after(1, false).await, () => after(2, true).await]).await, '1')\n\
+     }\n\n\
+     #[test]\n\
+     fn earlyFailure() with Task + Async {\n\
+       let _ = race([() => after(1, true).await, () => after(2, false).await]).await\n\
+     }\n",
+  );
+  let (status, stdout, stderr) = run_sumu(&dir, &["test", "race.tg"]);
+  assert_eq!(status, 1, "got:\n{stdout}\n{stderr}");
+  assert!(
+    stdout.contains("ok lateFailure") && stdout.contains("1 passed"),
+    "{stdout}"
+  );
+  assert!(
+    stdout.contains("failed after 1") && !stdout.contains("failed after 2"),
+    "{stdout}"
+  );
+}
+
+#[test]
+fn a_replayed_result_of_the_wrong_type_is_refused_before_the_program_runs() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("wrong-type");
+  write(
+    &dir,
+    "m.tg",
+    "console.log('started')\nconsole.log(randomInt(0, 2))\n",
+  );
+  let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  let replay = |line: &str| {
+    write(&dir, "trace.jsonl", line);
+    run_sumu(&dir, &["run", "--replay", &trace_text, &prog_text])
+  };
+  let (status, stdout, stderr) =
+    replay(r#"{"args":[0,2],"effect":"Random","op":"randomInt","result":2}"#);
+  assert_eq!((status, stdout.as_str()), (0, "started\n2\n"), "{stderr}");
+  for line in [
+    r#"{"args":[0,2],"effect":"Random","op":"randomInt","result":"__proto__"}"#,
+    r#"{"args":[0,2],"effect":"Random","op":"randomInt","result":3}"#,
+    r#"{"args":[0,2],"effect":"Random","op":"randomInt","result":0.5}"#,
+    r#"{"args":[],"effect":"Clock","op":"now","result":"1"}"#,
+    r#"{"args":[1],"effect":"Task","op":"sleep","result":0}"#,
+    r#"{"args":["u"],"effect":"Net","op":"fetch","result":null}"#,
+    r#"{"args":[],"effect":"Clock","op":"now","error":{"message":"m","name":"Error"}}"#,
+  ] {
+    let (status, stdout, stderr) = replay(line);
+    assert_eq!(status, 1, "{line}, got:\n{stdout}\n{stderr}");
+    assert_eq!(stdout, "", "{line} must stop the program from starting");
+    assert!(
+      stderr.contains("invalid trace line 1"),
+      "{line}, got:\n{stderr}"
+    );
+  }
 }
 
 #[test]

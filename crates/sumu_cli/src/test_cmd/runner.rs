@@ -227,11 +227,7 @@ function sumuMakeStdHandlers(seedText, ignoreSeedOption) {
       all: tasks => runTasks(tasks, promises => Promise.all(promises)),
       race: async tasks => {
         if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
-        try {
-          return await runTasks(tasks, promises => Promise.any(promises));
-        } catch (error) {
-          throw error instanceof AggregateError ? error.errors[0] : error;
-        }
+        return runTasks(tasks, promises => Promise.race(promises));
       },
       allMap: (items, f) => runTasks(items.map(item => () => f(item)), promises => Promise.all(promises)),
     },

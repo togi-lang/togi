@@ -24,6 +24,52 @@ use super::{
   local_decl,
 };
 
+/// The parameters, the return type and whether the operation declares
+/// `Async`, for each `std` operation without generics: all but the
+/// ones of `Task`.
+fn std_plain_signature(effect: &str, operation: &str) -> Option<(Vec<Type>, Type, bool)> {
+  match (effect, operation) {
+    ("Clock", "now") => Some((vec![], Type::number(), false)),
+    ("Console", "log" | "error" | "warn") => Some((vec![Type::string()], Type::unit(), false)),
+    ("Net", "fetch") => Some((vec![Type::string()], Type::string(), true)),
+    ("Random", "randomInt") => Some((vec![Type::int(), Type::int()], Type::int(), false)),
+    _ => None,
+  }
+}
+
+/// The declaration of a `std` effect as a `handle` sees it, or `None`
+/// for `Task`, whose generic operations no clause can implement.
+fn std_effect_decl(effect: &str, operations: &[&str]) -> Option<crate::signatures::EffectDecl> {
+  let operations = operations
+    .iter()
+    .map(|operation| {
+      let (params, ret, waits) = std_plain_signature(effect, operation)?;
+      Some(crate::signatures::OperationSig {
+        name: (*operation).to_owned(),
+        ctl: false,
+        params,
+        ret,
+        effects: EffectRow {
+          effects: if waits {
+            vec![native_async_app()]
+          } else {
+            Vec::new()
+          },
+          vars: Vec::new(),
+        },
+      })
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(crate::signatures::EffectDecl {
+    name: effect.to_owned(),
+    decl: DeclKey::core(effect),
+    generic_params: Vec::new(),
+    owner: String::new(),
+    operations,
+    issues: Vec::new(),
+  })
+}
+
 impl Checker<'_> {
   /// The fixed signature of a `std` prelude operation (ADR-0016:
   /// `Clock`, `Console`, `Net`, `Random`; ADR-0030: `Task`), whose
@@ -40,13 +86,6 @@ impl Checker<'_> {
       args: Vec::new(),
     };
     let row = |effects: Vec<EffectApp>, vars: Vec<EffectVar>| EffectRow { effects, vars };
-    let plain = |params: Vec<Type>, ret: Type| {
-      Some(Type::function_with_effects(
-        params,
-        ret,
-        row(vec![app.clone()], Vec::new()),
-      ))
-    };
     let waiting = |params: Vec<Type>, ret: Type, vars: Vec<EffectVar>| {
       Some(Type::function_with_effects(
         params,
@@ -54,11 +93,18 @@ impl Checker<'_> {
         row(vec![app.clone(), native_async_app()], vars),
       ))
     };
+    if let Some((params, ret, waits)) = std_plain_signature(&target.effect, &target.operation) {
+      return if waits {
+        waiting(params, ret, Vec::new())
+      } else {
+        Some(Type::function_with_effects(
+          params,
+          ret,
+          row(vec![app], Vec::new()),
+        ))
+      };
+    }
     match (target.effect.as_str(), target.operation.as_str()) {
-      ("Clock", "now") => plain(vec![], Type::number()),
-      ("Console", "log" | "error" | "warn") => plain(vec![Type::string()], Type::unit()),
-      ("Net", "fetch") => waiting(vec![Type::string()], Type::string(), Vec::new()),
-      ("Random", "randomInt") => plain(vec![Type::int(), Type::int()], Type::int()),
       ("Task", "sleep") => waiting(vec![Type::number()], Type::unit(), Vec::new()),
       ("Task", "spawn") => {
         // ADR-0030 writes the closure as returning `()`, but a
@@ -238,8 +284,46 @@ impl Checker<'_> {
     }
   }
 
-  /// Every effect in scope (local and imported) whose declaration is
-  /// `decl`, with its file and item, for handler-clause resolution.
+  /// The `std` effect providing `operation` with its operations,
+  /// unless this module declares or imports an effect of that name,
+  /// which shadows it whole (as in `togi_hir` resolution).
+  fn std_effect_for_operation(
+    &self,
+    operation: &str,
+  ) -> Option<(ItemId, &'static str, &'static [&'static str])> {
+    let (index, (effect, operations)) = togi_hir::STD_EFFECTS
+      .iter()
+      .enumerate()
+      .find(|(_, (_, operations))| operations.contains(&operation))?;
+    let shadowed = crate::signatures::resolve_effect_origin(
+      self.db,
+      self.package,
+      &self.tree,
+      self.file,
+      effect,
+    )
+    .is_some();
+    (!shadowed).then(|| {
+      (
+        ItemId(u32::try_from(index).unwrap_or(u32::MAX)),
+        *effect,
+        *operations,
+      )
+    })
+  }
+
+  /// Whether a clause named `operation` means an operation of the
+  /// `std` effect `Task`, which a `handle` cannot replace.
+  pub(super) fn is_std_task_operation(&self, operation: &str) -> bool {
+    self
+      .std_effect_for_operation(operation)
+      .is_some_and(|(_, effect, _)| effect == "Task")
+  }
+
+  /// Every effect in scope that declares `operation`, with its file
+  /// and item, for handler-clause resolution: the local and imported
+  /// ones, or else the `std` one, since a declared effect wins an
+  /// unqualified operation name.
   pub(super) fn effects_for_operation(
     &self,
     operation: &str,
@@ -306,6 +390,12 @@ impl Checker<'_> {
           }
         }
       }
+    }
+    if out.is_empty()
+      && let Some((item, effect, operations)) = self.std_effect_for_operation(operation)
+      && let Some(decl) = std_effect_decl(effect, operations)
+    {
+      out.push((decl, self.file, item));
     }
     out
   }

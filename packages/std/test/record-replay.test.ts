@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest'
 import {
   createFakeClock,
   createRecordingClockHandler,
+  createRecordingNetHandler,
   createRecordingRandomHandler,
   createReplayingHandlers,
   createSeededRandom,
-  createTaskHandler,
+  createTestTaskHandler,
   createTraceCursor,
   defaultHandlers,
   formatTraceEntry,
@@ -35,7 +36,7 @@ describe('recording wrappers', () => {
     const clock = createFakeClock(1000)
     const recordingClock = createRecordingClockHandler(clock.handler, entry => entries.push(entry))
     const recordingTask = wrapRecordingTaskHandler(
-      createTaskHandler({ onSleep: ms => clock.advance(ms) }),
+      createTestTaskHandler({ onSleep: ms => clock.advance(ms) }),
       entry => entries.push(entry),
     )
     expect(recordingClock.now()).toBe(1000)
@@ -57,6 +58,28 @@ describe('recording wrappers', () => {
     expect(entries).toEqual([])
   })
 
+  it('records a fetch when it ends, with its body or its failure', async () => {
+    const entries: TraceEntry[] = []
+    const net = createRecordingNetHandler({
+      fetch: async (url) => {
+        if (url === 'bad') {
+          throw new TypeError('fetch failed')
+        }
+        return `body of ${url}`
+      },
+    }, entry => entries.push(entry))
+    expect(await net.fetch('good')).toBe('body of good')
+    await expect(net.fetch('bad')).rejects.toThrow('fetch failed')
+    expect(entries.map(formatTraceEntry)).toEqual([
+      '{"args":["good"],"effect":"Net","op":"fetch","result":"body of good"}',
+      '{"args":["bad"],"effect":"Net","error":{"message":"fetch failed","name":"TypeError"},"op":"fetch"}',
+    ])
+    const replay = createReplayingHandlers(parseTrace(entries.map(formatTraceEntry).join('\n')))
+    expect(await replay.handlers.Net.fetch('good')).toBe('body of good')
+    expect(await replay.handlers.Net.fetch('bad').catch(String)).toBe('TypeError: fetch failed')
+    expect(() => replay.assertExhausted()).not.toThrow()
+  })
+
   it('wrapRecordingHandlers passes Console and compound Task ops through', async () => {
     const entries: TraceEntry[] = []
     const clock = createFakeClock(7)
@@ -66,7 +89,7 @@ describe('recording wrappers', () => {
         Console: { error: () => undefined, log: () => undefined, warn: () => undefined },
         Net: { fetch: async () => { throw new Error('refused') } },
         Random: createSeededRandom(3).handler,
-        Task: createTaskHandler({ onSleep: ms => clock.advance(ms) }),
+        Task: createTestTaskHandler({ onSleep: ms => clock.advance(ms) }),
       },
       entry => entries.push(entry),
     )
@@ -98,6 +121,33 @@ describe('trace format', () => {
   it('rejects malformed lines by number', () => {
     expect(() => parseTrace('{"effect":"Random"}\n')).toThrow(/line 1/)
     expect(() => parseTrace('not json\n')).toThrow(/line 1/)
+    expect(() => parseTrace('{"args":[],"effect":"Net","op":"fetch","error":"x"}')).toThrow(/line 1/)
+  })
+
+  it('refuses a result its operation cannot return, before any call', () => {
+    const entry = (call: string, args: unknown[], result: unknown): TraceEntry => {
+      const [effect, op] = call.split('.')
+      return { args, effect, op, result }
+    }
+    const valid = [
+      entry('Random.randomInt', [0, 2], 2),
+      entry('Clock.now', [], 1.5),
+      entry('Task.sleep', [1], null),
+      entry('Net.fetch', ['u'], ''),
+    ]
+    expect(() => createReplayingHandlers(valid)).not.toThrow()
+    const invalid = [
+      entry('Random.randomInt', [0, 2], '__proto__'),
+      entry('Random.randomInt', [0, 2], 3),
+      entry('Random.randomInt', [0, 2], 0.5),
+      entry('Clock.now', [], '1'),
+      entry('Task.sleep', [1], 0),
+      entry('Net.fetch', ['u'], null),
+      { args: [], effect: 'Clock', error: { message: 'm', name: 'Error' }, op: 'now' },
+    ]
+    for (const bad of invalid) {
+      expect(() => createReplayingHandlers([...valid, bad])).toThrow(/invalid trace entry 5/)
+    }
   })
 })
 
@@ -111,7 +161,7 @@ describe('replaying handlers', () => {
     const random = createRecordingRandomHandler(createSeededRandom(9).handler, sink)
     const recordingClock = createRecordingClockHandler(clock.handler, sink)
     const task = wrapRecordingTaskHandler(
-      createTaskHandler({ onSleep: ms => clock.advance(ms) }),
+      createTestTaskHandler({ onSleep: ms => clock.advance(ms) }),
       sink,
     )
     const program = async (): Promise<number[]> => [

@@ -238,7 +238,12 @@ impl Resolver<'_> {
 
 impl Resolver<'_> {
   pub(super) fn handle_expr(&mut self, expr: ExprId, clauses: &[crate::HandlerClause]) {
+    let outer_fetch_handled = self.fetch_handled;
+    self.fetch_handled |= clauses.iter().any(
+      |clause| matches!(clause, crate::HandlerClause::Operation { name, .. } if name == "fetch"),
+    );
     self.expr(expr);
+    self.fetch_handled = outer_fetch_handled;
     for clause in clauses {
       let (params, body) = match clause {
         crate::HandlerClause::Operation { params, body, .. }
@@ -304,7 +309,10 @@ impl Resolver<'_> {
       let range = param_ranges.and_then(|ranges| ranges.get(index)).copied();
       self.bind_param(param, range);
     }
+    let outer_fetch_handled = self.fetch_handled;
+    self.fetch_handled &= effects.is_none();
     self.expr(body);
+    self.fetch_handled = outer_fetch_handled;
     self.pop_scope();
     self.closure_depth -= 1;
   }

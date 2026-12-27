@@ -6,9 +6,9 @@ import type { TaskFunction, TaskHandle, TaskHandler, TestTaskHandler } from './t
 
 import { clockHandler, createFakeClock } from './clock'
 import { consoleHandler, createMemoryConsole } from './console'
-import { netHandler } from './net'
+import { netHandler, refusingNetHandler } from './net'
 import { createSeededRandom, randomHandler } from './random'
-import { createTaskHandler, createTestTaskHandler, taskHandler } from './task'
+import { createTestTaskHandler, taskHandler } from './task'
 
 export {
   clockHandler,
@@ -36,7 +36,7 @@ export {
   type ModelTraceStep,
   type NamedInvariant,
 } from './model-checker'
-export { netHandler, type NetHandler } from './net'
+export { netHandler, type NetHandler, refusingNetHandler } from './net'
 export {
   createSeededRandom,
   randomHandler,
@@ -44,7 +44,6 @@ export {
   type SeededRandom,
 } from './random'
 export {
-  createTaskHandler,
   createTestTaskHandler,
   type TaskFunction,
   type TaskHandle,
@@ -54,9 +53,11 @@ export {
 }
 export {
   createRecordingClockHandler,
+  createRecordingNetHandler,
   createRecordingRandomHandler,
   createReplayingClockHandler,
   createReplayingHandlers,
+  createReplayingNetHandler,
   createReplayingRandomHandler,
   createReplayingTaskHandler,
   createTraceCursor,
@@ -66,6 +67,7 @@ export {
   type ReplayingHandlers,
   type TraceCursor,
   type TraceEntry,
+  type TraceFailure,
   type TraceSink,
   wrapRecordingHandlers,
   wrapRecordingTaskHandler,
@@ -87,30 +89,16 @@ export interface StdHandlers {
 }
 
 /**
- * The default `Clock`/`Task` pair: tasks run on the event loop and
- * `Task.sleep` waits in real time, while the clock is a virtual one
- * starting at the current time and advanced when a `Task.sleep` ends
- * (and by `Clock.sleep`), so elapsed time measured around a sleep
- * equals the slept amount, as in the `sumu test` runner. The standalone {@link clockHandler}/{@link taskHandler}
- * singletons remain available unlinked.
+ * The handlers a program runs with (ADR-0016): each effect bound to its
+ * JavaScript implementation. Time is real, tasks run on the event loop
+ * and `Net` reaches the network. Tests use {@link createTestHandlers}.
  */
-const defaultClock = createFakeClock(Date.now())
-const defaultTaskHandler = createTaskHandler({
-  onSleep: ms => defaultClock.advance(ms),
-})
-
-/** Handler evidence using the default `std` handlers. */
 export const defaultHandlers: StdHandlers = {
-  Clock: {
-    now: defaultClock.handler.now,
-    sleep: async (ms) => {
-      defaultClock.advance(ms)
-    },
-  },
+  Clock: clockHandler,
   Console: consoleHandler,
   Net: netHandler,
   Random: randomHandler,
-  Task: defaultTaskHandler,
+  Task: taskHandler,
 }
 
 /** The hermetic pieces behind {@link TestHandlers}. */
@@ -150,11 +138,11 @@ export const createTestHandlers = (
     handlers: {
       Clock: clock.handler,
       Console: memoryConsole.handler,
-      Net: netHandler,
+      Net: refusingNetHandler,
       Random: random.handler,
       Task: tasks.handler,
     },
-    net: netHandler,
+    net: refusingNetHandler,
     random,
     tasks,
   }

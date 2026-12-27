@@ -72,12 +72,12 @@ pub fn check_command(args: CheckArgs) -> ExitCode {
 /// Compile and run a file with node.
 #[derive(Args)]
 pub struct RunArgs {
-  /// Record `std` effect calls (Random/Clock/Task.sleep) to this
-  /// trace file (JSONL) while the program runs normally
+  /// Record `std` effect calls (Random/Clock/Net/Task.sleep) to
+  /// this trace file (JSONL) while the program runs normally
   #[arg(long, conflicts_with = "replay")]
   pub record: Option<PathBuf>,
   /// Replay recorded effect results from this trace file; live
-  /// Random/Clock sources are never consulted, and a divergent
+  /// Random/Clock/Net sources are never consulted, and a divergent
   /// program fails loudly instead of fabricating values
   #[arg(long)]
   pub replay: Option<PathBuf>,

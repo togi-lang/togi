@@ -202,7 +202,12 @@ impl Resolver<'_> {
     // (`Async + Js`) it has always been. The row is the resolved one
     // (effect aliases expanded, a user `Net` shadowing `std` whole)
     // of the innermost enclosing `fn`/closure that declares a row.
-    if name == "fetch" && self.classify_fetch(id) {
+    // Directly inside a `handle` with a `fetch` clause, `fetch` is
+    // the operation that clause handles, whatever the row says: the
+    // expression would otherwise bypass its own handler.
+    if name == "fetch"
+      && ((self.fetch_handled && self.classify_operation_name(id, name)) || self.classify_fetch(id))
+    {
       return;
     }
     if is_js_global(name) {

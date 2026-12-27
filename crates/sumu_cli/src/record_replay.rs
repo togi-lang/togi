@@ -3,31 +3,35 @@
 //! replaying, `std` effect handlers.
 //!
 //! Recording wraps the production handlers (the same semantics as
-//! `@togi-lang/std`'s `defaultHandlers`, including its linked
-//! `Clock`/`Task` pair: tasks on the event loop, and a virtual clock
-//! seeded from `Date.now()` at first use and advanced when a
-//! `Clock.sleep`/`Task.sleep` ends, so elapsed time measured around a
-//! sleep equals the slept amount — in production and in record mode
-//! alike): every `Random.randomInt`,
-//! `Clock.now`/`Clock.sleep`, and `Task.sleep` call is appended to
-//! the trace file as one JSONL line
+//! `@togi-lang/std`'s `defaultHandlers`: the real clock, tasks on the
+//! event loop, and requests that reach the network): every
+//! `Random.randomInt`, `Clock.now`/`Clock.sleep`, `Net.fetch` and
+//! `Task.sleep` call is appended to the trace file as one JSONL line
 //! `{"args":[0,100],"effect":"Random","op":"randomInt","result":42}`
-//! (keys in that order; `result` is `null` for the `void` sleeps, and
-//! a call whose live handler throws is not recorded, having no result
-//! to replay). The program otherwise runs — and prints — normally.
+//! (keys in that order; `result` is `null` for the `void` sleeps). A
+//! fetch that fails is recorded with
+//! `"error":{"message":…,"name":…}` in place of `result`; any other
+//! call whose live handler throws failed on its own arguments and is
+//! not recorded. The program otherwise runs — and prints — normally.
 //! Replaying answers those same operations from the trace in order
-//! and never consults a live source: `Random`/`Clock` values are the
-//! recorded ones, `Console` still writes to the real console, and
-//! `Net` refuses exactly as in a live run. Compound `Task`
+//! and never consults a live source: `Random`/`Clock`/`Net` values
+//! are the recorded ones, a recorded failure rejects again, and
+//! `Console` still writes to the real console. Compound `Task`
 //! operations execute their closures through the same handler set in
 //! both modes, so the calls closures perform are recorded/replayed
-//! in execution order. A sleep is recorded when it ends, so a replay
-//! wakes concurrent tasks in the recorded order, without waiting.
+//! in execution order. A sleep or a fetch is recorded when it ends,
+//! so a replay wakes concurrent tasks in the recorded order, without
+//! waiting or reaching the network.
+//!
+//! A trace may be old or edited by hand, so a replay checks every
+//! recorded result against its operation's result type before the
+//! program runs.
 //!
 //! Divergence fails loudly, never fabricates a value: a replay whose
 //! next call does not match the next trace entry (effect, operation,
 //! arguments), which exhausts the trace early, or which leaves
-//! entries unconsumed stops with a `replay divergence` error.
+//! entries unconsumed stops with a `replay divergence` error, also
+//! when the program catches the rejection of the diverging call.
 //!
 //! Seam: top-level code may perform only the natives
 //! (`togi/unhandled-effect`), and an effectful function's `$h`
@@ -81,7 +85,7 @@ pub enum RecordReplay {
   /// Record live `std` effect calls to this trace file (JSONL).
   Record(PathBuf),
   /// Replay recorded results from this trace file (JSONL); live
-  /// `Random`/`Clock` sources are never consulted.
+  /// `Random`/`Clock`/`Net` sources are never consulted.
   Replay(PathBuf),
 }
 
@@ -301,11 +305,9 @@ fn transform_package(
 }
 
 /// The `Task` handler the generated runner uses in both modes
-/// (mirroring `packages/std`'s `createTaskHandler`): tasks run on the
+/// (mirroring `packages/std`'s `taskHandler`): tasks run on the
 /// event loop, and nothing catches the rejection of a spawned task,
-/// so Node reports it and exits with code 1. When a sleep ends,
-/// `advance(ms)` receives the time it adds beyond the sleeps that
-/// already ended.
+/// so Node reports it and exits with code 1.
 const TASK_HANDLER_JS: &str = r"
   const maxTimeoutMs = 2147483647;
   const waitMs = async ms => {
@@ -317,33 +319,20 @@ const TASK_HANDLER_JS: &str = r"
     } while (remaining > 0);
   };
   const startTask = async task => task(new AbortController().signal);
-  const makeTaskHandler = advance => {
-    let elapsed = 0;
-    return {
-      sleep: async ms => {
-        if (!Number.isFinite(ms) || ms < 0) {
-          throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
-        }
-        const due = elapsed + ms;
-        await waitMs(ms);
-        if (due > elapsed) {
-          const advanced = due - elapsed;
-          elapsed = due;
-          advance(advanced);
-        }
-      },
-      spawn: task => { void startTask(task); },
-      all: async tasks => Promise.all(tasks.map(startTask)),
-      race: async tasks => {
-        if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
-        try {
-          return await Promise.any(tasks.map(startTask));
-        } catch (error) {
-          throw error instanceof AggregateError ? error.errors[0] : error;
-        }
-      },
-      allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
-    };
+  const liveTask = {
+    sleep: async ms => {
+      if (!Number.isFinite(ms) || ms < 0) {
+        throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
+      }
+      await waitMs(ms);
+    },
+    spawn: task => { void startTask(task); },
+    all: async tasks => Promise.all(tasks.map(startTask)),
+    race: async tasks => {
+      if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
+      return Promise.race(tasks.map(startTask));
+    },
+    allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
   };
 ";
 
@@ -355,6 +344,16 @@ fn recording_handlers_js(trace_path: &str) -> String {
     r"
 const TRACE_PATH = {trace_path};
 writeFileSync(TRACE_PATH, '');
+const recordFailure = (effect, op, args, error) => {{
+  appendFileSync(TRACE_PATH, JSON.stringify({{
+    args: args,
+    effect: effect,
+    error: error instanceof Error
+      ? {{ message: error.message, name: error.name }}
+      : {{ message: String(error), name: 'Error' }},
+    op: op,
+  }}) + '\n');
+}};
 const recordCall = (effect, op, args, result) => {{
   appendFileSync(TRACE_PATH, JSON.stringify({{
     args: args,
@@ -373,30 +372,16 @@ const randomInt = (min, max) => {{
   recordCall('Random', 'randomInt', [min, max], result);
   return result;
 }};
-let virtualNow = null;
-const seedVirtualClock = () => {{
-  if (virtualNow === null) {{
-    virtualNow = Date.now();
-  }}
-}};
-const advanceVirtualClock = ms => {{
-  if (!Number.isFinite(ms) || ms < 0) {{
-    throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
-  }}
-  seedVirtualClock();
-  virtualNow += ms;
-}};
-const liveTask = makeTaskHandler(advanceVirtualClock);
 const handlers = {{
   Clock: {{
     now: () => {{
-      seedVirtualClock();
-      const result = virtualNow;
+      const result = Date.now();
       recordCall('Clock', 'now', [], result);
       return result;
     }},
     sleep: async ms => {{
-      advanceVirtualClock(ms);
+      if (!Number.isFinite(ms)) {{ throw new RangeError('sleep: ms must be finite, got ' + ms); }}
+      await waitMs(ms);
       recordCall('Clock', 'sleep', [ms], null);
     }},
   }},
@@ -405,12 +390,23 @@ const handlers = {{
     warn: message => console.warn(message),
     error: message => console.error(message),
   }},
-  Net: {{ fetch: async url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
+  Net: {{
+    fetch: async url => {{
+      let result;
+      try {{
+        result = await (await fetch(url)).text();
+      }} catch (error) {{
+        recordFailure('Net', 'fetch', [url], error);
+        throw error;
+      }}
+      recordCall('Net', 'fetch', [url], result);
+      return result;
+    }},
+  }},
   Random: {{ randomInt }},
   Task: {{
     ...liveTask,
     sleep: async ms => {{
-      seedVirtualClock();
       await liveTask.sleep(ms);
       recordCall('Task', 'sleep', [ms], null);
     }},
@@ -420,39 +416,69 @@ const handlers = {{
   )
 }
 
+/// Reads and checks a trace file (mirroring `parseTrace` and
+/// `hasValidOutcome` in `packages/std/src/record-replay.ts`): a
+/// malformed line, or an outcome its operation cannot have, stops the
+/// run before the program starts.
+const READ_TRACE_JS: &str = r"
+const hasValidOutcome = ({ args, effect, error, op, result }) => {
+  const call = effect + '.' + op;
+  if (error !== undefined) { return call === 'Net.fetch'; }
+  switch (call) {
+    case 'Clock.now': return Number.isFinite(result);
+    case 'Clock.sleep':
+    case 'Task.sleep': return result === null;
+    case 'Net.fetch': return typeof result === 'string';
+    case 'Random.randomInt': return Number.isInteger(result) && result >= args[0] && result <= args[1];
+    // No handler makes this call, so no program sees its result.
+    default: return true;
+  }
+};
+const readTrace = path => {
+  const traceText = readFileSync(path, 'utf8');
+  const traceEntries = [];
+  const lines = traceText.split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (line === '') { continue; }
+    let parsed;
+    try { parsed = JSON.parse(line); } catch {
+      throw new Error('invalid trace line ' + (index + 1) + ': not JSON: ' + line);
+    }
+    if (parsed === null || typeof parsed !== 'object'
+      || typeof parsed.effect !== 'string' || typeof parsed.op !== 'string'
+      || !Array.isArray(parsed.args) || ('result' in parsed) === ('error' in parsed)
+      || ('error' in parsed && (parsed.error === null || typeof parsed.error !== 'object'
+        || typeof parsed.error.message !== 'string' || typeof parsed.error.name !== 'string'))) {
+      throw new Error('invalid trace line ' + (index + 1) + ': expected an object with effect, op, args and either result or error: ' + line);
+    }
+    if (!hasValidOutcome(parsed)) {
+      throw new Error('invalid trace line ' + (index + 1) + ': not a possible outcome of its operation: ' + line);
+    }
+    traceEntries.push(parsed);
+  }
+  return traceEntries;
+};
+";
+
 /// The replaying handler set for the generated runner (trace only;
 /// see the module docs). `tracePath` is a JS string literal.
 fn replaying_handlers_js(trace_path: &str) -> String {
   format!(
     r"
 const TRACE_PATH = {trace_path};
-const traceText = readFileSync(TRACE_PATH, 'utf8');
-const traceEntries = [];
-{{
-  const lines = traceText.split('\n');
-  for (let index = 0; index < lines.length; index += 1) {{
-    const line = lines[index].trim();
-    if (line === '') {{ continue; }}
-    let parsed;
-    try {{ parsed = JSON.parse(line); }} catch {{
-      throw new Error('invalid trace line ' + (index + 1) + ': not JSON: ' + line);
-    }}
-    if (parsed === null || typeof parsed !== 'object'
-      || typeof parsed.effect !== 'string' || typeof parsed.op !== 'string'
-      || !Array.isArray(parsed.args) || !('result' in parsed)) {{
-      throw new Error('invalid trace line ' + (index + 1) + ': expected an effect/op/args/result object: ' + line);
-    }}
-    traceEntries.push(parsed);
-  }}
-}}
+const traceEntries = readTrace(TRACE_PATH);
 let traceCursor = 0;
+let firstDivergence;
 const describeCall = (effect, op, args) => effect + '.' + op + '(' + JSON.stringify(args) + ')';
 const describeEntry = entry => describeCall(entry.effect, entry.op, entry.args);
 const divergence = call => {{
   const entry = traceEntries[traceCursor];
-  return new Error('replay divergence at trace index ' + traceCursor + (entry === undefined
+  const error = new Error('replay divergence at trace index ' + traceCursor + (entry === undefined
     ? ': trace exhausted, program called ' + call + ' but no recorded call remains'
     : ': expected ' + describeEntry(entry) + ', got ' + call));
+  firstDivergence ??= error;
+  return error;
 }};
 const traceWaiting = [];
 const wakeNext = () => {{
@@ -463,7 +489,13 @@ const wakeNext = () => {{
   if (position < 0) {{ return; }}
   const [waiter] = traceWaiting.splice(position, 1);
   traceCursor += 1;
-  waiter.resolve(entry.result);
+  if (entry.error === undefined) {{
+    waiter.resolve(entry.result);
+  }} else {{
+    const error = new Error(entry.error.message);
+    error.name = entry.error.name;
+    waiter.reject(error);
+  }}
   scheduleWake();
 }};
 const scheduleWake = () => {{
@@ -484,12 +516,11 @@ const takeTraceInTurn = async (effect, op, args) => {{
   const call = describeCall(effect, op, args);
   const recorded = traceEntries.slice(traceCursor).filter(entry => describeEntry(entry) === call).length;
   if (recorded <= traceWaiting.filter(waiter => waiter.call === call).length) {{ throw divergence(call); }}
-  return new Promise(resolve => {{
-    traceWaiting.push({{ call, resolve }});
+  return new Promise((resolve, reject) => {{
+    traceWaiting.push({{ call, reject, resolve }});
     scheduleWake();
   }});
 }};
-const replayTask = makeTaskHandler(() => undefined);
 const handlers = {{
   Clock: {{
     now: () => takeTrace('Clock', 'now', []),
@@ -500,16 +531,20 @@ const handlers = {{
     warn: message => console.warn(message),
     error: message => console.error(message),
   }},
-  Net: {{ fetch: async url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
+  Net: {{ fetch: url => takeTraceInTurn('Net', 'fetch', [url]) }},
   Random: {{ randomInt: (min, max) => takeTrace('Random', 'randomInt', [min, max]) }},
   Task: {{
-    ...replayTask,
+    ...liveTask,
     sleep: async ms => {{ await takeTraceInTurn('Task', 'sleep', [ms]); }},
   }},
 }};
 // Checked once nothing is left to run, not when the entry returns:
 // spawned tasks and the losers of a race may still be running then.
 process.once('beforeExit', () => {{
+  if (firstDivergence !== undefined) {{
+    console.error(firstDivergence.message);
+    process.exit(1);
+  }}
   if (traceCursor < traceEntries.length) {{
     const next = traceEntries[traceCursor];
     console.error('replay divergence: ' + (traceEntries.length - traceCursor)
@@ -538,6 +573,7 @@ fn render_runner(
   if mode.is_record() {
     runner.push_str(&recording_handlers_js(&trace_js));
   } else {
+    runner.push_str(READ_TRACE_JS);
     runner.push_str(&replaying_handlers_js(&trace_js));
   }
   let _ = writeln!(runner, "const sumuModules = [];");

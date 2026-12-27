@@ -283,7 +283,14 @@ export fn loadAll(ids: Array<Int>) -> Array<Int> with Task + Async =
   allMap(ids, load).await
 ```
 
-`spawn(() => load(1).await)` starts a task without waiting and needs no `.await`. The JavaScript entry supplies the handlers: `await loadAll([1, 2], defaultHandlers)` with `defaultHandlers` from `@togi-lang/std`; `sumu test` supplies a seeded scheduler over virtual time.
+`spawn(() => load(1).await)` starts a task without waiting and needs no `.await`. The JavaScript entry supplies the handlers: `await loadAll([1, 2], defaultHandlers)` with `defaultHandlers` from `@togi-lang/std` (the real clock, network and event loop); `sumu test` supplies a seeded scheduler over virtual time and refuses `Net`. `race` settles with the first task to settle, as `Promise.race`.
+
+```togi
+// togi — `handle` replaces `Clock`, `Console`, `Net` or `Random` (not `Task`)
+fn stamp(label: String) -> String with Clock = '{label} at {now()}'
+
+let fixed = handle stamp('built') { now() => 0 }
+```
 
 ```togi build
 // togi — user-defined `fn` effect (compiles to evidence passing, no runtime)

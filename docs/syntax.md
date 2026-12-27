@@ -1709,6 +1709,9 @@ fn sleep(ms: Number) -> () with Task + Async
 fn spawn<e>(task: fn() -> () with Async + e) -> () with Task + e
 ```
 
+`race` settles with the first task to settle, whether it succeeds
+or fails, and ignores how the others end. An expected failure is an
+`Err` value and so a success here; what fails a task is a panic.
 `spawn` returns without waiting, so the `Async` of its task is
 not added to the caller's row. A closure that performs a `ctl`
 effect cannot be passed to a `Task` operation
@@ -1728,9 +1731,29 @@ export fn main() -> Int with Task + Async + Js {
 }
 ```
 
-These effects cannot be performed at top level, and a `handle`
-cannot name their operations. A program gets their handlers from
-the JavaScript that calls it: export the entry function, and
+A `handle` replaces `Clock`, `Console`, `Net` or `Random` like any
+other effect, with a clause for each of its operations. An operation
+of an effect that the module declares or imports wins over a standard
+one of the same name in a clause, as it does in a call. Only the
+clause for `Net.fetch` may wait. In the handled expression of a
+`handle` with a `fetch` clause, `fetch` is the operation and not the
+JavaScript global. The operations of `Task` are generic, so a clause
+for one is an error (`togi/type-mismatch`).
+
+```togi build
+fn stamp(label: String) -> String with Clock = '{label} at {now()}'
+
+fn size(url: String) -> Int with Net + Async = fetch(url).await.length
+
+console.log(handle stamp('built') { now() => 0 })
+console.log(handle size('/a').await {
+  fetch(url) => Promise.resolve('body of {url}').await
+})
+```
+
+These effects cannot be performed at top level without a `handle`.
+A program gets the handlers for the rest from the JavaScript that
+calls it: export the entry function, and
 pass it `defaultHandlers` from `@togi-lang/std` as the last
 argument.
 
@@ -1743,18 +1766,17 @@ import { main } from './main.js'
 console.log(await main(defaultHandlers))
 ```
 
-An entry that also performs `Net` needs a handler that reaches
-the network, which replaces the default with a spread, as in
-`main({ ...defaultHandlers, Net: { fetch: async url => (await fetch(url)).text() } })`.
-The default handlers behave as follows:
+To replace one of them, spread the rest, as in
+`main({ ...defaultHandlers, Net: { fetch: async url => cache.get(url) } })`.
+The default handlers are the real ones:
 
 - `Task` runs on the event loop, and `sleep` waits in real time.
   A spawned task that fails is an unhandled promise rejection,
   which Node prints before it exits with code 1.
-- `Clock` starts at the current time and advances only when a
-  `sleep` ends.
-- `Net` refuses every request, so a program that needs the
-  network installs its own handler, as above.
+- `Clock` reads the system time.
+- `Net` performs the request with the JavaScript `fetch` and returns
+  the body text. An HTTP error status is not a failure; a request
+  that gets no response is.
 
 The `sumu` commands supply handlers themselves:
 
@@ -1764,9 +1786,14 @@ The `sumu` commands supply handlers themselves:
   replays one order. When the test function returns, spawned
   tasks that are ready still run, but no more virtual time
   passes. A failed spawned task is reported on stderr and does
-  not fail the test.
-- `sumu run --record` and `--replay` supply handlers like the
-  defaults to top-level code too. Plain `sumu run` supplies none.
+  not fail the test. `Net` refuses every request, so a test of code
+  that performs it uses a `handle`.
+- `sumu run --record` supplies the default handlers to top-level
+  code too, and writes what `Clock`, `Net`, `Random` and `sleep`
+  answered to the trace file, including the bodies and the failures
+  of `fetch`. `--replay` answers from that file alone, without
+  waiting or using the network, and refuses a file with a result its
+  operation cannot return. Plain `sumu run` supplies no handlers.
 
 ## `unsafe` and `as`
 
