@@ -9,4 +9,5 @@
 
 ## Consequences
 
+- Until togi can hash keys, a `Map` or `Set` key that JavaScript compares by reference (a struct with named fields, a tuple, a record, an array, an enum that carries data) is an error, `togi/reference-key`. `Array`'s `includes`, `indexOf` and `lastIndexOf` reject the same element types, because they compare in the same way.
 - `==` on a generic type parameter is not allowed for now; generic code that needs equality takes a comparison function. Whether togi gets traits or typeclasses (for `Eq`, `Hash`, `Inspect`, ordering) is an open question.

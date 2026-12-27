@@ -245,19 +245,21 @@ fn nested_option_and_collection_eq_compiles_and_runs() {
   // #41: a nested `Some(None)` is a `togi.none:n` marker, not
   // `undefined`, so the inner payload comparison must decode it
   // (inline `Option`, derived-helper field, and generic comparator
-  // alike); `Set`/`Map` equality must be symmetric even when a JS
-  // collection holds structurally-equal distinct elements.
+  // alike); `Set`/`Map` equality must compare newtype keys with the
+  // derived helper, in both directions.
   let source = "\
 #[derive(Eq)]\n\
 struct P { x: Option<Int> }\n\
 #[derive(Eq)]\n\
 struct R { y: Option<Option<P>> }\n\
 #[derive(Eq)]\n\
-struct S { items: Set<P> }\n\
+struct N(Int)\n\
+#[derive(Eq)]\n\
+struct S { items: Set<N> }\n\
 #[derive(Eq)]\n\
 struct Bag<T> { v: T }\n\
 #[derive(Eq)]\n\
-struct K { v: Int }\n\
+struct K(Int)\n\
 let a: Option<Option<P>> = Some(None)\n\
 let b: Option<Option<P>> = Some(Some(P { x: None }))\n\
 console.log('inline some-none vs some-some:', a == b)\n\
@@ -266,15 +268,15 @@ let c: Option<Option<Array<Int>>> = Some(None)\n\
 console.log('some-none array pair:', c == Some(None))\n\
 console.log('helper some-none vs some-some:', R { y: Some(None) } == R { y: Some(Some(P { x: None })) })\n\
 console.log('helper some-none vs some-none:', R { y: Some(None) } == R { y: Some(None) })\n\
-let s1 = S { items: new Set([P { x: Some(1) }, P { x: Some(1) }]) }\n\
-let s2 = S { items: new Set([P { x: Some(1) }, P { x: Some(2) }]) }\n\
+let s1 = S { items: new Set([N(1), N(3)]) }\n\
+let s2 = S { items: new Set([N(1), N(2)]) }\n\
 console.log('helper set sym:', s1 == s2, s2 == s1)\n\
 let bagNone: Bag<Option<Option<Array<Int>>>> = Bag { v: Some(None) }\n\
 let bagSome: Bag<Option<Option<Array<Int>>>> = Bag { v: Some(Some([1])) }\n\
 console.log('generic some-none vs some-some:', bagNone == bagSome)\n\
 console.log('generic some-none vs some-none:', bagNone == Bag { v: Some(None) })\n\
-let m1: Map<K, Int> = new Map([[K { v: 1 }, 1], [K { v: 1 }, 1]])\n\
-let m2: Map<K, Int> = new Map([[K { v: 1 }, 1], [K { v: 1 }, 2]])\n\
+let m1: Map<K, Int> = new Map([[K(1), 1], [K(2), 1]])\n\
+let m2: Map<K, Int> = new Map([[K(1), 1], [K(2), 2]])\n\
 console.log('map sym:', m1 == m2, m2 == m1)\n";
   let code = emit(source, false);
   let stdout = run_node("nested-option-eq", &code, "import './m.js';\n");

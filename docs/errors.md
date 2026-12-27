@@ -608,6 +608,20 @@ A `.tg` module is imported without its extension resolving, or the specifier lac
 
 A value's type does not match the expected type.
 
+<a id="togi-reference-key"></a>
+
+### `togi/reference-key`
+
+A `Map` or `Set` key, or an element that `includes`, `indexOf` or `lastIndexOf` looks for
+in an `Array`, has a type that JavaScript compares by reference (ADR-0025): a struct with
+named fields, a tuple, record, array, `Map`, `Set`, `Result`, function or promise, or an
+enum with a variant that carries data. Two such values can be `==` and still be two keys.
+An `Option` whose payload may itself be empty is not a key either. For a key, use a string
+that identifies the value (`'{p.x},{p.y}'`); in an `Array`, search with
+`xs.some(x => x == value)` or `findIndex`.
+
+Example message: `P` cannot be a `Map` key: JavaScript compares it by reference, so two values that are `==` do not match; use a string that identifies the value as the key, such as `'{p.x},{p.y}'`
+
 <a id="togi-missing-annotation"></a>
 
 ### `togi/missing-annotation`

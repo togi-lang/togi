@@ -819,6 +819,7 @@ mod incrementality;
 mod inference;
 mod origins;
 mod patterns;
+mod reference_keys;
 mod why;
 
 #[test]

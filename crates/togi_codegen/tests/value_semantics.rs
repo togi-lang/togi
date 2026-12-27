@@ -748,14 +748,14 @@ fn deep_copy_nested_map_mut_param() {
 
 #[test]
 fn deep_copy_nested_set_mut_param() {
-  // A nested `Set<Array<Int>>` copied on `mut`-by-value entry must
-  // deep-copy the element arrays, so mutating the copy's element
-  // leaves the caller's at 1.
+  // A nested `Array<Set<Int>>` copied on `mut`-by-value entry must
+  // copy the element sets, so adding to the copy's element leaves
+  // the caller's with one member.
   let stdout = compile_and_run(
     "deep-nested-set",
-    "fn smash(mut s: Set<Array<Int>>) -> Int {\n  let mut out = 0\n  for mut v in s {\n    v[0] = 888\n    out = v[0]\n  }\n  out\n}\nlet mut s: Set<Array<Int>> = Set::new()\nlet _ = s.add([1, 2])\nconsole.log(smash(s))\nfor v in s {\n  console.log(v[0])\n}\n",
+    "fn smash(mut xs: Array<Set<Int>>) -> Int {\n  let mut out = 0\n  for mut s in xs {\n    let _ = s.add(2)\n    out = s.size\n  }\n  out\n}\nlet mut s: Set<Int> = Set::new()\nlet _ = s.add(1)\nlet xs = [s]\nconsole.log(smash(xs))\nfor s in xs {\n  console.log(s.size)\n}\n",
   );
-  assert_eq!(stdout, "888\n1\n");
+  assert_eq!(stdout, "2\n1\n");
 }
 
 #[test]
@@ -763,7 +763,7 @@ fn nested_map_set_deep_clone_emits_single_pass_iife_loops() {
   // The nested Map/Set deep clones are single-pass IIFE loops: no
   // `[...base].map(...)` spread-and-map composition and no pair
   // arrays; map keys are inserted verbatim from `elem[0]`.
-  let source = "fn smash_map(mut m: Map<String, Array<Int>>) -> Int {\n  let mut v = m.get('k').unwrapOr([])\n  v[0]\n}\nfn smash_set(mut s: Set<Array<Int>>) -> Int {\n  let mut out = 0\n  for v in s {\n    out = v[0]\n  }\n  out\n}\nlet mut m: Map<String, Array<Int>> = Map::new()\nlet _ = m.set('k', [1, 2])\nlet mut s: Set<Array<Int>> = Set::new()\nlet _ = s.add([1, 2])\nconsole.log(smash_map(m))\nconsole.log(smash_set(s))\n";
+  let source = "fn smash_map(mut m: Map<String, Array<Int>>) -> Int {\n  let mut v = m.get('k').unwrapOr([])\n  v[0]\n}\nfn smash_set(mut xs: Array<Set<Int>>) -> Int {\n  let mut out = 0\n  for s in xs {\n    out = s.size\n  }\n  out\n}\nlet mut m: Map<String, Array<Int>> = Map::new()\nlet _ = m.set('k', [1, 2])\nlet mut s: Set<Int> = Set::new()\nlet _ = s.add(1)\nconsole.log(smash_map(m))\nconsole.log(smash_set([s]))\n";
   let diags = diagnostics(source);
   assert!(
     diags.is_empty(),

@@ -18,6 +18,7 @@ use super::{
   Statement,
   TextRange,
   UNRESOLVED_NAME_CODE,
+  declared_reference_keys,
   derive_codec_diagnostics,
   infer_body,
   infer_body_diagnostics,
@@ -50,6 +51,7 @@ pub fn module_type_diagnostics(db: &dyn Db, package: Package, file: SourceFile) 
     diagnostics.extend(infer_body_diagnostics(db, package, file, item.id()));
   }
   diagnostics.extend(derive_codec_diagnostics(db, package, file, &tree));
+  diagnostics.extend(declared_reference_keys(db, package, file));
   diagnostics.extend(entry_boundary_diagnostics(db, package, file, &tree));
   // Cascade reduction, as in `togi_hir::module_diagnostics`: a type
   // diagnostic inside an item whose parse failed repeats the syntax

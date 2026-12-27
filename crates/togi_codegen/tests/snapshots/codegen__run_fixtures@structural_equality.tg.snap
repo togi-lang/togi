@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "console.log([1, 2] == [1, 2])\nconsole.log([1, 2] == [1, 3])\nconsole.log([1, 2] != [1, 3])\nconsole.log([[1], [2]] == [[1], [2]])\nconsole.log(Ok(1) == Ok(1))\nconsole.log(Ok(1) != Err('x'))\n\nlet c: Result<Option<Int>, String> = Ok(None)\nlet e: Result<Option<Int>, String> = Ok(None)\nconsole.log(c == e)\nconsole.log(c != e)\n\nconsole.log(Some([1]) == Some([1]))\nconsole.log(Some([1]) != Some([2]))\nconsole.log(Some(None) == Some(None))\nconsole.log(Some(None) != Some(Some(1)))\nconsole.log(None.isSome())\nconsole.log(Some([1]).isNone())\n\nlet optArr: Option<Array<Int>> = None\nconsole.log(optArr == Some([1]))\nconsole.log(Some([1]) == optArr)\nconsole.log(optArr.isNone())\n\nlet rec = { a: 1, b: 'x' }\nconsole.log(rec == { a: 1, b: 'x' })\nconsole.log(rec != { a: 2, b: 'x' })\nconsole.log((1, 'a') == (1, 'a'))\nconsole.log((1, 'a') != (1, 'b'))\nconsole.log([None, Some(1)] == [None, Some(1)])\n\nlet mut setA: Set<Int> = Set::new()\nsetA.add(1)\nsetA.add(2)\nlet mut setB: Set<Int> = Set::new()\nsetB.add(2)\nsetB.add(1)\nlet mut setC: Set<Int> = Set::new()\nsetC.add(1)\nsetC.add(3)\nconsole.log(setA == setB)\nconsole.log(setA == setC)\nconsole.log(setA != setC)\n\nlet mut rowsA: Set<Array<Int>> = Set::new()\nrowsA.add([1, 2])\nlet mut rowsB: Set<Array<Int>> = Set::new()\nrowsB.add([1, 2])\nlet mut rowsC: Set<Array<Int>> = Set::new()\nrowsC.add([1, 3])\nconsole.log(rowsA == rowsB)\nconsole.log(rowsA != rowsC)\n\nlet mut mapA: Map<String, Int> = Map::new()\nmapA.set('x', 1)\nmapA.set('y', 2)\nlet mut mapB: Map<String, Int> = Map::new()\nmapB.set('y', 2)\nmapB.set('x', 1)\nlet mut mapC: Map<String, Int> = Map::new()\nmapC.set('x', 1)\nmapC.set('y', 9)\nconsole.log(mapA == mapB)\nconsole.log(mapA == mapC)\nconsole.log(mapA != mapC)\n\nlet nestA: Option<Option<Array<Int>>> = Some(None)\nlet nestB: Option<Option<Array<Int>>> = Some(None)\nlet nestC: Option<Option<Array<Int>>> = Some(Some([1]))\nconsole.log(nestA == nestB)\nconsole.log(nestA == nestC)\nconsole.log(nestC == nestA)\nconsole.log(nestA != nestC)\n\nlet mut dupRowsA: Set<Array<Int>> = Set::new()\ndupRowsA.add([1])\ndupRowsA.add([1])\nlet mut dupRowsB: Set<Array<Int>> = Set::new()\ndupRowsB.add([1])\ndupRowsB.add([2])\nlet mut dupRowsC: Set<Array<Int>> = Set::new()\ndupRowsC.add([1])\ndupRowsC.add([1])\nconsole.log(dupRowsA == dupRowsB)\nconsole.log(dupRowsB == dupRowsA)\nconsole.log(dupRowsA == dupRowsC)\n\nlet mut dupMapA: Map<Array<Int>, Int> = Map::new()\ndupMapA.set([1], 1)\ndupMapA.set([1], 1)\nlet mut dupMapB: Map<Array<Int>, Int> = Map::new()\ndupMapB.set([1], 1)\ndupMapB.set([1], 2)\nconsole.log(dupMapA == dupMapB)\nconsole.log(dupMapB == dupMapA)\n"
+description: "console.log([1, 2] == [1, 2])\nconsole.log([1, 2] == [1, 3])\nconsole.log([1, 2] != [1, 3])\nconsole.log([[1], [2]] == [[1], [2]])\nconsole.log(Ok(1) == Ok(1))\nconsole.log(Ok(1) != Err('x'))\n\nlet c: Result<Option<Int>, String> = Ok(None)\nlet e: Result<Option<Int>, String> = Ok(None)\nconsole.log(c == e)\nconsole.log(c != e)\n\nconsole.log(Some([1]) == Some([1]))\nconsole.log(Some([1]) != Some([2]))\nconsole.log(Some(None) == Some(None))\nconsole.log(Some(None) != Some(Some(1)))\nconsole.log(None.isSome())\nconsole.log(Some([1]).isNone())\n\nlet optArr: Option<Array<Int>> = None\nconsole.log(optArr == Some([1]))\nconsole.log(Some([1]) == optArr)\nconsole.log(optArr.isNone())\n\nlet rec = { a: 1, b: 'x' }\nconsole.log(rec == { a: 1, b: 'x' })\nconsole.log(rec != { a: 2, b: 'x' })\nconsole.log((1, 'a') == (1, 'a'))\nconsole.log((1, 'a') != (1, 'b'))\nconsole.log([None, Some(1)] == [None, Some(1)])\n\nlet mut setA: Set<Int> = Set::new()\nsetA.add(1)\nsetA.add(2)\nlet mut setB: Set<Int> = Set::new()\nsetB.add(2)\nsetB.add(1)\nlet mut setC: Set<Int> = Set::new()\nsetC.add(1)\nsetC.add(3)\nconsole.log(setA == setB)\nconsole.log(setA == setC)\nconsole.log(setA != setC)\n\nlet mut rowsA: Set<Option<Int>> = Set::new()\nrowsA.add(Some(1))\nrowsA.add(None)\nlet mut rowsB: Set<Option<Int>> = Set::new()\nrowsB.add(None)\nrowsB.add(Some(1))\nlet mut rowsC: Set<Option<Int>> = Set::new()\nrowsC.add(Some(1))\nrowsC.add(Some(2))\nconsole.log(rowsA == rowsB)\nconsole.log(rowsA != rowsC)\n\nlet mut mapA: Map<String, Int> = Map::new()\nmapA.set('x', 1)\nmapA.set('y', 2)\nlet mut mapB: Map<String, Int> = Map::new()\nmapB.set('y', 2)\nmapB.set('x', 1)\nlet mut mapC: Map<String, Int> = Map::new()\nmapC.set('x', 1)\nmapC.set('y', 9)\nconsole.log(mapA == mapB)\nconsole.log(mapA == mapC)\nconsole.log(mapA != mapC)\n\nlet nestA: Option<Option<Array<Int>>> = Some(None)\nlet nestB: Option<Option<Array<Int>>> = Some(None)\nlet nestC: Option<Option<Array<Int>>> = Some(Some([1]))\nconsole.log(nestA == nestB)\nconsole.log(nestA == nestC)\nconsole.log(nestC == nestA)\nconsole.log(nestA != nestC)\n\nlet mut dupRowsA: Set<Option<Int>> = Set::new()\ndupRowsA.add(Some(1))\ndupRowsA.add(Some(1))\ndupRowsA.add(None)\nlet mut dupRowsB: Set<Option<Int>> = Set::new()\ndupRowsB.add(Some(1))\ndupRowsB.add(Some(2))\nlet mut dupRowsC: Set<Option<Int>> = Set::new()\ndupRowsC.add(None)\ndupRowsC.add(Some(1))\nconsole.log(dupRowsA == dupRowsB)\nconsole.log(dupRowsB == dupRowsA)\nconsole.log(dupRowsA == dupRowsC)\n\nlet mut dupMapA: Map<Option<Int>, Int> = Map::new()\ndupMapA.set(Some(1), 1)\ndupMapA.set(None, 1)\nlet mut dupMapB: Map<Option<Int>, Int> = Map::new()\ndupMapB.set(Some(1), 1)\ndupMapB.set(None, 2)\nconsole.log(dupMapA == dupMapB)\nconsole.log(dupMapB == dupMapA)\n"
 input_file: crates/togi_codegen/tests/fixtures/run/structural_equality.tg
 ---
 ## JavaScript
@@ -141,13 +141,16 @@ console.log(setA.size === setB.size && [...setA].every((_t62) => setB.has(_t62))
 console.log(setA.size === setC.size && [...setA].every((_t63) => setC.has(_t63)));
 console.log(!(setA.size === setC.size && [...setA].every((_t64) => setC.has(_t64))));
 let rowsA = new Set();
-rowsA.add([1, 2]);
+rowsA.add(1);
+rowsA.add(undefined);
 let rowsB = new Set();
-rowsB.add([1, 2]);
+rowsB.add(undefined);
+rowsB.add(1);
 let rowsC = new Set();
-rowsC.add([1, 3]);
-console.log(rowsA.size === rowsB.size && [...rowsA].every((_t65) => [...rowsA].filter((_t66) => _t65.length === _t66.length && _t65.every((_t67, _t68) => _t67 === _t66[_t68])).length === [...rowsB].filter((_t69) => _t65.length === _t69.length && _t65.every((_t70, _t71) => _t70 === _t69[_t71])).length));
-console.log(!(rowsA.size === rowsC.size && [...rowsA].every((_t72) => [...rowsA].filter((_t73) => _t72.length === _t73.length && _t72.every((_t74, _t75) => _t74 === _t73[_t75])).length === [...rowsC].filter((_t76) => _t72.length === _t76.length && _t72.every((_t77, _t78) => _t77 === _t76[_t78])).length)));
+rowsC.add(1);
+rowsC.add(2);
+console.log(rowsA.size === rowsB.size && [...rowsA].every((_t65) => [...rowsA].filter((_t66) => _t65 === undefined && _t66 === undefined || _t65 !== undefined && _t66 !== undefined && _t65 === _t66).length === [...rowsB].filter((_t67) => _t65 === undefined && _t67 === undefined || _t65 !== undefined && _t67 !== undefined && _t65 === _t67).length));
+console.log(!(rowsA.size === rowsC.size && [...rowsA].every((_t68) => [...rowsA].filter((_t69) => _t68 === undefined && _t69 === undefined || _t68 !== undefined && _t69 !== undefined && _t68 === _t69).length === [...rowsC].filter((_t70) => _t68 === undefined && _t70 === undefined || _t68 !== undefined && _t70 !== undefined && _t68 === _t70).length)));
 let mapA = new Map();
 mapA.set('x', 1);
 mapA.set('y', 2);
@@ -157,43 +160,44 @@ mapB.set('x', 1);
 let mapC = new Map();
 mapC.set('x', 1);
 mapC.set('y', 9);
-console.log(mapA.size === mapB.size && [...mapA].every((_t79) => mapB.has(_t79[0]) && _t79[1] === mapB.get(_t79[0])));
-console.log(mapA.size === mapC.size && [...mapA].every((_t80) => mapC.has(_t80[0]) && _t80[1] === mapC.get(_t80[0])));
-console.log(!(mapA.size === mapC.size && [...mapA].every((_t81) => mapC.has(_t81[0]) && _t81[1] === mapC.get(_t81[0]))));
-let _t82;
-_t82 = undefined === undefined ? _togi_none_1 : undefined;
-const nestA = _t82;
-let _t83;
-_t83 = undefined === undefined ? _togi_none_1 : undefined;
-const nestB = _t83;
-let _t84;
-const _t85 = [1];
-_t84 = _t85 === undefined ? _togi_none_1 : _t85;
-const nestC = _t84;
-console.log(nestA === undefined && nestB === undefined || nestA !== undefined && nestB !== undefined && ((_t86, _t87) => _t86 === undefined && _t87 === undefined || _t86 !== undefined && _t87 !== undefined && _t86.length === _t87.length && _t86.every((_t88, _t89) => _t88 === _t87[_t89]))(nestA === _togi_none_1 ? undefined : nestA, nestB === _togi_none_1 ? undefined : nestB));
-console.log(nestA === undefined && nestC === undefined || nestA !== undefined && nestC !== undefined && ((_t90, _t91) => _t90 === undefined && _t91 === undefined || _t90 !== undefined && _t91 !== undefined && _t90.length === _t91.length && _t90.every((_t92, _t93) => _t92 === _t91[_t93]))(nestA === _togi_none_1 ? undefined : nestA, nestC === _togi_none_1 ? undefined : nestC));
-console.log(nestC === undefined && nestA === undefined || nestC !== undefined && nestA !== undefined && ((_t94, _t95) => _t94 === undefined && _t95 === undefined || _t94 !== undefined && _t95 !== undefined && _t94.length === _t95.length && _t94.every((_t96, _t97) => _t96 === _t95[_t97]))(nestC === _togi_none_1 ? undefined : nestC, nestA === _togi_none_1 ? undefined : nestA));
-console.log(!(nestA === undefined && nestC === undefined || nestA !== undefined && nestC !== undefined && ((_t98, _t99) => _t98 === undefined && _t99 === undefined || _t98 !== undefined && _t99 !== undefined && _t98.length === _t99.length && _t98.every((_t100, _t101) => _t100 === _t99[_t101]))(nestA === _togi_none_1 ? undefined : nestA, nestC === _togi_none_1 ? undefined : nestC)));
+console.log(mapA.size === mapB.size && [...mapA].every((_t71) => mapB.has(_t71[0]) && _t71[1] === mapB.get(_t71[0])));
+console.log(mapA.size === mapC.size && [...mapA].every((_t72) => mapC.has(_t72[0]) && _t72[1] === mapC.get(_t72[0])));
+console.log(!(mapA.size === mapC.size && [...mapA].every((_t73) => mapC.has(_t73[0]) && _t73[1] === mapC.get(_t73[0]))));
+let _t74;
+_t74 = undefined === undefined ? _togi_none_1 : undefined;
+const nestA = _t74;
+let _t75;
+_t75 = undefined === undefined ? _togi_none_1 : undefined;
+const nestB = _t75;
+let _t76;
+const _t77 = [1];
+_t76 = _t77 === undefined ? _togi_none_1 : _t77;
+const nestC = _t76;
+console.log(nestA === undefined && nestB === undefined || nestA !== undefined && nestB !== undefined && ((_t78, _t79) => _t78 === undefined && _t79 === undefined || _t78 !== undefined && _t79 !== undefined && _t78.length === _t79.length && _t78.every((_t80, _t81) => _t80 === _t79[_t81]))(nestA === _togi_none_1 ? undefined : nestA, nestB === _togi_none_1 ? undefined : nestB));
+console.log(nestA === undefined && nestC === undefined || nestA !== undefined && nestC !== undefined && ((_t82, _t83) => _t82 === undefined && _t83 === undefined || _t82 !== undefined && _t83 !== undefined && _t82.length === _t83.length && _t82.every((_t84, _t85) => _t84 === _t83[_t85]))(nestA === _togi_none_1 ? undefined : nestA, nestC === _togi_none_1 ? undefined : nestC));
+console.log(nestC === undefined && nestA === undefined || nestC !== undefined && nestA !== undefined && ((_t86, _t87) => _t86 === undefined && _t87 === undefined || _t86 !== undefined && _t87 !== undefined && _t86.length === _t87.length && _t86.every((_t88, _t89) => _t88 === _t87[_t89]))(nestC === _togi_none_1 ? undefined : nestC, nestA === _togi_none_1 ? undefined : nestA));
+console.log(!(nestA === undefined && nestC === undefined || nestA !== undefined && nestC !== undefined && ((_t90, _t91) => _t90 === undefined && _t91 === undefined || _t90 !== undefined && _t91 !== undefined && _t90.length === _t91.length && _t90.every((_t92, _t93) => _t92 === _t91[_t93]))(nestA === _togi_none_1 ? undefined : nestA, nestC === _togi_none_1 ? undefined : nestC)));
 let dupRowsA = new Set();
-dupRowsA.add([1]);
-dupRowsA.add([1]);
+dupRowsA.add(1);
+dupRowsA.add(1);
+dupRowsA.add(undefined);
 let dupRowsB = new Set();
-dupRowsB.add([1]);
-dupRowsB.add([2]);
+dupRowsB.add(1);
+dupRowsB.add(2);
 let dupRowsC = new Set();
-dupRowsC.add([1]);
-dupRowsC.add([1]);
-console.log(dupRowsA.size === dupRowsB.size && [...dupRowsA].every((_t102) => [...dupRowsA].filter((_t103) => _t102.length === _t103.length && _t102.every((_t104, _t105) => _t104 === _t103[_t105])).length === [...dupRowsB].filter((_t106) => _t102.length === _t106.length && _t102.every((_t107, _t108) => _t107 === _t106[_t108])).length));
-console.log(dupRowsB.size === dupRowsA.size && [...dupRowsB].every((_t109) => [...dupRowsB].filter((_t110) => _t109.length === _t110.length && _t109.every((_t111, _t112) => _t111 === _t110[_t112])).length === [...dupRowsA].filter((_t113) => _t109.length === _t113.length && _t109.every((_t114, _t115) => _t114 === _t113[_t115])).length));
-console.log(dupRowsA.size === dupRowsC.size && [...dupRowsA].every((_t116) => [...dupRowsA].filter((_t117) => _t116.length === _t117.length && _t116.every((_t118, _t119) => _t118 === _t117[_t119])).length === [...dupRowsC].filter((_t120) => _t116.length === _t120.length && _t116.every((_t121, _t122) => _t121 === _t120[_t122])).length));
+dupRowsC.add(undefined);
+dupRowsC.add(1);
+console.log(dupRowsA.size === dupRowsB.size && [...dupRowsA].every((_t94) => [...dupRowsA].filter((_t95) => _t94 === undefined && _t95 === undefined || _t94 !== undefined && _t95 !== undefined && _t94 === _t95).length === [...dupRowsB].filter((_t96) => _t94 === undefined && _t96 === undefined || _t94 !== undefined && _t96 !== undefined && _t94 === _t96).length));
+console.log(dupRowsB.size === dupRowsA.size && [...dupRowsB].every((_t97) => [...dupRowsB].filter((_t98) => _t97 === undefined && _t98 === undefined || _t97 !== undefined && _t98 !== undefined && _t97 === _t98).length === [...dupRowsA].filter((_t99) => _t97 === undefined && _t99 === undefined || _t97 !== undefined && _t99 !== undefined && _t97 === _t99).length));
+console.log(dupRowsA.size === dupRowsC.size && [...dupRowsA].every((_t100) => [...dupRowsA].filter((_t101) => _t100 === undefined && _t101 === undefined || _t100 !== undefined && _t101 !== undefined && _t100 === _t101).length === [...dupRowsC].filter((_t102) => _t100 === undefined && _t102 === undefined || _t100 !== undefined && _t102 !== undefined && _t100 === _t102).length));
 let dupMapA = new Map();
-dupMapA.set([1], 1);
-dupMapA.set([1], 1);
+dupMapA.set(1, 1);
+dupMapA.set(undefined, 1);
 let dupMapB = new Map();
-dupMapB.set([1], 1);
-dupMapB.set([1], 2);
-console.log(dupMapA.size === dupMapB.size && [...dupMapA].every((_t123) => [...dupMapA].filter((_t124) => _t123[0].length === _t124[0].length && _t123[0].every((_t125, _t126) => _t125 === _t124[0][_t126]) && _t123[1] === _t124[1]).length === [...dupMapB].filter((_t127) => _t123[0].length === _t127[0].length && _t123[0].every((_t128, _t129) => _t128 === _t127[0][_t129]) && _t123[1] === _t127[1]).length));
-console.log(dupMapB.size === dupMapA.size && [...dupMapB].every((_t130) => [...dupMapB].filter((_t131) => _t130[0].length === _t131[0].length && _t130[0].every((_t132, _t133) => _t132 === _t131[0][_t133]) && _t130[1] === _t131[1]).length === [...dupMapA].filter((_t134) => _t130[0].length === _t134[0].length && _t130[0].every((_t135, _t136) => _t135 === _t134[0][_t136]) && _t130[1] === _t134[1]).length));
+dupMapB.set(1, 1);
+dupMapB.set(undefined, 2);
+console.log(dupMapA.size === dupMapB.size && [...dupMapA].every((_t103) => [...dupMapA].filter((_t104) => (_t103[0] === undefined && _t104[0] === undefined || _t103[0] !== undefined && _t104[0] !== undefined && _t103[0] === _t104[0]) && _t103[1] === _t104[1]).length === [...dupMapB].filter((_t105) => (_t103[0] === undefined && _t105[0] === undefined || _t103[0] !== undefined && _t105[0] !== undefined && _t103[0] === _t105[0]) && _t103[1] === _t105[1]).length));
+console.log(dupMapB.size === dupMapA.size && [...dupMapB].every((_t106) => [...dupMapB].filter((_t107) => (_t106[0] === undefined && _t107[0] === undefined || _t106[0] !== undefined && _t107[0] !== undefined && _t106[0] === _t107[0]) && _t106[1] === _t107[1]).length === [...dupMapA].filter((_t108) => (_t106[0] === undefined && _t108[0] === undefined || _t106[0] !== undefined && _t108[0] !== undefined && _t106[0] === _t108[0]) && _t106[1] === _t108[1]).length));
 //# sourceMappingURL=structural_equality.js.map
 
 ## Node

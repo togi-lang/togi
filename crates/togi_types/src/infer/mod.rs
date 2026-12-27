@@ -111,6 +111,7 @@ use togi_db::{
   NON_EXHAUSTIVE_MATCH_CODE,
   Package,
   RECURSIVE_INFERENCE_CODE,
+  REFERENCE_KEY_CODE,
   REFUTABLE_PARAMETER_CODE,
   RelatedLocation,
   SourceFile,
@@ -212,6 +213,7 @@ mod patterns;
 mod postfix;
 mod queries;
 mod record;
+mod reference_keys;
 mod rows;
 mod runner;
 mod selectors;
@@ -295,6 +297,7 @@ use self::{
     specialize_matrix,
   },
   postfix::discarded_value_exprs,
+  reference_keys::declared_reference_keys,
   walk::{contract_impure_form, walk_statements},
   walk_expr::walk_expr,
 };

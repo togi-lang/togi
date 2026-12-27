@@ -1338,6 +1338,7 @@ impl<'a> Checker<'a> {
         ));
       }
     }
+    self.check_reference_keys(&expr_types);
     BodyTypes {
       expr_types,
       pattern_types,

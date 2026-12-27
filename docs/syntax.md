@@ -453,6 +453,34 @@ Member access uses `.` (`user.name`). Indexing uses `[ ]`
 (`scores[0]`). Types and values are in separate namespaces, so the
 type `String` and the JS global `String` never clash.
 
+`Map` and `Set` are the JavaScript collections, built with
+`Map::new()` and `Set::new()`. A key must have a type that
+JavaScript compares by value: `String`, `Number`, `Int`, `Bool`,
+`BigInt`, a literal, a union of these, a struct with one unnamed
+field of such a type (`struct UserId(String)`), an `enum` whose
+variants carry no data, or an `Option` of one of these. Values
+from JavaScript (`Extern`) are also allowed and compare by
+reference. Any other key type is an error, `togi/reference-key`:
+two structs or tuples can be `==` and still be two keys. Use a
+string that identifies the value:
+
+```togi build
+struct Point { x: Int, y: Int }
+let p = Point { x: 1, y: 2 }
+let mut names: Map<String, String> = Map::new()
+names.set('{p.x},{p.y}', 'start')
+console.log(names.get('1,2').unwrapOr('none'))
+```
+
+```togi error
+let mut seen: Set<(Int, Int)> = Set::new()
+seen.add((1, 2))
+```
+
+The `Array` methods `includes`, `indexOf`, and `lastIndexOf`
+compare in the same way and reject the same element types. Write
+`xs.some(x => x == value)` or `xs.findIndex(x => x == value)`.
+
 ## Spread
 
 Spread copies elements. `...` in a record makes a new record with

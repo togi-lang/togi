@@ -105,6 +105,10 @@ pub const MISSING_ANNOTATION_CODE: &str = "togi/missing-annotation";
 /// per use.
 pub const NEEDS_TYPE_ANNOTATION_CODE: &str = "togi/needs-type-annotation";
 
+/// The code of a `Map`/`Set` key, or of an element that an `Array` search
+/// method looks for, that JavaScript compares by reference (ADR-0025).
+pub const REFERENCE_KEY_CODE: &str = "togi/reference-key";
+
 /// The code of an exported function without a `-> Type` return annotation
 /// (ADR-0003: an exported return type is part of the interface).
 pub const MISSING_RETURN_TYPE_CODE: &str = "togi/missing-return-type";
