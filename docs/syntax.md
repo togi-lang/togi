@@ -1549,10 +1549,25 @@ console.log(handle greet('Ada') {
 ```
 
 A `ctl` operation is declared the same way, with `ctl` in place
-of `fn`; performing or handling one still reports
-`not supported yet`. A higher-order function propagates an
-effect variable from its parameter type, as in
-`fn retry<T, e>(action: fn() -> T with e) -> T with e`.
+of `fn`. A higher-order function propagates an effect variable
+from its parameter type, and works with plain, `Async` and `ctl`
+closures alike:
+
+```togi build
+fn twice<e>(f: fn(Int) -> Int with e) -> Int with e = f(1) + f(2)
+fn load(id: Int) -> Int with Async + Js = Promise.resolve(id * 10).await
+let plain = twice(x => x + 1)
+let loaded = twice(load).await
+console.log(plain, loaded)
+```
+
+Such a function is emitted once per calling convention (ADR-0007):
+`twice` is the plain function, and `twice$async`, `twice$gen` and
+`twice$asyncGen` serve the other closures. A call names its variant
+at compile time. A private function gets only the variants its
+module uses; an exported one gets all four, and a bundler drops the
+ones nobody imports. The built-in `Array` methods do not take
+`Async` or `ctl` closures yet: use a `for` loop.
 
 An operation may declare the native effects its handler can
 perform, after its return type. Only `Async` and `Js` may be
@@ -2005,10 +2020,13 @@ is skipped until it is installed. Second,
 `match` exhaustiveness is checked at compile time over
 togi's own types (see `match` and patterns); a `match` over an
 `Extern` or `Unknown` subject still needs a catch-all `_` arm and
-keeps a runtime throw behind it. Third,
-records, plain-object structs, arrays, maps and sets copy on
-aliasing bindings (shallow: nested values still alias; see the
-rows above).
+keeps a runtime throw behind it. Third, one kind of write can
+still reach another value, which ADR-0006 forbids: an index write
+two levels deep, such as `u[0][0] = 9`, also changes a `row` stored
+earlier with `u.push(row)`, or the array that `u` was made from with
+`slice` or `filter`. Until that is fixed, change the inner array
+through a name of its own: `let mut inner = u[0]`, `inner[0] = 9`,
+then `u[0] = inner`.
 
 ## Naming
 

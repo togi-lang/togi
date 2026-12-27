@@ -11,10 +11,16 @@ The language and its compiler core: what is a legal program; also the lean `rust
 The developer tooling and the everyday `cargo`-style CLI (`sumu build [--watch]`/`check`/`run`/`test`/`verify`/`why`/`fmt`/`lint`/`lsp`/`migrate`): formatter, linter, LSP, and codemods. Lives in `crates/sumu_{fmt,lint,lsp,migrate,cli}`.
 
 **Effect**:
-A capability a function needs from its caller, tracked in its type (`-> T with Async, Log`) and interpreted by a handler. See ADR-0007.
+A capability a function needs from its caller, tracked in its type (`-> T with Async + Log`) and interpreted by a handler. See ADR-0007.
 
 **Handler**:
 Code that interprets an effect's operations for a computation. For an `fn` operation it is a plain function; for a `ctl` operation it receives a one-shot `resume`. See ADR-0016.
+
+**Calling convention**:
+How a compiled function is called, decided by its effect row: plain, `async`, generator, or async generator. An effect-polymorphic function has one variant per convention. See ADR-0007.
+
+**Root**:
+The binding a write's path of fields and indexes starts at. A write is legal when its root is declared `mut` in the same body. See ADR-0006.
 
 **Native effect**:
 One of the two effects that cannot be handled: `Async` and `Js` (may touch the JavaScript world). Avoid: "ambient effect".

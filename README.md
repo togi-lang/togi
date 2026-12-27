@@ -38,7 +38,7 @@ handle summarize(tasks) {
 
 ## Language highlights
 
-- Static types without `any` or `null`. `Unknown` values must be decoded before use, and `Int` is checked against the safe integer range.
+- Static types without `any` or `null`. `Unknown` values must be decoded before use, and `Int` is a `Number` known to be whole. Decoding rejects an `Int` outside the safe integer range.
 - Structural equality (`==`) and value semantics for `Array`, `Map`, and `Set`. Every write (a field, an index, or a mutating method such as `push`) requires a `let mut` binding, and shared mutable cells use `Ref<T>`.
 - Algebraic effects (`effect`, `with`, `handle`, `ctl`) for testable I/O, state, and async control flow.
 - Nominal `struct` and `enum` types, exhaustive `match`, pipes (`|>`), and built-in derives (`Eq`, `Hash`, `Default`, `Decode`, `Encode`, `Inspect`).
