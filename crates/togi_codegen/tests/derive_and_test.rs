@@ -1208,6 +1208,10 @@ fn derive_codec_diagnoses_unsupported_field_shapes() {
       "struct Inner { a: Int }\n#[derive(Encode, Decode)]\nstruct Bad { inner: Inner }\n",
       "does not derive",
     ),
+    (
+      "#[derive(Encode)]\nstruct Bad { u: Int | Map<String, Int> }\n",
+      "whose encoded form differs",
+    ),
   ];
   for (source, needle) in cases {
     let (db, package, file) = module(source);
@@ -1220,4 +1224,76 @@ fn derive_codec_diagnoses_unsupported_field_shapes() {
       "expected unsupported-derive diagnostic mentioning {needle:?} for:\n{source}\ngot:\n{rendered}"
     );
   }
+}
+
+#[test]
+fn result_decodes_to_a_result_value_and_round_trips() {
+  if !has_node() {
+    eprintln!("skipping node result-decode test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Decode, Encode)]\n\
+export struct R { r: Result<Int, String> }\n\
+export fn list(raw: Unknown) -> Result<Array<Result<Int, String>>, String> =\n  \
+  decode::<Array<Result<Int, String>>>(raw)\n";
+  let stdout = run_node(
+    "result-decode",
+    &emit(source, false),
+    "import * as m from './m.js';\n\
+     const show = (v) => console.log(JSON.stringify(v));\n\
+     show(m.R$decode({ r: { ok: true, value: 1 } }));\n\
+     show(m.R$decode({ r: { ok: false, error: 'boom' } }));\n\
+     show(m.R$decode(m.R$encode({ r: { ok: false, error: 'boom' } })));\n\
+     show(m.R$decode({ r: { ok: true, value: 'x' } }).ok);\n\
+     show(m.R$decode({ r: { ok: false, error: 1 } }).ok);\n\
+     show(m.R$decode({ r: { value: 1 } }).ok);\n\
+     show(m.list([{ ok: true, value: 5 }, { ok: false, error: 'e' }]));\n",
+  );
+  assert_eq!(stdout.lines().collect::<Vec<_>>(), [
+    r#"{"ok":true,"value":{"r":{"ok":true,"value":1}}}"#,
+    r#"{"ok":true,"value":{"r":{"ok":false,"error":"boom"}}}"#,
+    r#"{"ok":true,"value":{"r":{"ok":false,"error":"boom"}}}"#,
+    "false",
+    "false",
+    "false",
+    r#"{"ok":true,"value":[{"ok":true,"value":5},{"ok":false,"error":"e"}]}"#,
+  ]);
+}
+
+#[test]
+fn union_decode_accepts_only_its_members() {
+  if !has_node() {
+    eprintln!("skipping node union-decode test: no node on PATH");
+    return;
+  }
+  let source = "\
+type Align = 'left' | 'it\\'s' | 200 | true\n\
+export fn align(raw: Unknown) -> Result<Align, String> = decode::<Align>(raw)\n\
+export fn mixed(raw: Unknown) -> Result<Int | String | Array<Int>, String> =\n  \
+  decode::<Int | String | Array<Int>>(raw)\n\
+export fn nested(raw: Unknown) -> Result<{ size: Option<'s' | 'm'> }, String> =\n  \
+  decode::<{ size: Option<'s' | 'm'> }>(raw)\n";
+  let stdout = run_node(
+    "union-decode",
+    &emit(source, false),
+    "import * as m from './m.js';\n\
+     const show = (...vs) => console.log(vs.map((v) => JSON.stringify(v)).join(' '));\n\
+     show(...['left', \"it's\", 200, true].map((v) => m.align(v).value));\n\
+     show(...['Left', 42, false, null, undefined, {}].map((v) => m.align(v).ok));\n\
+     show(m.align(42));\n\
+     show(...[1, 'a', [1, 2]].map((v) => m.mixed(v).value));\n\
+     show(...[true, 1.5, ['a'], null].map((v) => m.mixed(v).ok));\n\
+     show(m.mixed(true));\n\
+     show(...[{ size: 's' }, {}, { size: 'xl' }].map((v) => m.nested(v).ok));\n",
+  );
+  assert_eq!(stdout.lines().collect::<Vec<_>>(), [
+    r#""left" "it's" 200 true"#,
+    "false false false false false false",
+    r#"{"ok":false,"error":"expected 'left' | 'it\\'s' | 200 | true to be 'left' | 'it\\'s' | 200 | true"}"#,
+    r#"1 "a" [1,2]"#,
+    "false false false false",
+    r#"{"ok":false,"error":"expected Int | String | Array<Int> to be Int | String | Array<Int>"}"#,
+    "true true false",
+  ]);
 }

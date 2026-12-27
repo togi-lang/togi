@@ -38,7 +38,9 @@ use crate::{
 /// (`{ ok: true, value }` / `{ ok: false, error }`, ADR-0009):
 /// runtime type/tag/field checks for primitives, `Option`, arrays,
 /// tuples, records and results inline; `Type$decode(...)` calls for
-/// derived nominals; pass-through for everything else.
+/// derived nominals. Every arm checks: a type the checker rejects for
+/// a codec (`togi/unsupported-derive`) decodes to a failure, never to
+/// the unchecked value (ADR-0004).
 #[allow(clippy::too_many_lines, reason = "one arm per decoded type shape")]
 #[allow(
   clippy::too_many_arguments,
@@ -274,7 +276,7 @@ pub fn decode_expr(
         none_levels,
       );
       format!(
-        "(typeof {expr} !== 'object' || {expr} === null || typeof {expr}.ok !== 'boolean' ? {} : {expr}.ok ? ((_d) => _d.ok ? {{ ok: true, value: _d.value }} : _d)({ok_code}) : ((_d) => _d.ok ? {{ ok: false, error: _d.value }} : _d)({err_code}))",
+        "(typeof {expr} !== 'object' || {expr} === null || typeof {expr}.ok !== 'boolean' ? {} : {expr}.ok ? ((_d) => _d.ok ? {{ ok: true, value: {{ ok: true, value: _d.value }} }} : _d)({ok_code}) : ((_d) => _d.ok ? {{ ok: true, value: {{ ok: false, error: _d.value }} }} : _d)({err_code}))",
         err("Result")
       )
     },
@@ -283,10 +285,53 @@ pub fn decode_expr(
         let js_name = derived_js_name(decl, "decode", current, imports);
         format!("{js_name}({expr})")
       } else {
-        format!("{{ ok: true, value: {expr} }}")
+        err(&ty.to_string())
       }
     },
-    _ => format!("{{ ok: true, value: {expr} }}"),
+    togi_types::TypeData::Literal(text) =>
+      check(format!("{expr} === {}", text.trim()), &ty.to_string()),
+    togi_types::TypeData::Union(members) => {
+      let literals: Option<Vec<String>> = members
+        .iter()
+        .map(|member| match member.data() {
+          togi_types::TypeData::Literal(text) => Some(format!("{expr} === {}", text.trim())),
+          _ => None,
+        })
+        .collect();
+      if let Some(tests) = literals {
+        return check(tests.join(" || "), &ty.to_string());
+      }
+      let attempts: Vec<String> = members
+        .iter()
+        .map(|member| {
+          decode_expr(
+            db,
+            package,
+            member,
+            expr,
+            label,
+            current,
+            imports,
+            none_prefix,
+            none_levels,
+          )
+        })
+        .collect();
+      format!(
+        "(((_us) => _us.find((_d) => _d.ok))([{}]) || {})",
+        attempts.join(", "),
+        err(&ty.to_string())
+      )
+    },
+    // `Never` has no values; the rest are rejected at check time.
+    togi_types::TypeData::Never
+    | togi_types::TypeData::Unknown
+    | togi_types::TypeData::Extern
+    | togi_types::TypeData::Promise(_)
+    | togi_types::TypeData::Function { .. }
+    | togi_types::TypeData::Param { .. }
+    | togi_types::TypeData::Var(_)
+    | togi_types::TypeData::Nominal { .. } => err(&ty.to_string()),
   }
 }
 

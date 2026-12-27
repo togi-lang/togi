@@ -42,6 +42,24 @@ pub(super) fn decl_derive_flags(
   })
 }
 
+/// Whether a value of type `ty` is its own encoded form, whatever the
+/// value is: scalars, literals, and arrays, tuples and records of them.
+fn encodes_to_itself(ty: &Type) -> bool {
+  match ty.data() {
+    TypeData::Never
+    | TypeData::Bool
+    | TypeData::Number
+    | TypeData::Int
+    | TypeData::BigInt
+    | TypeData::Str
+    | TypeData::Literal(_) => true,
+    TypeData::Array(elem) => encodes_to_itself(elem),
+    TypeData::Tuple(members) | TypeData::Union(members) => members.iter().all(encodes_to_itself),
+    TypeData::Record { fields, .. } => fields.iter().all(|(_, field)| encodes_to_itself(field)),
+    _ => false,
+  }
+}
+
 /// Validates one field type for a derived `Encode`/`Decode` codec
 /// (ADR-0009), appending a message per unsupported shape. `kind` is
 /// `Encode` or `Decode`.
@@ -105,6 +123,14 @@ pub(super) fn validate_codec_ty(
       },
     TypeData::Union(members) =>
       for member in members {
+        // An untagged union carries nothing that says which member's
+        // encoder to run, so each member must encode to itself.
+        if kind == "Encode" && !encodes_to_itself(member) {
+          unsupported(
+            &format!("the union member `{member}`, whose encoded form differs from its value"),
+            out,
+          );
+        }
         validate_codec_ty(db, package, member, kind, owner, depth + 1, out);
       },
     TypeData::Nominal { decl, args, .. } => {
