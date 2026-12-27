@@ -1,7 +1,8 @@
 use std::{
-  io::{Read as _, Write as _},
+  io::{Read, Write as _},
   path::Path,
   process::{Command as ProcessCommand, ExitCode, Stdio},
+  sync::mpsc,
   time::{Duration, Instant},
 };
 
@@ -16,25 +17,111 @@ pub struct CapturedNodeRun {
   pub timed_out: bool,
 }
 
-/// Runs node capturing stdout/stderr (the `--update` path needs the
-/// failure text before printing anything).
-pub fn run_node_captured(path: &Path) -> (ExitCode, String, String) {
-  let run = run_node_captured_timeout(path, None);
-  (run.code, run.stdout, run.stderr)
+/// Drains one captured pipe on a reader thread, forwarding chunks
+/// over a channel. Reading via a channel (instead of joining the
+/// thread) lets the caller stop waiting when the deadline passes
+/// even if a grandchild inherited the pipe and holds it open.
+fn spawn_reader<R>(mut pipe: R) -> mpsc::Receiver<Vec<u8>>
+where
+  R: Read + Send + 'static,
+{
+  let (sender, receiver) = mpsc::channel();
+  std::thread::spawn(move || {
+    let mut buf = [0u8; 8192];
+    loop {
+      match pipe.read(&mut buf) {
+        Ok(0) | Err(_) => break,
+        Ok(count) =>
+          if sender.send(buf[.. count].to_vec()).is_err() {
+            break;
+          },
+      }
+    }
+  });
+  receiver
 }
 
-/// Runs node capturing stdout/stderr, killing the process once
-/// `timeout` elapses (when given). Stdout/stderr are drained on
-/// reader threads so a process filling a pipe cannot deadlock the
-/// polling loop; after a kill the readers finish at pipe close.
+/// Moves every already-sent chunk into `sink`; sets `open` false
+/// once the reader thread has hit EOF (channel disconnected).
+fn drain_available(receiver: &mpsc::Receiver<Vec<u8>>, sink: &mut Vec<u8>, open: &mut bool) {
+  if !*open {
+    return;
+  }
+  loop {
+    match receiver.try_recv() {
+      Ok(chunk) => sink.extend_from_slice(&chunk),
+      Err(mpsc::TryRecvError::Empty) => break,
+      Err(mpsc::TryRecvError::Disconnected) => {
+        *open = false;
+        break;
+      },
+    }
+  }
+}
+
+/// Waits until both pipes reach EOF or `until` passes, collecting
+/// what arrives. Returns whether both reached EOF.
+fn collect_until(
+  stdout_rx: &mpsc::Receiver<Vec<u8>>,
+  stdout: &mut Vec<u8>,
+  stdout_open: &mut bool,
+  stderr_rx: &mpsc::Receiver<Vec<u8>>,
+  stderr: &mut Vec<u8>,
+  stderr_open: &mut bool,
+  until: Instant,
+) -> bool {
+  loop {
+    drain_available(stdout_rx, stdout, stdout_open);
+    drain_available(stderr_rx, stderr, stderr_open);
+    if !*stdout_open && !*stderr_open {
+      return true;
+    }
+    if Instant::now() >= until {
+      return false;
+    }
+    std::thread::sleep(Duration::from_millis(5));
+  }
+}
+
+/// Kills the child's whole process group (node plus anything it
+/// spawned that stayed in the group), so a timed-out test cannot
+/// leave children behind holding inherited stdio (audit P13).
+/// Node is spawned as its own group leader on Unix; elsewhere this
+/// is a no-op and the caller falls back to killing the child.
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+  let _ = ProcessCommand::new("kill")
+    .args(["-KILL", &format!("-{pid}")])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status();
+}
+
+/// Non-Unix fallback: no process-group kill (see Unix impl).
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32) {}
+
+/// Runs node capturing stdout/stderr, killing the whole process
+/// group once `timeout` elapses (when given). Stdout/stderr are
+/// drained on reader threads feeding channels, so a process
+/// filling a pipe cannot deadlock the polling loop, and after a
+/// kill the caller never blocks forever on pipe EOF: a bounded
+/// grace period follows the kill, then any still-open pipe (a
+/// detached grandchild holding inherited stdio) is abandoned.
 pub fn run_node_captured_timeout(path: &Path, timeout: Option<Duration>) -> CapturedNodeRun {
-  let mut child = match ProcessCommand::new("node")
+  let mut command = ProcessCommand::new("node");
+  command
     .arg(path)
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
+    .stderr(Stdio::piped());
+  #[cfg(unix)]
   {
+    use std::os::unix::process::CommandExt as _;
+    command.process_group(0);
+  }
+  let mut child = match command.spawn() {
     Ok(child) => child,
     Err(error) => {
       togi_cli::report::print_error("cannot run node".to_owned(), error);
@@ -46,68 +133,96 @@ pub fn run_node_captured_timeout(path: &Path, timeout: Option<Duration>) -> Capt
       };
     },
   };
-  let mut stdout_handle = child.stdout.take().map(|mut pipe| {
-    std::thread::spawn(move || {
-      let mut buf = Vec::new();
-      let _ = pipe.read_to_end(&mut buf);
-      buf
-    })
-  });
-  let mut stderr_handle = child.stderr.take().map(|mut pipe| {
-    std::thread::spawn(move || {
-      let mut buf = Vec::new();
-      let _ = pipe.read_to_end(&mut buf);
-      buf
-    })
-  });
+  let child_pid = child.id();
+  let stdout_rx = child
+    .stdout
+    .take()
+    .map_or_else(|| mpsc::channel().1, spawn_reader);
+  let stderr_rx = child
+    .stderr
+    .take()
+    .map_or_else(|| mpsc::channel().1, spawn_reader);
+  let mut stdout: Vec<u8> = Vec::new();
+  let mut stderr: Vec<u8> = Vec::new();
+  let mut stdout_open = true;
+  let mut stderr_open = true;
   let deadline = timeout.map(|limit| Instant::now() + limit);
   let mut timed_out = false;
   let status = loop {
+    drain_available(&stdout_rx, &mut stdout, &mut stdout_open);
+    drain_available(&stderr_rx, &mut stderr, &mut stderr_open);
     match child.try_wait() {
       Ok(Some(status)) => break Some(status),
       Ok(None) => {
         if deadline.is_some_and(|limit| Instant::now() >= limit) {
           timed_out = true;
+          kill_process_group(child_pid);
           let _ = child.kill();
           break child.wait().ok();
         }
         std::thread::sleep(Duration::from_millis(10));
       },
       Err(_) => {
+        kill_process_group(child_pid);
         let _ = child.kill();
         break child.wait().ok();
       },
     }
   };
-  let stdout = stdout_handle
-    .take()
-    .and_then(|handle| handle.join().ok())
-    .unwrap_or_default();
-  let stderr = stderr_handle
-    .take()
-    .and_then(|handle| handle.join().ok())
-    .unwrap_or_default();
-  let code = if timed_out {
-    ExitCode::FAILURE
-  } else {
-    match status.and_then(|status| status.code()) {
-      Some(code) if (0 ..= 255).contains(&code) =>
-        ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX)),
-      Some(code) => {
-        togi_cli::report::print_message(&format!("node exited with code {code}"));
-        ExitCode::FAILURE
-      },
-      None => {
-        togi_cli::report::print_message("node was terminated by a signal");
-        ExitCode::FAILURE
-      },
-    }
-  };
+  // The child is gone, but a grandchild may still hold a pipe open
+  // (inherited stdio): give EOF a brief grace period — longer
+  // after a timeout kill, whose group kill should close every
+  // inherited pipe promptly — then kill the group and stop waiting
+  // rather than blocking on a pipe that will never close.
+  let grace = Duration::from_millis(500);
+  let drained = collect_until(
+    &stdout_rx,
+    &mut stdout,
+    &mut stdout_open,
+    &stderr_rx,
+    &mut stderr,
+    &mut stderr_open,
+    Instant::now() + grace,
+  );
+  if !drained {
+    kill_process_group(child_pid);
+    let _ = collect_until(
+      &stdout_rx,
+      &mut stdout,
+      &mut stdout_open,
+      &stderr_rx,
+      &mut stderr,
+      &mut stderr_open,
+      Instant::now() + grace,
+    );
+  }
+  let code = exit_code_for(status, timed_out);
   CapturedNodeRun {
     code,
     stdout: String::from_utf8_lossy(&stdout).into_owned(),
     stderr: String::from_utf8_lossy(&stderr).into_owned(),
     timed_out,
+  }
+}
+
+/// Maps a finished child's status to the run's exit code: a
+/// timeout always fails; otherwise the child's own code, with
+/// out-of-range codes and signal deaths reported and failed.
+fn exit_code_for(status: Option<std::process::ExitStatus>, timed_out: bool) -> ExitCode {
+  if timed_out {
+    return ExitCode::FAILURE;
+  }
+  match status.and_then(|status| status.code()) {
+    Some(code) if (0 ..= 255).contains(&code) =>
+      ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX)),
+    Some(code) => {
+      togi_cli::report::print_message(&format!("node exited with code {code}"));
+      ExitCode::FAILURE
+    },
+    None => {
+      togi_cli::report::print_message("node was terminated by a signal");
+      ExitCode::FAILURE
+    },
   }
 }
 
@@ -179,6 +294,9 @@ pub(super) fn finish_captured_run(run: &CapturedNodeRun, json: bool) -> ExitCode
       let _ = std::io::stderr().lock().write_all(run.stderr.as_bytes());
     }
     let _ = std::io::stdout().lock().write_all(run.stdout.as_bytes());
+    if run.timed_out {
+      togi_cli::report::print_message("test runner timed out and was killed");
+    }
     if !has_json_report(&run.stdout) {
       return report_missing_summary(&run.stderr, true);
     }
@@ -186,6 +304,9 @@ pub(super) fn finish_captured_run(run: &CapturedNodeRun, json: bool) -> ExitCode
     let _ = std::io::stdout().lock().write_all(run.stdout.as_bytes());
     if !run.stderr.is_empty() {
       let _ = std::io::stderr().lock().write_all(run.stderr.as_bytes());
+    }
+    if run.timed_out {
+      togi_cli::report::print_message("test runner timed out and was killed");
     }
     if !has_summary(&run.stdout) {
       return report_missing_summary(&run.stderr, false);
@@ -198,6 +319,6 @@ pub(super) fn finish_captured_run(run: &CapturedNodeRun, json: bool) -> ExitCode
 /// report object; stderr passes through untouched and the node's
 /// exit code is the result — unless the report is missing (the
 /// child exited prematurely), which always fails.
-pub(super) fn run_node_json(runner_path: &Path) -> ExitCode {
-  finish_captured_run(&run_node_captured_timeout(runner_path, None), true)
+pub(super) fn run_node_json(runner_path: &Path, timeout: Option<Duration>) -> ExitCode {
+  finish_captured_run(&run_node_captured_timeout(runner_path, timeout), true)
 }

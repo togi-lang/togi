@@ -99,6 +99,10 @@ fn suite_failed(stdout: &str) -> bool {
 /// output captured. When `noisy`, gate/effect diagnostics print to
 /// stderr (the baseline run); otherwise the gate sink collects and
 /// discards them so per-mutant failures stay silent.
+#[allow(
+  clippy::too_many_arguments,
+  reason = "a suite run needs the package, filter/fuzz mode, output verbosity and timeout together"
+)]
 fn run_suite_once(
   db: &togi_db::Database,
   files: &[DiskFile],
@@ -107,6 +111,7 @@ fn run_suite_once(
   filter: Option<&str>,
   fuzz: bool,
   noisy: bool,
+  timeout: Duration,
 ) -> SuiteOutcome {
   let original_package = togi_db::Package::new(
     db,
@@ -165,13 +170,16 @@ fn run_suite_once(
     mutate: false,
     seed: None,
     json: false,
+    timeout: Some(timeout),
   };
-  let runner = render_runner(eff_db, package, eff_files, eff_ids, filter, options, &sites);
+  let runner = render_runner(
+    eff_db, package, eff_files, eff_ids, filter, options, &sites, None,
+  );
   let runner_path = temp.path().join("run-tests.mjs");
   if write_output(&runner_path, &runner).is_err() {
     return SuiteOutcome::Invalid;
   }
-  let run = run_node_captured_timeout(&runner_path, Some(MUTANT_RUN_TIMEOUT));
+  let run = run_node_captured_timeout(&runner_path, Some(timeout));
   SuiteOutcome::Ran {
     code: run.code,
     stdout: run.stdout,
@@ -553,7 +561,17 @@ pub fn run_mutation_tests(
   filter: Option<&str>,
   options: TestOptions,
 ) -> ExitCode {
-  match run_suite_once(db, files, file_ids, origin_dir, filter, options.fuzz, true) {
+  let run_timeout = options.timeout.unwrap_or(MUTANT_RUN_TIMEOUT);
+  match run_suite_once(
+    db,
+    files,
+    file_ids,
+    origin_dir,
+    filter,
+    options.fuzz,
+    true,
+    run_timeout,
+  ) {
     SuiteOutcome::Invalid => {
       eprintln!("error: mutation testing requires a compiling baseline (see diagnostics above)");
       ExitCode::FAILURE
@@ -571,8 +589,8 @@ pub fn run_mutation_tests(
         println!(
           "mutation testing aborted: the baseline test suite timed out \
            after {}s ({}s per-run timeout)",
-          MUTANT_RUN_TIMEOUT.as_secs(),
-          MUTANT_RUN_TIMEOUT.as_secs()
+          run_timeout.as_secs(),
+          run_timeout.as_secs()
         );
       } else {
         println!("mutation testing aborted: the baseline test suite does not pass");
@@ -607,6 +625,7 @@ fn run_mutants(
   filter: Option<&str>,
   options: TestOptions,
 ) -> ExitCode {
+  let run_timeout = options.timeout.unwrap_or(MUTANT_RUN_TIMEOUT);
   let mut mutants = collect_mutants(db, files, file_ids);
   let generated = mutants.len();
   if generated == 0 {
@@ -642,6 +661,7 @@ fn run_mutants(
       filter,
       options.fuzz,
       false,
+      run_timeout,
     ) {
       SuiteOutcome::Invalid => invalid += 1,
       SuiteOutcome::Ran {
@@ -652,7 +672,7 @@ fn run_mutants(
         timeouts.push(format!(
           "{} killed after {}s timeout",
           mutant_verdict_line("timeout", files, mutant),
-          MUTANT_RUN_TIMEOUT.as_secs()
+          run_timeout.as_secs()
         ));
       },
       SuiteOutcome::Ran { code, stdout, .. }
@@ -674,7 +694,7 @@ fn run_mutants(
       "mutation testing: no survivors (no surviving mutants): \
        {killed} killed ({timed_out_count} by timeout), {invalid} invalid, \
        {run_count} run (cap {MAX_MUTANTS}; {}s timeout per mutant run)",
-      MUTANT_RUN_TIMEOUT.as_secs()
+      run_timeout.as_secs()
     );
     ExitCode::SUCCESS
   } else {
@@ -686,7 +706,7 @@ fn run_mutants(
       killed,
       invalid,
       run_count,
-      MUTANT_RUN_TIMEOUT.as_secs()
+      run_timeout.as_secs()
     );
     ExitCode::FAILURE
   }

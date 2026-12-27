@@ -2784,3 +2784,274 @@ fn test_fixture_if_present() {
   assert_eq!(status, 0, "fixture tests failed: {stdout}\n{stderr}");
   assert!(stdout.contains("3 passed, 0 failed"), "{stdout}");
 }
+
+/// A6: a zero-parameter `-> Bool` test (and a doctest whose body
+/// evaluates to `false`) fails the run instead of passing.
+#[test]
+fn test_zero_param_bool_false_and_doctest_false_fail() {
+  if !has_node() {
+    eprintln!("skipping A6 bool-false test: no node on PATH");
+    return;
+  }
+  let dir = root("bool-false");
+  write(
+    &dir,
+    "main.tg",
+    "/**\n * @example\n * ```\n * add(1, 2) == 999\n * ```\n */\nexport fn add(a: Int, b: Int) -> Int = a + b\n\n\
+     #[test]\nfn returnsFalse() -> Bool = false\n\n\
+     #[test]\nfn returnsTrue() -> Bool = true\n",
+  );
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu_test(&dir, &target);
+  assert_eq!(
+    status, 1,
+    "false-returning tests must fail the run:\n{stdout}\n{stderr}"
+  );
+  assert!(stdout.contains("FAIL returnsFalse"), "{stdout}");
+  assert!(stdout.contains("FAIL sumu_doctest_add_0"), "{stdout}");
+  assert!(stdout.contains("ok returnsTrue"), "{stdout}");
+  assert!(stdout.contains("1 passed, 2 failed"), "{stdout}");
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// A8: a failure scheduled with `setTimeout` that arrives after
+/// the test body returns fails the run (and names the test).
+#[test]
+fn test_late_timer_failure_fails_run() {
+  if !has_node() {
+    eprintln!("skipping A8 late-timer test: no node on PATH");
+    return;
+  }
+  let dir = root("late-timer");
+  write(
+    &dir,
+    "main.tg",
+    "#[test]\nfn lateThrow() with Js {\n  setTimeout(() => panic('late failure'), 0)\n}\n\n\
+     #[test]\nfn fine() {\n  inspect(1, '1')\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu_test(&dir, &target);
+  assert_eq!(
+    status, 1,
+    "the late timer failure must fail the run:\n{stdout}\n{stderr}"
+  );
+  assert!(stdout.contains("FAIL lateThrow: late failure"), "{stdout}");
+  assert!(stdout.contains("ok fine"), "{stdout}");
+  assert!(stdout.contains("1 passed, 1 failed"), "{stdout}");
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// A10: `--timeout` bounds a hanging test run in real time.
+#[test]
+fn test_timeout_kills_hanging_run() {
+  if !has_node() {
+    eprintln!("skipping A10 timeout test: no node on PATH");
+    return;
+  }
+  let dir = root("timeout-hang");
+  write(
+    &dir,
+    "main.tg",
+    "#[test]\nfn hangs() with Js {\n  while (true) {}\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let started = std::time::Instant::now();
+  let (status, stdout, stderr) =
+    run_sumu(&dir, &["test", target.to_str().unwrap(), "--timeout", "1"]);
+  assert!(
+    started.elapsed() < std::time::Duration::from_secs(30),
+    "the timed-out run must return promptly, took {:?}",
+    started.elapsed()
+  );
+  assert_ne!(status, 0, "a timed-out run must fail:\n{stdout}\n{stderr}");
+  combined(&stdout, &stderr);
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// A10: `--help` states the default time limit.
+#[test]
+fn test_help_states_default_timeout() {
+  let output = Command::new(bin())
+    .args(["test", "--help"])
+    .output()
+    .unwrap();
+  let text = format!(
+    "{}{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(output.status.success(), "{text}");
+  assert!(text.contains("--timeout"), "{text}");
+  assert!(text.contains("default 120"), "{text}");
+}
+
+fn combined(stdout: &str, stderr: &str) -> String {
+  let text = format!("{stdout}\n{stderr}");
+  assert!(text.contains("timed out"), "{text}");
+  text
+}
+
+/// P13: killing a timed-out run also kills children it started
+/// (here a `sleep` inheriting stdout, which would otherwise hold
+/// the captured pipe and block the host for its full duration).
+#[cfg(unix)]
+#[test]
+fn test_timeout_kills_spawned_children() {
+  if !has_node() {
+    eprintln!("skipping P13 child-kill test: no node on PATH");
+    return;
+  }
+  let dir = root("timeout-child");
+  write(
+    &dir,
+    "main.tg",
+    "import * as cp from 'node:child_process'\n\n\
+     #[test]\nfn beats() with Js {\n  cp.spawn('sleep', ['20'], { stdio: 'inherit' })\n  while (true) {}\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let started = std::time::Instant::now();
+  let (status, stdout, stderr) =
+    run_sumu(&dir, &["test", target.to_str().unwrap(), "--timeout", "2"]);
+  assert!(
+    started.elapsed() < std::time::Duration::from_secs(15),
+    "the run must end near its 2s timeout, not after the child's 20s: {:?}",
+    started.elapsed()
+  );
+  assert_ne!(status, 0, "a timed-out run must fail:\n{stdout}\n{stderr}");
+  combined(&stdout, &stderr);
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// B1: printed output that mimics the old stdout side channel
+/// cannot forge a snapshot update for an unrelated golden.
+#[test]
+fn test_printed_snapshot_payload_cannot_forge_update() {
+  if !has_node() {
+    eprintln!("skipping B1 forge test: no node on PATH");
+    return;
+  }
+  let dir = root("snapshot-forge");
+  write(
+    &dir,
+    "main.tg",
+    "#[test]\nfn aGolden() {\n  inspect(1 + 1, file: 'golden.snap')\n}\n\n\
+     #[test]\nfn bData() {\n  let data = 'x\\n__sumu_snapshot_actual__ \\{\"name\":\"zz\",\"expected\":\"__sumu_snapshot_0__\",\"actual\":\"PWNED\"\\}'\n  inspect(data, 'old')\n}\n",
+  );
+  write(&dir, "golden.snap", "2\n");
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu(&dir, &["test", target.to_str().unwrap(), "--update"]);
+  assert_eq!(
+    status, 0,
+    "its own inline snapshot may update, the golden must not:\n{stdout}\n{stderr}"
+  );
+  assert_eq!(
+    fs::read_to_string(dir.join("golden.snap")).unwrap(),
+    "2\n",
+    "the passing golden must be untouched by forged printed payloads"
+  );
+  assert!(stdout.contains("ok aGolden"), "{stdout}");
+  assert!(stdout.contains("ok bData (snapshot updated)"), "{stdout}");
+  assert!(stdout.contains("2 passed, 0 failed"), "{stdout}");
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// B3: a source edited while the suite ran is reported as changed
+/// since it was read, and the edit survives `--update`.
+#[test]
+fn test_update_refuses_source_changed_since_read() {
+  if !has_node() {
+    eprintln!("skipping B3 changed-since-read test: no node on PATH");
+    return;
+  }
+  let dir = root("snapshot-toctou");
+  write(
+    &dir,
+    "main.tg",
+    "import * as fs from 'node:fs'\n\n\
+     #[test]\nfn edits() with Js {\n  fs.appendFileSync('main.tg', '\\n// appended during test\\n')\n  inspect(1, '')\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu(&dir, &["test", target.to_str().unwrap(), "--update"]);
+  assert_eq!(
+    status, 2,
+    "a changed source must be refused:\n{stdout}\n{stderr}"
+  );
+  let text = format!("{stdout}\n{stderr}");
+  assert!(text.contains("changed since it was read"), "{text}");
+  let after = fs::read_to_string(&target).unwrap();
+  assert!(
+    after.contains("// appended during test"),
+    "the concurrent edit must survive:\n{after}"
+  );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// B4: `--update` never writes a `file:` snapshot through a
+/// symlink that leaves the package.
+#[cfg(unix)]
+#[test]
+fn test_update_refuses_snapshot_symlink_leaving_package() {
+  if !has_node() {
+    eprintln!("skipping B4 symlink test: no node on PATH");
+    return;
+  }
+  let dir = root("snapshot-symlink");
+  let victim = env::temp_dir().join(format!(
+    "togi-cli-test-symlink-victim-{}",
+    std::process::id()
+  ));
+  fs::write(&victim, "PRECIOUS\n").unwrap();
+  std::os::unix::fs::symlink(&victim, dir.join("link.snap")).unwrap();
+  write(
+    &dir,
+    "main.tg",
+    "#[test]\nfn g() {\n  inspect(42, file: 'link.snap')\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu(&dir, &["test", target.to_str().unwrap(), "--update"]);
+  assert_ne!(
+    status, 0,
+    "writing through an escaping symlink must fail:\n{stdout}\n{stderr}"
+  );
+  assert_eq!(
+    fs::read_to_string(&victim).unwrap(),
+    "PRECIOUS\n",
+    "the symlink target outside the package must be untouched"
+  );
+  let _ = fs::remove_file(&victim);
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// B5: a golden containing control characters (ANSI escapes) is
+/// written by `--update` and then actually passes.
+#[test]
+fn test_control_char_golden_update_then_passes() {
+  if !has_node() {
+    eprintln!("skipping B5 control-char golden test: no node on PATH");
+    return;
+  }
+  let dir = root("snapshot-control");
+  write(
+    &dir,
+    "main.tg",
+    "#[test]\nfn ansiGolden() {\n  inspect('\\u{1b}[31mred\\u{1b}[0m', file: 'ansi.snap')\n}\n",
+  );
+  let target = dir.join("main.tg");
+  let (status, stdout, stderr) = run_sumu(&dir, &["test", target.to_str().unwrap(), "--update"]);
+  assert_eq!(
+    status, 0,
+    "--update of the ANSI golden must succeed:\n{stdout}\n{stderr}"
+  );
+  let snap = fs::read(dir.join("ansi.snap")).unwrap();
+  assert!(
+    snap.contains(&0x1b),
+    "the snapshot must hold the raw escape bytes: {snap:?}"
+  );
+  let (status, stdout, stderr) = run_sumu_test(&dir, &target);
+  assert_eq!(
+    status, 0,
+    "the updated ANSI golden must pass on rerun:\n{stdout}\n{stderr}"
+  );
+  assert!(stdout.contains("ok ansiGolden"), "{stdout}");
+  let _ = fs::remove_dir_all(&dir);
+}

@@ -19,6 +19,7 @@ use super::{
     build_transformed_package_with,
     collect_snapshot_sites,
     run_snapshot_update,
+    snapshot_channel_path,
   },
 };
 use crate::{
@@ -100,9 +101,17 @@ pub fn report_unhandled_test_effects(
 /// ignore the extra argument.
 const STD_HANDLERS_JS: &str = r"const sumuFinish = Symbol('sumuFinish');
 async function sumuInvoke(fn, args, handlers, report) {
+  const lateBefore = sumuLateFailures.length;
+  let result;
+  let primary = null;
+  let hasPrimary = false;
   try {
-    return await fn(...args, handlers);
-  } finally {
+    result = await fn(...args, handlers);
+  } catch (error) {
+    primary = error;
+    hasPrimary = true;
+  }
+  try {
     const failures = await handlers[sumuFinish]();
     if (report) {
       for (const error of failures) {
@@ -110,7 +119,18 @@ async function sumuInvoke(fn, args, handlers, report) {
         process.stderr.write('sumu: ' + sumuCurrentTest + ': a spawned task failed: ' + message + '\n');
       }
     }
+  } catch (error) {
+    if (!hasPrimary) { primary = error; hasPrimary = true; }
   }
+  // A failure that arrives after the test body returns (a timer or
+  // an unawaited rejection scheduled by the test) still fails this
+  // invocation (audit A8): flush the real event loop briefly so
+  // such callbacks run while they can still be attributed here.
+  await sumuFlushLateTimers();
+  const late = sumuLateFailures.splice(lateBefore);
+  if (hasPrimary) { throw primary; }
+  if (late.length > 0) { throw new Error(late[0].message); }
+  return result;
 }
 function sumuRandomSource(seed) {
   let state = seed === 0 ? 0x9e3779b9 : seed;
@@ -446,6 +466,10 @@ async function sumuShrinkCounterexample(fn, args, argDisplays, shrink, shrinkDis
   clippy::too_many_lines,
   reason = "the runner is one generated JS program; splitting it would scatter the template"
 )]
+#[allow(
+  clippy::too_many_arguments,
+  reason = "the runner needs the package, filter/mode options, sites and snapshot channel together"
+)]
 pub fn render_runner(
   db: &togi_db::Database,
   package: togi_db::Package,
@@ -454,6 +478,7 @@ pub fn render_runner(
   filter: Option<&str>,
   options: TestOptions,
   snapshot_sites: &[SnapshotSite],
+  snapshot_channel: Option<&Path>,
 ) -> String {
   render_runner_with_doctest_skips(
     db,
@@ -464,6 +489,7 @@ pub fn render_runner(
     options,
     snapshot_sites,
     &[],
+    snapshot_channel,
   )
 }
 
@@ -632,6 +658,7 @@ pub(super) fn render_runner_with_doctest_skips(
   options: TestOptions,
   snapshot_sites: &[SnapshotSite],
   skipped_doctests: &[SkippedDoctest],
+  snapshot_channel: Option<&Path>,
 ) -> String {
   let executable = executable_module_indices(db, package, files, file_ids, filter);
   let mut imports = String::new();
@@ -694,6 +721,10 @@ pub(super) fn render_runner_with_doctest_skips(
     .seed
     .map_or_else(|| "null".to_owned(), |seed| json_string(&seed.to_string()));
   let json_js = if options.json { "true" } else { "false" };
+  let snapshot_channel_js = snapshot_channel.map_or_else(
+    || "null".to_owned(),
+    |channel| json_string(&channel.to_string_lossy()),
+  );
   let doctest_skips_js = {
     let entries: Vec<String> = skipped_doctests
       .iter()
@@ -709,9 +740,10 @@ pub(super) fn render_runner_with_doctest_skips(
   };
   let std_js = format!("const sumuSeedOption = {seed_js};\n{STD_HANDLERS_JS}{SHRINK_JS}");
   let runner = format!(
-    "import {{ writeSync as sumuWriteSync }} from 'node:fs';\n{prop_js}{contract_js}{std_js}const filter = {filter_js};\n\
+    "import {{ appendFileSync as sumuAppendFileSync, writeSync as sumuWriteSync }} from 'node:fs';\n{prop_js}{contract_js}{std_js}const filter = {filter_js};\n\
      const fuzz = {fuzz_js};\n\
      const snapshotUpdate = {snapshot_update_js};\n\
+     const sumuSnapshotChannel = {snapshot_channel_js};\n\
      const snapshotExpected = {snapshot_expected_js};\n\
      const jsonMode = {json_js};\n\
      const doctestSkips = {doctest_skips_js};\n\
@@ -723,6 +755,22 @@ pub(super) fn render_runner_with_doctest_skips(
          try {{ sumuWriteSync(2, 'sumu: test runner exited prematurely during ' + sumuCurrentTest + ' (no completion summary)\\n'); }} catch (ignored) {{}}\n\
        }}\n\
      }});\n\
+     const sumuLateFailures = [];\n\
+     function sumuRecordLateFailure(error) {{\n\
+       const message = error && error.message ? error.message : String(error);\n\
+       let name = sumuCurrentTest;\n\
+       if (name.startsWith('test ')) {{ name = name.slice(5); }}\n\
+       if (name.startsWith('contract test ')) {{ name = name.slice(14).split(' (')[0]; }}\n\
+       sumuLateFailures.push({{ name: name, message: message }});\n\
+     }}\n\
+     process.on('uncaughtException', sumuRecordLateFailure);\n\
+     process.on('unhandledRejection', sumuRecordLateFailure);\n\
+     async function sumuFlushLateTimers() {{\n\
+       for (let round = 0; round < 2; round += 1) {{\n\
+         await new Promise(resolve => setTimeout(resolve, 0));\n\
+         await new Promise(resolve => setImmediate(resolve));\n\
+       }}\n\
+     }}\n\
      const sumuRealLog = console.log.bind(console);\n\
      let sumuCapturedOutput = null;\n\
      function sumuFormatConsoleArg(arg) {{\n\
@@ -760,7 +808,7 @@ pub(super) fn render_runner_with_doctest_skips(
        testResults.push(entry);\n\
      }}\n\
      function emitSnapshotActual(name, message) {{\n\
-       if (!snapshotUpdate || jsonMode || typeof message !== 'string') {{ return; }}\n\
+       if (!snapshotUpdate || jsonMode || typeof message !== 'string' || sumuSnapshotChannel === null) {{ return; }}\n\
        const expecteds = snapshotExpected;\n\
        let best = null;\n\
        for (const expected of expecteds) {{\n\
@@ -770,7 +818,7 @@ pub(super) fn render_runner_with_doctest_skips(
          }}\n\
        }}\n\
        if (best !== null) {{\n\
-         console.log('__sumu_snapshot_actual__ ' + JSON.stringify({{ name: name, expected: best.expected, actual: message.slice(best.prefix.length) }}));\n\
+         try {{ sumuAppendFileSync(sumuSnapshotChannel, JSON.stringify({{ name: name, expected: best.expected, actual: message.slice(best.prefix.length) }}) + '\\n'); }} catch (ignored) {{}}\n\
        }}\n\
      }}\n\
      const modulePaths = [\n{imports}];\n\
@@ -847,7 +895,8 @@ pub(super) fn render_runner_with_doctest_skips(
          sumuCurrentTest = 'test ' + testName;\n\
          sumuBeginCapture();\n\
          try {{\n\
-           await sumuInvoke(fn, [], sumuCaseHandlers(testName, 0, 1), true);\n\
+           const result = await sumuInvoke(fn, [], sumuCaseHandlers(testName, 0, 1), true);\n\
+           if (result === false) {{ throw new Error('test returned false'); }}\n\
             if (jsonMode) {{ sumuPushResult({{ name: testName, status: 'passed' }}); }} else {{ console.log(`ok ${{testName}}`); }}\n\
            passed += 1;\n\
          }} catch (error) {{\n\
@@ -899,6 +948,22 @@ pub(super) fn render_runner_with_doctest_skips(
           if (jsonMode) {{ sumuPushResult({{ name: meta.name, status: 'failed', message: \"0 cases ran (all generated cases were skipped by requires or parameter refinements)\" }}); }} else {{ console.log(`FAIL ${{meta.name}}: 0 cases ran (all generated cases were skipped by 'requires' or parameter refinements)`); }}\n\
        }}\n\
      }}\n\
+      await sumuFlushLateTimers();\n\
+      while (sumuLateFailures.length > 0) {{\n\
+        const late = sumuLateFailures.shift();\n\
+        failed += 1;\n\
+        const existing = testResults.find(entry => entry.name === late.name && entry.status === 'passed');\n\
+        if (existing !== undefined) {{\n\
+          existing.status = 'failed';\n\
+          existing.message = late.message;\n\
+          passed -= 1;\n\
+          if (!jsonMode) {{ console.log(`FAIL ${{late.name}}: ${{late.message}}`); }}\n\
+        }} else if (jsonMode) {{\n\
+          sumuPushResult({{ name: late.name, status: 'failed', message: late.message }});\n\
+        }} else {{\n\
+          console.log(`FAIL ${{late.name}}: ${{late.message}}`);\n\
+        }}\n\
+      }}\n\
       if (jsonMode) {{ sumuRealLog(JSON.stringify({{ tests: testResults, passed: passed, failed: failed }})); }} else {{ console.log(`${{passed}} passed, ${{failed}} failed`); }}\n\
      sumuRunCompleted = true;\n\
      process.exit(failed === 0 ? 0 : 1);\n"
@@ -963,6 +1028,7 @@ pub(super) fn run_tests(
   }) {
     return code;
   }
+  let snapshot_channel = options.update.then(|| snapshot_channel_path(temp.path()));
   let runner = render_runner_with_doctest_skips(
     eff_db,
     package,
@@ -972,6 +1038,7 @@ pub(super) fn run_tests(
     options,
     &sites,
     &skipped_doctests,
+    snapshot_channel.as_deref(),
   );
   let runner_path = temp.path().join("run-tests.mjs");
   if let Err(error) = write_output(&runner_path, &runner) {
@@ -987,11 +1054,15 @@ pub(super) fn run_tests(
       filter,
       options,
       &doctests,
+      snapshot_channel.as_deref(),
     )
   } else if options.json {
-    run_node_json(&runner_path)
+    run_node_json(&runner_path, Some(options.effective_timeout()))
   } else {
     // Captured, not inherited: see finish_captured_run.
-    finish_captured_run(&run_node_captured_timeout(&runner_path, None), false)
+    finish_captured_run(
+      &run_node_captured_timeout(&runner_path, Some(options.effective_timeout())),
+      false,
+    )
   }
 }

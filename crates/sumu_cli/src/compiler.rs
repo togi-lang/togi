@@ -139,6 +139,10 @@ pub struct TestArgs {
   /// result lines
   #[arg(long, conflicts_with_all = ["update", "mutate"])]
   pub json: bool,
+  /// Kill a test run (and the processes it started) after this many
+  /// seconds; default 120, or 5 per mutant run with `--mutate`
+  #[arg(long, alias = "timeout-seconds", value_name = "SECONDS")]
+  pub timeout: Option<u64>,
 }
 
 #[allow(
@@ -146,6 +150,10 @@ pub struct TestArgs {
   reason = "clap dispatch consumes the parsed args"
 )]
 pub fn test_command(args: TestArgs) -> ExitCode {
+  if args.timeout == Some(0) {
+    eprintln!("error: --timeout must be at least 1 second");
+    return ExitCode::from(2);
+  }
   run_test_command(
     &args.path,
     args.filter.as_deref(),
@@ -155,6 +163,7 @@ pub fn test_command(args: TestArgs) -> ExitCode {
       mutate: args.mutate,
       seed: args.seed,
       json: args.json,
+      timeout: args.timeout.map(std::time::Duration::from_secs),
     },
   )
 }

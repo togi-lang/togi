@@ -1,8 +1,11 @@
 use std::{
+  fmt::Write as _,
   fs,
   io::Write as _,
   path::{Component, Path, PathBuf},
   process::ExitCode,
+  sync::atomic::{AtomicU64, Ordering},
+  time::{SystemTime, UNIX_EPOCH},
 };
 
 use togi_cli::workspace::{DiskFile, write_output};
@@ -10,16 +13,11 @@ use togi_cli::workspace::{DiskFile, write_output};
 use super::{
   TestOptions,
   doctest::{Doctest, render_doctest},
-  node_exec::{has_summary, parse_summary, report_missing_summary, run_node_captured},
+  node_exec::{has_summary, parse_summary, report_missing_summary, run_node_captured_timeout},
   runner::render_runner,
+  safe_write::write_replacing_atomically,
 };
 use crate::run::{EmitRequest, emit_package_and_link, prepare_temp};
-
-/// The expected value substituted for a `file:` snapshot while
-/// updating (and while the snapshot file is missing): a value no
-/// rendered snapshot legitimately equals in practice, so the
-/// `inspect` failure surfaces instead of passing.
-const SNAPSHOT_UPDATE_SENTINEL: &str = "__sumu_snapshot_update__";
 
 /// The per-site update sentinel substituted for a `file:` site's
 /// expected while updating: encoding the site index lets the host
@@ -39,20 +37,51 @@ fn sentinel_site_index(expected: &str) -> Option<usize> {
     .ok()
 }
 
-/// Line prefix of the runner's update-mode side channel: each
-/// failing `inspect` whose expected value is a recorded snapshot
-/// site also logs this prefix plus a JSON object
-/// (`{"name":…,"expected":…,"actual":…}`) on its own line. The
-/// actual is JSON-encoded, so it survives newlines (and a trailing
-/// ` seed: <n>`) byte-faithfully — unlike scraping the human
-/// `FAIL` line, whose rendered actual may span lines.
-const SNAPSHOT_ACTUAL_PREFIX: &str = "__sumu_snapshot_actual__ ";
-
 #[derive(serde::Deserialize)]
 struct SnapshotActualPayload {
   name: String,
   expected: String,
   actual: String,
+}
+
+/// The private snapshot-results channel for one runner temp dir:
+/// each failing `inspect` appends one JSON line
+/// (`{"name":…,"expected":…,"actual":…}`) to this file.
+pub(super) fn snapshot_channel_path(dir: &Path) -> PathBuf {
+  // Snapshot results travel over a private file in the runner's
+  // 0700 temp dir under an unpredictable name embedded only in the
+  // generated runner (never argv/env), so program output cannot
+  // forge them by printing (audit B1).
+  static COUNTER: AtomicU64 = AtomicU64::new(0);
+  let nanos = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map_or(0, |elapsed| elapsed.as_nanos());
+  dir.join(format!(
+    ".sumu-snapshots-{}-{nanos:X}-{:X}.jsonl",
+    std::process::id(),
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+  ))
+}
+
+/// Reads the snapshot payloads a runner appended to its private
+/// channel file (one JSON object per line, in emission order).
+/// A missing channel means no payloads; the file is never parsed
+/// from stdout, so printed program output cannot forge entries.
+fn read_snapshot_payloads(channel: Option<&Path>) -> Vec<SnapshotActualPayload> {
+  let Some(channel) = channel else {
+    return Vec::new();
+  };
+  let Ok(text) = fs::read_to_string(channel) else {
+    return Vec::new();
+  };
+  parse_snapshot_payloads(&text)
+}
+
+fn parse_snapshot_payloads(text: &str) -> Vec<SnapshotActualPayload> {
+  text
+    .lines()
+    .filter_map(|line| serde_json::from_str::<SnapshotActualPayload>(line).ok())
+    .collect()
 }
 
 /// One `inspect` snapshot assertion in a test body: an inline
@@ -264,11 +293,11 @@ fn snapshot_path(origin_dir: &Path, files: &[DiskFile], site: &SnapshotSite) -> 
 }
 
 /// The runtime expected text for a `file:` snapshot site: the
-/// existing snapshot contents when present and quotable as a togi
-/// single-quoted literal, or [`SNAPSHOT_UPDATE_SENTINEL`] when
-/// missing, unreadable, escaping `origin_dir`, or carrying unquotable
-/// control characters. Reusing existing contents during `--update`
-/// lets already-matching `file:` snapshots pass so later snapshots in
+/// existing snapshot contents when present (every value is
+/// quotable as a togi literal now, control characters included),
+/// or the per-site sentinel when missing, unreadable, or escaping
+/// `origin_dir`. Reusing existing contents during `--update` lets
+/// already-matching `file:` snapshots pass so later snapshots in
 /// the same test can be reached and updated.
 fn effective_file_expected(
   origin_dir: &Path,
@@ -277,14 +306,9 @@ fn effective_file_expected(
   name: &str,
   sentinel: String,
 ) -> String {
-  let candidate = snapshot_path_for(origin_dir, files, file_index, name)
+  snapshot_path_for(origin_dir, files, file_index, name)
     .and_then(|path| read_snapshot(&path))
-    .unwrap_or_else(|| sentinel.clone());
-  if quote_togi_string(&candidate).is_some() {
-    candidate
-  } else {
-    sentinel
-  }
+    .unwrap_or(sentinel)
 }
 
 /// A snapshot file's expected text: the file contents with exactly
@@ -299,9 +323,10 @@ fn read_snapshot(path: &Path) -> Option<String> {
 
 /// Quotes a rendered value as a togi single-quoted string literal
 /// (escapes resolved by the lexer, `{` escaped so no interpolation
-/// opens). `None` for values carrying control characters the
-/// literal syntax cannot spell.
-fn quote_togi_string(value: &str) -> Option<String> {
+/// opens). Every control character is spelled `\u{…}` (as the
+/// lexer already spells U+2028/9), so no snapshot value — ANSI
+/// escapes included — is unquotable and can never pass (audit B5).
+fn quote_togi_string(value: &str) -> String {
   let mut out = String::from("'");
   for ch in value.chars() {
     match ch {
@@ -317,12 +342,14 @@ fn quote_togi_string(value: &str) -> Option<String> {
       // the `\u{…}` escape spells the same character.
       '\u{2028}' => out.push_str("\\u{2028}"),
       '\u{2029}' => out.push_str("\\u{2029}"),
-      c if c.is_control() => return None,
+      c if c.is_control() => {
+        let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+      },
       c => out.push(c),
     }
   }
   out.push('\'');
-  Some(out)
+  out
 }
 
 /// A package copy whose `file:` snapshot assertions are rewritten
@@ -375,11 +402,6 @@ pub(super) fn build_transformed_package_with(
   {
     return None;
   }
-  if let Some((_, probe_expected)) = &probe
-    && quote_togi_string(probe_expected).is_none()
-  {
-    return None;
-  }
   let mut texts: Vec<String> = files.iter().map(|file| file.text.clone()).collect();
   for (file_index, text) in texts.iter_mut().enumerate() {
     let mut edits: Vec<((usize, usize), String)> = Vec::new();
@@ -407,8 +429,7 @@ pub(super) fn build_transformed_package_with(
           (*range, probe_expected.to_owned())
         },
       };
-      let replacement = quote_togi_string(&expected)
-        .unwrap_or_else(|| quote_togi_string(SNAPSHOT_UPDATE_SENTINEL).expect("sentinel quotes"));
+      let replacement = quote_togi_string(&expected);
       if text.get(range.0 .. range.1).is_some() {
         edits.push((range, replacement));
       }
@@ -473,6 +494,26 @@ fn write_inline_edits(
     let Some(disk) = files.get(file_index) else {
       continue;
     };
+    // Re-read from disk (not the in-memory copy loaded before the
+    // run): an edit saved while the suite ran must be reported,
+    // never clobbered by writing the stale buffer back (audit B3).
+    let path = origin_dir.join(&disk.rel);
+    match fs::read_to_string(&path) {
+      Ok(current) if current == disk.text => {},
+      Ok(_) => {
+        eprintln!(
+          "error: cannot update snapshot in {}: source changed since it was read",
+          disk.rel
+        );
+        write_failed = true;
+        continue;
+      },
+      Err(error) => {
+        write_failed = true;
+        togi_cli::report::print_error(format!("cannot read {}", path.display()), error);
+        continue;
+      },
+    }
     let mut text = disk.text.clone();
     let mut edits: Vec<&InlineEdit> = inline_edits
       .iter()
@@ -499,8 +540,7 @@ fn write_inline_edits(
     for edit in &edits {
       text.replace_range(edit.2.0 .. edit.2.1, &edit.4);
     }
-    let path = origin_dir.join(&disk.rel);
-    match fs::write(&path, text) {
+    match write_replacing_atomically(origin_dir, &path, &text, Some(&disk.text)) {
       Ok(()) => updated_lines.extend(edits.iter().map(|edit| edit.0)),
       Err(error) => {
         write_failed = true;
@@ -543,20 +583,6 @@ enum ProbeResult {
   Inconclusive,
 }
 
-/// Parses a captured runner output's side-channel payloads: (line
-/// index, decoded payload) per `inspect` failure.
-fn parse_snapshot_payloads(stdout: &str) -> Vec<(usize, SnapshotActualPayload)> {
-  let mut payloads = Vec::new();
-  for (line_index, line) in stdout.lines().enumerate() {
-    if let Some(json) = line.strip_prefix(SNAPSHOT_ACTUAL_PREFIX)
-      && let Ok(payload) = serde_json::from_str::<SnapshotActualPayload>(json)
-    {
-      payloads.push((line_index, payload));
-    }
-  }
-  payloads
-}
-
 /// Re-runs the suite with one site's expected rewritten to
 /// `probe_expected`, to tell a passing site from the failing one
 /// when several sites share the expected string a failure
@@ -591,9 +617,6 @@ fn run_snapshot_probe(
   original_expected: &str,
   doctests: &[Doctest],
 ) -> ProbeResult {
-  if quote_togi_string(probe_expected).is_none() {
-    return ProbeResult::Inconclusive;
-  }
   let Some(transformed) = build_transformed_package_with(
     files,
     sites,
@@ -655,7 +678,9 @@ fn run_snapshot_probe(
     mutate: false,
     seed: options.seed,
     json: false,
+    timeout: options.timeout,
   };
+  let channel = snapshot_channel_path(temp.path());
   let runner = render_runner(
     &transformed.db,
     package,
@@ -664,12 +689,15 @@ fn run_snapshot_probe(
     filter,
     probe_options,
     &probe_sites,
+    Some(&channel),
   );
   let runner_path = temp.path().join("run-tests.mjs");
   if write_output(&runner_path, &runner).is_err() {
     return ProbeResult::Inconclusive;
   }
-  let (_, stdout, _) = run_node_captured(&runner_path);
+  let run = run_node_captured_timeout(&runner_path, Some(options.effective_timeout()));
+  let stdout = run.stdout;
+  let probe_payloads = read_snapshot_payloads(Some(&channel));
   // Payloads only: a site rewritten to the probe value that now
   // fails reports `expected == probe_expected`; the probed
   // failing site instead passes (its payload disappears), and
@@ -678,7 +706,7 @@ fn run_snapshot_probe(
   // `expected` unchanged) proves the probed site never ran or
   // is not the failing site, even when no payload expects the
   // probe value.
-  if parse_snapshot_payloads(&stdout).iter().any(|(_, payload)| {
+  if probe_payloads.iter().any(|payload| {
     payload.expected == probe_expected
       || (payload.name == original_name && payload.expected == original_expected)
   }) {
@@ -699,19 +727,19 @@ fn run_snapshot_probe(
 /// `inspect` with a recorded snapshot site rewrites its inline
 /// literal (verified against the recorded CST range and literal
 /// text) or its snapshot file, using the actual value from the
-/// runner's JSON-encoded side-channel line (see
-/// `SNAPSHOT_ACTUAL_PREFIX`) — never by scraping the human `FAIL`
-/// line, whose rendered actual may span lines or end in text
-/// resembling a seed suffix. Returns the output to print (updated
-/// failures read as `ok … (snapshot updated)`, side-channel lines
-/// removed, summary counts adjusted), how many snapshots were
-/// updated, and whether any write failed.
+/// runner's payloads on the private channel file — never from
+/// stdout, and never by scraping the human `FAIL` line, whose
+/// rendered actual may span lines or end in text resembling a
+/// seed suffix. Returns the output to print (updated failures
+/// read as `ok … (snapshot updated)`, summary counts adjusted),
+/// how many snapshots were updated, and whether any write failed.
 #[allow(
   clippy::too_many_lines,
   reason = "payload matching, snapshot writes and output rewriting belong together"
 )]
 fn apply_snapshot_updates(
   stdout: &str,
+  payloads: &[SnapshotActualPayload],
   sites: &[SnapshotSite],
   files: &[DiskFile],
   origin_dir: &Path,
@@ -719,11 +747,10 @@ fn apply_snapshot_updates(
 ) -> (String, usize, bool) {
   let lines: Vec<String> = stdout.lines().map(ToOwned::to_owned).collect();
   let trailing_newline = stdout.ends_with('\n') || stdout.is_empty();
-  let payloads = parse_snapshot_payloads(stdout);
   let mut used: Vec<usize> = Vec::new();
   // (payload index, site index)
   let mut matched: Vec<(usize, usize)> = Vec::new();
-  for (payload_index, (_, payload)) in payloads.iter().enumerate() {
+  for (payload_index, payload) in payloads.iter().enumerate() {
     // A `file:` failure against a missing snap reports its per-site
     // sentinel, which names the exact site whatever test or helper
     // called it.
@@ -811,16 +838,32 @@ fn apply_snapshot_updates(
   let mut inline_edits: Vec<InlineEdit> = Vec::new();
   for (payload_index, site_index) in &matched {
     let site = &sites[*site_index];
-    let actual = &payloads[*payload_index].1.actual;
+    let actual = &payloads[*payload_index].actual;
     match &site.kind {
-      SnapshotKind::File { .. } => {
+      SnapshotKind::File { name, .. } => {
         let Some(path) = snapshot_path(origin_dir, files, site) else {
           continue;
         };
-        let write_result = path
-          .parent()
-          .map_or(Ok(()), fs::create_dir_all)
-          .and_then(|()| fs::write(&path, format!("{actual}\n")));
+        // Detect a snapshot changed on disk since it was read at
+        // collection (audit B3): the effective expected now must
+        // still be the recorded one before anything is rewritten.
+        let now_expected = effective_file_expected(
+          origin_dir,
+          files,
+          site.file_index,
+          name,
+          snapshot_sentinel(*site_index),
+        );
+        if now_expected != site.expected {
+          eprintln!(
+            "error: cannot update snapshot {}: snapshot changed since it was read",
+            path.display()
+          );
+          write_failed = true;
+          continue;
+        }
+        let write_result =
+          write_replacing_atomically(origin_dir, &path, &format!("{actual}\n"), None);
         match write_result {
           Ok(()) => updated_payloads.push(*payload_index),
           Err(error) => {
@@ -836,49 +879,61 @@ fn apply_snapshot_updates(
         literal_text,
         range,
         ..
-      } =>
-        if let Some(replacement) = quote_togi_string(actual) {
-          inline_edits.push((
-            *payload_index,
-            site.file_index,
-            *range,
-            literal_text.clone(),
-            replacement,
-          ));
-        },
+      } => inline_edits.push((
+        *payload_index,
+        site.file_index,
+        *range,
+        literal_text.clone(),
+        quote_togi_string(actual),
+      )),
     }
   }
   let (inline_updated, inline_failed) = write_inline_edits(&inline_edits, files, origin_dir);
   updated_payloads.extend(inline_updated);
   write_failed |= inline_failed;
   let updated = updated_payloads.len();
-  // Side-channel lines never print; an updated failure's whole
-  // `FAIL` record (which may span lines when either expected or
-  // actual does) collapses to one `ok` line. The record ends at its
-  // payload line; scan back to the matching `FAIL <name>:` or
-  // `FAIL <name> (` header after the previous payload line.
-  let mut dropped: std::collections::BTreeSet<usize> =
-    payloads.iter().map(|(line_index, _)| *line_index).collect();
+  // An updated failure's whole `FAIL` record (which may span lines
+  // when either expected or actual does) collapses to one `ok`
+  // line. Payloads arrive in emission order, which is the order
+  // their `FAIL` records print, so scan forward from the previous
+  // collapsed record for the matching `FAIL <name>:` or
+  // `FAIL <name> (` header whose record (up to the next result
+  // line) carries the expected marker.
+  let is_result_line = |line: &str| {
+    line.starts_with("ok ")
+      || line.starts_with("FAIL ")
+      || line.starts_with("skip ")
+      || parse_summary(line).is_some()
+  };
+  let mut dropped: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
   let mut replacements: std::collections::BTreeMap<usize, String> =
     std::collections::BTreeMap::new();
-  for payload_index in &updated_payloads {
-    let (payload_line, payload) = &payloads[*payload_index];
-    let search_from = payloads
-      .iter()
-      .map(|(line_index, _)| *line_index)
-      .filter(|line_index| line_index < payload_line)
-      .max()
-      .map_or(0, |previous| previous + 1);
+  let mut ordered_updated = updated_payloads.clone();
+  ordered_updated.sort_unstable();
+  let mut cursor = 0usize;
+  for payload_index in &ordered_updated {
+    let payload = &payloads[*payload_index];
     let marker =
       format!("inspect failed: expected {}, got ", payload.expected).replace("\r\n", "\n");
     let fail_colon = format!("FAIL {}:", payload.name);
     let fail_paren = format!("FAIL {} (", payload.name);
-    if let Some(start) = (search_from .. *payload_line).rev().find(|&index| {
-      (lines[index].starts_with(&fail_colon) || lines[index].starts_with(&fail_paren))
-        && lines[index .. *payload_line].join("\n").contains(&marker)
-    }) {
-      replacements.insert(start, format!("ok {} (snapshot updated)", payload.name));
-      dropped.extend(start .. *payload_line);
+    let mut at = cursor;
+    while at < lines.len() {
+      if lines[at].starts_with(&fail_colon) || lines[at].starts_with(&fail_paren) {
+        let mut record_end = at + 1;
+        while record_end < lines.len() && !is_result_line(&lines[record_end]) {
+          record_end += 1;
+        }
+        if lines[at .. record_end].join("\n").contains(&marker) {
+          replacements.insert(at, format!("ok {} (snapshot updated)", payload.name));
+          dropped.extend(at .. record_end);
+          cursor = record_end;
+          break;
+        }
+        at = record_end;
+        continue;
+      }
+      at += 1;
     }
   }
   let mut out_lines: Vec<String> = Vec::new();
@@ -911,6 +966,10 @@ fn apply_snapshot_updates(
 /// `--update` runs: capture the runner output, apply snapshot
 /// updates from it, and require the completion summary — a run
 /// that exited prematurely never counts as an update success.
+#[allow(
+  clippy::too_many_arguments,
+  reason = "an update run needs the runner, package, sites, options and channel together"
+)]
 pub(super) fn run_snapshot_update(
   runner_path: &Path,
   files: &[DiskFile],
@@ -919,8 +978,11 @@ pub(super) fn run_snapshot_update(
   filter: Option<&str>,
   options: TestOptions,
   doctests: &[Doctest],
+  snapshot_channel: Option<&Path>,
 ) -> ExitCode {
-  let (code, stdout, stderr) = run_node_captured(runner_path);
+  let run = run_node_captured_timeout(runner_path, Some(options.effective_timeout()));
+  let (code, stdout, stderr) = (run.code, run.stdout, run.stderr);
+  let payloads = read_snapshot_payloads(snapshot_channel);
   if !stderr.is_empty() {
     let _ = std::io::stderr().lock().write_all(stderr.as_bytes());
   }
@@ -940,7 +1002,7 @@ pub(super) fn run_snapshot_update(
       )
     };
   let (out, updated, write_failed) =
-    apply_snapshot_updates(&stdout, sites, files, origin_dir, Some(&probe));
+    apply_snapshot_updates(&stdout, &payloads, sites, files, origin_dir, Some(&probe));
   let _ = std::io::stdout().lock().write_all(out.as_bytes());
   if write_failed {
     return ExitCode::from(2);

@@ -1,6 +1,7 @@
 use std::{
   path::{Path, PathBuf},
   process::ExitCode,
+  time::Duration,
 };
 
 use togi_cli::workspace::{
@@ -15,6 +16,7 @@ use togi_cli::workspace::{
 mod doctest;
 mod node_exec;
 mod runner;
+mod safe_write;
 mod snapshots;
 
 #[cfg(test)]
@@ -31,6 +33,13 @@ pub use runner::{render_runner, report_unhandled_test_effects};
 #[cfg(test)]
 use snapshots::build_transformed_package_with;
 pub use snapshots::{build_transformed_package, collect_snapshot_sites};
+
+/// Default per-run time limit for `sumu test` node runs (one whole
+/// suite run, or one probe/update run): long enough that no ordinary
+/// suite reaches it, short enough that a runaway test cannot hang a
+/// CI job forever. `--mutate` keeps its shorter per-mutant default
+/// (see `mutate::MUTANT_RUN_TIMEOUT`) unless `--timeout` is given.
+pub const DEFAULT_TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Options for `sumu test` beyond the target and name filter.
 #[derive(Clone, Copy, Default)]
@@ -63,6 +72,21 @@ pub struct TestOptions {
   /// Direct `process.stdout.write` is the documented residual: it
   /// is not captured and still pollutes stdout.
   pub json: bool,
+  /// Per-run wall-clock time limit for the node test runner
+  /// (`--timeout`); enforced only in this Rust process (never inside
+  /// the seeded test scheduler) and killing the runner's whole
+  /// process group. `None` selects [`DEFAULT_TEST_TIMEOUT`] (or the
+  /// shorter `--mutate` default).
+  pub timeout: Option<Duration>,
+}
+
+impl TestOptions {
+  /// The effective per-run time limit: the `--timeout` override when
+  /// given, else [`DEFAULT_TEST_TIMEOUT`]. (`--mutate` substitutes
+  /// its own shorter default when no override is given.)
+  pub fn effective_timeout(self) -> Duration {
+    self.timeout.unwrap_or(DEFAULT_TEST_TIMEOUT)
+  }
 }
 
 pub fn test_command(path: &Path, filter: Option<&str>, options: TestOptions) -> ExitCode {
@@ -350,6 +374,7 @@ mod tests {
       super::TestOptions::default(),
       &[],
       &[],
+      None,
     );
     for kept in ["./main.js", "./helper.js", "./contract.js"] {
       assert!(
