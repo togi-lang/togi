@@ -219,6 +219,33 @@ pub fn check_shadow_ts(req: &ShadowCheckRequest<'_>) -> ShadowCheckResult {
   }
 }
 
+/// The default shadow libraries when no tsconfig sets `lib` (the
+/// shadow checker reads no `target`, so a config setting only
+/// `target` takes this default too): the newest bundled numbered
+/// ES library — the greatest `lib.es<year>.d.ts` in tsrs's bundled
+/// names, so a tsrs bump widens the default without a code change —
+/// plus the DOM libraries. A stale fixed default (es2022) rejected
+/// current methods such as `Array.prototype.toSorted` (ES2023,
+/// ADR-0024) and `Object.groupBy` (ES2024).
+fn default_shadow_lib() -> Vec<String> {
+  let newest = bundled::LIB_NAMES
+    .iter()
+    .filter_map(|name| {
+      name
+        .strip_prefix("lib.es")
+        .and_then(|rest| rest.strip_suffix(".d.ts"))
+        .and_then(|digits| digits.parse::<u32>().ok())
+    })
+    .max();
+  let es = newest.map_or_else(|| "es2022".to_owned(), |year| format!("es{year}"));
+  vec![
+    es,
+    "dom".to_owned(),
+    "dom.iterable".to_owned(),
+    "dom.asynciterable".to_owned(),
+  ]
+}
+
 /// Builds a tsrs program over a virtual shadow `source` file at
 /// `root` (plus any virtual siblings) and returns the program with
 /// the bound shadow source file. Real files under `root` (the
@@ -250,15 +277,15 @@ fn build_shadow_program(
   // `root`, stopping at the filesystem root or a
   // `node_modules` boundary) overrides the hardcoded defaults for
   // `lib`, `types`, `typeRoots`, `baseUrl`, and `paths`; anything it
-  // does not set keeps the bundled `es2022`/`dom` libraries and the
-  // `@types/node` auto-discovery below.
+  // does not set keeps the bundled default libraries (see
+  // `default_shadow_lib`) and the `@types/node` auto-discovery below.
   let tsconfig = load_tsconfig(Path::new(root));
   let node_root = node_types_root(Path::new(root));
   let (types, type_roots) = shadow_types(tsconfig.as_ref(), node_root.as_deref());
   let lib = tsconfig
     .as_ref()
     .and_then(|config| config.lib.clone())
-    .unwrap_or_else(|| vec!["es2022".to_owned(), "dom".to_owned()]);
+    .unwrap_or_else(default_shadow_lib);
   let options = shadow_options(tsconfig.as_ref(), lib, types, type_roots);
   let parsed = new_parsed_command_line(
     P::new(options),

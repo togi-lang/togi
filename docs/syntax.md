@@ -999,17 +999,22 @@ calling its name. The rules:
   `(Point { x: 1, y: 2 })`.
 - A bare variant whose name is a JavaScript global — `Error`,
   `Event`, `Map`, `Response`, and the rest — is the global in
-  value position, so `Error('x')` and `new Error('x')` mean the
-  JS `Error` even when an enum in scope has an `Error` variant.
-  Declaring such a variant is fine; write it qualified
-  (`Event::Error`) to mean the variant in value position. In a
+  value position with parentheses, so `Error('x')` and
+  `new Error('x')` mean the JS `Error` even when an enum in
+  scope has an `Error` variant. Braces never mean the global:
+  `Node { left, value, right }` is the `Tree::Node` variant
+  everywhere, although `Node` is a DOM global. Declaring such a
+  variant is fine; write it qualified (`Event::Error`) to mean
+  the variant with parentheses or as a bare value. When a
+  parenthesized call does resolve to the global and a type
+  error follows, the error names the qualified form. In a
   pattern a bare name still means the variant. `new` applied to
   a togi struct or variant constructor is an error: call it
   without `new`.
 - A positional argument after a named one is an error.
 - A variant can be written qualified (`Shape::Circle { radius: 1 }`)
-  or bare (`Circle { radius: 1 }`), when the name is not a JavaScript
-  global (above). Wherever bidirectional checking knows an expected
+  or bare (`Circle { radius: 1 }`) — with braces, even when the
+  name is a JavaScript global (above). Wherever bidirectional checking knows an expected
   type — a pattern against its subject, an argument, a return
   value, an annotated `let` — the bare name resolves against it
   (ADR-0023), so two enums may share a variant name: `Circle { radius: 1 }`
@@ -1890,7 +1895,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Pipe into `match` (`expr \|> match { ... }` passes the left value as the subject); a subjectless `match` anywhere else is an error | Compiles |
 | Composition (`f >> g` is `x => g(f(x))`, binding tighter than `\|>`; a line may start with `>>`) | Compiles |
 | `_` capture: a whole-argument hole lifts the call (`add(1, _)`; a pipe fills it directly, `x \|> add(1, _)`), and a `_` inside an argument or pipe segment lifts that segment (`_.name`, `_.trim()`, `_ * 2`, `_.text >> trim`); at most one per lifted closure (`togi/multiple-captures`); no capture across a block, closure or `match` boundary, under a spread, or in `new` | Compiles |
-| `struct`, `enum`, `type` declarations; construction (braces for named fields (multi-field and single named), punning a bare field-named argument, parentheses positional for a single unnamed field, a leading spread updating a multi-field struct, an unnamed single variant field stored under `value`, constructor as a value, qualified `Shape::Circle { ... }`; a bare variant named like a JS global is the global in value position) | Compiles |
+| `struct`, `enum`, `type` declarations; construction (braces for named fields (multi-field and single named), punning a bare field-named argument, parentheses positional for a single unnamed field, a leading spread updating a multi-field struct, an unnamed single variant field stored under `value`, constructor as a value, qualified `Shape::Circle { ... }`; a bare variant named like a JS global is the global with parentheses, but the variant with braces) | Compiles |
 | `panic(message)` / `unreachable()` (inline `throw new Error(…)`; `return`/`break`/`continue` as `Never` expressions in arm and `= expr` bodies) | Compiles |
 | `Option` / `Result` construction and matching (`Some`, `None`, `Ok`, `Err`) | Compiles |
 | `Option` / `Result` methods (`.unwrapOr`, `.unwrapOrElse`, `.unwrap`, `.expect`, `.map`, `.mapErr`, `.andThen`, `.orElse`, `.isSome`, `.isNone`, `.isOk`, `.isErr`, `.ok`, `.err`, `.okOr`) | Compiles — each call is emitted inline (temporaries and conditionals, no helpers, ADR-0014); `expect`/`unwrap` panic with `throw new Error(...)` |

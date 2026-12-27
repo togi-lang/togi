@@ -101,6 +101,43 @@ fn assert_no_diagnostics(result: &togi_dts::shadow::ShadowCheckResult) {
 }
 
 #[test]
+fn newest_bundled_es_lib_is_the_default_without_tsconfig_lib() {
+  // No tsconfig at all: the newest bundled numbered ES library (plus
+  // the DOM ones) is the default, so ES2023 `toSorted` (ADR-0024)
+  // and ES2024 `Object.groupBy` check instead of being rejected
+  // against a stale es2022 default.
+  let project = TempProject::new();
+  let result = project.check_source(
+    "const xs: number[] = [3, 1, 2];\n\
+     const ys = xs.toSorted();\n\
+     const grouped = Object.groupBy([1, 2, 3], (n) => (n > 1 ? 'big' : 'small'));\n\
+     const __togi_probe_0 = ys.length + Object.keys(grouped).length;\n",
+  );
+  assert_no_diagnostics(&result);
+  assert_eq!(probe_type(&result), ProjectedType::Number);
+}
+
+#[test]
+fn newest_bundled_es_lib_is_the_default_with_tsconfig_without_lib() {
+  // A tsconfig that sets no `lib` (and no `target`) gets the same
+  // newest-bundled default.
+  let project = TempProject::new();
+  project.write(
+    "tsconfig.json",
+    "{ \"compilerOptions\": { \"strict\": true } }\n",
+  );
+  let result = project.check_source(
+    "const xs: number[] = [3, 1, 2];\n\
+     const __togi_probe_0 = xs.toSorted();\n",
+  );
+  assert_no_diagnostics(&result);
+  assert_eq!(
+    probe_type(&result),
+    ProjectedType::Array(Box::new(ProjectedType::Number))
+  );
+}
+
+#[test]
 fn builtin_string_repeat_ok() {
   let project = TempProject::new();
   let result = project.check_source("const __togi_probe_0 = 'hi'.repeat(3);\n");

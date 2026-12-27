@@ -4,8 +4,10 @@ use super::{
   ConstructorKind,
   ConstructorTarget,
   EFFECT_MISMATCH_CODE,
+  Expr,
   IssueAt,
   Item,
+  ResolvedExpr,
   TYPE_MISMATCH_CODE,
   Type,
   TypeData,
@@ -41,12 +43,49 @@ impl Checker<'_> {
     self.issues.push(TypeIssue::new(
       TYPE_MISMATCH_CODE,
       format!(
-        "expected {}, found {}",
+        "expected {}, found {}{}",
         expected.print_abbreviated(),
-        found.print_abbreviated()
+        found.print_abbreviated(),
+        self.global_variant_hint(at)
       ),
       at,
     ));
+  }
+
+  /// For a mismatch at a call whose bare callee resolved to a
+  /// JavaScript global while a variant of that name is in scope
+  /// (`Number(…)` with an `E::Number` variant): name the qualified
+  /// form the variant is written with. Empty when the callee was a
+  /// constructor, or no variant candidates were recorded for it.
+  fn global_variant_hint(&self, at: IssueAt) -> String {
+    let IssueAt::Expr(id) = at else {
+      return String::new();
+    };
+    let callee = match self.body.exprs.get(id.index()) {
+      Some(Expr::Call { callee, .. }) => *callee,
+      _ => id,
+    };
+    if matches!(
+      self.resolved_exprs.get(&callee),
+      Some(ResolvedExpr::Constructor(_))
+    ) {
+      return String::new();
+    }
+    let Some(candidates) = self.expr_candidates.get(&callee) else {
+      return String::new();
+    };
+    let Some(first) = candidates.first() else {
+      return String::new();
+    };
+    let qualified = candidates
+      .iter()
+      .map(|target| format!("`{}(…)`", qualified_variant_name(target)))
+      .collect::<Vec<_>>()
+      .join(" or ");
+    format!(
+      "; `{}(…)` resolved to the JavaScript global, not the variant — write {qualified} for the variant",
+      first.name
+    )
   }
 
   /// Appends the discard hint to a `-> ()` block-tail mismatch issued

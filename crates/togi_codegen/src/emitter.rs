@@ -466,12 +466,15 @@ impl<'a> Emitter<'a> {
   /// Parameters and pattern extractions need no such rename: they
   /// have no initializer referencing the outer binding.
   pub fn bind_let_here(&mut self, name: &str) -> String {
+    // The outer binding this initializer reads is named by its
+    // JavaScript name — the reserved-word rename included.
+    let base = togi_hir::js_binding_base(name);
     let shadowed = self
       .scopes
       .iter()
       .rev()
       .skip(1)
-      .any(|scope| scope.map.get(name).is_some_and(|js| js == name));
+      .any(|scope| scope.map.get(name).is_some_and(|js| *js == base));
     self.bind_here_inner(name, shadowed)
   }
 
@@ -484,7 +487,7 @@ impl<'a> Emitter<'a> {
   /// block expression) redeclared the same JavaScript name.
   pub fn bind_here_inner(&mut self, name: &str, shadowed_outer: bool) -> String {
     if self.scopes.is_empty() {
-      return name.to_owned();
+      return togi_hir::js_binding_base(name);
     }
     let mut taken: BTreeSet<String> = BTreeSet::new();
     for scope in self.scopes.iter().rev() {
@@ -493,18 +496,7 @@ impl<'a> Emitter<'a> {
         break;
       }
     }
-    let js = if taken.contains(name) || shadowed_outer {
-      let mut suffix = 1_u32;
-      loop {
-        let candidate = format!("{name}${suffix}");
-        if !taken.contains(&candidate) && !self.all_user_names.contains(&candidate) {
-          break candidate;
-        }
-        suffix += 1;
-      }
-    } else {
-      name.to_owned()
-    };
+    let js = togi_hir::js_binding_candidate(name, &taken, &self.all_user_names, shadowed_outer);
     let block_index = self
       .scopes
       .iter()

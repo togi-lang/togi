@@ -126,6 +126,23 @@ fn unit_block_tail_mismatch_suggests_let_underscore_discard() {
 }
 
 #[test]
+fn global_call_type_mismatch_names_the_qualified_variant() {
+  // `Number(…)` resolves to the JavaScript global even though enum
+  // `E` has a `Number` variant; the resulting type error must name
+  // the qualified variant form.
+  let diagnostics = check("enum E { Number(Int) }\nfn f() -> E = Number(1)\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")
+      && d.contains("expected E, found Number")
+      && d.contains("E::Number")),
+    "{diagnostics:?}"
+  );
+  // The qualified form itself checks cleanly.
+  let diagnostics = check("enum E { Number(Int) }\nfn f() -> E = E::Number(1)\n");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn if_without_else_in_value_position_is_rejected() {
   // S23 (#50): an `if` without `else` used as a value yields
   // `undefined` on the untaken path, so it must not type as the

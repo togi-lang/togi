@@ -160,7 +160,23 @@ impl Ctx<'_> {
       .listed_alias(&item.js_name())
       .or_else(|| self.listed_alias(&item.name))
       .map_or_else(|| item.js_name(), str::to_owned);
-    vec![self.fn_decl(item, &exported_name)]
+    // A reserved exported name cannot be a declaration name
+    // (`export function delete(…)` is invalid); declare the
+    // renamed internal name and alias the public name back,
+    // mirroring the emitted JavaScript.
+    let internal = self
+      .module_js_names
+      .get(&item.js_name())
+      .cloned()
+      .unwrap_or_else(|| togi_hir::js_binding_base(&item.js_name()));
+    if internal != exported_name && togi_hir::is_js_reserved_word(&exported_name) {
+      vec![
+        self.fn_decl(item, &internal, false),
+        format!("export {{ {internal} as {exported_name} }};"),
+      ]
+    } else {
+      vec![self.fn_decl(item, &exported_name, true)]
+    }
   }
 
   /// Declarations for non-exported local types named (transitively)
@@ -202,8 +218,14 @@ impl Ctx<'_> {
     blocks
   }
 
-  /// One exported function/method declaration.
-  pub(super) fn fn_decl(&self, item: &togi_hir::FnItem, exported_name: &str) -> String {
+  /// One exported function/method declaration (`exported` is false
+  /// for the internal-name declaration behind a reserved-word alias).
+  pub(super) fn fn_decl(
+    &self,
+    item: &togi_hir::FnItem,
+    exported_name: &str,
+    exported: bool,
+  ) -> String {
     let signature = togi_types::item_signature(self.db, self.package, self.file, item.id);
     let inferred = togi_types::infer_body(self.db, self.package, self.file, item.id);
     let mut generics: Vec<String> = Vec::new();
@@ -216,6 +238,16 @@ impl Ctx<'_> {
         generics.push(name.clone());
       }
     }
+    // Parameter names follow the emitted JavaScript: a reserved
+    // word is renamed (`package_`), avoiding the signature's other
+    // written names.
+    let source_names: std::collections::BTreeSet<String> = signature
+      .params
+      .iter()
+      .enumerate()
+      .map(|(index, param)| param_name(&param.name, index))
+      .collect();
+    let mut taken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut param_text: Vec<String> = Vec::new();
     for (index, param) in signature.params.iter().enumerate() {
       let ty = param
@@ -223,7 +255,9 @@ impl Ctx<'_> {
         .clone()
         .or_else(|| inferred.param_types.get(index).cloned())
         .unwrap_or_else(Type::unknown);
-      let name = param_name(&param.name, index);
+      let raw = param_name(&param.name, index);
+      let name = togi_hir::js_binding_candidate(&raw, &taken, &source_names, false);
+      taken.insert(name.clone());
       param_text.push(format!("{}: {}", name, self.ty(&ty, false)));
     }
     let row = togi_types::fn_effect_row(self.db, self.package, self.file, item.id);
@@ -273,8 +307,9 @@ impl Ctx<'_> {
       ""
     };
     let generator_star = if has_ctl { "*" } else { "" };
+    let export_prefix = if exported { "export " } else { "" };
     format!(
-      "{pure_prefix}export function{generator_star} {exported_name}{}({}): {ret};",
+      "{pure_prefix}{export_prefix}function{generator_star} {exported_name}{}({}): {ret};",
       generics_str(&generics),
       param_text.join(", ")
     )

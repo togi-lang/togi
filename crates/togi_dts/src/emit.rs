@@ -55,4 +55,12 @@ struct Ctx<'a> {
   jsx_alias: String,
   /// Whether a rendered signature actually referenced `Jsx`.
   jsx_used: Cell<bool>,
+  /// Every user-written name in this module (codegen's rename set).
+  all_user_names: BTreeSet<String>,
+  /// Seed module bindings (`fn` js names, import locals) mapped to
+  /// their emitted JavaScript names (reserved words renamed).
+  module_js_names: BTreeMap<String, String>,
+  /// Top-level `let` bindings mapped to their emitted JavaScript
+  /// names, in binding order (later bindings shadow earlier ones).
+  let_js_names: BTreeMap<String, String>,
 }

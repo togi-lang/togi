@@ -135,7 +135,7 @@ impl Resolver<'_> {
   /// Classifies a bare name: a lexical or module value binding wins
   /// (shadowing), then an imported/local struct, then a unique bare
   /// variant, then a JavaScript global; anything else is unresolved.
-  pub(super) fn classify_name(&mut self, id: ExprId, name: &str) {
+  pub(super) fn classify_name(&mut self, id: ExprId, name: &str, brace_fields: bool) {
     if name.is_empty() {
       return;
     }
@@ -191,8 +191,10 @@ impl Resolver<'_> {
     // A bare variant whose name is a JavaScript global resolves to the
     // global in value position (ADR-0023): `Error('x')` with an
     // `Event::Error` variant in scope is the global `Error`, and the
-    // variant must be qualified (`Event::Error`). Patterns are unaffected
-    // (they classify through `bind_pattern`/`path_pattern` below).
+    // variant must be qualified (`Event::Error`). Braces are the
+    // exception (handled below): `Error { … }` is always the variant.
+    // Patterns are unaffected (they classify through
+    // `bind_pattern`/`path_pattern` below).
     // `fetch` under a declared `Net` row is the `Net` operation
     // (ADR-0016), not the JavaScript global: handled network access
     // is refused by default in tests and bound by the entry in
@@ -204,6 +206,27 @@ impl Resolver<'_> {
       return;
     }
     if is_js_global(name) {
+      let candidates = self.env.variant_candidates(name);
+      if brace_fields {
+        // Braces after a name never mean the JavaScript global: a
+        // variant of that name in scope is the variant everywhere
+        // (`Node { … }` with a `Tree::Node` variant), whatever the
+        // DOM global of the same name. With no variant in scope the
+        // name stays the global and the caller's brace check
+        // reports it.
+        if !candidates.is_empty() {
+          self.record_expr_candidates(id, &candidates);
+          let target = candidates.into_iter().next().expect("candidates exist");
+          self.record_expr(id, ResolvedExpr::Constructor(target));
+        }
+        return;
+      }
+      if !candidates.is_empty() {
+        // Parentheses keep resolving to the global, but record the
+        // variant candidates so a resulting type error can name
+        // the qualified form (`Event::Error(…)`).
+        self.expr_candidates.push((id, candidates));
+      }
       return;
     }
     // The built-ins `panic`/`unreachable` (ADR-0013), resolved like a

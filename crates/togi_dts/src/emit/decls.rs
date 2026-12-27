@@ -225,7 +225,20 @@ impl Ctx<'_> {
         continue;
       }
       if let Some(ty) = self.let_binding_type(&specifier.name) {
-        blocks.push(format!("export const {exported}: {};", self.ty(&ty, false)));
+        let ty_text = self.ty(&ty, false);
+        if togi_hir::is_js_reserved_word(&exported) {
+          // Mirror the emitted JavaScript: declare under the
+          // renamed internal name, alias the public name back.
+          let internal = self
+            .let_js_names
+            .get(&specifier.name)
+            .cloned()
+            .unwrap_or_else(|| togi_hir::js_binding_base(&specifier.name));
+          blocks.push(format!("declare const {internal}: {ty_text};"));
+          blocks.push(format!("export {{ {internal} as {exported} }};"));
+        } else {
+          blocks.push(format!("export const {exported}: {ty_text};"));
+        }
         self.emitted.insert(exported);
       }
     }

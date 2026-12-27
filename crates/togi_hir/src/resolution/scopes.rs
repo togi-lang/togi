@@ -211,7 +211,13 @@ impl Resolver<'_> {
 
   /// Whether expression `id` is a bare variant with several candidates.
   pub(super) fn expr_is_ambiguous(&self, id: ExprId) -> bool {
-    self.expr_candidates.iter().any(|(expr, _)| *expr == id)
+    // A single stored candidate is a global-named variant a
+    // parenthesized call resolved past (for the type-error hint);
+    // ambiguity is several candidates (ADR-0023).
+    self
+      .expr_candidates
+      .iter()
+      .any(|(expr, candidates)| *expr == id && candidates.len() > 1)
   }
 
   /// The constructor `id` was classified as, if any.

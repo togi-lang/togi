@@ -55,7 +55,7 @@ impl Resolver<'_> {
     match expr {
       Expr::Name(name) => {
         let name = name.clone();
-        self.classify_name(id, &name);
+        self.classify_name(id, &name, false);
       },
       Expr::Path(segments) => {
         let segments = segments.clone();
@@ -277,7 +277,17 @@ impl Resolver<'_> {
     args: &[CallArg],
     brace_fields: bool,
   ) {
-    self.expr(callee);
+    // A braced callee classifies with the brace context (braces never
+    // mean a JavaScript global, ticket 01 item 1); every other callee
+    // goes through the ordinary expression walk.
+    match self.body.exprs.get(index_of_expr(callee)).cloned() {
+      Some(Expr::Name(name)) if brace_fields => {
+        self.depth += 1;
+        self.classify_name(callee, &name, true);
+        self.depth -= 1;
+      },
+      _ => self.expr(callee),
+    }
     // Named arguments belong to constructor calls (ADR-0021); anywhere
     // else they stay `togi/unsupported`, as lowering reported before.
     let is_ctor = self.ctor_exprs.contains(&callee);

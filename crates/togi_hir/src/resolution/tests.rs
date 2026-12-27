@@ -385,6 +385,23 @@ fn shadowing_and_distinct_names_stay_legal() {
 }
 
 #[test]
+fn brace_construction_of_js_global_named_variant_resolves_to_variant() {
+  // Braces after a name never mean the JavaScript global: `Node` is a
+  // DOM global, but `Node { … }` is the `Tree` variant everywhere.
+  let diagnostics = module_diagnostics(
+    "enum Tree {\n  Leaf,\n  Node { left: Tree, value: Int, right: Tree },\n}\n\
+     fn f(left: Tree, value: Int, right: Tree) -> Tree = Node { left, value, right }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  // A nested use in a return position is the variant too.
+  let diagnostics = module_diagnostics(
+    "enum Tree {\n  Leaf,\n  Node { left: Tree, value: Int, right: Tree },\n}\n\
+     fn f() -> Tree = Node { left: Leaf, value: 1, right: Leaf }\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn suggestions_find_close_names() {
   let candidates: BTreeSet<String> = ["message", "count", "Number"]
     .iter()

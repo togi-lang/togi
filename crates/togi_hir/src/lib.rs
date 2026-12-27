@@ -114,6 +114,7 @@ pub use crate::{
   resolved::{
     DerivedKind,
     DerivedTarget,
+    JS_RESERVED_WORDS,
     MethodTarget,
     ModuleResolution,
     NeverKind,
@@ -121,6 +122,9 @@ pub use crate::{
     ResolvedBody,
     ResolvedExpr,
     ResolvedPattern,
+    is_js_reserved_word,
+    js_binding_base,
+    js_binding_candidate,
   },
   statement::{ForIterable, IfCondition, Statement},
   type_ref::{Param, Type},

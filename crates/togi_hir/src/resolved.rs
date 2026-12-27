@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use togi_db::Diagnostic;
 
 use crate::{ConstructorTarget, ExprId, NumberConstant, PatternId, VariantPatternInfo};
@@ -8,6 +10,117 @@ use crate::{ConstructorTarget, ExprId, NumberConstant, PatternId, VariantPattern
 pub struct ModuleResolution {
   /// Resolution diagnostics, in source order.
   pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The words that cannot be a binding name in a JavaScript module.
+///
+/// The ECMAScript keywords, the future-reserved words of strict
+/// mode (including `await`, reserved in modules), and the strict-mode
+/// binding bans `eval`/`arguments`. Sorted (byte order). Contextual
+/// words that stay legal binding names in modules (`async`, `of`,
+/// `get`, `set`, …) are not in this list. Property names may still be
+/// any of these words; only bindings are renamed (ticket 01 item 2).
+pub const JS_RESERVED_WORDS: &[&str] = &[
+  "arguments",
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "eval",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "instanceof",
+  "interface",
+  "let",
+  "new",
+  "null",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "return",
+  "static",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+];
+
+/// Whether `name` cannot be a binding name in a JavaScript module.
+#[must_use]
+pub fn is_js_reserved_word(name: &str) -> bool {
+  JS_RESERVED_WORDS.binary_search(&name).is_ok()
+}
+
+/// The first-choice JavaScript name for a binding written `name`:
+/// the name itself, or `name_` when it is reserved in a module.
+#[must_use]
+pub fn js_binding_base(name: &str) -> String {
+  if is_js_reserved_word(name) {
+    format!("{name}_")
+  } else {
+    name.to_owned()
+  }
+}
+
+/// The JavaScript name a binding written `name` takes in a scope.
+///
+/// The base is [`js_binding_base`] unless that name is taken, is a
+/// name the user wrote (for a reserved base), or `force_rename`
+/// asks for a fresh name anyway (a `let` shadowing an outer binding
+/// its initializer still reads) — then the first free `name$N` (or
+/// `name_$N` for a reserved word) that no user binding uses. Shared
+/// by codegen's scopes and the `.d.ts` emitter so both agree on a
+/// module's internal names.
+#[must_use]
+pub fn js_binding_candidate(
+  name: &str,
+  taken: &BTreeSet<String>,
+  all_user_names: &BTreeSet<String>,
+  force_rename: bool,
+) -> String {
+  let reserved = is_js_reserved_word(name);
+  let base = js_binding_base(name);
+  if !(force_rename || taken.contains(&base) || reserved && all_user_names.contains(&base)) {
+    return base;
+  }
+  let mut suffix = 1_u32;
+  loop {
+    let candidate = if reserved {
+      format!("{name}_${suffix}")
+    } else {
+      format!("{name}${suffix}")
+    };
+    if !taken.contains(&candidate) && !all_user_names.contains(&candidate) {
+      break candidate;
+    }
+    suffix += 1;
+  }
 }
 
 /// A resolved method or associated function: a `Type::name` path

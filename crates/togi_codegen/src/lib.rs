@@ -441,7 +441,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
           && (fn_item.is_exported_value(&tree.tree) || listed)
           && fn_row.effects.is_empty()
           && fn_row.vars.is_empty();
-        let statement = emitter.lower_function(
+        let function_statements = emitter.lower_function(
           fn_item,
           &tree.tree,
           &with.body,
@@ -453,7 +453,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
         );
         emitter.normalize_option_return = saved_normalize;
         emitter.scopes[0] = saved;
-        statements.push(statement);
+        statements.extend(function_statements);
       },
       Item::TopLevel(top_level) => {
         emitter.set_resolved(db, file, top_level.id);

@@ -14,6 +14,7 @@ use oxc_ast::{
     BindingPattern,
     Declaration,
     Directive,
+    ExportSpecifier,
     Expression,
     FormalParameter,
     FormalParameterKind,
@@ -1110,12 +1111,44 @@ impl<'a> Emitter<'a> {
     needs_evidence: bool,
     is_gen: bool,
     pure_export: bool,
-  ) -> Statement<'a> {
+  ) -> Vec<Statement<'a>> {
     let item_map = tree_map.item(item.id);
     let span = span_of(item_map.range);
     let evidence_param = needs_evidence.then(|| self.evidence_name_after(None));
     let jsx_eligible =
       self.jsx_component_eligible(body, &body.params, body.tail, evidence_param.is_some());
+    // The declaration's JavaScript name is this function's seed
+    // binding (a reserved name is renamed there, and the export
+    // below aliases back to the public name): replay the seed binds
+    // in item order rather than looking the name up, which a
+    // parameter or a shadowing top-level `let` bound in another
+    // scope could hijack.
+    let is_test_fn = self.test_mode && item.is_test;
+    let fn_js_name = if is_test_fn {
+      format!("$test_{}", item.name)
+    } else {
+      let mut taken: BTreeSet<String> = BTreeSet::new();
+      let mut resolved = item.js_name();
+      for decl in &tree.items {
+        let names: Vec<String> = match decl {
+          Item::Function(decl) => vec![decl.js_name()],
+          Item::Import(decl) => decl
+            .bindings
+            .iter()
+            .map(|binding| binding.local.clone())
+            .collect(),
+          _ => Vec::new(),
+        };
+        for name in names {
+          let js = togi_hir::js_binding_candidate(&name, &taken, &self.all_user_names, false);
+          if decl.id() == item.id {
+            resolved.clone_from(&js);
+          }
+          taken.insert(js);
+        }
+      }
+      resolved
+    };
     self.push_scope();
     let (params, skip, destructured_params) = self.bind_and_formal_params(
       &body.params,
@@ -1134,12 +1167,6 @@ impl<'a> Emitter<'a> {
     let jsx_evidence = evidence_param.clone().unwrap_or_default();
     let saved_evidence = self.evidence.clone();
     self.evidence = evidence_param;
-    let is_test_fn = self.test_mode && item.is_test;
-    let fn_js_name = if is_test_fn {
-      format!("$test_{}", item.name)
-    } else {
-      item.js_name()
-    };
     let has_contracts =
       !body.requires.is_empty() || !body.ensures.is_empty() || !body.refinements.is_empty();
     let tco_ctx = if body_contains_await(body) || has_contracts || is_gen {
@@ -1229,11 +1256,33 @@ impl<'a> Emitter<'a> {
     if pure_export && let Declaration::FunctionDeclaration(function) = &mut declaration {
       function.pure = true;
     }
-    if item.is_exported_value(tree) || is_test_fn {
+    if item.is_exported_value(tree) && !is_test_fn && fn_js_name != item.js_name() {
+      let declaration = Statement::from(declaration);
+      // A renamed (reserved-word) export: declare under the internal
+      // name and alias the public name back (`export { delete_ as
+      // delete }`), which keeps the exported name unchanged.
+      let mut specifiers = ArenaVec::new_in(&self.builder);
+      specifiers.push(ExportSpecifier::new(
+        span,
+        self.module_export_name(span, &fn_js_name),
+        self.module_export_name(span, &item.js_name()),
+        ImportOrExportKind::Value,
+        &self.builder,
+      ));
+      vec![
+        declaration,
+        Statement::from(ModuleDeclaration::new_export_named_declaration(
+          span,
+          specifiers,
+          ImportOrExportKind::Value,
+          &self.builder,
+        )),
+      ]
+    } else if item.is_exported_value(tree) || is_test_fn {
       let export = ModuleDeclaration::new_export_declaration(span, declaration, &self.builder);
-      Statement::from(export)
+      vec![Statement::from(export)]
     } else {
-      Statement::from(declaration)
+      vec![Statement::from(declaration)]
     }
   }
 

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use togi_db::{Db, Package, SourceFile};
-use togi_hir::{Item, ItemId, ModuleItemTree};
+use togi_hir::{Expr, Item, ItemId, ModuleItemTree, Pattern};
 use togi_types::{BodyTypes, DeclKey, EffectApp, EffectRow, Type, TypeData};
 
 use super::{
@@ -42,11 +42,65 @@ impl<'a> Ctx<'a> {
       jsx_import_source,
       jsx_alias: "_TogiJsx".to_owned(),
       jsx_used: std::cell::Cell::new(false),
+      all_user_names: BTreeSet::new(),
+      module_js_names: BTreeMap::new(),
+      let_js_names: BTreeMap::new(),
     };
+    ctx.compute_module_js_names();
     ctx.collect_imports();
     ctx.jsx_alias = ctx.fresh_jsx_alias();
     ctx.compute_emitted();
     ctx
+  }
+
+  /// Simulates codegen's module scopes so declaration emission
+  /// agrees with the emitted JavaScript's internal names: seed
+  /// bindings (`fn` js names, import locals) in item order, then
+  /// top-level `let` bindings in order (see codegen's
+  /// `seed_module_scope`/`final_module_scope`). The maps key the
+  /// written name to the JavaScript name it was renamed to (a
+  /// reserved word gets its underscore form, ticket 01 item 2);
+  /// exports keep their public name through an alias in both
+  /// outputs. Top-level `let` names come from body inference, in
+  /// binding order (later bindings shadow earlier ones).
+  fn compute_module_js_names(&mut self) {
+    self.all_user_names = collect_user_names(self.db, self.file, self.tree);
+    let all = self.all_user_names.clone();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    let bind = |name: &str, taken: &mut BTreeSet<String>, map: &mut BTreeMap<String, String>| {
+      let js = togi_hir::js_binding_candidate(name, taken, &all, false);
+      taken.insert(js.clone());
+      map.insert(name.to_owned(), js);
+    };
+    let mut module_js_names: BTreeMap<String, String> = BTreeMap::new();
+    for item in &self.tree.items {
+      match item {
+        Item::Function(item) => bind(&item.js_name(), &mut taken, &mut module_js_names),
+        Item::Import(item) =>
+          for binding in &item.bindings {
+            bind(&binding.local, &mut taken, &mut module_js_names);
+          },
+        _ => {},
+      }
+    }
+    self.module_js_names = module_js_names;
+    let top_ids: Vec<ItemId> = self
+      .tree
+      .items
+      .iter()
+      .filter_map(|item| match item {
+        Item::TopLevel(item) => Some(item.id),
+        _ => None,
+      })
+      .collect();
+    let mut let_js_names: BTreeMap<String, String> = BTreeMap::new();
+    for id in top_ids {
+      let bindings = self.body_types(id).bindings.clone();
+      for binding in &bindings {
+        bind(&binding.name, &mut taken, &mut let_js_names);
+      }
+    }
+    self.let_js_names = let_js_names;
   }
 
   /// The inferred body types of `item`, memoized.
@@ -376,6 +430,64 @@ fn collect_row(row: &EffectRow, out: &mut Vec<DeclKey>, depth: usize) {
   for app in &row.effects {
     collect_app(app, out, depth);
   }
+}
+
+/// Every name the user wrote anywhere in the module (bindings,
+/// references, parameters, pattern leaves, `fn` names) — the same
+/// set codegen's scope renaming avoids, so a renamed candidate
+/// predicts the emitted internal name.
+fn collect_user_names(db: &dyn Db, file: SourceFile, tree: &ModuleItemTree) -> BTreeSet<String> {
+  let mut names = BTreeSet::new();
+  for item in &tree.items {
+    match item {
+      Item::Function(item) => {
+        names.insert(item.name.clone());
+        names.insert(item.js_name());
+      },
+      Item::Import(item) =>
+        for binding in &item.bindings {
+          names.insert(binding.local.clone());
+        },
+      Item::ExportNamed(item) =>
+        for specifier in &item.specifiers {
+          names.insert(specifier.name.clone());
+          names.insert(specifier.exported().to_owned());
+        },
+      Item::ExportAll(item) =>
+        if let Some(name) = &item.name {
+          names.insert(name.clone());
+        },
+      _ => {},
+    }
+    let with = togi_hir::function_body_with_source_map(db, file, item.id());
+    for param in &with.body.params {
+      names.insert(param.name.clone());
+    }
+    for expr in &with.body.exprs {
+      match expr {
+        Expr::Name(name) => {
+          names.insert(name.clone());
+        },
+        Expr::Closure { params, .. } =>
+          for param in params {
+            names.insert(param.name.clone());
+          },
+        _ => {},
+      }
+    }
+    for pattern in &with.body.patterns {
+      match pattern {
+        Pattern::Bind { name, .. } | Pattern::Identifier { name, .. } => {
+          names.insert(name.clone());
+        },
+        Pattern::PathVariant { segments, .. } => {
+          names.extend(segments.iter().cloned());
+        },
+        _ => {},
+      }
+    }
+  }
+  names
 }
 
 /// One effect application: its declaration plus its type arguments.

@@ -386,6 +386,17 @@ impl<'a> Emitter<'a> {
     self.variable_statement(span, VariableDeclarationKind::Let, js_name, None)
   }
 
+  /// The pre-binding temporary for a `let` named `name`: the name
+  /// itself, unless it is reserved in a JavaScript module, in which
+  /// case a fresh temporary stands in and the binding reads it back.
+  pub fn let_temp_name(&mut self, name: &str) -> String {
+    if togi_hir::is_js_reserved_word(name) {
+      self.fresh_temp()
+    } else {
+      name.to_owned()
+    }
+  }
+
   pub fn expr_statement(&self, span: Span, expr: Expression<'a>) -> Statement<'a> {
     Statement::new_expression_statement(span, expr, &self.builder)
   }
@@ -1483,11 +1494,13 @@ impl<'a> Emitter<'a> {
           let js = self.bind_let_here(&name);
           sink.push(self.variable_statement(pattern_span, kind, &js, Some(value)));
         } else if self.direct_match_let_target(body, init, &name) {
-          sink.push(self.declare_temp(init_span, &name));
-          self.assign_expr_to(init, &name, body, map, sink);
+          // A reserved name needs a fresh pre-binding temporary.
+          let temp = self.let_temp_name(&name);
+          sink.push(self.declare_temp(init_span, &temp));
+          self.assign_expr_to(init, &temp, body, map, sink);
           let js = self.bind_let_here(&name);
-          if js != name {
-            let value = self.ident_expr(init_span, &name);
+          if js != temp {
+            let value = self.ident_expr(init_span, &temp);
             let value = self.maybe_clone_collection(body, init_span, init, value);
             sink.push(self.variable_statement(pattern_span, kind, &js, Some(value)));
           } else if let Some(clone_kind) = self.collection_clone_kind(body, init) {
@@ -1495,8 +1508,8 @@ impl<'a> Emitter<'a> {
             // (possibly aliasing) result in place.
             let ty = self.expr_types.get(&init.0);
             let cloned =
-              self.clone_value_typed(init_span, ty, clone_kind, self.ident_expr(init_span, &name));
-            sink.push(self.assign_to(init_span, &name, cloned));
+              self.clone_value_typed(init_span, ty, clone_kind, self.ident_expr(init_span, &temp));
+            sink.push(self.assign_to(init_span, &temp, cloned));
           }
         } else {
           let temp = self.fresh_temp();

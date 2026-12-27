@@ -39,13 +39,21 @@ const out = items.filter(x => x > 0).map(x => add(1, x))
 const score = format(clamp(parse(raw), 0, 100))
 ```
 
-```togi
+```togi build
 // togi
 export fn add(a: Int, b: Int) -> Int = a + b
-let out = items.filter(> 0).map(add(1, _))      // operator section & `_` capture
+
+let items = [3, -1, 2]
+let out = items.filter(_ > 0).map(add(1, _))      // `_` capture
 
 // Free functions read left-to-right with `|>`:
+fn parse(s: String) -> Int = Int::from(parseInt(s)).unwrapOr(0)
+fn clamp(n: Int, lo: Int, hi: Int) -> Int =
+  if n < lo { lo } else if n > hi { hi } else { n }
+fn format(n: Int) -> String = '{n}'
+let raw = '42'
 let score = raw |> parse |> clamp(_, 0, 100) |> format
+console.log(out, score)
 ```
 
 | Concept | TypeScript | togi |
@@ -77,7 +85,7 @@ const p: Point = { x: 1, y: 2 }
 const p2: Point = { ...p, x: 5 }
 ```
 
-```togi
+```togi build
 // togi
 export struct Point { x: Number, y: Number }
 export struct UserId(String)               // zero-cost newtype (branded in .d.ts)
@@ -131,8 +139,23 @@ for (const x of xs)
   process(x)
 ```
 
-```togi
+```togi build
 // togi
+struct User { name: String }
+enum Shape {
+  Circle { radius: Number },
+  Rect { width: Number, height: Number },
+  Empty,
+}
+fn findUser(id: Int) -> Option<User> =
+  if id == 0 { None } else { Some(User { name: 'Ada' }) }
+fn process(x: Int) { console.log(x) }
+
+let n = 1
+let id = 1
+let shape = Shape::Circle { radius: 2 }
+let xs = [1, 2, 3]
+
 let label = if n > 0 { 'pos' } else { 'non-pos' }
 
 let area = match shape {
@@ -141,11 +164,15 @@ let area = match shape {
   Empty => 0,
 }
 
-let Some(user) = findUser(id) else { return None }   // refutable let-else
+fn firstUser() -> Option<String> {
+  let Some(user) = findUser(id) else { return None }   // refutable let-else
+  Some(user.name)
+}
 
-for i in 0..5 { ... }                                // exclusive; 0..=5 is inclusive
-for x in xs { ... }
+for i in 0..5 { process(i) }                         // exclusive; 0..=5 is inclusive
+for x in xs { process(x) }
 let squares = (1..=4).map(n => n * n)                // ranges are values
+console.log(label, area, squares, firstUser())
 ```
 
 ---
@@ -182,7 +209,7 @@ const loadName = async (url: string): Promise<string | undefined> => {
 }
 ```
 
-```togi
+```togi build
 // togi
 export fn loadName(url: String) -> Result<String, String> with Async + Js {
   let res = fetch(url).await.try.mapErr(_ => 'fetch failed')?
@@ -213,11 +240,12 @@ const raw: unknown = JSON.parse(text)
 const user = UserSchema.parse(raw)
 ```
 
-```togi
+```togi build
 // togi — derived nominal codec
 #[derive(Decode, Encode, Eq, Inspect)]
 export struct User { id: Int, name: String, email: Option<String> }
 
+let text = r'{"id": 1, "name": "Ada", "email": null}'
 let user: Result<User, String> = User::decode(JSON.parse(text))
 
 // togi — inline structural decode (no throwaway struct needed)
@@ -237,7 +265,7 @@ export const fetchUser = async (id: number): Promise<Response> => {
 }
 ```
 
-```togi
+```togi build
 // togi — native effects (`Async`, `Js`)
 export fn fetchUser(id: Int) -> Response with Async + Js =
   fetch('/users/{id}').await
@@ -256,7 +284,7 @@ export fn loadAll(ids: Array<Int>) -> Array<Int> with Task + Async =
 
 `spawn(() => load(1).await)` starts a task without waiting and needs no `.await`. The JavaScript entry supplies the handlers: `await loadAll([1, 2], defaultHandlers)` with `defaultHandlers` from `@togi-lang/std`; `sumu test` supplies a seeded scheduler over virtual time.
 
-```togi
+```togi build
 // togi — user-defined `fn` effect (compiles to evidence passing, no runtime)
 effect Log {
   fn log(message: String) -> ()
@@ -272,7 +300,7 @@ let out = handle greet('togi') {
 }
 ```
 
-```togi
+```togi build
 // togi — `ctl` effect with abort or one-shot `resume`
 effect Raise {
   ctl raise(msg: String) -> Never
@@ -291,7 +319,7 @@ let value = handle check(false) {
 
 Specifications are pure togi `Bool` expressions — checked by Z3 SMT (`sumu verify`) with automatic runtime assertion fallback when unproven.
 
-```togi
+```togi build
 export type NonNeg = Int where 0 <= self
 
 #[requires(valid: min <= max)]
@@ -314,7 +342,7 @@ For concurrent state machines, `@togi-lang/std` provides `exploreModel` and `exp
 
 Component props and effect rows are type-checked; `jsxImportSource` is read from the nearest `tsconfig.json` (default `react`).
 
-```togi
+```togi build
 struct Props { title: String }
 
 export fn Badge(props: Props) -> Jsx = <span>{props.title}</span>

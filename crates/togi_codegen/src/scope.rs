@@ -31,21 +31,12 @@ pub struct Scope {
 
 impl Scope {
   /// Binds `name` in this scope and returns its JavaScript name: the name
-  /// itself, unless this scope already declared it (same-scope shadowing),
-  /// in which case the first free `name$N` that no user binding uses.
+  /// itself, unless it is reserved in a JavaScript module (`name_`) or
+  /// this scope already declared it (same-scope shadowing), in which
+  /// case the first free suffixed name that no user binding uses (see
+  /// `togi_hir::js_binding_candidate`).
   pub fn bind(&mut self, name: &str, all_user_names: &BTreeSet<String>) -> String {
-    let js = if self.js_names.contains(name) {
-      let mut suffix = 1_u32;
-      loop {
-        let candidate = format!("{name}${suffix}");
-        if !self.js_names.contains(&candidate) && !all_user_names.contains(&candidate) {
-          break candidate;
-        }
-        suffix += 1;
-      }
-    } else {
-      name.to_owned()
-    };
+    let js = togi_hir::js_binding_candidate(name, &self.js_names, all_user_names, false);
     self.js_names.insert(js.clone());
     self.map.insert(name.to_owned(), js.clone());
     js
