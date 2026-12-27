@@ -702,3 +702,98 @@ fn calling_an_unbound_callee_variable_stays_effect_polymorphic() {
     "{diagnostics:?}"
   );
 }
+
+#[test]
+fn waiting_std_operations_declare_async() {
+  // ADR-0030: every `Task` operation but `spawn`, and `Net.fetch`,
+  // performs `Async`, so the call is awaited and the row says so.
+  for (row, call) in [
+    ("Task", "sleep(1)"),
+    ("Task", "all([() => 1])"),
+    ("Task", "race([() => 1])"),
+    ("Task", "allMap([1], x => x)"),
+    ("Net", "Net::fetch('data:,x')"),
+  ] {
+    let awaited = check(&format!(
+      "export fn f() -> () with {row} + Async {{\n  let _ = {call}.await\n}}\n"
+    ));
+    assert!(awaited.is_empty(), "{call}: {awaited:?}");
+    let bare = check(&format!(
+      "export fn f() -> () with {row} + Async {{\n  let _ = {call}\n}}\n"
+    ));
+    assert!(
+      bare.iter().any(|d| d.contains("togi/missing-await")),
+      "{call}: {bare:?}"
+    );
+    let undeclared = check(&format!(
+      "export fn f() -> () with {row} {{\n  let _ = {call}.await\n}}\n"
+    ));
+    assert!(
+      undeclared
+        .iter()
+        .any(|d| d.contains("togi/missing-effects") && d.contains("Async")),
+      "{call}: {undeclared:?}"
+    );
+  }
+}
+
+#[test]
+fn spawn_keeps_the_async_of_its_task() {
+  // ADR-0030: the task's `Async` stops at `spawn`; its other effects
+  // reach the caller, and there is nothing to await.
+  let diagnostics = check(
+    "fn load() with Task + Async + Js {\n  sleep(1).await\n  console.log('x')\n}\n\
+     export fn named() -> () with Task + Js = spawn(load)\n\
+     export fn arrow() -> () with Task + Js = spawn(() => load().await)\n\
+     export fn sync() -> () with Task = spawn(() => 1)\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  let diagnostics = check(
+    "fn load() with Task + Async + Js {\n  sleep(1).await\n  console.log('x')\n}\n\
+     export fn f() -> () with Task = spawn(load)\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Js") && !d.contains("Async")),
+    "{diagnostics:?}"
+  );
+  let diagnostics = check("export fn f() -> () with Task + Async {\n  spawn(() => 1).await\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needless-await")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn ctl_closure_passed_to_a_task_operation_is_rejected() {
+  for call in [
+    "spawn(risky)",
+    "all([risky]).await",
+    "race([risky]).await",
+    "allMap([1], x => raise('q')).await",
+  ] {
+    let diagnostics = check(&format!(
+      "effect Raise {{ ctl raise(message: String) -> Int }}\n\
+       fn risky() -> Int with Raise = raise('x')\n\
+       export fn f() -> () with Task + Async + Raise {{\n  let _ = {call}\n}}\n"
+    ));
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/effect-mismatch")
+          && d.contains("ctl effect `Raise`")
+          && d.contains("Task::")),
+      "{call}: {diagnostics:?}"
+    );
+  }
+  let diagnostics = check(
+    "effect Raise { ctl raise(message: String) -> Int }\n\
+     fn risky() -> Int with Raise = raise('x')\n\
+     export fn f() -> Array<Int> with Task + Async =\n\
+       all([() => handle risky() { raise(_) => 1 }]).await\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

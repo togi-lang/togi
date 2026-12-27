@@ -46,14 +46,14 @@ fn rendered_two_files(lib: &str, main: &str) -> String {
 #[test]
 fn fetch_under_alias_row_type_checks_as_net() {
   let source = "effect App = Net + Async + Js\n\
-                fn f() -> String with App { fetch('data:,x') }\n";
+                fn f() -> String with App { fetch('data:,x').await }\n";
   let found = diagnostics(source);
   assert!(found.is_empty(), "{}", rendered(source));
 }
 
 #[test]
 fn inner_fn_with_net_checks_clean_inside_js_fn() {
-  let source = "fn outer() -> String with Js {\n  fn inner() -> String with Net = fetch('data:,x')\n  'y'\n}\n";
+  let source = "fn outer() -> String with Js {\n  fn inner() -> String with Net + Async = fetch('data:,x').await\n  'y'\n}\n";
   let found = diagnostics(source);
   assert!(found.is_empty(), "{}", rendered(source));
 }

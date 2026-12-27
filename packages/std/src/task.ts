@@ -1,3 +1,5 @@
+import { createSeededRandom } from './random'
+
 /**
  * A unit of work a {@link TaskHandler} runs. It receives the task's abort
  * signal so cooperative tasks can stop early when cancelled; the argument
@@ -7,9 +9,10 @@ export type TaskFunction<T> = (signal: AbortSignal) => Promise<T> | T
 
 /** A handle to a task started by {@link TaskHandler.spawn}. */
 export interface TaskHandle<T> {
+  /** Aborts the task's signal and gives up on its outcome. */
   cancel: () => void
-  join: () => T
-  /** Legacy async view of the outcome (already settled by `join` time). */
+  /** Waits for the task's outcome; the same promise as {@link promise}. */
+  join: () => Promise<T>
   readonly promise: Promise<T>
   readonly signal: AbortSignal
 }
@@ -17,18 +20,21 @@ export interface TaskHandle<T> {
 /**
  * The `Task` effect operations (ADR-0030): `spawn`/`all`/`allMap`/`race`/`sleep`, plus spawn's `join` handle.
  *
- * Handlers are synchronous and deterministic, matching the togi
- * signatures (results are values, never `Promise`s): tasks run one at
- * a time in input order, and `sleep` advances a virtual clock instead
- * of waiting in real time. A task closure returning a thenable fails
- * loudly rather than leaking a `Promise` where a value was typed.
+ * A task closure may be plain or `async`. Every operation that waits
+ * returns a promise; `spawn` starts its task and returns at once.
  */
 export interface TaskHandler {
-  all: <T>(tasks: readonly TaskFunction<T>[]) => T[]
-  allMap: <A, B>(items: readonly A[], f: (item: A) => B | Promise<B>) => B[]
-  join: <T>(handle: TaskHandle<T>) => T
-  race: <T>(tasks: readonly TaskFunction<T>[]) => T
-  sleep: (ms: number) => void
+  /** Results in input order; rejects with the first failure. */
+  all: <T>(tasks: readonly TaskFunction<T>[]) => Promise<T[]>
+  /** As {@link TaskHandler.all} over `f(item)`. */
+  allMap: <A, B>(items: readonly A[], f: (item: A) => B | Promise<B>) => Promise<B[]>
+  join: <T>(handle: TaskHandle<T>) => Promise<T>
+  /**
+   * The first task to succeed. When every task fails it rejects with
+   * the first task's error, and with a `RangeError` for no tasks.
+   */
+  race: <T>(tasks: readonly TaskFunction<T>[]) => Promise<T>
+  sleep: (ms: number) => Promise<void>
   spawn: <T>(task: TaskFunction<T>) => TaskHandle<T>
 }
 
@@ -39,357 +45,308 @@ const assertSleepMs = (ms: number): void => {
   throw new RangeError(`sleep: ms must be finite and >= 0, got ${ms}`)
 }
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> =>
-  value !== null
-  && (typeof value === 'object' || typeof value === 'function')
-  && typeof (value as { then?: unknown }).then === 'function'
+/** Starts `task` now; a synchronous throw becomes a rejection. */
+const startTask = async <T>(task: TaskFunction<T>, signal: AbortSignal): Promise<T> => task(signal)
 
-interface UnsupportedTaskError extends Error {
-  unsupportedTaskAsync: true
-}
-
-const unsupportedTaskError = (): UnsupportedTaskError => {
-  const error = new Error(
-    'Task: async closures are not supported (a Task closure returned a thenable); '
-    + 'Task handlers are synchronous — handle the async work elsewhere',
-  ) as UnsupportedTaskError
-  error.unsupportedTaskAsync = true
-  return error
-}
-
-const isUnsupportedTaskError = (error: unknown): error is UnsupportedTaskError =>
-  typeof error === 'object' && error !== null
-  && (error as { unsupportedTaskAsync?: unknown }).unsupportedTaskAsync === true
-
-/**
- * Runs one task closure synchronously. A thenable result is discarded
- * (its rejection swallowed so it cannot crash the process as an
- * unhandled rejection) and reported with the unsupported-async error.
- */
-const runSyncTask = <T>(task: () => Promise<T> | T): T => {
-  const result = task()
-  if (isThenable(result)) {
-    result.then(() => undefined, () => undefined)
-    throw unsupportedTaskError()
-  }
-  return result
-}
-
-const runSyncFunction = <T>(task: TaskFunction<T>): T => {
-  const controller = new AbortController()
-  // eslint-disable-next-line ts/promise-function-async
-  return runSyncTask(() => task(controller.signal))
-}
-
-/** Outcome of a spawned task that ran to completion (or threw). */
-type Outcome<T> = { error: unknown, ok: false } | { ok: true, value: T }
-
-const spawnTask = <T>(task: TaskFunction<T>): TaskHandle<T> => {
-  const controller = new AbortController()
-  let outcome: Outcome<T>
+const firstSuccess = async <T>(tasks: readonly Promise<T>[]): Promise<T> => {
   try {
-    // eslint-disable-next-line ts/promise-function-async
-    outcome = { ok: true, value: runSyncTask(() => task(controller.signal)) }
+    return await Promise.any(tasks)
   }
   catch (error) {
-    // An async closure fails loudly from `spawn` itself (as in the
-    // `sumu test` runner); a synchronous throw is captured on the
-    // handle, so an unjoined spawn failure does not by itself fail
-    // the caller — joiners still observe it.
-    if (isUnsupportedTaskError(error)) {
-      throw error
-    }
-    outcome = { error, ok: false }
-  }
-  const promise: Promise<T> = outcome.ok
-    ? Promise.resolve(outcome.value)
-    : Promise.reject(outcome.error)
-  // A spawned task nobody joins must not crash the process as an
-  // unhandled rejection; joiners still observe the failure.
-  void promise.catch(() => undefined)
-
-  return {
-    cancel: () => {
-      controller.abort()
-    },
-    join: () => {
-      if (outcome.ok) {
-        return outcome.value
-      }
-      throw outcome.error
-    },
-    promise,
-    signal: controller.signal,
+    throw error instanceof AggregateError ? error.errors[0] : error
   }
 }
 
+const assertRaceTasks = (tasks: readonly unknown[]): void => {
+  if (tasks.length > 0) {
+    return
+  }
+  throw new RangeError('race: at least one task is required')
+}
+
+/** The longest delay `setTimeout` accepts; a longer one would fire at once. */
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+const waitMs = async (ms: number): Promise<void> => {
+  let remaining = ms
+  do {
+    const step = Math.min(remaining, MAX_TIMEOUT_MS)
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, step)
+      void timer
+    })
+    remaining -= step
+  } while (remaining > 0)
+}
+
 /**
- * Creates a synchronous, deterministic {@link TaskHandler}. `sleep`
- * advances the handler's virtual clock (and `options.onSleep`, used
- * to wire a clock so `sleep` is visible to `Clock.now()`).
+ * Creates a {@link TaskHandler} over the JavaScript event loop: tasks
+ * start in input order before any is awaited, and `sleep` waits in real
+ * time. The rejection of a spawned task that nobody joins or cancels is
+ * left unhandled on purpose, so the host reports it like any other
+ * unhandled rejection (Node prints it and exits with code 1).
+ *
+ * `options.onSleep` links a virtual clock: when a sleep ends it receives
+ * the time that sleep adds beyond the sleeps that already ended, so two
+ * concurrent 50 ms sleeps move the clock by 50 ms, not 100.
  */
 export const createTaskHandler = (
   options: { onSleep?: (ms: number) => void } = {},
 ): TaskHandler => {
+  let elapsed = 0
+  const start = async <T>(task: TaskFunction<T>): Promise<T> =>
+    startTask(task, new AbortController().signal)
   return {
-    all: tasks => tasks.map(task => runSyncFunction(task)),
-    // Mapping in input order preserves that order in the results.
-    // eslint-disable-next-line ts/promise-function-async
-    allMap: (items, f) => items.map(item => runSyncTask(() => f(item))),
-    join: handle => handle.join(),
-    race: (tasks) => {
-      if (tasks.length === 0) {
-        throw new RangeError('race: at least one task is required')
-      }
-      let firstError: unknown
-      let hasError = false
-      for (const task of tasks) {
-        try {
-          return runSyncFunction(task)
-        }
-        catch (error) {
-          if (isUnsupportedTaskError(error)) {
-            throw error
-          }
-          if (!hasError) {
-            hasError = true
-            firstError = error
-          }
-        }
-      }
-      throw firstError
+    all: async tasks => Promise.all(tasks.map(start)),
+    allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
+    join: async handle => handle.join(),
+    race: async (tasks) => {
+      assertRaceTasks(tasks)
+      return firstSuccess(tasks.map(start))
     },
-    sleep: (ms) => {
+    sleep: async (ms) => {
       assertSleepMs(ms)
-      options.onSleep?.(ms)
+      const due = elapsed + ms
+      await waitMs(ms)
+      if (due > elapsed) {
+        const advanced = due - elapsed
+        elapsed = due
+        options.onSleep?.(advanced)
+      }
     },
-    spawn: spawnTask,
+    spawn: (task) => {
+      const controller = new AbortController()
+      const promise = startTask(task, controller.signal)
+      return {
+        cancel: () => {
+          controller.abort()
+          void promise.catch(() => undefined)
+        },
+        // Not `async`: a wrapper promise nobody awaits would be a
+        // second unhandled rejection for the same failure.
+        // eslint-disable-next-line ts/promise-function-async
+        join: () => promise,
+        promise,
+        signal: controller.signal,
+      }
+    },
   }
 }
 
-/** The default {@link TaskHandler}: synchronous and deterministic (see {@link createTaskHandler}). */
+/** The default {@link TaskHandler}, on the event loop (see {@link createTaskHandler}). */
 export const taskHandler: TaskHandler = createTaskHandler()
 
 /**
- * A deterministic, cancellable {@link TaskHandler} for tests. Spawned tasks
- * do not run until they are joined or {@link TestTaskHandler.runAll} runs
- * them, and queued tasks then run one at a time in spawn order, so every
- * interleaving is reproducible. Execution itself is synchronous, with
- * the same thenable rejection as the default handler.
+ * A deterministic, cancellable {@link TaskHandler} for tests: a scheduler
+ * over virtual time. Starting a task and waking a sleeper are events; the
+ * scheduler runs one event at a time, lets everything it unblocked settle,
+ * then takes the next. No real time passes: virtual time jumps to the
+ * earliest event. A spawned task therefore has not run when `spawn`
+ * returns, and starts as soon as the caller waits.
  */
 export interface TestTaskHandler extends TaskHandler {
   cancelAll: () => void
   readonly handler: TaskHandler
-  /** Number of spawned tasks that have not started yet. */
+  /** Number of tasks that have not started yet. */
   readonly pending: number
-  runAll: () => void
+  /**
+   * Runs until no event is left, then rejects with the first failure of
+   * a spawned task that nobody joined or cancelled, if any.
+   */
+  runAll: () => Promise<void>
+}
+
+/** One thing the test scheduler can run once virtual time reaches `due`. */
+interface SchedulerEvent {
+  due: number
+  run: () => void
 }
 
 /**
- * Creates the deterministic test task handler. `all` runs its tasks one at
- * a time in array order and cancels the rest on the first failure;
- * `race` runs tasks in order and returns the first success, throwing the
- * first error when every task fails (and a `RangeError` for no tasks).
- * `options.onSleep`, when given, is called with each validated sleep
- * duration (used by `createTestHandlers` to advance its fake clock).
+ * The event queue behind {@link createTestTaskHandler}. `setImmediate` is
+ * not a timer: it only yields until the promise jobs of the last event
+ * have drained.
+ */
+const createScheduler = (options: {
+  onAdvance?: (ms: number) => void
+  pick: (count: number) => number
+}) => {
+  const events: SchedulerEvent[] = []
+  let idleWaiters: (() => void)[] = []
+  let now = 0
+  let active = false
+
+  const step = (): void => {
+    if (events.length === 0) {
+      active = false
+      const waiters = idleWaiters
+      idleWaiters = []
+      for (const resolve of waiters) {
+        resolve()
+      }
+      return
+    }
+    const due = events.reduce((least, event) => Math.min(least, event.due), Infinity)
+    const ready = events.filter(event => event.due === due)
+    const chosen = ready[options.pick(ready.length)]
+    events.splice(events.indexOf(chosen), 1)
+    if (due > now) {
+      const advanced = due - now
+      now = due
+      options.onAdvance?.(advanced)
+    }
+    chosen.run()
+    setImmediate(step)
+  }
+
+  const activate = (): void => {
+    if (active) {
+      return
+    }
+    active = true
+    setImmediate(step)
+  }
+
+  return {
+    /** Queues `run` for `delayMs` from now; returns its removal. */
+    add: (delayMs: number, run: () => void): () => void => {
+      const event: SchedulerEvent = { due: now + delayMs, run }
+      events.push(event)
+      activate()
+      return () => {
+        const index = events.indexOf(event)
+        if (index >= 0) {
+          events.splice(index, 1)
+        }
+      }
+    },
+    idle: async (): Promise<void> => new Promise<void>((resolve) => {
+      idleWaiters.push(resolve)
+      activate()
+    }),
+  }
+}
+
+/**
+ * Creates the deterministic test task handler (see {@link TestTaskHandler}).
+ * `options.seed` chooses among events due at the same virtual time: one
+ * seed always replays one interleaving, and different seeds try different
+ * ones. Without a seed, such events run in the order they were queued.
+ * `all` cancels the tasks that have not started on the first failure, and
+ * `race` does so on the first success. `options.onSleep` is called with
+ * each step virtual time takes (`createTestHandlers` advances its fake
+ * clock with it).
  */
 export const createTestTaskHandler = (
-  options: { onSleep?: (ms: number) => void } = {},
+  options: { onSleep?: (ms: number) => void, seed?: number | string } = {},
 ): TestTaskHandler => {
   interface Entry {
-    controller: AbortController
-    outcome?: Outcome<unknown>
-    reject: (reason: unknown) => void
-    resolve: (value: unknown) => void
-    state: 'queued' | 'running' | 'settled'
-    task: TaskFunction<unknown>
+    cancel: () => void
+    /** A failure somebody else is responsible for. */
+    observed: boolean
   }
 
-  const queue: Entry[] = []
-  const entries = new WeakMap<TaskHandle<unknown>, Entry>()
+  // Hashed with a prefix, so the scheduler does not mirror the draws of
+  // a `Random` handler with the same seed.
+  const random = options.seed === undefined
+    ? undefined
+    : createSeededRandom(`task-scheduler:${options.seed}`)
+  const scheduler = createScheduler({
+    onAdvance: options.onSleep,
+    pick: count => random === undefined || count === 1 ? 0 : random.randomInt(0, count - 1),
+  })
+  const queued = new Set<Entry>()
+  let failures: { entry: Entry, error: unknown }[] = []
 
-  const dequeue = (entry: Entry): void => {
-    const index = queue.indexOf(entry)
-    if (index >= 0) {
-      queue.splice(index, 1)
-    }
-  }
-
-  const finish = (entry: Entry, outcome: Outcome<unknown>): void => {
-    dequeue(entry)
-    entry.state = 'settled'
-    entry.outcome = outcome
-    if (outcome.ok) {
-      entry.resolve(outcome.value)
-    }
-    else {
-      entry.reject(outcome.error)
-    }
-  }
-
-  const cancelEntry = (entry: Entry): void => {
-    if (entry.state === 'settled') {
-      return
-    }
-    entry.controller.abort()
-    if (entry.state === 'queued') {
-      finish(entry, { error: entry.controller.signal.reason, ok: false })
-    }
-  }
-
-  const runEntry = (entry: Entry): void => {
-    if (entry.state !== 'queued') {
-      return
-    }
-    dequeue(entry)
-    entry.state = 'running'
-    try {
-      const value = runSyncTask(() => entry.task(entry.controller.signal))
-      finish(entry, { ok: true, value })
-    }
-    catch (error) {
-      finish(entry, { error, ok: false })
-    }
-  }
-
-  const joinEntry = <T>(handle: TaskHandle<T>): T => {
-    const entry = entries.get(handle)
-    if (entry === undefined) {
-      return handle.join()
-    }
-    runEntry(entry)
-    if (entry.outcome?.ok) {
-      // The erased entry outcome originates from this spawn's
-      // `TaskFunction<T>`, so narrowing back is safe.
-      return entry.outcome.value as T
-    }
-    throw entry.outcome?.error
-  }
-
-  const spawnEntry = <T>(task: TaskFunction<T>): TaskHandle<T> => {
+  const enqueue = <T>(task: TaskFunction<T>, observed: boolean): TaskHandle<T> => {
     const controller = new AbortController()
-    let resolvePromise: ((value: T) => void) | undefined
-    let rejectPromise: ((reason: unknown) => void) | undefined
-    const promise = new Promise<T>((resolve, reject) => {
-      resolvePromise = resolve
-      rejectPromise = reject
+    const { promise, reject, resolve } = Promise.withResolvers<T>()
+    const entry: Entry = { cancel: () => controller.abort(), observed }
+    const removeEvent = scheduler.add(0, () => {
+      queued.delete(entry)
+      startTask(task, controller.signal).then(resolve, reject)
     })
-    void promise.catch(() => undefined)
-    const entry: Entry = {
-      controller,
-      reject: reason => rejectPromise?.(reason),
-      // The erased entry resolves with `unknown`; the value originates
-      // from this spawn's `TaskFunction<T>`, so narrowing back is safe.
-      resolve: value => resolvePromise?.(value as T),
-      state: 'queued',
-      task,
+    entry.cancel = () => {
+      entry.observed = true
+      controller.abort()
+      if (queued.delete(entry)) {
+        removeEvent()
+        reject(controller.signal.reason)
+      }
     }
-    const handle: TaskHandle<T> = {
-      cancel: () => {
-        cancelEntry(entry)
+    queued.add(entry)
+    // Reported by `runAll`, not as an unhandled rejection.
+    promise.catch((error: unknown) => {
+      failures.push({ entry, error })
+    })
+    return {
+      cancel: entry.cancel,
+      join: async () => {
+        entry.observed = true
+        return promise
       },
-      join: () => joinEntry(handle),
       promise,
       signal: controller.signal,
     }
-    entries.set(handle, entry)
-    queue.push(entry)
-    return handle
   }
 
-  const allEntries = <T>(tasks: readonly TaskFunction<T>[]): T[] => {
-    const handles = tasks.map(task => spawnEntry(task))
+  const cancelHandles = (handles: readonly TaskHandle<unknown>[]): void => {
+    for (const handle of handles) {
+      handle.cancel()
+    }
+  }
+
+  const all = async <T>(tasks: readonly TaskFunction<T>[]): Promise<T[]> => {
+    const handles = tasks.map(task => enqueue(task, true))
     try {
-      return handles.map(handle => joinEntry(handle))
+      return await Promise.all(handles.map(async handle => handle.promise))
     }
     catch (error) {
-      for (const handle of handles) {
-        handle.cancel()
-      }
+      cancelHandles(handles)
       throw error
     }
   }
 
-  // Sequential in input order, so the results preserve that order
-  // under the seeded scheduler (ADR-0030/0032).
-  const allMapEntries = <A, B>(
-    items: readonly A[],
-    f: (item: A) => B | Promise<B>,
-  // eslint-disable-next-line ts/promise-function-async
-  ): B[] => allEntries(items.map(item => () => f(item)))
-
-  const raceEntries = <T>(tasks: readonly TaskFunction<T>[]): T => {
-    if (tasks.length === 0) {
-      throw new RangeError('race: at least one task is required')
-    }
-    const handles = tasks.map(task => spawnEntry(task))
-    let firstError: unknown
-    let hasError = false
-    try {
-      for (const handle of handles) {
-        try {
-          return joinEntry(handle)
-        }
-        catch (error) {
-          if (isUnsupportedTaskError(error)) {
-            throw error
-          }
-          if (!hasError) {
-            hasError = true
-            firstError = error
-          }
-        }
-      }
-      throw firstError
-    }
-    finally {
-      for (const handle of handles) {
-        handle.cancel()
-      }
-    }
-  }
-
   const handler: TaskHandler = {
-    all: allEntries,
-    allMap: allMapEntries,
-    join: joinEntry,
-    race: raceEntries,
-    // Virtual time: a seeded sleep elapses instantly, in the order
-    // the sequential scheduler reaches it. When wired to a clock
-    // (see `createTestHandlers`), it also advances that clock by the
-    // slept amount — the same elapsed-time semantics as the `sumu
-    // test` runner — so `Clock.now()` reads measure the sleep.
-    sleep: (ms) => {
-      assertSleepMs(ms)
-      options.onSleep?.(ms)
+    all,
+    allMap: async (items, f) => all(items.map(item => async () => f(item))),
+    join: async handle => handle.join(),
+    race: async (tasks) => {
+      assertRaceTasks(tasks)
+      const handles = tasks.map(task => enqueue(task, true))
+      try {
+        return await firstSuccess(handles.map(async handle => handle.promise))
+      }
+      finally {
+        cancelHandles(handles)
+      }
     },
-    spawn: spawnEntry,
+    sleep: async (ms) => {
+      assertSleepMs(ms)
+      await new Promise<void>((resolve) => {
+        scheduler.add(ms, resolve)
+      })
+    },
+    spawn: task => enqueue(task, false),
   }
 
   return {
     ...handler,
     cancelAll: () => {
-      while (queue.length > 0) {
-        cancelEntry(queue[0])
+      for (const entry of queued) {
+        entry.cancel()
       }
     },
     handler,
     get pending() {
-      return queue.length
+      return queued.size
     },
-    runAll: () => {
-      let firstError: unknown
-      let hasError = false
-      while (queue.length > 0) {
-        const entry = queue[0]
-        runEntry(entry)
-        if (entry.outcome && !entry.outcome.ok && !hasError) {
-          hasError = true
-          firstError = entry.outcome.error
-        }
-      }
-      if (hasError) {
-        throw firstError
+    runAll: async () => {
+      await scheduler.idle()
+      const failure = failures.find(({ entry }) => !entry.observed)
+      failures = []
+      if (failure !== undefined) {
+        throw failure.error
       }
     },
   }

@@ -235,7 +235,7 @@ fn test_std_net_refuses_by_default() {
   write(
     &dir,
     "net.tg",
-    "#[test]\nfn netRefuses() with Net { fetch('https://example.invalid/data') }\n",
+    "#[test]\nfn netRefuses() with Net + Async { fetch('https://example.invalid/data').await }\n",
   );
   let (status, stdout, stderr) = run_sumu_test(&dir, &dir.join("net.tg"));
   assert_eq!(
@@ -261,7 +261,7 @@ fn test_std_net_refuses_under_alias_row() {
     "net.tg",
     "effect App = Net + Async + Js\n\n\
      #[test]\n\
-     fn t() with App { inspect(fetch('data:text/plain,leak'), 'refused') }\n",
+     fn t() with App { inspect(fetch('data:text/plain,leak').await, 'refused') }\n",
   );
   let (status, stdout, stderr) = run_sumu_test(&dir, &dir.join("net.tg"));
   assert_eq!(
@@ -285,9 +285,9 @@ fn test_std_task_allmap_preserves_order() {
   write(
     &dir,
     "order.tg",
-    "fn loadUser(id: Int) -> Int with Task {\n  sleep(10)\n  id\n}\n\n\
+    "fn loadUser(id: Int) -> Int with Task + Async {\n  sleep(10).await\n  id\n}\n\n\
      #[test]\n\
-     fn preservesOrder() with Task {\n  let r = allMap([3, 1, 2], loadUser)\n  inspect(r[0], '3')\n  inspect(r[1], '1')\n  inspect(r[2], '2')\n}\n",
+     fn preservesOrder() with Task + Async {\n  let r = allMap([3, 1, 2], loadUser).await\n  inspect(r[0], '3')\n  inspect(r[1], '1')\n  inspect(r[2], '2')\n}\n",
   );
   let (status, stdout, stderr) = run_sumu_test(&dir, &dir.join("order.tg"));
   assert_eq!(
@@ -298,7 +298,7 @@ fn test_std_task_allmap_preserves_order() {
 }
 
 #[test]
-fn test_std_task_async_closure_fails_loudly() {
+fn test_std_task_accepts_async_closures() {
   if !has_node() {
     eprintln!("skipping std-effect test-runner test: no node on PATH");
     return;
@@ -307,23 +307,19 @@ fn test_std_task_async_closure_fails_loudly() {
   write(
     &dir,
     "async.tg",
-    "fn loadUser(id: Int) -> Promise<Int> = new Promise(resolve => resolve(id))\n\n\
+    "fn loadUser(id: Int) -> Int with Async + Js = Promise.resolve(id).await\n\n\
      #[test]\n\
-     fn asyncAllMap() with Task + Js {\n  let r = allMap([3, 1], loadUser)\n  inspect(r[0], '3')\n}\n",
+     fn asyncClosures() with Task + Async + Js {\n\
+       let r = allMap([3, 1], loadUser).await\n\
+       inspect(r[0], '3')\n\
+       let s = all([() => loadUser(5).await, () => 6]).await\n\
+       inspect(s[0] + s[1], '11')\n\
+       inspect(race([() => loadUser(7).await]).await, '7')\n\
+     }\n",
   );
   let (status, stdout, stderr) = run_sumu_test(&dir, &dir.join("async.tg"));
-  assert_eq!(
-    status, 1,
-    "an async closure via allMap must fail, got:\n{stdout}\n{stderr}"
-  );
-  assert!(
-    stdout.contains("async closures are not supported"),
-    "the failure must name the unsupported async closure, got:\n{stdout}"
-  );
-  assert!(
-    !stdout.contains("[object Promise]"),
-    "the failure must not be a silent wrong value from a Promise, got:\n{stdout}"
-  );
+  assert_eq!(status, 0, "got:\n{stdout}\n{stderr}");
+  assert!(stdout.contains("1 passed"), "{stdout}");
 }
 
 #[test]
@@ -336,7 +332,7 @@ fn test_std_task_unjoined_spawn_failure_does_not_fail_test() {
   write(
     &dir,
     "spawn.tg",
-    "fn failing() with Task {\n  sleep(-1)\n}\n\n\
+    "fn failing() with Task + Async {\n  sleep(-1).await\n}\n\n\
      #[test]\n\
      fn unjoinedSpawn() with Task {\n  spawn(failing)\n  inspect('ok', 'ok')\n}\n",
   );
@@ -346,6 +342,79 @@ fn test_std_task_unjoined_spawn_failure_does_not_fail_test() {
     "an unjoined spawn failure must not fail the test, got:\n{stdout}\n{stderr}"
   );
   assert!(stdout.contains("ok unjoinedSpawn"), "{stdout}");
+  assert!(
+    stderr.contains("test unjoinedSpawn: a spawned task failed: sleep: ms must be finite"),
+    "the failure must still be reported, got:\n{stderr}"
+  );
+}
+
+#[test]
+fn test_std_task_runs_in_virtual_time() {
+  if !has_node() {
+    eprintln!("skipping std-effect test-runner test: no node on PATH");
+    return;
+  }
+  let dir = root("std-task-virtual");
+  write(
+    &dir,
+    "virtual.tg",
+    "fn after(ms: Int) -> Int with Task + Async {\n  sleep(ms).await\n  ms\n}\n\n\
+     #[test]\n\
+     fn hour() with Task + Clock + Async {\n\
+       let start = now()\n\
+       let all = allMap([3600000, 1000], after).await\n\
+       inspect(all[0], '3600000')\n\
+       inspect(now() - start, '3600000')\n\
+       let first = race([() => after(50).await, () => after(10).await]).await\n\
+       inspect(first, '10')\n\
+       inspect(now() - start, '3600010')\n\
+     }\n\n\
+     #[test]\n\
+     fn pollerDoesNotKeepTheTestAlive() with Task {\n\
+       spawn(() => { while true { sleep(1).await } })\n\
+     }\n",
+  );
+  let (status, stdout, stderr) = run_sumu_test(&dir, &dir.join("virtual.tg"));
+  assert_eq!(status, 0, "got:\n{stdout}\n{stderr}");
+  assert!(stdout.contains("2 passed"), "{stdout}");
+}
+
+#[test]
+fn test_std_task_seed_replays_one_interleaving() {
+  if !has_node() {
+    eprintln!("skipping std-effect test-runner test: no node on PATH");
+    return;
+  }
+  let dir = root("std-task-seed");
+  write(
+    &dir,
+    "order.tg",
+    "fn step(name: String) with Task + Async + Js {\n\
+       console.log('{name}1')\n\
+       sleep(10).await\n\
+       console.log('{name}2')\n\
+     }\n\n\
+     #[test]\n\
+     fn order() with Task + Async + Js {\n\
+       let _ = allMap(['a', 'b', 'c', 'd'], step).await\n\
+     }\n",
+  );
+  let target = dir.join("order.tg");
+  let run = |seed: &str| -> String {
+    let (status, stdout, stderr) =
+      run_sumu(&dir, &["test", target.to_str().unwrap(), "--seed", seed]);
+    assert_eq!(status, 0, "seed {seed}, got:\n{stdout}\n{stderr}");
+    stdout
+  };
+  let seeds = ["0", "1", "2", "3"];
+  let first: Vec<String> = seeds.iter().map(|seed| run(seed)).collect();
+  let again: Vec<String> = seeds.iter().map(|seed| run(seed)).collect();
+  assert_eq!(first, again, "one seed must replay one interleaving");
+  assert!(
+    first.iter().any(|output| *output != first[0]),
+    "different seeds must try different interleavings, got:\n{}",
+    first[0]
+  );
 }
 
 #[test]

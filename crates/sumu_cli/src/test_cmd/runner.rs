@@ -87,16 +87,42 @@ pub fn report_unhandled_test_effects(
 /// the replayed case is used unchanged, so handler draws reproduce
 /// the original run exactly),
 /// `Net` refusing by default, `Clock`/`Task` on a virtual clock the
-/// seeded scheduler advances in `sleep`, and `Console` captured.
-/// The handlers are synchronous: `Task` runs its closures one at a
-/// time in input order, so `allMap` preserves that order. A closure
-/// returning a thenable (an async closure the sync signatures admit)
-/// fails the test loudly instead of leaking a `Promise` where a value
-/// was typed; `spawn` instead captures a synchronous throw like the
-/// production `spawnTask`, so an unjoined spawn failure does not by
-/// itself fail the test. Test functions whose rows need no evidence
+/// seeded scheduler advances, and `Console` captured.
+/// `Task` mirrors `packages/std`'s `createTestTaskHandler`: starting
+/// a task and waking a sleeper are events, one runs at a time, the
+/// seed chooses among events due at the same virtual time, and
+/// virtual time jumps to the next one (no timers; `setImmediate`
+/// only yields until the promise jobs have drained). When the test
+/// function ends, `sumuInvoke` lets the spawned tasks that are ready
+/// at the current virtual time run and drops later wake-ups. The
+/// failure of a spawned task does not by itself fail the test; it is
+/// reported on stderr. Test functions whose rows need no evidence
 /// ignore the extra argument.
-const STD_HANDLERS_JS: &str = r"function sumuMakeStdHandlers(seedText, ignoreSeedOption) {
+const STD_HANDLERS_JS: &str = r"const sumuFinish = Symbol('sumuFinish');
+async function sumuInvoke(fn, args, handlers, report) {
+  try {
+    return await fn(...args, handlers);
+  } finally {
+    const failures = await handlers[sumuFinish]();
+    if (report) {
+      for (const error of failures) {
+        const message = error && error.message ? error.message : String(error);
+        process.stderr.write('sumu: ' + sumuCurrentTest + ': a spawned task failed: ' + message + '\n');
+      }
+    }
+  }
+}
+function sumuRandomSource(seed) {
+  let state = seed === 0 ? 0x9e3779b9 : seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function sumuMakeStdHandlers(seedText, ignoreSeedOption) {
   const encoder = new TextEncoder();
   let hash = 0xcbf29ce484222325n;
   for (const byte of encoder.encode(seedText)) {
@@ -113,33 +139,59 @@ const STD_HANDLERS_JS: &str = r"function sumuMakeStdHandlers(seedText, ignoreSee
       hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
     }
   }
-  let state = Number(hash & 0xffffffffn) >>> 0;
-  if (state === 0) { state = 0x9e3779b9; }
-  const nextRandom = () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const nextRandom = sumuRandomSource(Number(hash & 0xffffffffn));
+  // The scheduler draws from its own sequence, so running tasks does
+  // not change what `Random` yields.
+  const nextChoice = sumuRandomSource(Number(hash >> 32n));
   let virtualNow = 0;
   const consoleEntries = [];
-  const isThenable = value => value !== null
-    && (typeof value === 'object' || typeof value === 'function')
-    && typeof value.then === 'function';
-  const unsupportedTaskError = () => {
-    const error = new Error('Task: async closures are not supported by the sumu test runner (a Task closure returned a thenable); handle the async work inside the test or use the production handlers');
-    error.sumuUnsupportedTask = true;
-    return error;
-  };
-  const runSyncTask = task => {
-    const result = task();
-    if (isThenable(result)) {
-      result.then(() => {}, () => {});
-      throw unsupportedTaskError();
+  const events = [];
+  let idle = null;
+  let active = false;
+  let finishing = false;
+  let finished = false;
+  const step = () => {
+    let due = Infinity;
+    for (const event of events) { due = Math.min(due, event.due); }
+    if (events.length === 0 || (finishing && due > virtualNow)) {
+      active = false;
+      if (idle !== null) { idle(); }
+      return;
     }
-    return result;
+    const ready = events.filter(event => event.due === due);
+    const chosen = ready[ready.length === 1 ? 0 : Math.floor(nextChoice() * ready.length)];
+    events.splice(events.indexOf(chosen), 1);
+    virtualNow = due;
+    chosen.run();
+    setImmediate(step);
   };
+  const activate = () => {
+    if (!active) { active = true; setImmediate(step); }
+  };
+  const addEvent = (delay, run) => {
+    const event = { due: virtualNow + delay, run };
+    if (!finished) { events.push(event); activate(); }
+    return () => {
+      const index = events.indexOf(event);
+      if (index >= 0) { events.splice(index, 1); }
+    };
+  };
+  const startTask = task => {
+    let cancel;
+    const promise = new Promise((resolve, reject) => {
+      cancel = addEvent(0, () => { (async () => task())().then(resolve, reject); });
+    });
+    return { cancel, promise };
+  };
+  const runTasks = async (tasks, settle) => {
+    const started = tasks.map(startTask);
+    try {
+      return await settle(started.map(entry => entry.promise));
+    } finally {
+      for (const entry of started) { entry.cancel(); }
+    }
+  };
+  const spawnFailures = [];
   return {
     Clock: { now: () => virtualNow },
     Console: {
@@ -158,41 +210,36 @@ const STD_HANDLERS_JS: &str = r"function sumuMakeStdHandlers(seedText, ignoreSee
       },
     },
     Net: {
-      fetch: url => {
+      fetch: async url => {
         throw new Error('Net effect refused: sumu test supplies no network handler (fetch not available): ' + url);
       },
     },
     Task: {
-      sleep: ms => {
+      sleep: async ms => {
         if (!Number.isFinite(ms) || ms < 0) {
           throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
         }
-        virtualNow += ms;
+        await new Promise(resolve => { addEvent(ms, resolve); });
       },
       spawn: task => {
-        try {
-          runSyncTask(task);
-        } catch (error) {
-          if (error && error.sumuUnsupportedTask) { throw error; }
-          // Captured like the production `spawnTask`: the failure is
-          // held on the (here unjoined, sync-signature) handle, so an
-          // unjoined spawn failure must not fail the test by itself.
-        }
+        startTask(task).promise.catch(error => { spawnFailures.push(error); });
       },
-      all: tasks => tasks.map(task => runSyncTask(task)),
-      race: tasks => {
+      all: tasks => runTasks(tasks, promises => Promise.all(promises)),
+      race: async tasks => {
         if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
-        let firstError;
-        let hasError = false;
-        for (const task of tasks) {
-          try { return runSyncTask(task); } catch (error) {
-            if (error && error.sumuUnsupportedTask) { throw error; }
-            if (!hasError) { hasError = true; firstError = error; }
-          }
+        try {
+          return await runTasks(tasks, promises => Promise.any(promises));
+        } catch (error) {
+          throw error instanceof AggregateError ? error.errors[0] : error;
         }
-        throw firstError;
       },
-      allMap: (items, f) => items.map(item => runSyncTask(() => f(item))),
+      allMap: (items, f) => runTasks(items.map(item => () => f(item)), promises => Promise.all(promises)),
+    },
+    [sumuFinish]: async () => {
+      finishing = true;
+      if (active) { await new Promise(resolve => { idle = resolve; }); }
+      finished = true;
+      return spawnFailures;
     },
   };
 }
@@ -272,7 +319,7 @@ function sumuIsPreconditionSkip(message, fnName) {
 }
 async function sumuTrialOutcome(fn, args, makeHandlers, kind, fnName) {
   try {
-    const result = await fn(...args, makeHandlers());
+    const result = await sumuInvoke(fn, args, makeHandlers(), false);
     return { failed: kind === 'bool' && result === false, message: null };
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
@@ -758,7 +805,7 @@ pub(super) fn render_runner_with_doctest_skips(
            let caseFailed = false;\n\
            for (let i = 0; i < meta.cases.length; i += 1) {{\n\
              try {{\n\
-               const result = await fn(...meta.cases[i], sumuCaseHandlers(testName, i, meta.cases.length));\n\
+               const result = await sumuInvoke(fn, meta.cases[i], sumuCaseHandlers(testName, i, meta.cases.length), true);\n\
                 if (meta.bool && result === false) {{\n\
                   failed += 1;\n\
                   caseFailed = true;\n\
@@ -804,7 +851,7 @@ pub(super) fn render_runner_with_doctest_skips(
          sumuCurrentTest = 'test ' + testName;\n\
          sumuBeginCapture();\n\
          try {{\n\
-           await fn(sumuCaseHandlers(testName, 0, 1));\n\
+           await sumuInvoke(fn, [], sumuCaseHandlers(testName, 0, 1), true);\n\
             if (jsonMode) {{ sumuPushResult({{ name: testName, status: 'passed' }}); }} else {{ console.log(`ok ${{testName}}`); }}\n\
            passed += 1;\n\
          }} catch (error) {{\n\
@@ -831,7 +878,7 @@ pub(super) fn render_runner_with_doctest_skips(
        sumuBeginCapture();\n\
        for (let i = 0; i < meta.cases.length; i += 1) {{\n\
          try {{\n\
-           await fn(...meta.cases[i], sumuCaseHandlers(meta.name, i, meta.cases.length));\n\
+           await sumuInvoke(fn, meta.cases[i], sumuCaseHandlers(meta.name, i, meta.cases.length), true);\n\
            ran += 1;\n\
          }} catch (error) {{\n\
            const message = error && error.message ? error.message : String(error);\n\

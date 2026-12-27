@@ -88,6 +88,7 @@ impl<'a> Checker<'a> {
       pending_async: BTreeSet::new(),
       fn_clause_trackers: Vec::new(),
       fn_clause_checks: BTreeMap::new(),
+      task_calls: Vec::new(),
       call_rows: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
@@ -164,6 +165,7 @@ impl<'a> Checker<'a> {
       pending_async: BTreeSet::new(),
       fn_clause_trackers: Vec::new(),
       fn_clause_checks: BTreeMap::new(),
+      task_calls: Vec::new(),
       call_rows: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
@@ -1190,6 +1192,7 @@ impl<'a> Checker<'a> {
     for check in std::mem::take(&mut self.fn_clause_checks).into_values() {
       self.check_fn_clause_effects(check);
     }
+    self.check_task_closure_rows();
     for id in std::mem::take(&mut self.pending_async) {
       self.issues.push(TypeIssue::new(
         MISSING_AWAIT_CODE,

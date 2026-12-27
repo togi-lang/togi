@@ -497,3 +497,24 @@ fn s7_58_ctl_effect_function_is_a_generator_in_dts() {
     "ctl-performing function must be a generator declaration, got:\n{dts}"
   );
 }
+
+#[test]
+fn waiting_std_operations_return_promises() {
+  // ADR-0030: every `Task` operation but `spawn`, and `Net.fetch`,
+  // declares `Async`; closures may be plain or async.
+  let text = emit(
+    "export fn f() -> () with Task + Net + Async {\n  sleep(1).await\n  let _ = Net::fetch('x').await\n}\n",
+    &[],
+  )
+  .expect("module emits a .d.ts");
+  for needle in [
+    "fetch(url: string): Promise<string>;",
+    "sleep(ms: number): Promise<void>;",
+    "all<T>(tasks: Array<() => Promise<T> | T>): Promise<Array<T>>;",
+    "race<T>(tasks: Array<() => Promise<T> | T>): Promise<T>;",
+    "f: (item: A) => Promise<B> | B): Promise<Array<B>>;",
+    "spawn<T>(task: () => Promise<T> | T): void;",
+  ] {
+    assert!(text.contains(needle), "missing {needle} in:\n{text}");
+  }
+}

@@ -1648,6 +1648,82 @@ console.log(JSON.stringify(handle shoutAll(['Di', 'Ed']) {
 }))
 ```
 
+### Standard effects
+
+Five effects are in scope without an import: `Clock` (`now`),
+`Console` (`log`, `warn`, `error`), `Net` (`fetch`), `Random`
+(`randomInt`) and `Task`. `Net.fetch` and every `Task` operation
+except `spawn` wait, so they declare `Async` and are called with
+`.await`. `Task` takes closures, never promises, and starts all
+of them before it waits for any (ADR-0030):
+
+```text
+fn all<T, e>(tasks: Array<fn() -> T with e>) -> Array<T> with Task + Async + e
+fn allMap<A, B, e>(items: Array<A>, f: fn(A) -> B with e) -> Array<B> with Task + Async + e
+fn race<T, e>(tasks: Array<fn() -> T with e>) -> T with Task + Async + e
+fn sleep(ms: Number) -> () with Task + Async
+fn spawn<e>(task: fn() -> () with Async + e) -> () with Task + e
+```
+
+`spawn` returns without waiting, so the `Async` of its task is
+not added to the caller's row. A closure that performs a `ctl`
+effect cannot be passed to a `Task` operation
+(`togi/effect-mismatch`); handle the effect inside the closure.
+
+```togi build
+fn load(id: Int) -> Int with Task + Async {
+  sleep(50).await
+  id * 10
+}
+
+export fn main() -> Int with Task + Async + Js {
+  spawn(() => console.log('started'))
+  let loaded = allMap([1, 2], load).await
+  let pair = all([() => load(3).await, () => 4]).await
+  loaded.length + pair[0]
+}
+```
+
+These effects cannot be performed at top level, and a `handle`
+cannot name their operations. A program gets their handlers from
+the JavaScript that calls it: export the entry function, and
+pass it `defaultHandlers` from `@togi-lang/std` as the last
+argument.
+
+```js
+// start.js, next to the built main.js
+import { defaultHandlers } from '@togi-lang/std'
+
+import { main } from './main.js'
+
+console.log(await main(defaultHandlers))
+```
+
+An entry that also performs `Net` needs a handler that reaches
+the network, which replaces the default with a spread, as in
+`main({ ...defaultHandlers, Net: { fetch: async url => (await fetch(url)).text() } })`.
+The default handlers behave as follows:
+
+- `Task` runs on the event loop, and `sleep` waits in real time.
+  A spawned task that fails is an unhandled promise rejection,
+  which Node prints before it exits with code 1.
+- `Clock` starts at the current time and advances only when a
+  `sleep` ends.
+- `Net` refuses every request, so a program that needs the
+  network installs its own handler, as above.
+
+The `sumu` commands supply handlers themselves:
+
+- `sumu test` passes each test a seeded scheduler over virtual
+  time: `sleep` takes no real time, and the seed chooses the
+  order of tasks that are ready at the same moment, so `--seed`
+  replays one order. When the test function returns, spawned
+  tasks that are ready still run, but no more virtual time
+  passes. A failed spawned task is reported on stderr and does
+  not fail the test.
+- `sumu run --record` and `--replay` supply handlers like the
+  defaults to top-level code too. Plain `sumu run` supplies none.
+
 ## `unsafe` and `as`
 
 `unsafe { ... }` is a block that takes responsibility for what the

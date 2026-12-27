@@ -98,14 +98,14 @@ fn record_replay_covers_clock_and_task_sleep_in_order() {
   write(
     &dir,
     "m.tg",
-    "export fn main2() -> () with Task + Random + Clock + Js {\n\
-     \x20 sleep(10)\n\
+    "export fn main2() -> () with Task + Random + Clock + Async + Js {\n\
+     \x20 sleep(10).await\n\
      \x20 console.log(randomInt(0, 100))\n\
      \x20 console.log(now() > 0)\n\
-     \x20 let xs = allMap([1, 2, 3], x => randomInt(0, x))\n\
+     \x20 let xs = allMap([1, 2, 3], x => randomInt(0, x)).await\n\
      \x20 console.log(xs.length)\n\
      }\n\
-     main2()\n",
+     main2().await\n",
   );
   let trace = dir.join("trace.jsonl");
   let trace_text = trace.to_string_lossy().into_owned();
@@ -135,6 +135,110 @@ fn record_replay_covers_clock_and_task_sleep_in_order() {
   assert_eq!(
     replay_stdout, stdout,
     "replay stdout differs from the recorded run"
+  );
+}
+
+#[test]
+fn concurrent_tasks_overlap_and_replay_in_the_recorded_order() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("concurrent");
+  write(
+    &dir,
+    "m.tg",
+    "fn nap(ms: Int) -> Int with Task + Random + Async + Js {\n\
+       sleep(ms).await\n\
+       console.log('woke {ms}')\n\
+       randomInt(0, 1000000)\n\
+     }\n\
+     spawn(() => nap(80).await)\n\
+     let wall = performance.now()\n\
+     let pair = all([() => nap(50).await, () => nap(50).await]).await\n\
+     console.error(performance.now() - wall)\n\
+     console.log(pair[0], pair[1])\n\
+     console.log(race([() => nap(30).await, () => nap(5).await]).await)\n\
+     console.log(allMap([20, 1], nap).await.length)\n",
+  );
+  let trace = dir.join("trace.jsonl");
+  let trace_text = trace.to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+
+  // A loaded machine can delay a timer past the bound, so a slow run
+  // is recorded again; tasks run one after another never pass.
+  let mut stdout = String::new();
+  let mut took = f64::INFINITY;
+  for _ in 0 .. 3 {
+    let (status, recorded_stdout, stderr) =
+      run_sumu(&dir, &["run", "--record", &trace_text, &prog_text]);
+    assert_eq!(
+      status, 0,
+      "recording run failed:\n{recorded_stdout}\n{stderr}"
+    );
+    stdout = recorded_stdout;
+    took = stderr.trim().parse().expect("the elapsed time of `all`");
+    if took < 90.0 {
+      break;
+    }
+  }
+  assert!(
+    (45.0 .. 90.0).contains(&took),
+    "two 50 ms tasks must overlap, took {took} ms"
+  );
+
+  let (status, replay_stdout, stderr) =
+    run_sumu(&dir, &["run", "--replay", &trace_text, &prog_text]);
+  assert_eq!(status, 0, "replay run failed:\n{replay_stdout}\n{stderr}");
+  assert_eq!(
+    replay_stdout, stdout,
+    "replay stdout differs from the recorded run"
+  );
+}
+
+#[test]
+fn failed_spawned_task_is_an_unhandled_rejection() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("spawn-failure");
+  write(
+    &dir,
+    "m.tg",
+    "spawn(() => { sleep(5).await\n  panic('lost task') })\nconsole.log('main done')\n",
+  );
+  let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  let (status, stdout, stderr) = run_sumu(&dir, &["run", "--record", &trace_text, &prog_text]);
+  assert_eq!(status, 1, "got:\n{stdout}\n{stderr}");
+  assert_eq!(stdout, "main done\n");
+  assert!(stderr.contains("lost task"), "got:\n{stderr}");
+}
+
+#[test]
+fn replay_of_a_sleep_whose_turn_never_comes_fails_loudly() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("stuck-sleep");
+  write(
+    &dir,
+    "m.tg",
+    "console.log(randomInt(0, 100))\nsleep(1).await\n",
+  );
+  let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
+  let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
+  let (status, _stdout, stderr) = run_sumu(&dir, &["run", "--record", &trace_text, &prog_text]);
+  assert_eq!(status, 0, "recording run failed:\n{stderr}");
+  write(&dir, "other.tg", "sleep(1).await\n");
+  let other_text = dir.join("other.tg").to_string_lossy().into_owned();
+  let (status, _stdout, stderr) = run_sumu(&dir, &["run", "--replay", &trace_text, &other_text]);
+  assert_eq!(status, 1, "got:\n{stderr}");
+  assert!(
+    stderr.contains("replay divergence") && stderr.contains("waiting for Task.sleep([1])"),
+    "got:\n{stderr}"
   );
 }
 
@@ -203,8 +307,7 @@ fn record_mode_sleep_advances_clock_like_production() {
   // at first use and advanced by sleeps, exactly like
   // `@togi-lang/std`'s `defaultHandlers` — not a live `Date.now()`
   // per `now()` call with inert sleep. So `sleep(50)` then
-  // `now() - start` measures the slept amount (50), even though no
-  // real time elapses while the virtual sleep runs.
+  // `now() - start` measures exactly the slept amount (50).
   if !has_node() {
     eprintln!("skipping record/replay virtual-clock test: no node on PATH");
     return;
@@ -214,7 +317,7 @@ fn record_mode_sleep_advances_clock_like_production() {
     &dir,
     "m.tg",
     "let start = now()\n\
-     sleep(50)\n\
+     sleep(50).await\n\
      console.log(now() - start >= 50)\n\
      console.log(now() - start)\n",
   );

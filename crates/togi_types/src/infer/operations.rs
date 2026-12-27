@@ -4,6 +4,7 @@ use super::{
   Checker,
   DeclKey,
   DeclOrigin,
+  EFFECT_MISMATCH_CODE,
   EffectApp,
   EffectRow,
   EffectVar,
@@ -19,6 +20,7 @@ use super::{
   TypeData,
   TypeIssue,
   effect_decl,
+  helpers::native_async_app,
   local_decl,
 };
 
@@ -28,93 +30,71 @@ impl Checker<'_> {
   /// names mirror `STD_EFFECTS` in `togi_hir` resolution. The `Task`
   /// combinators are generic exactly as ADR-0030 writes them: the
   /// closure's row is a fresh row variable the argument binds, and
-  /// the performed row is `Task` joined with it.
+  /// the performed row is `Task` joined with it. Every operation that
+  /// waits (all of `Task` but `spawn`, and `Net.fetch`) also performs
+  /// `Async`, so its call is awaited.
   pub(super) fn std_operation_type(&mut self, target: &OperationTarget) -> Option<Type> {
     let app = EffectApp {
       decl: DeclKey::core(target.effect.clone()),
       name: target.effect.clone(),
       args: Vec::new(),
     };
+    let row = |effects: Vec<EffectApp>, vars: Vec<EffectVar>| EffectRow { effects, vars };
     let plain = |params: Vec<Type>, ret: Type| {
-      Some(Type::function_with_effects(params, ret, EffectRow {
-        effects: vec![app.clone()],
-        vars: Vec::new(),
-      }))
+      Some(Type::function_with_effects(
+        params,
+        ret,
+        row(vec![app.clone()], Vec::new()),
+      ))
+    };
+    let waiting = |params: Vec<Type>, ret: Type, vars: Vec<EffectVar>| {
+      Some(Type::function_with_effects(
+        params,
+        ret,
+        row(vec![app.clone(), native_async_app()], vars),
+      ))
     };
     match (target.effect.as_str(), target.operation.as_str()) {
       ("Clock", "now") => plain(vec![], Type::number()),
       ("Console", "log" | "error" | "warn") => plain(vec![Type::string()], Type::unit()),
-      ("Net", "fetch") => plain(vec![Type::string()], Type::string()),
+      ("Net", "fetch") => waiting(vec![Type::string()], Type::string(), Vec::new()),
       ("Random", "randomInt") => plain(vec![Type::int(), Type::int()], Type::int()),
-      ("Task", "sleep") => plain(vec![Type::number()], Type::unit()),
+      ("Task", "sleep") => waiting(vec![Type::number()], Type::unit(), Vec::new()),
       ("Task", "spawn") => {
         // ADR-0030 writes the closure as returning `()`, but a
         // generic result (discarded) accepts that as the `()` case
-        // and the common `spawn(() => loadUser(0))` shape besides;
-        // `spawn` itself still returns `()`.
+        // and the common `spawn(() => loadUser(0).await)` shape
+        // besides; `spawn` itself still returns `()`. The closure's
+        // `Async` is named by the parameter rather than bound into
+        // `e`: nothing waits for the task, so it stops here.
         let t = self.fresh();
-        let e = self.fresh_row_var();
-        let task = Type::function_with_effects(vec![], t, EffectRow {
-          effects: Vec::new(),
-          vars: vec![EffectVar::Var(e)],
-        });
+        let e = EffectVar::Var(self.fresh_row_var());
+        let task =
+          Type::function_with_effects(vec![], t, row(vec![native_async_app()], vec![e.clone()]));
         Some(Type::function_with_effects(
           vec![task],
           Type::unit(),
-          EffectRow {
-            effects: vec![app],
-            vars: vec![EffectVar::Var(e)],
-          },
+          row(vec![app], vec![e]),
         ))
       },
-      ("Task", "all") => {
+      ("Task", "all" | "race") => {
         let t = self.fresh();
-        let e = self.fresh_row_var();
-        let task = Type::function_with_effects(vec![], t.clone(), EffectRow {
-          effects: Vec::new(),
-          vars: vec![EffectVar::Var(e)],
-        });
-        Some(Type::function_with_effects(
-          vec![Type::array(task)],
-          Type::array(t),
-          EffectRow {
-            effects: vec![app],
-            vars: vec![EffectVar::Var(e)],
-          },
-        ))
-      },
-      ("Task", "race") => {
-        let t = self.fresh();
-        let e = self.fresh_row_var();
-        let task = Type::function_with_effects(vec![], t.clone(), EffectRow {
-          effects: Vec::new(),
-          vars: vec![EffectVar::Var(e)],
-        });
-        Some(Type::function_with_effects(
-          vec![Type::array(task)],
-          t,
-          EffectRow {
-            effects: vec![app],
-            vars: vec![EffectVar::Var(e)],
-          },
-        ))
+        let e = EffectVar::Var(self.fresh_row_var());
+        let task = Type::function_with_effects(vec![], t.clone(), row(Vec::new(), vec![e.clone()]));
+        let ret = if target.operation == "all" {
+          Type::array(t)
+        } else {
+          t
+        };
+        waiting(vec![Type::array(task)], ret, vec![e])
       },
       ("Task", "allMap") => {
         let a = self.fresh();
         let b = self.fresh();
-        let e = self.fresh_row_var();
-        let f = Type::function_with_effects(vec![a.clone()], b.clone(), EffectRow {
-          effects: Vec::new(),
-          vars: vec![EffectVar::Var(e)],
-        });
-        Some(Type::function_with_effects(
-          vec![Type::array(a), f],
-          Type::array(b),
-          EffectRow {
-            effects: vec![app],
-            vars: vec![EffectVar::Var(e)],
-          },
-        ))
+        let e = EffectVar::Var(self.fresh_row_var());
+        let f =
+          Type::function_with_effects(vec![a.clone()], b.clone(), row(Vec::new(), vec![e.clone()]));
+        waiting(vec![Type::array(a), f], Type::array(b), vec![e])
       },
       _ => None,
     }
@@ -216,7 +196,46 @@ impl Checker<'_> {
     {
       self.record_handled_op_call(&decl, &target.operation, arg_refs);
     }
+    if target.module == "core"
+      && target.effect == "Task"
+      && let Some(row) = fn_ty.effect_row()
+    {
+      self
+        .task_calls
+        .push((call_id, target.operation.clone(), row));
+    }
     self.apply_function(call_id, callee, &fn_ty, arg_refs, None)
+  }
+
+  /// Rejects a `Task` operation whose closures perform a `ctl` effect
+  /// (ADR-0030): the handler calls a closure as a plain or `async`
+  /// function and cannot drive its generator frames. Run once the
+  /// whole body is inferred, when the closure's row is known; the
+  /// operation's own row holds only `Task` and `Async` beside it.
+  pub(super) fn check_task_closure_rows(&mut self) {
+    for (call_id, operation, row) in std::mem::take(&mut self.task_calls) {
+      let ctl_names: Vec<String> = self
+        .resolve_row(&row)
+        .effects
+        .iter()
+        .filter(|app| {
+          !app.is_native() && crate::signatures::effect_has_ctl(self.db, self.package, &app.decl)
+        })
+        .map(|app| format!("`{}`", app.name))
+        .collect();
+      if !ctl_names.is_empty() {
+        self.issues.push(TypeIssue::new(
+          EFFECT_MISMATCH_CODE,
+          format!(
+            "a closure performing ctl effect{} {} cannot be passed to `Task::{operation}`: \
+             its handler cannot drive generator frames; handle the effect inside the closure",
+            if ctl_names.len() == 1 { "" } else { "s" },
+            ctl_names.join(", ")
+          ),
+          IssueAt::Expr(call_id),
+        ));
+      }
+    }
   }
 
   /// Every effect in scope (local and imported) whose declaration is

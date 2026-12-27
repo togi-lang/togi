@@ -1,4 +1,4 @@
-import type { TraceEntry } from '../src'
+import type { RecordableHandlers, TraceEntry } from '../src'
 
 import { describe, expect, it } from 'vitest'
 
@@ -10,9 +10,9 @@ import {
   createSeededRandom,
   createTaskHandler,
   createTraceCursor,
+  defaultHandlers,
   formatTraceEntry,
   parseTrace,
-
   wrapRecordingHandlers,
   wrapRecordingTaskHandler,
 } from '../src'
@@ -39,7 +39,7 @@ describe('recording wrappers', () => {
       entry => entries.push(entry),
     )
     expect(recordingClock.now()).toBe(1000)
-    recordingTask.sleep(25)
+    await recordingTask.sleep(25)
     await recordingClock.sleep(0)
     expect(recordingClock.now()).toBe(1025)
     expect(entries).toEqual([
@@ -57,27 +57,27 @@ describe('recording wrappers', () => {
     expect(entries).toEqual([])
   })
 
-  it('wrapRecordingHandlers passes Console and compound Task ops through', () => {
+  it('wrapRecordingHandlers passes Console and compound Task ops through', async () => {
     const entries: TraceEntry[] = []
     const clock = createFakeClock(7)
     const handlers = wrapRecordingHandlers(
       {
         Clock: clock.handler,
         Console: { error: () => undefined, log: () => undefined, warn: () => undefined },
-        Net: { fetch: () => { throw new Error('refused') } },
+        Net: { fetch: async () => { throw new Error('refused') } },
         Random: createSeededRandom(3).handler,
         Task: createTaskHandler({ onSleep: ms => clock.advance(ms) }),
       },
       entry => entries.push(entry),
     )
-    const results = handlers.Task.allMap([1, 2], value => handlers.Random.randomInt(0, value))
+    const results = await handlers.Task.allMap([1, 2], value => handlers.Random.randomInt(0, value))
     expect(results).toHaveLength(2)
     // Only the Random calls the closures performed are recorded.
     expect(entries.map(entry => `${entry.effect}.${entry.op}`)).toEqual([
       'Random.randomInt',
       'Random.randomInt',
     ])
-    expect(() => handlers.Net.fetch('https://example.invalid/')).toThrow(/refused/)
+    await expect(handlers.Net.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
   })
 })
 
@@ -102,7 +102,7 @@ describe('trace format', () => {
 })
 
 describe('replaying handlers', () => {
-  const recordedRun = (): { entries: TraceEntry[], outputs: number[] } => {
+  const recordedRun = async (): Promise<{ entries: TraceEntry[], outputs: number[] }> => {
     const entries: TraceEntry[] = []
     const clock = createFakeClock(500)
     const sink = (entry: TraceEntry): void => {
@@ -114,20 +114,20 @@ describe('replaying handlers', () => {
       createTaskHandler({ onSleep: ms => clock.advance(ms) }),
       sink,
     )
-    const program = (): number[] => [
+    const program = async (): Promise<number[]> => [
       random.randomInt(0, 100),
-      task.sleep(30) === undefined ? recordingClock.now() : -1,
+      await task.sleep(30) === undefined ? recordingClock.now() : -1,
       random.randomInt(0, 100),
     ]
-    return { entries, outputs: program() }
+    return { entries, outputs: await program() }
   }
 
-  it('reproduces a recorded run from the trace alone', () => {
-    const { entries, outputs } = recordedRun()
+  it('reproduces a recorded run from the trace alone', async () => {
+    const { entries, outputs } = await recordedRun()
     const replay = createReplayingHandlers(parseTrace(entries.map(formatTraceEntry).join('\n')))
     const replayed = [
       replay.handlers.Random.randomInt(0, 100),
-      replay.handlers.Task.sleep(30) === undefined ? replay.handlers.Clock.now() : -1,
+      await replay.handlers.Task.sleep(30) === undefined ? replay.handlers.Clock.now() : -1,
       replay.handlers.Random.randomInt(0, 100),
     ]
     expect(replayed).toEqual(outputs)
@@ -135,8 +135,8 @@ describe('replaying handlers', () => {
     expect(() => replay.assertExhausted()).not.toThrow()
   })
 
-  it('fails loudly on a divergent call instead of fabricating a value', () => {
-    const { entries } = recordedRun()
+  it('fails loudly on a divergent call instead of fabricating a value', async () => {
+    const { entries } = await recordedRun()
     const replay = createReplayingHandlers(entries)
     expect(() => replay.handlers.Random.randomInt(0, 999)).toThrow(/replay divergence/)
     expect(() => replay.handlers.Clock.now()).toThrow(/replay divergence/)
@@ -150,13 +150,42 @@ describe('replaying handlers', () => {
     expect(() => leftover.assertExhausted()).toThrow(/unconsumed/)
   })
 
-  it('runs Task closures against the cursor so inner calls replay in order', () => {
-    const { entries, outputs } = recordedRun()
+  it('runs Task closures against the cursor so inner calls replay in order', async () => {
+    const { entries, outputs } = await recordedRun()
     const replay = createReplayingHandlers(entries.filter(entry => entry.effect !== 'Task'))
     // Without the recorded Task.sleep the sequence diverges at index 1.
-    expect(() => replay.handlers.Task.allMap([0], () => replay.handlers.Random.randomInt(0, 100)))
-      .not
-      .toThrow()
+    await expect(replay.handlers.Task.allMap([0], () => replay.handlers.Random.randomInt(0, 100)))
+      .resolves
+      .toEqual([outputs[0]])
     expect(outputs).toHaveLength(3)
+  })
+
+  it('wakes concurrent sleepers in the recorded order', async () => {
+    const entries: TraceEntry[] = []
+    const program = async (handlers: RecordableHandlers): Promise<[number[], string[]]> => {
+      const woke: string[] = []
+      const nap = (name: string, ms: number) => async (): Promise<number> => {
+        await handlers.Task.sleep(ms)
+        woke.push(name)
+        return handlers.Random.randomInt(0, 1_000_000)
+      }
+      const draws = await handlers.Task.all([nap('slow', 30), nap('fast', 1), nap('slow too', 30)])
+      return [draws, woke]
+    }
+    const live = await program(wrapRecordingHandlers(defaultHandlers, entry => entries.push(entry)))
+    expect(live[1]).toEqual(['fast', 'slow', 'slow too'])
+    const replay = createReplayingHandlers(entries)
+    expect(await program(replay.handlers)).toEqual(live)
+    expect(() => replay.assertExhausted()).not.toThrow()
+  })
+
+  it('rejects a sleep the trace does not hold', async () => {
+    const { entries } = await recordedRun()
+    const replay = createReplayingHandlers(entries)
+    await expect(replay.handlers.Task.sleep(31)).rejects.toThrow(/replay divergence/)
+    const first = replay.handlers.Task.sleep(30)
+    await expect(replay.handlers.Task.sleep(30)).rejects.toThrow(/replay divergence/)
+    replay.handlers.Random.randomInt(0, 100)
+    await expect(first).resolves.toBeUndefined()
   })
 })

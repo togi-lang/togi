@@ -244,6 +244,19 @@ export fn fetchUser(id: Int) -> Response with Async + Js =
 ```
 
 ```togi
+// togi — `Task` runs closures concurrently (`Promise.all` → `all` / `allMap`)
+fn load(id: Int) -> Int with Task + Async {
+  sleep(50).await
+  id
+}
+
+export fn loadAll(ids: Array<Int>) -> Array<Int> with Task + Async =
+  allMap(ids, load).await
+```
+
+`spawn(() => load(1).await)` starts a task without waiting and needs no `.await`. The JavaScript entry supplies the handlers: `await loadAll([1, 2], defaultHandlers)` with `defaultHandlers` from `@togi-lang/std`; `sumu test` supplies a seeded scheduler over virtual time.
+
+```togi
 // togi — user-defined `fn` effect (compiles to evidence passing, no runtime)
 effect Log {
   fn log(message: String) -> ()

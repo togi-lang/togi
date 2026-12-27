@@ -87,11 +87,11 @@ export interface StdHandlers {
 }
 
 /**
- * The default `Clock`/`Task` pair: a virtual clock starting at the
- * current time, advanced synchronously by `Task.sleep` (and by
- * `Clock.sleep`), so elapsed time measured around a sleep equals the
- * slept amount — the same deterministic semantics as the `sumu test`
- * runner. The standalone {@link clockHandler}/{@link taskHandler}
+ * The default `Clock`/`Task` pair: tasks run on the event loop and
+ * `Task.sleep` waits in real time, while the clock is a virtual one
+ * starting at the current time and advanced when a `Task.sleep` ends
+ * (and by `Clock.sleep`), so elapsed time measured around a sleep
+ * equals the slept amount, as in the `sumu test` runner. The standalone {@link clockHandler}/{@link taskHandler}
  * singletons remain available unlinked.
  */
 const defaultClock = createFakeClock(Date.now())
@@ -126,10 +126,11 @@ export interface TestHandlers {
 /**
  * Creates a fully hermetic handler set for tests: captured console output,
  * a fake clock, a seeded random source, a refusing network handler, and a
- * deterministic task runner. `options.clockStartMs` sets the fake clock's
- * start time; `options.randomSeed` seeds the random source (default `0`;
+ * seeded task scheduler over virtual time. `options.clockStartMs` sets the fake clock's
+ * start time; `options.randomSeed` seeds the random source and, in a
+ * separate sequence, the scheduler (default `0`;
  * a string seed keeps full decimal precision, see `createSeededRandom`).
- * `Task.sleep` advances the fake clock by the slept amount, matching the
+ * `Task.sleep` waits in virtual time and advances the fake clock, matching the
  * `sumu test` runner, so elapsed-time assertions behave identically in
  * both harnesses.
  */
@@ -141,6 +142,7 @@ export const createTestHandlers = (
   const random = createSeededRandom(options.randomSeed ?? 0)
   const tasks = createTestTaskHandler({
     onSleep: ms => clock.advance(ms),
+    seed: options.randomSeed ?? 0,
   })
   return {
     clock,

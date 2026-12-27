@@ -38,9 +38,9 @@ describe('@togi-lang/std', () => {
     expect(defaultHandlers.Task).not.toBe(taskHandler)
   })
 
-  it('defaultHandlers: Task.sleep advances Clock.now() by the slept amount', () => {
+  it('defaultHandlers: Task.sleep advances Clock.now() by the slept amount', async () => {
     const started = defaultHandlers.Clock.now()
-    defaultHandlers.Task.sleep(100)
+    await defaultHandlers.Task.sleep(100)
     expect(defaultHandlers.Clock.now() - started).toBe(100)
   })
 })
@@ -168,44 +168,147 @@ describe('createFakeClock', () => {
   })
 })
 
-describe('taskHandler', () => {
-  it('all returns a real array of results in input order', () => {
-    const results = taskHandler.all([() => 'slow', () => 'fast'])
-    expect(Array.isArray(results)).toBe(true)
-    expect(results).not.toBeInstanceOf(Promise)
-    expect(results).toEqual(['slow', 'fast'])
-    expect(taskHandler.all([])).toEqual([])
-  })
+/** Runs `task` while capturing the process's unhandled rejections. */
+const unhandledRejectionsOf = async (task: () => void): Promise<unknown[]> => {
+  const reasons: unknown[] = []
+  const record = (reason: unknown): void => {
+    reasons.push(reason)
+  }
+  const previous = process.listeners('unhandledRejection')
+  process.removeAllListeners('unhandledRejection')
+  process.on('unhandledRejection', record)
+  try {
+    task()
+    await tick()
+    await tick()
+  }
+  finally {
+    process.removeListener('unhandledRejection', record)
+    for (const listener of previous) {
+      process.on('unhandledRejection', listener)
+    }
+  }
+  return reasons
+}
 
-  it('race returns the first success in order', () => {
-    const winner = taskHandler.race([
-      () => {
-        throw new Error('first failed')
+describe('taskHandler', () => {
+  it('all returns a real array of results in input order', async () => {
+    const results = await taskHandler.all([
+      async () => {
+        await taskHandler.sleep(5)
+        return 'slow'
       },
       () => 'fast',
     ])
-    expect(winner).toBe('fast')
-    expect(() => taskHandler.race([])).toThrow(RangeError)
+    expect(Array.isArray(results)).toBe(true)
+    expect(results).toEqual(['slow', 'fast'])
+    expect(await taskHandler.all([])).toEqual([])
   })
 
-  it('spawn runs the task immediately and join returns its result', async () => {
+  // Retried: a loaded machine can delay a timer past the bound.
+  it('all runs its tasks concurrently', { retry: 2 }, async () => {
+    const started = performance.now()
+    await taskHandler.all([
+      async () => taskHandler.sleep(50),
+      async () => taskHandler.sleep(50),
+    ])
+    const took = performance.now() - started
+    expect(took).toBeGreaterThanOrEqual(45)
+    expect(took).toBeLessThan(90)
+  })
+
+  it('concurrent sleeps advance the linked clock once', async () => {
+    const started = defaultHandlers.Clock.now()
+    await defaultHandlers.Task.allMap([5, 10, 10], async ms => defaultHandlers.Task.sleep(ms))
+    expect(defaultHandlers.Clock.now() - started).toBe(10)
+  })
+
+  it('all rejects with the failure of an async or a plain task', async () => {
+    await expect(taskHandler.all([
+      () => 1,
+      async () => {
+        throw new Error('async')
+      },
+    ])).rejects.toThrow('async')
+    await expect(taskHandler.all([
+      () => {
+        throw new Error('plain')
+      },
+    ])).rejects.toThrow('plain')
+  })
+
+  it('race returns the first task to succeed', async () => {
+    const winner = await taskHandler.race([
+      () => {
+        throw new Error('first failed')
+      },
+      async () => {
+        await taskHandler.sleep(20)
+        return 'slow'
+      },
+      async () => {
+        await taskHandler.sleep(1)
+        return 'fast'
+      },
+    ])
+    expect(winner).toBe('fast')
+    await expect(taskHandler.race([])).rejects.toThrow(RangeError)
+  })
+
+  it('spawn starts the task immediately and join returns its result', async () => {
     let ran = false
     const handle = taskHandler.spawn(() => {
       ran = true
       return 42
     })
     expect(ran).toBe(true)
-    expect(handle.join()).toBe(42)
-    expect(taskHandler.join(handle)).toBe(42)
+    expect(await handle.join()).toBe(42)
+    expect(await taskHandler.join(handle)).toBe(42)
     await expect(handle.promise).resolves.toBe(42)
   })
 
-  it('spawn captures synchronous throws on the handle', () => {
+  it('spawn returns before an async task ends', async () => {
+    let done = false
+    const handle = taskHandler.spawn(async () => {
+      await taskHandler.sleep(1)
+      done = true
+    })
+    expect(done).toBe(false)
+    await handle.join()
+    expect(done).toBe(true)
+  })
+
+  it('spawn captures synchronous throws on the handle', async () => {
     const handle = taskHandler.spawn(() => {
       throw new Error('boom')
     })
-    expect(() => handle.join()).toThrow('boom')
-    expect(() => taskHandler.join(handle)).toThrow('boom')
+    await expect(handle.join()).rejects.toThrow('boom')
+    await expect(taskHandler.join(handle)).rejects.toThrow('boom')
+  })
+
+  it('reports the failure of an unjoined spawned task as an unhandled rejection', async () => {
+    const plain = new Error('plain')
+    const late = new Error('async')
+    expect(await unhandledRejectionsOf(() => {
+      taskHandler.spawn(() => {
+        throw plain
+      })
+      taskHandler.spawn(async () => {
+        await Promise.resolve()
+        throw late
+      })
+    })).toEqual([plain, late])
+  })
+
+  it('does not report a joined or cancelled task as unhandled', async () => {
+    expect(await unhandledRejectionsOf(() => {
+      taskHandler.spawn(async () => {
+        throw new Error('joined')
+      }).join().catch(() => undefined)
+      taskHandler.spawn(async () => {
+        throw new Error('cancelled')
+      }).cancel()
+    })).toEqual([])
   })
 
   it('cancel aborts the signal given to the task', async () => {
@@ -220,20 +323,20 @@ describe('taskHandler', () => {
     await expect(handle.promise).resolves.toBe('done')
   })
 
-  it('thenable closures fail loudly instead of leaking a Promise', () => {
+  it('accepts async closures in every operation', async () => {
     const asyncTask = async (): Promise<string> => 'late'
-    expect(() => taskHandler.all([asyncTask])).toThrow(/async closures are not supported/)
-    expect(() => taskHandler.race([asyncTask])).toThrow(/async closures are not supported/)
-    expect(() => taskHandler.allMap([1], async id => id)).toThrow(
-      /async closures are not supported/,
-    )
-    expect(() => taskHandler.spawn(asyncTask)).toThrow(/async closures are not supported/)
+    expect(await taskHandler.all([asyncTask])).toEqual(['late'])
+    expect(await taskHandler.race([asyncTask])).toBe('late')
+    expect(await taskHandler.allMap([1], async id => id + 1)).toEqual([2])
+    expect(await taskHandler.spawn(asyncTask).join()).toBe('late')
   })
 
-  it('sleep is synchronous and validates its duration', () => {
-    expect(taskHandler.sleep(100)).toBeUndefined()
-    expect(() => taskHandler.sleep(-1)).toThrow(RangeError)
-    expect(() => taskHandler.sleep(Number.NaN)).toThrow(RangeError)
+  it('sleep waits and validates its duration', async () => {
+    const started = performance.now()
+    expect(await taskHandler.sleep(20)).toBeUndefined()
+    expect(performance.now() - started).toBeGreaterThanOrEqual(15)
+    await expect(taskHandler.sleep(-1)).rejects.toThrow(RangeError)
+    await expect(taskHandler.sleep(Number.NaN)).rejects.toThrow(RangeError)
   })
 })
 
@@ -247,13 +350,13 @@ describe('createTestTaskHandler', () => {
     })
     expect(ran).toEqual([])
     expect(tasks.pending).toBe(1)
-    expect(tasks.join(handle)).toBe(7)
+    expect(await tasks.join(handle)).toBe(7)
     expect(ran).toEqual(['ran'])
     expect(tasks.pending).toBe(0)
     await expect(handle.promise).resolves.toBe(7)
   })
 
-  it('runAll runs queued tasks in spawn order', () => {
+  it('runAll runs queued tasks in spawn order', async () => {
     const tasks = createTestTaskHandler()
     const order: number[] = []
     tasks.spawn(() => {
@@ -265,12 +368,12 @@ describe('createTestTaskHandler', () => {
     tasks.spawn(() => {
       order.push(3)
     })
-    tasks.runAll()
+    await tasks.runAll()
     expect(order).toEqual([1, 2, 3])
     expect(tasks.pending).toBe(0)
   })
 
-  it('runAll runs every task, then throws the first error', () => {
+  it('runAll runs every task, then throws the first error', async () => {
     const tasks = createTestTaskHandler()
     const order: string[] = []
     tasks.spawn(() => {
@@ -280,7 +383,7 @@ describe('createTestTaskHandler', () => {
     tasks.spawn(() => {
       order.push('second')
     })
-    expect(() => tasks.runAll()).toThrow('first failed')
+    await expect(tasks.runAll()).rejects.toThrow('first failed')
     expect(order).toEqual(['first', 'second'])
   })
 
@@ -294,7 +397,7 @@ describe('createTestTaskHandler', () => {
     handle.cancel()
     expect(handle.signal.aborted).toBe(true)
     await expect(handle.promise).rejects.toThrow()
-    tasks.runAll()
+    await tasks.runAll()
     expect(ran).toBe(false)
     expect(tasks.pending).toBe(0)
   })
@@ -309,10 +412,10 @@ describe('createTestTaskHandler', () => {
     expect(tasks.pending).toBe(0)
   })
 
-  it('all runs tasks in order and collects results', () => {
+  it('all runs tasks in order and collects results', async () => {
     const tasks = createTestTaskHandler()
     const order: string[] = []
-    const results = tasks.all([
+    const results = await tasks.all([
       () => {
         order.push('a')
         return 'a'
@@ -324,13 +427,13 @@ describe('createTestTaskHandler', () => {
     ])
     expect(results).toEqual(['a', 'b'])
     expect(order).toEqual(['a', 'b'])
-    expect(tasks.all([])).toEqual([])
+    expect(await tasks.all([])).toEqual([])
   })
 
-  it('all cancels the remaining tasks on the first failure', () => {
+  it('all cancels the remaining tasks on the first failure', async () => {
     const tasks = createTestTaskHandler()
     let ran = false
-    expect(() =>
+    await expect(
       tasks.all([
         () => {
           throw new Error('nope')
@@ -340,15 +443,15 @@ describe('createTestTaskHandler', () => {
           return 'never'
         },
       ]),
-    ).toThrow('nope')
+    ).rejects.toThrow('nope')
     expect(ran).toBe(false)
     expect(tasks.pending).toBe(0)
   })
 
-  it('race returns the first success in order', () => {
+  it('race returns the first success in order', async () => {
     const tasks = createTestTaskHandler()
     const order: string[] = []
-    const winner = tasks.race([
+    const winner = await tasks.race([
       () => {
         order.push('first')
         throw new Error('first failed')
@@ -367,9 +470,9 @@ describe('createTestTaskHandler', () => {
     expect(tasks.pending).toBe(0)
   })
 
-  it('race throws the first error when every task fails', () => {
+  it('race throws the first error when every task fails', async () => {
     const tasks = createTestTaskHandler()
-    expect(() =>
+    await expect(
       tasks.race([
         () => {
           throw new Error('first')
@@ -378,19 +481,92 @@ describe('createTestTaskHandler', () => {
           throw new Error('second')
         },
       ]),
-    ).toThrow('first')
+    ).rejects.toThrow('first')
   })
 
-  it('race requires at least one task', () => {
+  it('race requires at least one task', async () => {
     const tasks = createTestTaskHandler()
-    expect(() => tasks.race([])).toThrow(RangeError)
+    await expect(tasks.race([])).rejects.toThrow(RangeError)
   })
 
-  it('thenable closures fail loudly on join', () => {
+  it('accepts async closures in every operation', async () => {
     const tasks = createTestTaskHandler()
-    const handle = tasks.spawn(async () => 'late')
-    expect(() => tasks.join(handle)).toThrow(/async closures are not supported/)
-    expect(() => tasks.all([async () => 'late'])).toThrow(/async closures are not supported/)
+    const late = async (): Promise<string> => 'late'
+    expect(await tasks.join(tasks.spawn(late))).toBe('late')
+    expect(await tasks.all([late])).toEqual(['late'])
+    expect(await tasks.race([late])).toBe('late')
+    expect(await tasks.allMap([1], async id => id + 1)).toEqual([2])
+  })
+
+  it('runs in virtual time, waking sleepers by deadline', async () => {
+    let elapsed = 0
+    const tasks = createTestTaskHandler({
+      onSleep: (ms) => {
+        elapsed += ms
+      },
+    })
+    const woke: number[] = []
+    const started = performance.now()
+    await tasks.allMap([60_000, 1000, 30_000], async (ms) => {
+      await tasks.sleep(ms)
+      woke.push(ms)
+    })
+    expect(woke).toEqual([1000, 30_000, 60_000])
+    expect(elapsed).toBe(60_000)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it('race returns the task with the earliest virtual deadline', async () => {
+    const tasks = createTestTaskHandler({ seed: 1 })
+    const after = (ms: number) => async (): Promise<number> => {
+      await tasks.sleep(ms)
+      return ms
+    }
+    expect(await tasks.race([after(50), after(10), after(30)])).toBe(10)
+  })
+
+  it('replays one seed identically and varies the order across seeds', async () => {
+    const run = async (seed: number | string): Promise<string> => {
+      const tasks = createTestTaskHandler({ seed })
+      const log: string[] = []
+      await tasks.allMap(['a', 'b', 'c', 'd'], async (name) => {
+        log.push(`${name}1`)
+        await tasks.sleep(10)
+        log.push(`${name}2`)
+        await tasks.sleep(0)
+        log.push(`${name}3`)
+      })
+      return log.join(' ')
+    }
+    const seeds = Array.from({ length: 10 }, (_, seed) => seed)
+    const first = await Promise.all(seeds.map(run))
+    const again = await Promise.all(seeds.map(run))
+    expect(again).toEqual(first)
+    expect(new Set(first).size).toBeGreaterThan(1)
+    expect(await run('7')).toBe(await run(7))
+  })
+
+  it('uses no timer and no Math.random', async () => {
+    const timer = vi.spyOn(globalThis, 'setTimeout')
+    const random = vi.spyOn(Math, 'random')
+    const tasks = createTestTaskHandler({ seed: 3 })
+    await tasks.all([async () => tasks.sleep(5), async () => tasks.sleep(5)])
+    expect(timer).not.toHaveBeenCalled()
+    expect(random).not.toHaveBeenCalled()
+    timer.mockRestore()
+    random.mockRestore()
+  })
+
+  it('runAll skips failures that were joined or cancelled', async () => {
+    const tasks = createTestTaskHandler()
+    const joined = tasks.spawn(async () => {
+      throw new Error('joined')
+    })
+    await expect(joined.join()).rejects.toThrow('joined')
+    await expect(tasks.all([async () => {
+      throw new Error('in all')
+    }])).rejects.toThrow('in all')
+    await expect(tasks.runAll()).resolves.toBeUndefined()
   })
 })
 
@@ -444,22 +620,22 @@ describe('createSeededRandom', () => {
 })
 
 describe('netHandler', () => {
-  it('refuses by default', () => {
-    expect(() => netHandler.fetch('https://example.invalid/')).toThrow(/refused/)
+  it('refuses by default', async () => {
+    await expect(netHandler.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
   })
 })
 
 describe('task allMap and sleep', () => {
-  it('taskHandler.allMap preserves input order and returns a real array', () => {
-    const results = taskHandler.allMap([3, 1, 2], id => id * 10)
+  it('taskHandler.allMap preserves input order and returns a real array', async () => {
+    const results = await taskHandler.allMap([3, 1, 2], id => id * 10)
     expect(Array.isArray(results)).toBe(true)
     expect(results).toEqual([30, 10, 20])
   })
 
-  it('the seeded scheduler runs allMap in input order', () => {
+  it('the seeded scheduler runs allMap in input order', async () => {
     const tasks = createTestTaskHandler()
     const seen: number[] = []
-    const results = tasks.allMap([3, 1, 2], (id) => {
+    const results = await tasks.allMap([3, 1, 2], (id) => {
       seen.push(id)
       return id
     })
@@ -467,11 +643,11 @@ describe('task allMap and sleep', () => {
     expect(seen).toEqual([3, 1, 2])
   })
 
-  it('sleep is synchronous on both handlers and rejects bad durations', () => {
-    expect(taskHandler.sleep(1)).toBeUndefined()
-    expect(createTestTaskHandler().sleep(1)).toBeUndefined()
-    expect(() => taskHandler.sleep(-1)).toThrow(RangeError)
-    expect(() => createTestTaskHandler().sleep(Number.NaN)).toThrow(RangeError)
+  it('sleep resolves on both handlers and rejects bad durations', async () => {
+    expect(await taskHandler.sleep(1)).toBeUndefined()
+    expect(await createTestTaskHandler().sleep(1)).toBeUndefined()
+    await expect(taskHandler.sleep(-1)).rejects.toThrow(RangeError)
+    await expect(createTestTaskHandler().sleep(Number.NaN)).rejects.toThrow(RangeError)
   })
 })
 
@@ -488,26 +664,26 @@ describe('createTestHandlers', () => {
     test.clock.advance(10)
     await tick()
     expect(slept).toBe(true)
-    expect(test.handlers.Task.all([() => 1, () => 2])).toEqual([1, 2])
+    expect(await test.handlers.Task.all([() => 1, () => 2])).toEqual([1, 2])
     expect(test.handlers.Net).toBe(netHandler)
-    expect(() => test.handlers.Net.fetch('https://example.invalid/')).toThrow(/refused/)
+    await expect(test.handlers.Net.fetch('https://example.invalid/')).rejects.toThrow(/refused/)
     const roll = test.handlers.Random.randomInt(0, 100)
     expect(roll).toBeGreaterThanOrEqual(0)
     expect(roll).toBeLessThanOrEqual(100)
     expect(createTestHandlers().handlers.Random.randomInt(0, 100)).toBe(roll)
   })
 
-  it('advances the fake clock on Task.sleep, like the sumu test runner', () => {
+  it('advances the fake clock on Task.sleep, like the sumu test runner', async () => {
     const test = createTestHandlers({ clockStartMs: 500 })
     const started = test.handlers.Clock.now()
-    test.handlers.Task.sleep(50)
+    await test.handlers.Task.sleep(50)
     expect(test.handlers.Clock.now() - started).toBe(50)
     expect(test.clock.now()).toBe(550)
     // The exposed test task handler shares the same wiring.
-    test.tasks.sleep(10)
+    await test.tasks.sleep(10)
     expect(test.clock.now()).toBe(560)
     // An invalid sleep is refused without moving time.
-    expect(() => test.handlers.Task.sleep(-1)).toThrow(RangeError)
+    await expect(test.handlers.Task.sleep(-1)).rejects.toThrow(RangeError)
     expect(test.clock.now()).toBe(560)
   })
 })

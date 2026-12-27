@@ -370,6 +370,9 @@ struct Checker<'a> {
   /// Finished `fn` clauses, keyed by clause body, waiting for the
   /// check at the body end.
   fn_clause_checks: BTreeMap<ExprId, FnClauseCheck>,
+  /// Calls of `std` `Task` operations (call, operation, row), waiting
+  /// for [`Checker::check_task_closure_rows`] at the body end.
+  task_calls: Vec<(ExprId, String, EffectRow)>,
   /// The (instantiated) row of each call expression, for the
   /// `.await` rule.
   call_rows: BTreeMap<ExprId, EffectRow>,

@@ -21,14 +21,20 @@ import { createTaskHandler } from './task'
  * neither is ever fabricated. Compound `Task` operations
  * (`spawn`/`all`/`allMap`/`race`/`join`) execute their closures
  * through the same handler set in both modes — only the effect calls
- * the closures perform are recorded/replayed, in execution order.
+ * the closures perform are recorded/replayed, in execution order. A
+ * sleep is recorded when it ends, so the trace holds the order in
+ * which concurrent tasks woke, and a replay wakes them in that order
+ * without waiting in real time.
  *
  * Divergence fails loudly, never fabricates a value: when the
  * program's next intercepted call does not match the next trace
  * entry (effect, operation, and arguments), when the trace is
  * exhausted early, or when recorded calls remain unconsumed at the
  * end of a replay, the replaying handlers throw an `Error` whose
- * message starts with `replay divergence`.
+ * message starts with `replay divergence`. A sleep the trace can no
+ * longer match rejects at once; one whose turn never comes (the
+ * program stopped making the calls recorded before it) stays pending,
+ * so call `assertExhausted` when the program is done or stuck.
  *
  * Trace format (JSONL, one object per line, keys in this order):
  *
@@ -155,16 +161,15 @@ export const createRecordingClockHandler = (
  * Wraps a live `Task` handler's `sleep` only: compound operations
  * delegate unchanged, so the effect calls spawned closures perform
  * are intercepted by their own recording wrappers, in execution
- * order. `sleep` delegates first (advancing the base clock wiring),
- * then records.
+ * order. `sleep` waits for the base sleep to end, then records.
  */
 export const wrapRecordingTaskHandler = (
   base: TaskHandler,
   sink: TraceSink,
 ): TaskHandler => ({
   ...base,
-  sleep: (ms) => {
-    base.sleep(ms)
+  sleep: async (ms) => {
+    await base.sleep(ms)
     sink({ args: [ms], effect: 'Task', op: 'sleep', result: null })
   },
 })
@@ -219,11 +224,50 @@ export interface TraceCursor {
    * or exhaustion — never a fabricated value.
    */
   take: (effect: string, op: string, args: readonly unknown[]) => unknown
+  /**
+   * As {@link TraceCursor.take} for a call that waits: resolves once
+   * the entries before its own are consumed and everything they
+   * unblocked has settled. Equal waiting calls resolve in call order.
+   * Rejects when no unclaimed entry matches the call.
+   */
+  takeInTurn: (effect: string, op: string, args: readonly unknown[]) => Promise<unknown>
 }
 
 /** Creates a {@link TraceCursor} over a parsed trace. */
 export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => {
   let index = 0
+  const waiting: { call: string, resolve: (result: unknown) => void }[] = []
+
+  const wakeNext = (): void => {
+    const entry = trace.at(index)
+    const position = entry === undefined
+      ? -1
+      : waiting.findIndex(({ call }) => call === describeEntry(entry))
+    if (entry === undefined || position < 0) {
+      return
+    }
+    const [waiter] = waiting.splice(position, 1)
+    index += 1
+    waiter.resolve(entry.result)
+    if (waiting.length > 0) {
+      setImmediate(wakeNext)
+    }
+  }
+  // Yields until the promise jobs of the last call have drained; not a
+  // timer.
+  const scheduleWake = (): void => {
+    if (waiting.length === 0) {
+      return
+    }
+    setImmediate(wakeNext)
+  }
+  const divergence = (call: string): Error => {
+    const entry = trace.at(index)
+    return new Error(entry === undefined
+      ? `replay divergence at trace index ${index}: trace exhausted, program called ${call} `
+      + 'but no recorded call remains'
+      : `replay divergence at trace index ${index}: expected ${describeEntry(entry)}, got ${call}`)
+  }
 
   return ({
     assertExhausted: () => {
@@ -244,23 +288,23 @@ export const createTraceCursor = (trace: readonly TraceEntry[]): TraceCursor => 
     take: (effect, op, args) => {
       const call = describeCall(effect, op, args)
       const entry = trace.at(index)
-      if (entry === undefined) {
-        throw new Error(
-          `replay divergence at trace index ${index}: trace exhausted, program called ${call} `
-          + 'but no recorded call remains',
-        )
-      }
-      if (
-        entry.effect !== effect
-        || entry.op !== op
-        || JSON.stringify(entry.args) !== JSON.stringify(args)
-      ) {
-        throw new Error(
-          `replay divergence at trace index ${index}: expected ${describeEntry(entry)}, got ${call}`,
-        )
+      if (entry === undefined || describeEntry(entry) !== call) {
+        throw divergence(call)
       }
       index += 1
+      scheduleWake()
       return entry.result
+    },
+    takeInTurn: async (effect, op, args) => {
+      const call = describeCall(effect, op, args)
+      const recorded = trace.slice(index).filter(entry => describeEntry(entry) === call).length
+      if (recorded <= waiting.filter(waiter => waiter.call === call).length) {
+        throw divergence(call)
+      }
+      return new Promise<unknown>((resolve) => {
+        waiting.push({ call, resolve })
+        scheduleWake()
+      })
     },
   })
 }
@@ -274,15 +318,15 @@ export const createReplayingRandomHandler = (cursor: TraceCursor): RandomHandler
 export const createReplayingClockHandler = (cursor: TraceCursor): ClockHandler => ({
   now: () => cursor.take('Clock', 'now', []) as number,
   sleep: async (ms) => {
-    cursor.take('Clock', 'sleep', [ms])
+    await cursor.takeInTurn('Clock', 'sleep', [ms])
   },
 })
 
 /**
- * A `Task` handler for replay: `sleep` consumes its trace entry
- * (advancing no live clock — `Clock.now()` answers come from the
+ * A `Task` handler for replay: `sleep` consumes its trace entry in
+ * its turn, without waiting in real time (advancing no live clock — `Clock.now()` answers come from the
  * trace), while the compound operations delegate to `base`
- * (default: a fresh synchronous {@link createTaskHandler}), so
+ * (default: a fresh {@link createTaskHandler}), so
  * closures run and their own effect calls consume trace entries.
  */
 export const createReplayingTaskHandler = (
@@ -290,8 +334,8 @@ export const createReplayingTaskHandler = (
   base: TaskHandler = createTaskHandler(),
 ): TaskHandler => ({
   ...base,
-  sleep: (ms) => {
-    cursor.take('Task', 'sleep', [ms])
+  sleep: async (ms) => {
+    await cursor.takeInTurn('Task', 'sleep', [ms])
   },
 })
 

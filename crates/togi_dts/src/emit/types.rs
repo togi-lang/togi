@@ -140,10 +140,10 @@ impl Ctx<'_> {
           "{ error(message: string): void; log(message: string): void; warn(message: string): void; }"
             .to_owned(),
         ),
-        "Net" => Some("{ fetch(url: string): string; }".to_owned()),
+        "Net" => Some("{ fetch(url: string): Promise<string>; }".to_owned()),
         "Random" => Some("{ randomInt(min: number, max: number): number; }".to_owned()),
         "Task" => Some(
-          "{ all<T>(tasks: Array<() => T>): Array<T>; allMap<A, B>(items: Array<A>, f: (item: A) => B): Array<B>; race<T>(tasks: Array<() => T>): T; sleep(ms: number): void; spawn<T>(task: () => T): void; }"
+          "{ all<T>(tasks: Array<() => Promise<T> | T>): Promise<Array<T>>; allMap<A, B>(items: Array<A>, f: (item: A) => Promise<B> | B): Promise<Array<B>>; race<T>(tasks: Array<() => Promise<T> | T>): Promise<T>; sleep(ms: number): Promise<void>; spawn<T>(task: () => Promise<T> | T): void; }"
             .to_owned(),
         ),
         _ => None,

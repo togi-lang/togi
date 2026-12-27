@@ -1,3 +1,3 @@
 # @togi-lang/std
 
-Effect handlers (`Console`, `Clock`, `Task`) and deterministic state-machine model checker for togi programs.
+Effect handlers (`Clock`, `Console`, `Net`, `Random`, `Task`) and deterministic state-machine model checker for togi programs.

@@ -4,10 +4,11 @@
 //!
 //! Recording wraps the production handlers (the same semantics as
 //! `@togi-lang/std`'s `defaultHandlers`, including its linked
-//! `Clock`/`Task` pair: a virtual clock seeded from `Date.now()` at
-//! first use and advanced by `Clock.sleep`/`Task.sleep`, so elapsed
-//! time measured around a sleep equals the slept amount — in
-//! production and in record mode alike): every `Random.randomInt`,
+//! `Clock`/`Task` pair: tasks on the event loop, and a virtual clock
+//! seeded from `Date.now()` at first use and advanced when a
+//! `Clock.sleep`/`Task.sleep` ends, so elapsed time measured around a
+//! sleep equals the slept amount — in production and in record mode
+//! alike): every `Random.randomInt`,
 //! `Clock.now`/`Clock.sleep`, and `Task.sleep` call is appended to
 //! the trace file as one JSONL line
 //! `{"args":[0,100],"effect":"Random","op":"randomInt","result":42}`
@@ -20,7 +21,8 @@
 //! `Net` refuses exactly as in a live run. Compound `Task`
 //! operations execute their closures through the same handler set in
 //! both modes, so the calls closures perform are recorded/replayed
-//! in execution order.
+//! in execution order. A sleep is recorded when it ends, so a replay
+//! wakes concurrent tasks in the recorded order, without waiting.
 //!
 //! Divergence fails loudly, never fabricates a value: a replay whose
 //! next call does not match the next trace entry (effect, operation,
@@ -296,75 +298,51 @@ fn transform_package(
   })
 }
 
-/// The synchronous live `Task` handler the generated runner uses in
-/// both modes (mirroring `packages/std`'s `createTaskHandler`):
-/// closures run one at a time in input order, a thenable result
-/// fails loudly, and a synchronous `spawn` throw is captured on the
-/// handle (unjoined, it must not fail the run). `sleep_micros` is
-/// not used; `sleep` advances the caller's virtual clock through
-/// `advance(ms)`.
+/// The `Task` handler the generated runner uses in both modes
+/// (mirroring `packages/std`'s `createTaskHandler`): tasks run on the
+/// event loop, and nothing catches the rejection of a spawned task,
+/// so Node reports it and exits with code 1. When a sleep ends,
+/// `advance(ms)` receives the time it adds beyond the sleeps that
+/// already ended.
 const TASK_HANDLER_JS: &str = r"
-  const taskIsThenable = value => value !== null
-    && (typeof value === 'object' || typeof value === 'function')
-    && typeof value.then === 'function';
-  const taskUnsupported = () => {
-    const error = new Error('Task: async closures are not supported (a Task closure returned a thenable); handle the async work elsewhere');
-    error.sumuUnsupportedTask = true;
-    return error;
+  const maxTimeoutMs = 2147483647;
+  const waitMs = async ms => {
+    let remaining = ms;
+    do {
+      const step = Math.min(remaining, maxTimeoutMs);
+      await new Promise(resolve => { setTimeout(resolve, step); });
+      remaining -= step;
+    } while (remaining > 0);
   };
-  const runSyncTask = task => {
-    const result = task();
-    if (taskIsThenable(result)) {
-      result.then(() => undefined, () => undefined);
-      throw taskUnsupported();
-    }
-    return result;
-  };
-  const runSyncFn = task => runSyncTask(() => task(new AbortController().signal));
-  const makeTaskHandler = advance => ({
-    sleep: ms => {
-      if (!Number.isFinite(ms) || ms < 0) {
-        throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
-      }
-      advance(ms);
-    },
-    spawn: task => {
-      const controller = new AbortController();
-      let outcome;
-      try {
-        outcome = { ok: true, value: runSyncTask(() => task(controller.signal)) };
-      } catch (error) {
-        if (error && error.sumuUnsupportedTask) { throw error; }
-        outcome = { ok: false, error };
-      }
-      const promise = outcome.ok ? Promise.resolve(outcome.value) : Promise.reject(outcome.error);
-      void promise.catch(() => undefined);
-      return {
-        cancel: () => controller.abort(),
-        join: () => {
-          if (outcome.ok) { return outcome.value; }
-          throw outcome.error;
-        },
-        promise,
-        signal: controller.signal,
-      };
-    },
-    join: handle => handle.join(),
-    all: tasks => tasks.map(task => runSyncFn(task)),
-    race: tasks => {
-      if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
-      let firstError;
-      let hasError = false;
-      for (const task of tasks) {
-        try { return runSyncFn(task); } catch (error) {
-          if (error && error.sumuUnsupportedTask) { throw error; }
-          if (!hasError) { hasError = true; firstError = error; }
+  const startTask = async task => task(new AbortController().signal);
+  const makeTaskHandler = advance => {
+    let elapsed = 0;
+    return {
+      sleep: async ms => {
+        if (!Number.isFinite(ms) || ms < 0) {
+          throw new RangeError('sleep: ms must be finite and >= 0, got ' + ms);
         }
-      }
-      throw firstError;
-    },
-    allMap: (items, f) => items.map(item => runSyncTask(() => f(item))),
-  });
+        const due = elapsed + ms;
+        await waitMs(ms);
+        if (due > elapsed) {
+          const advanced = due - elapsed;
+          elapsed = due;
+          advance(advanced);
+        }
+      },
+      spawn: task => { void startTask(task); },
+      all: async tasks => Promise.all(tasks.map(startTask)),
+      race: async tasks => {
+        if (tasks.length === 0) { throw new RangeError('race: at least one task is required'); }
+        try {
+          return await Promise.any(tasks.map(startTask));
+        } catch (error) {
+          throw error instanceof AggregateError ? error.errors[0] : error;
+        }
+      },
+      allMap: async (items, f) => Promise.all(items.map(async item => f(item))),
+    };
+  };
 ";
 
 /// The recording handler set for the generated runner (live sources
@@ -425,12 +403,13 @@ const handlers = {{
     warn: message => console.warn(message),
     error: message => console.error(message),
   }},
-  Net: {{ fetch: url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
+  Net: {{ fetch: async url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
   Random: {{ randomInt }},
   Task: {{
     ...liveTask,
-    sleep: ms => {{
-      liveTask.sleep(ms);
+    sleep: async ms => {{
+      seedVirtualClock();
+      await liveTask.sleep(ms);
       recordCall('Task', 'sleep', [ms], null);
     }},
   }},
@@ -466,54 +445,84 @@ const traceEntries = [];
 }}
 let traceCursor = 0;
 const describeCall = (effect, op, args) => effect + '.' + op + '(' + JSON.stringify(args) + ')';
+const describeEntry = entry => describeCall(entry.effect, entry.op, entry.args);
+const divergence = call => {{
+  const entry = traceEntries[traceCursor];
+  return new Error('replay divergence at trace index ' + traceCursor + (entry === undefined
+    ? ': trace exhausted, program called ' + call + ' but no recorded call remains'
+    : ': expected ' + describeEntry(entry) + ', got ' + call));
+}};
+const traceWaiting = [];
+const wakeNext = () => {{
+  const entry = traceEntries[traceCursor];
+  const position = entry === undefined
+    ? -1
+    : traceWaiting.findIndex(waiter => waiter.call === describeEntry(entry));
+  if (position < 0) {{ return; }}
+  const [waiter] = traceWaiting.splice(position, 1);
+  traceCursor += 1;
+  waiter.resolve(entry.result);
+  scheduleWake();
+}};
+const scheduleWake = () => {{
+  if (traceWaiting.length > 0) {{ setImmediate(wakeNext); }}
+}};
 const takeTrace = (effect, op, args) => {{
   const call = describeCall(effect, op, args);
   const entry = traceEntries[traceCursor];
-  if (entry === undefined) {{
-    throw new Error('replay divergence at trace index ' + traceCursor
-      + ': trace exhausted, program called ' + call + ' but no recorded call remains');
-  }}
-  if (entry.effect !== effect || entry.op !== op || JSON.stringify(entry.args) !== JSON.stringify(args)) {{
-    throw new Error('replay divergence at trace index ' + traceCursor
-      + ': expected ' + describeCall(entry.effect, entry.op, entry.args) + ', got ' + call);
-  }}
+  if (entry === undefined || describeEntry(entry) !== call) {{ throw divergence(call); }}
   traceCursor += 1;
+  scheduleWake();
   return entry.result;
+}};
+// A call that waits takes its entry once every earlier entry is
+// consumed and what they unblocked has settled, so concurrent tasks
+// wake in the recorded order without waiting in real time.
+const takeTraceInTurn = async (effect, op, args) => {{
+  const call = describeCall(effect, op, args);
+  const recorded = traceEntries.slice(traceCursor).filter(entry => describeEntry(entry) === call).length;
+  if (recorded <= traceWaiting.filter(waiter => waiter.call === call).length) {{ throw divergence(call); }}
+  return new Promise(resolve => {{
+    traceWaiting.push({{ call, resolve }});
+    scheduleWake();
+  }});
 }};
 const replayTask = makeTaskHandler(() => undefined);
 const handlers = {{
   Clock: {{
     now: () => takeTrace('Clock', 'now', []),
-    sleep: async ms => {{ takeTrace('Clock', 'sleep', [ms]); }},
+    sleep: async ms => {{ await takeTraceInTurn('Clock', 'sleep', [ms]); }},
   }},
   Console: {{
     log: message => console.log(message),
     warn: message => console.warn(message),
     error: message => console.error(message),
   }},
-  Net: {{ fetch: url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
+  Net: {{ fetch: async url => {{ throw new Error('Net effect refused: no network handler is installed (fetch not available): ' + url); }} }},
   Random: {{ randomInt: (min, max) => takeTrace('Random', 'randomInt', [min, max]) }},
   Task: {{
     ...replayTask,
-    sleep: ms => {{ takeTrace('Task', 'sleep', [ms]); }},
+    sleep: async ms => {{ await takeTraceInTurn('Task', 'sleep', [ms]); }},
   }},
 }};
-const assertTraceExhausted = () => {{
+// Checked once nothing is left to run, not when the entry returns:
+// spawned tasks and the losers of a race may still be running then.
+process.once('beforeExit', () => {{
   if (traceCursor < traceEntries.length) {{
     const next = traceEntries[traceCursor];
     console.error('replay divergence: ' + (traceEntries.length - traceCursor)
       + ' recorded call(s) unconsumed at end of replay (next: '
-      + describeCall(next.effect, next.op, next.args) + ')');
+      + describeEntry(next)
+      + (traceWaiting.length > 0 ? '; the program is waiting for ' + traceWaiting[0].call : '') + ')');
     process.exit(1);
   }}
-}};
+}});
 "
   )
 }
 
 /// Renders the generated runner: handlers, one import per wrapper
-/// file (in sorted order), one awaited wrapper call per file, and
-/// (replay only) the trace-exhaustion check.
+/// file (in sorted order), and one awaited wrapper call per file.
 fn render_runner(
   wrappers: &[Wrapper],
   files: &[DiskFile],
@@ -547,9 +556,6 @@ fn render_runner(
       "await sumuModules[{index}].{} (handlers);",
       wrapper.function
     );
-  }
-  if !mode.is_record() {
-    runner.push_str("assertTraceExhausted();\n");
   }
   runner
 }
