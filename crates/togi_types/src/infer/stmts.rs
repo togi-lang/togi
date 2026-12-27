@@ -444,10 +444,11 @@ impl Checker<'_> {
           || self.resolve(object_ty).is_js_map()
       })
     });
-    if object_is_js {
+    if object_id.is_some_and(|object| self.write_reaches_js(object)) {
       // An index/member write on an `Extern` value performs `Js`
       // (reading a member does not); the same holds for a write
-      // through a live `JsArray`/`JsMap` reference (ADR-0024).
+      // through a live `JsArray`/`JsMap` reference (ADR-0024), also
+      // when it goes on into a togi value stored there.
       self.add_effect(native_js_app(), target);
       self.trace_native(target, EffectOriginKind::ExternWrite, target, native_js_app);
     }

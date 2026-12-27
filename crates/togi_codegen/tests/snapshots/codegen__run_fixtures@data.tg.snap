@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "fn greet(user: { name: String, age: Int }) {\n  let { name, age: years, .. } = user\n  console.log('hello {name}, {years}')\n}\n\nlet pair = (1, 2)\nlet (a, b) = pair\nconsole.log(a + b)\nconsole.log(pair)\n\nlet opts = { canvas: 'main', antialias: true, 'Content-Type': 'json' }\nconsole.log(opts.canvas)\nconsole.log(opts['Content-Type'])\nopts.antialias = false\nconsole.log(opts.antialias)\n\nlet xs = [1, 2, 3]\nconsole.log(xs[0] + xs[2])\nxs[1] = 20\nconsole.log(xs)\n\nlet user = { name: 'Ada', age: 36, extra: true }\ngreet(user)\n\nfn showPairs() {\n  for (k, v) in [['a', 1], ['b', 2]] {\n    console.log(k)\n    console.log(v)\n  }\n}\n\nshowPairs()\n\nlet (mut m, n) = (10, 20)\nm = m + n\nconsole.log(m)\n\nlet ((p, q), r) = ((1, 2), 3)\nconsole.log(p + q + r)\n\nlet canvas = 'c1'\nlet o2 = { canvas }\nconsole.log(o2.canvas)\n"
+description: "fn greet(user: { name: String, age: Int }) {\n  let { name, age: years, .. } = user\n  console.log('hello {name}, {years}')\n}\n\nlet pair = (1, 2)\nlet (a, b) = pair\nconsole.log(a + b)\nconsole.log(pair)\n\nlet mut opts = { canvas: 'main', antialias: true, 'Content-Type': 'json' }\nconsole.log(opts.canvas)\nconsole.log(opts['Content-Type'])\nopts.antialias = false\nconsole.log(opts.antialias)\n\nlet mut xs = [1, 2, 3]\nconsole.log(xs[0] + xs[2])\nxs[1] = 20\nconsole.log(xs)\n\nlet user = { name: 'Ada', age: 36, extra: true }\ngreet(user)\n\nfn showPairs() {\n  for (k, v) in [['a', 1], ['b', 2]] {\n    console.log(k)\n    console.log(v)\n  }\n}\n\nshowPairs()\n\nlet (mut m, n) = (10, 20)\nm = m + n\nconsole.log(m)\n\nlet ((p, q), r) = ((1, 2), 3)\nconsole.log(p + q + r)\n\nlet canvas = 'c1'\nlet o2 = { canvas }\nconsole.log(o2.canvas)\n"
 input_file: crates/togi_codegen/tests/fixtures/run/data.tg
 ---
 ## JavaScript
@@ -16,7 +16,7 @@ const a = pair[0];
 const b = pair[1];
 console.log(a + b);
 console.log(pair);
-const opts = {
+let opts = {
   canvas: 'main',
   antialias: true,
   'Content-Type': 'json'
@@ -25,7 +25,7 @@ console.log(opts.canvas);
 console.log(opts['Content-Type']);
 opts.antialias = false;
 console.log(opts.antialias);
-const xs = [
+let xs = [
   1,
   2,
   3

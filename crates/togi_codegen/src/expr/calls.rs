@@ -88,6 +88,9 @@ impl<'a> Emitter<'a> {
           let (value, stmts) = {
             let mut private: Vec<Statement<'a>> = Vec::new();
             let value = self.lower_expr(body, map, *value_id, &mut private);
+            // The callee may keep the value, and later nested writes
+            // must not show in it.
+            let value = self.clone_for_nested_write(body, arg_span, *value_id, value);
             (value, private)
           };
           lowered.push((stmts, value, Some(arg_span), true));
@@ -100,6 +103,9 @@ impl<'a> Emitter<'a> {
           let (value, stmts) = {
             let mut private: Vec<Statement<'a>> = Vec::new();
             let value = self.lower_expr(body, map, *value_id, &mut private);
+            // The callee may keep the value, and later nested writes
+            // must not show in it.
+            let value = self.clone_for_nested_write(body, arg_span, *value_id, value);
             (value, private)
           };
           lowered.push((stmts, value, Some(arg_span), false));
@@ -259,6 +265,7 @@ impl<'a> Emitter<'a> {
       let lowered_callee = self.lower_callee_seq(callee, body, map, sink);
       self.callee = saved_callee;
       let first = self.lower_expr(body, map, left, sink);
+      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
       let mut arguments = self.lower_call_args(body, map, &args, sink, Some(first));
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
@@ -272,6 +279,7 @@ impl<'a> Emitter<'a> {
       self.delegate_if_gen(span, callee, call)
     } else if let Some((param, inner)) = self.synthetic_capture_body(body, right) {
       let first = self.lower_expr(body, map, left, sink);
+      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
       self.push_scope();
       self.bind_param_value(&param, first, span, sink);
       let value = self.lower_expr(body, map, inner, sink);
@@ -301,6 +309,7 @@ impl<'a> Emitter<'a> {
       let lowered_callee = self.lower_callee_seq(right, body, map, sink);
       self.callee = saved_callee;
       let first = self.lower_expr(body, map, left, sink);
+      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
       let mut arguments = self.lower_args(body, map, &[], sink, Some(first));
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(right));
       let call = Expression::new_call_expression(
@@ -784,6 +793,8 @@ impl<'a> Emitter<'a> {
       togi_types::TypeData::Map(..) => Some(CollectionClone::Map),
       togi_types::TypeData::Set(_) => Some(CollectionClone::Set),
       _ if self.type_is_plain_object_record(ty) => Some(CollectionClone::Record),
+      // A tuple, or a newtype or `Option` around a collection.
+      _ if self.nested_writes && self.is_copyable_type(ty, 0) => Some(CollectionClone::Array),
       _ => None,
     }
   }

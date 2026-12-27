@@ -24,6 +24,8 @@ use super::{
   SourceFile,
   Statement,
   TextRange,
+  WriteRoot,
+  WriteRootKind,
   ctor_env,
   declared_type_names,
   effect_env,
@@ -38,12 +40,24 @@ use super::{
 /// the importing module's own item tree, the position-free item trees
 /// and export tables of the modules it imports constructors from, and
 /// this body's lowering — never on those modules' bodies.
+#[salsa::tracked(returns(clone))]
+pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemId) -> ResolvedBody {
+  resolve_with_root_ranges(db, package, file, item).0
+}
+
+/// [`resolve_body`] plus where each write root's binding is declared.
+/// The ranges stay out of [`ResolvedBody`] so that moving code does not
+/// invalidate type inference.
 #[allow(
   clippy::too_many_lines,
   reason = "seeding the module scope, type scope and per-body resolver in one place"
 )]
-#[salsa::tracked(returns(clone))]
-pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemId) -> ResolvedBody {
+pub(super) fn resolve_with_root_ranges(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  item: ItemId,
+) -> (ResolvedBody, BTreeMap<ExprId, TextRange>) {
   let with = function_body_with_source_map(db, file, item);
   let body = &with.body;
   let map = &with.source_map;
@@ -63,6 +77,8 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
         module_scope.insert(module_item.name.clone(), Binding {
           mutable: false,
           kind: BindingKind::Value,
+          root: WriteRootKind::Item,
+          top_level: false,
           closure_depth: 0,
           range: None,
         });
@@ -76,6 +92,8 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
           module_scope.insert(binding.local.clone(), Binding {
             mutable: false,
             kind,
+            root: WriteRootKind::Item,
+            top_level: false,
             closure_depth: 0,
             range: None,
           });
@@ -103,6 +121,8 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
     module_scope.insert(name, Binding {
       mutable,
       kind: BindingKind::Value,
+      root: WriteRootKind::Let,
+      top_level: true,
       closure_depth: 0,
       range,
     });
@@ -146,11 +166,15 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
     depth: 0,
     depth_exceeded_reported: false,
     closure_depth: 0,
+    in_function: matches!(item.get(tree), Some(Item::Function(_))),
+    pattern_root: WriteRootKind::Pattern,
+    write_roots: Vec::new(),
+    write_root_ranges: BTreeMap::new(),
   };
   resolver.push_scope();
   for (index, param) in body.params.iter().enumerate() {
     let range = map.param_ranges.get(index).copied();
-    resolver.bind_with_range(&param.name, param.mutable, range);
+    resolver.bind_param(param, range);
   }
   // Contracts (ADR-0029) resolve in the parameter scope; `ensures`
   // clauses additionally see `result` (the return value), which
@@ -160,7 +184,7 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
   }
   if !body.ensures.is_empty() {
     resolver.push_scope();
-    resolver.bind_with_range("result", false, None);
+    resolver.bind_with_range("result", false, None, WriteRootKind::Param);
     for clause in &body.ensures {
       resolver.expr(clause.expr);
     }
@@ -171,7 +195,7 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
   // the return value (`result`) for a return refinement.
   for guard in &body.refinements {
     resolver.push_scope();
-    resolver.bind_with_range("self", false, None);
+    resolver.bind_with_range("self", false, None, WriteRootKind::Param);
     resolver.expr(guard.expr);
     resolver.pop_scope();
   }
@@ -182,13 +206,15 @@ pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemI
   if let Some(tail) = body.tail {
     resolver.expr(tail);
   }
-  ResolvedBody {
+  let resolution = ResolvedBody {
     diagnostics: resolver.diagnostics,
     exprs: resolver.exprs,
     patterns: resolver.patterns,
     expr_candidates: resolver.expr_candidates,
     pattern_candidates: resolver.pattern_candidates,
-  }
+    write_roots: resolver.write_roots,
+  };
+  (resolution, resolver.write_root_ranges)
 }
 
 /// The bindings top-level `let` statements introduce, in execution order
@@ -257,4 +283,12 @@ pub(super) struct Resolver<'a> {
   /// for this body (one report per body, not one per deep node).
   pub(super) depth_exceeded_reported: bool,
   pub(super) closure_depth: usize,
+  /// Whether the body belongs to a `fn`, not to top-level code.
+  pub(super) in_function: bool,
+  /// How the names of the pattern being bound are bound.
+  pub(super) pattern_root: WriteRootKind,
+  /// See [`ResolvedBody::write_roots`].
+  pub(super) write_roots: Vec<(ExprId, WriteRoot)>,
+  /// Where each recorded root's binding is declared.
+  pub(super) write_root_ranges: BTreeMap<ExprId, TextRange>,
 }

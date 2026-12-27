@@ -368,9 +368,9 @@ impl<'a> Emitter<'a> {
           {
             Some(CollectionClone::Record)
           } else {
-            None
+            self.clone_kind_of_type(ty)
           },
-        _ => None,
+        _ => self.clone_kind_of_type(ty),
       };
     }
 
@@ -389,11 +389,9 @@ impl<'a> Emitter<'a> {
 
   /// The copy-on-entry statements for `params` (ADR-0006): a
   /// record/struct parameter is shallow-copied on entry
-  /// unconditionally — field assignment on an immutable binding is
-  /// sanctioned (see the docs Bindings example), so gating the copy
-  /// on `mut` would let it clobber the caller's value — while a
-  /// collection parameter copies only when `mut` (the checker
-  /// already rejects mutating calls on immutable bindings).
+  /// unconditionally, while a collection parameter copies only when
+  /// `mut`. The checker rejects every write through a plain parameter,
+  /// so the copy of a plain record is no longer needed for soundness.
   /// Pattern parameters are skipped: their synthetic prologue
   /// destructures or binds the value itself. `resolved_tys`, when
   /// given, are the parameters' lowered types in declaration order
@@ -444,21 +442,31 @@ impl<'a> Emitter<'a> {
     kind: crate::stmt::CollectionClone,
   ) -> Statement<'a> {
     let cloned = self.clone_value_typed(span, ty, kind, self.ident_expr(span, js));
-    let not_null = Expression::new_binary_expression(
+    let value = self.none_guarded(
       span,
       self.ident_expr(span, js),
+      cloned,
+      self.ident_expr(span, js),
+    );
+    self.assign_to(span, js, value)
+  }
+
+  /// `probe != null ? present : absent`.
+  pub fn none_guarded(
+    &self,
+    span: Span,
+    probe: Expression<'a>,
+    present: Expression<'a>,
+    absent: Expression<'a>,
+  ) -> Expression<'a> {
+    let not_null = Expression::new_binary_expression(
+      span,
+      probe,
       BinaryOperator::Inequality,
       Expression::new_null_literal(span, &self.builder),
       &self.builder,
     );
-    let value = Expression::new_conditional_expression(
-      span,
-      not_null,
-      cloned,
-      self.ident_expr(span, js),
-      &self.builder,
-    );
-    self.assign_to(span, js, value)
+    Expression::new_conditional_expression(span, not_null, present, absent, &self.builder)
   }
 
   /// The leaf bindings of a parameter pattern, in source order, as

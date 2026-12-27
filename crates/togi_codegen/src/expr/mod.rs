@@ -204,6 +204,7 @@ impl<'a> Emitter<'a> {
         false,
         &self.builder,
       );
+      let call = self.separate_slots(body, callee, span, call);
       self.delegate_if_gen(span, callee, call)
     }
   }

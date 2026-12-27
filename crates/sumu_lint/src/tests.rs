@@ -279,6 +279,24 @@ fn unnecessary_mut_not_warned_for_mutating_method_calls() {
 }
 
 #[test]
+fn unnecessary_mut_not_warned_for_writes_along_a_path() {
+  // ADR-0006: a field write, an index write and a mutating call on a
+  // path all need `mut` at the root.
+  for write in ["c.n = 1", "c.n += 1", "c[0] = 1", "c.items[0].push(1)"] {
+    let source = format!("fn f(d: D) -> D {{\n  let mut c = d\n  {write}\n  c\n}}\n");
+    let diags = lint(&source, "main.tg");
+    assert!(
+      !diags.iter().any(|d| d.code == UNNECESSARY_MUT_CODE),
+      "{write}: {diags:?}"
+    );
+  }
+  // A path ends at a call, so this writes nothing of `c`.
+  let source = "fn f(d: D) -> D {\n  let mut c = d\n  c.get().push(1)\n  c\n}\n";
+  let diags = lint(source, "main.tg");
+  assert_eq!(codes(&diags), vec![UNNECESSARY_MUT_CODE], "{diags:?}");
+}
+
+#[test]
 fn unnecessary_mut_warns_when_binding_neither_reassigned_nor_mutated() {
   let source = "fn f() -> Int {\n  let mut x = 1\n  x + 2\n}\n";
   let diags = lint(source, "main.tg");

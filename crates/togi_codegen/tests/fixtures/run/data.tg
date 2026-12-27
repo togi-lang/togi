@@ -8,13 +8,13 @@ let (a, b) = pair
 console.log(a + b)
 console.log(pair)
 
-let opts = { canvas: 'main', antialias: true, 'Content-Type': 'json' }
+let mut opts = { canvas: 'main', antialias: true, 'Content-Type': 'json' }
 console.log(opts.canvas)
 console.log(opts['Content-Type'])
 opts.antialias = false
 console.log(opts.antialias)
 
-let xs = [1, 2, 3]
+let mut xs = [1, 2, 3]
 console.log(xs[0] + xs[2])
 xs[1] = 20
 console.log(xs)

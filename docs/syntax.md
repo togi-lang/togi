@@ -28,9 +28,9 @@ the reasons behind each rule.
 ## Bindings
 
 A binding is a name bound to a value. `let` makes a binding that
-cannot be rebound to a new value. `let mut` makes a binding that
-can be rebound. `_` binds and throws the value away. (What `mut`
-does not control is spelled out below.)
+cannot be changed: neither the name nor anything inside its value.
+`let mut` makes a binding that can. `_` binds and throws the value
+away.
 
 ```togi build
 let name = 'Ada'
@@ -50,46 +50,85 @@ Besides `=` there are `+=`, `-=`, `*=`, `/=`, and `%=`. There is no
 shadows the earlier one. Shadowing means the new binding hides the
 old one in the code after it.
 
-`mut` controls rebinding (`count = count + 1`) and mutating methods
-on core collections (`Array`, `Map`, `Set`, ADR-0006 / ADR-0024).
-Calling a mutating method such as `push`, `pop`, `sort`, `set`, or
-`add` requires a `let mut` binding, and binding or assigning an
-existing collection (`let ys = xs`) makes a shallow copy so mutating
-`xs` does not change `ys`. Records and plain-object structs copy the
-same way: binding one (`let alias = counter`) makes a shallow copy,
-so a later field assignment (`counter.value = 2`) changes only
-`counter` — `alias.value` stays `0`. The copy is shallow: nested
-records, structs and collections inside the value still alias:
+Every write needs a `mut` name (ADR-0006). A write is an assignment
+to the name (`count = 2`), to a field (`cart.n = 1`) or to an index
+(`xs[0] = 7`), or a call of a mutating method on a core collection
+(`xs.push(1)`, also `pop`, `sort`, `set`, `add` and the others of
+ADR-0024). With `let mut cart` all writes along a path of fields and
+indexes from `cart` are legal, such as `cart.items.push(1)` and
+`cart.rows[0].n = 2`:
 
 ```togi build
-let counter = { value: 0 }
-let alias = counter
-counter.value = 2
-console.log(alias.value)
-let mut xs = [1]
-let ys = xs
-xs.push(2)
-console.log(ys.length)
-let tally = { value: 0 }
-let bump = () => {
-  tally.value += 1
-}
-bump()
-console.log(tally.value)
+struct Cart { items: Array<String>, total: Number }
+let empty = Cart { items: [], total: 0 }
+let mut cart = empty
+cart.items.push('pen')
+cart.total = 2.5
+console.log(empty.items.length)
+let mut grid = [[1], [2]]
+let before = grid[0]
+grid[0].push(9)
+console.log(before.length)
 ```
 
-Records, plain-object structs, arrays, maps and sets are
-shallow-copied on aliasing bindings and assignments (ADR-0006;
-nested values still alias), and a `mut` function parameter copies
-such an argument on entry, so mutating it inside the function never
-changes the caller's value. Copying is not what `mut` does: `mut`
-controls rebinding (and gates mutating methods on core collections),
-while the shallow copy above is what keeps aliases unchanged. See
-"What the compiler supports today" at the end.
+Values never alias: after `let mut cart = empty`, a write to `cart`
+does not change `empty`, and after `let before = grid[0]`, a write to
+`grid` does not change `before`. The compiler makes the copies this
+needs.
+
+Parameters, `self`, `for` variables and names in patterns cannot be
+written, like a plain `let`:
+
+```togi error
+struct Point { x: Int }
+let p = Point { x: 1 }
+p.x = 2
+fn reset(q: Point) {
+  q.x = 0
+}
+for r in [p] {
+  r.x = 3
+}
+```
+
+Write `mut` before a parameter or pattern name to change it as a
+local copy; the caller's value stays the same. `self` cannot be
+declared `mut`: copy it into a `let mut` name. To change the elements
+of an array, loop over its indexes, or build a new array with `map`:
+
+```togi build
+struct Point { x: Int }
+fn moved(mut q: Point) -> Point {
+  q.x += 1
+  q
+}
+let mut points = [Point { x: 1 }, Point { x: 2 }]
+for i in 0..points.length {
+  points[i].x += 1
+}
+console.log(points.map(moved).length)
+```
+
+A path ends at a call, so `m.get(k).push(v)` is an error. Get the
+entry, change it, and set it back:
+
+```togi build
+let mut groups: Map<String, Array<Int>> = Map::new()
+groups.set('a', [1])
+if let Some(mut group) = groups.get('a') {
+  group.push(2)
+  groups.set('a', group)
+}
+console.log(groups.get('a').unwrapOr([]).length)
+```
+
+`Ref<T>` and values from JavaScript are references. Writing them
+needs no `mut`, and writing a JavaScript object performs `Js`.
 
 A closure may read a `let mut` binding from an enclosing function
-or the module, but it cannot rebind it (ADR-0006). Return the
-new value from the closure, or keep the state outside the closure.
+or the module, but it cannot write to it (ADR-0006). The same holds
+for a `fn` and the fields, indexes and collections of a top-level
+`let mut`. Return the new value, or keep shared state in a `Ref<T>`.
 
 ```togi error
 let mut count = 0
@@ -260,7 +299,7 @@ no value leaves with `()`.
 A `fn` declaration may also appear inside a block. It is hoisted
 within its block — callable before its line and mutually recursive
 with its sibling `fn`s — and captures reads of outer bindings like
-a closure, so it may read an outer `let mut` but not rebind it
+a closure, so it may read an outer `let mut` but not write to it
 (ADR-0006). The annotation rules are those of a private function:
 parameter types are required, and the return type is inferred
 unless the function is recursive. A local `fn` cannot be exported.
@@ -1899,7 +1938,7 @@ the form (usually with a diagnostic that shows the togi form).
 | `panic(message)` / `unreachable()` (inline `throw new Error(…)`; `return`/`break`/`continue` as `Never` expressions in arm and `= expr` bodies) | Compiles |
 | `Option` / `Result` construction and matching (`Some`, `None`, `Ok`, `Err`) | Compiles |
 | `Option` / `Result` methods (`.unwrapOr`, `.unwrapOrElse`, `.unwrap`, `.expect`, `.map`, `.mapErr`, `.andThen`, `.orElse`, `.isSome`, `.isNone`, `.isOk`, `.isErr`, `.ok`, `.err`, `.okOr`) | Compiles — each call is emitted inline (temporaries and conditionals, no helpers, ADR-0014); `expect`/`unwrap` panic with `throw new Error(...)` |
-| Value semantics / copying (ADR-0006: mutating `a` after `let b = a` never changes `b`) | Compiles — arrays, maps, sets, records and plain-object structs are shallow-copied on aliasing bindings/assignments (nested values still alias); `mut` controls rebinding only (see Bindings) |
+| Value semantics / copying (ADR-0006: mutating `a` after `let b = a` never changes `b`) | Compiles — arrays, maps, sets, records and plain-object structs are copied when they are bound or stored; every write needs a `mut` name (see Bindings) |
 | `.d.ts` output (TypeScript declaration files, ADR-0001) | Compiles — `togi build` writes `<stem>.d.ts` alongside each `.js` (and `.js.map`), for a single file and for a package; a failed build removes the stale `.d.ts` too. Types map as `Number`/`Int` → `number`, `Option<T>` → `T \| undefined`, `Result<T, E>` → `{ readonly ok: true; readonly value: T } \| { readonly ok: false; readonly error: E }`, a one-field `struct` → a branded type, an `enum` → a discriminated union, `Async` → `Promise<…>`, handled effects → a trailing `handlers` parameter; `Extern` becomes `unknown` (never `any`) |
 | Postfix `.try`, `.await`, and `?` inside a function; chains such as `fetch(...).await.try?` | Compiles |
 | Relative imports with `.tg` / `.tgx` / `.js` (in a package), package imports (`'react'`, `'node:fs/promises'`), namespace/default/side-effect imports, `export` declarations, `export default`, re-exports in a package | Compiles |

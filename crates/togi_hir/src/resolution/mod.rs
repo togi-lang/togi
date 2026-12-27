@@ -74,6 +74,9 @@ use crate::{
   TypeId,
   VariantPatternField,
   VariantPatternInfo,
+  WriteCapture,
+  WriteRoot,
+  WriteRootKind,
   lowering::{
     function_body_with_source_map,
     module_exports,
@@ -95,6 +98,7 @@ mod patterns;
 mod scopes;
 mod statements;
 mod type_checks;
+mod write_roots;
 
 #[cfg(test)]
 mod tests;
@@ -148,7 +152,12 @@ use self::{
     walk_type,
   },
 };
-pub use self::{bodies::resolve_body, effects::STD_EFFECTS, module::resolve_module};
+pub use self::{
+  bodies::resolve_body,
+  effects::STD_EFFECTS,
+  module::resolve_module,
+  write_roots::write_root_ranges,
+};
 
 /// The brace/parenthesis habit code, shared with the parser's
 /// declaration diagnostics (`togi_syntax::diagnostics`): named fields

@@ -88,19 +88,19 @@ console.log(stash())
 
 // A self-call that is not in tail position stays an ordinary call:
 // the statements after it still run (a miscompiled `continue _tco`
-// would skip the `push` on every recursion).
-let mut out: Array<Int> = []
+// would skip the `update` on every recursion).
+let out: Ref<Array<Int>> = Ref::new([])
 
 fn countdown(n: Int) -> () {
   if n > 0 {
     countdown(n - 1)
-    out.push(n)
+    out.update(xs => [...xs, n])
     ()
   }
 }
 
 countdown(3)
-console.log(out)
+console.log(out.get())
 
 // Same, in a function that also has a true tail call (which enables
 // the `_tco` loop): the discarded call, the assignment after it, and

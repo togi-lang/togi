@@ -19,6 +19,7 @@ use super::{
   TextEdit,
   TextRange,
   UNNAMED_CONSTRUCTION_CODE,
+  WriteRootKind,
   ctor_display,
   index_of_expr,
   target_is_named,
@@ -255,7 +256,7 @@ impl Resolver<'_> {
     self.expr(subject);
     for arm in arms {
       self.push_scope();
-      self.bind_pattern(arm.pattern, true);
+      self.bind_pattern_as(arm.pattern, true, WriteRootKind::Pattern);
       if let Some(guard) = arm.guard {
         self.expr(guard);
       }
@@ -287,6 +288,9 @@ impl Resolver<'_> {
         self.depth -= 1;
       },
       _ => self.expr(callee),
+    }
+    if let Some(Expr::Member { object, .. }) = self.body.exprs.get(index_of_expr(callee)) {
+      self.record_write_root(*object);
     }
     // Named arguments belong to constructor calls (ADR-0021); anywhere
     // else they stay `togi/unsupported`, as lowering reported before.

@@ -225,6 +225,7 @@ mod useful;
 mod walk;
 mod walk_expr;
 mod why;
+mod writes;
 
 pub use builtins::MUTATING_COLLECTION_METHODS;
 pub use callgraph::call_graph_sccs;
@@ -245,6 +246,7 @@ pub use why::{
   explain_effect,
 };
 use why::{EdgeEffect, EffectEdge, PendingEdge, explain_declared};
+pub use writes::{with_write_root, write_root_error};
 
 use self::{
   callgraph::{
@@ -319,6 +321,8 @@ struct Checker<'a> {
   /// names several enums in scope provide.
   expr_candidates: BTreeMap<ExprId, Vec<ConstructorTarget>>,
   pattern_candidates: BTreeMap<PatternId, Vec<ConstructorTarget>>,
+  /// The bindings write paths start at (`ResolvedBody::write_roots`).
+  write_roots: BTreeMap<ExprId, togi_hir::WriteRoot>,
   /// The candidate inference chose, per expression/pattern.
   expr_choices: BTreeMap<ExprId, ConstructorTarget>,
   pattern_choices: BTreeMap<PatternId, VariantPatternInfo>,

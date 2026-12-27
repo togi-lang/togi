@@ -128,6 +128,7 @@ impl<'a> Emitter<'a> {
     }
     self.load_eq_shapes(db);
     self.load_plain_object_nominals(db);
+    self.nested_writes = self.item_has_nested_writes(db, file, item);
     self.operation_arities = BTreeMap::new();
     let mut arity_cache: BTreeMap<(String, u32, String), Option<usize>> = BTreeMap::new();
     for (index, resolved) in &self.expr_resolved {

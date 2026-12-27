@@ -219,7 +219,9 @@ impl<'a> Emitter<'a> {
           }
           let mut branch: Vec<Statement<'a>> = Vec::new();
           let value = match clone_kind {
-            Some(kind) if kind == crate::stmt::CollectionClone::Record || *mutable => {
+            Some(kind)
+              if kind == crate::stmt::CollectionClone::Record || *mutable || self.nested_writes =>
+            {
               let source = self.fresh_temp();
               branch.push(self.variable_statement(
                 span,
@@ -322,7 +324,11 @@ impl<'a> Emitter<'a> {
           clone_kind = self.pattern_use_kind(body, &name);
         }
         let value = match clone_kind {
-          Some(clone_kind) if clone_kind == crate::stmt::CollectionClone::Record || mutable => {
+          Some(clone_kind)
+            if clone_kind == crate::stmt::CollectionClone::Record
+              || mutable
+              || self.nested_writes =>
+          {
             let source = self.fresh_temp();
             sink.push(self.variable_statement(
               span,

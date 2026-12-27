@@ -64,6 +64,7 @@ impl<'a> Emitter<'a> {
     for ((element, value), operand_id) in elements.iter().zip(values).zip(operand_ids.iter()) {
       let element_span = span_of(map.expr_range(*element));
       if let Some(Expr::Spread(_)) = body.exprs.get(element.index()) {
+        let value = self.clone_for_nested_write(body, element_span, *operand_id, value);
         lowered.push(ArrayExpressionElement::new_spread_element(
           element_span,
           value,
@@ -95,6 +96,7 @@ impl<'a> Emitter<'a> {
     for (field, lowered) in fields.iter().zip(values) {
       if let RecordField::Spread(value_id) = field {
         let field_span = span_of(map.expr_range(*value_id));
+        let lowered = self.clone_for_nested_write(body, field_span, *value_id, lowered);
         properties.push(ObjectPropertyKind::SpreadProperty(SpreadElement::boxed(
           field_span,
           lowered,
@@ -431,7 +433,7 @@ impl<'a> Emitter<'a> {
         // `lower_record_expr`); a spread entry already copies by
         // spreading, so it is not cloned again.
         let lowered_value = if matches!(entry, SpreadEntry::Spread(_)) {
-          lowered_value
+          self.clone_for_nested_write(body, value_span, value_id, lowered_value)
         } else {
           self.maybe_clone_collection(body, value_span, value_id, lowered_value)
         };

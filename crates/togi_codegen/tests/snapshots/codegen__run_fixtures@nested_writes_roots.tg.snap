@@ -1,0 +1,371 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "// Writes along a path from a `mut` root never change another value\n// (ADR-0006). Every line prints `true`.\n\nstruct Cart { items: Array<Int>, n: Int }\nstruct Deep { carts: Array<Cart>, by: Map<String, Array<Int>>, tags: Set<Int> }\nfn show(label: String, ok: Bool) -> () with Js { console.log(label, ok) }\nfn letAlias(d: Cart) -> Int {\n  let mut c = d\n  c.items.push(1)\n  c.items[0] = 9\n  c.items.length\n}\nfn param(mut c: Cart) -> Int {\n  c.items.push(1)\n  c.items.length\n}\nfn back() -> Bool {\n  let mut c = Cart { items: [1], n: 0 }\n  let snap = c\n  c.items.push(2)\n  snap.items.length == 1\n}\nfn elem() -> Bool {\n  let mut ys = [[1], [2]]\n  let row = ys[0]\n  ys[0].push(9)\n  row.length == 1 && ys[0].length == 2\n}\nfn elemIn() -> Bool {\n  let row = [1]\n  let mut ys = [row]\n  ys[0].push(9)\n  row.length == 1\n}\nfn pushed() -> Bool {\n  let row = [1]\n  let mut ys: Array<Array<Int>> = []\n  ys.push(row)\n  ys[0].push(9)\n  row.length == 1\n}\nfn assignedField() -> Bool {\n  let row = [1]\n  let mut c = Cart { items: [], n: 0 }\n  c.items = row\n  c.items.push(2)\n  row.length == 1\n}\nfn assignedIndex() -> Bool {\n  let row = [1]\n  let mut ys = [[0]]\n  ys[0] = row\n  ys[0].push(2)\n  row.length == 1\n}\nfn readField() -> Bool {\n  let mut c = Cart { items: [1], n: 0 }\n  let old = c.items\n  c.items.push(2)\n  old.length == 1\n}\nfn deep(d: Deep) -> Int {\n  let mut e = d\n  e.carts[0].items.push(5)\n  e.by.set('a', [1, 2])\n  e.tags.add(7)\n  e.carts.push(Cart { items: [], n: 1 })\n  e.carts.length\n}\nfn forMut(xs: Array<Cart>) -> Int {\n  let mut t = 0\n  for mut x in xs {\n    x.items.push(1)\n    x.n += 1\n    t += x.items.length\n  }\n  t\n}\nfn patMut(o: Option<Cart>) -> Int {\n  if let Some(mut c) = o {\n    c.items.push(3)\n    c.items.length\n  } else { 0 }\n}\nfn matchMut(o: Option<Cart>) -> Int = match o {\n  Some(mut c) => {\n    c.items.push(3)\n    c.items.length\n  }\n  None => 0\n}\nfn getSet(m: Map<String, Array<Int>>) -> Int {\n  let mut m2 = m\n  if let Some(mut v) = m2.get('k') {\n    v.push(1)\n    m2.set('k', v)\n  }\n  m2.get('k').unwrapOr([]).length\n}\nfn destr(c: Cart) -> Int {\n  let Cart { mut items, n } = c\n  items.push(1)\n  items.length\n}\nfn pdestr({ mut items }: { items: Array<Int> }) -> Int {\n  items.push(1)\n  items.length\n}\nfn tup(t: (Array<Int>, Int)) -> Int {\n  let mut u = t\n  u[0].push(1)\n  u[0].length\n}\nlet c0 = Cart { items: [1], n: 0 }\nshow('let alias', letAlias(c0) == 2 && c0.items.length == 1 && c0.items[0] == 1)\nshow('param', param(c0) == 2 && c0.items.length == 1)\nshow('back', back())\nshow('elem', elem())\nshow('elemIn', elemIn())\nshow('pushed', pushed())\nshow('assignedField', assignedField())\nshow('assignedIndex', assignedIndex())\nshow('readField', readField())\nlet d0 = Deep { carts: [c0], by: Map::new(), tags: Set::new() }\nshow(\n  'deep',\n  deep(\n    d0,\n  ) == 2 && d0.carts.length == 1 && d0.carts[0].items.length == 1 && d0.by.size == 0 && d0.tags.size\n    == 0,\n)\nlet cs = [c0]\nshow('for', forMut(cs) == 2 && cs[0].items.length == 1 && cs[0].n == 0)\nshow('pat', patMut(Some(c0)) == 2 && c0.items.length == 1)\nshow('match', matchMut(Some(c0)) == 2 && c0.items.length == 1)\nlet mut m0: Map<String, Array<Int>> = Map::new()\nm0.set('k', [1])\nlet ms = m0\nshow('getSet', getSet(m0) == 2 && m0.get('k').unwrapOr([]).length == 1)\nshow('destr', destr(c0) == 2 && c0.items.length == 1)\nlet rec = { items: [1] }\nshow('pdestr', pdestr(rec) == 2 && rec.items.length == 1)\nlet tp = ([1], 2)\nshow('tup', tup(tp) == 2 && tp[0].length == 1)\nlet f = (mut c: Cart) => {\n  c.items.push(1)\n  c.items.length\n}\nshow('closure', f(c0) == 2 && c0.items.length == 1)\nlet opt = Some(c0)\nshow(\n  'optmap',\n  opt.map(\n    (mut c) => {\n      c.items.push(1)\n      c.items.length\n    },\n  ).unwrapOr(0) == 2 && c0.items.length == 1,\n)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/nested_writes_roots.tg
+---
+## JavaScript
+
+function show(label, ok) {
+  return console.log(label, ok);
+}
+function letAlias(d) {
+  d = d != null ? {
+    ...d,
+    items: [...d.items]
+  } : d;
+  let c = {
+    ...d,
+    items: [...d.items]
+  };
+  c.items.push(1);
+  c.items[0] = 9;
+  return c.items.length;
+}
+function param(c) {
+  c = c != null ? {
+    ...c,
+    items: [...c.items]
+  } : c;
+  c.items.push(1);
+  return c.items.length;
+}
+function back() {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const snap = {
+    ...c,
+    items: [...c.items]
+  };
+  c.items.push(2);
+  return snap.items.length === 1;
+}
+function elem() {
+  let ys = [[1], [2]];
+  const row = [...ys[0]];
+  ys[0].push(9);
+  return row.length === 1 && ys[0].length === 2;
+}
+function elemIn() {
+  const row = [1];
+  let ys = [[...row]];
+  ys[0].push(9);
+  return row.length === 1;
+}
+function pushed() {
+  const row = [1];
+  let ys = [];
+  ys.push([...row]);
+  ys[0].push(9);
+  return row.length === 1;
+}
+function assignedField() {
+  const row = [1];
+  let c = {
+    items: [],
+    n: 0
+  };
+  c.items = [...row];
+  c.items.push(2);
+  return row.length === 1;
+}
+function assignedIndex() {
+  const row = [1];
+  let ys = [[0]];
+  ys[0] = [...row];
+  ys[0].push(2);
+  return row.length === 1;
+}
+function readField() {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const old = [...c.items];
+  c.items.push(2);
+  return old.length === 1;
+}
+function deep(d) {
+  d = d != null ? {
+    ...d,
+    carts: d.carts.map((_togi_dc) => ({
+      ..._togi_dc,
+      items: [..._togi_dc.items]
+    })),
+    by: ((_togi_dc_src) => {
+      const _togi_dc_out = new Map();
+      for (const _togi_dc_elem of _togi_dc_src) {
+        _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+      }
+      return _togi_dc_out;
+    })(d.by),
+    tags: new Set(d.tags)
+  } : d;
+  let e = {
+    ...d,
+    carts: d.carts.map((_togi_dc) => ({
+      ..._togi_dc,
+      items: [..._togi_dc.items]
+    })),
+    by: ((_togi_dc_src) => {
+      const _togi_dc_out = new Map();
+      for (const _togi_dc_elem of _togi_dc_src) {
+        _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+      }
+      return _togi_dc_out;
+    })(d.by),
+    tags: new Set(d.tags)
+  };
+  e.carts[0].items.push(5);
+  e.by.set('a', [1, 2]);
+  e.tags.add(7);
+  e.carts.push({
+    items: [],
+    n: 1
+  });
+  return e.carts.length;
+}
+function forMut(xs) {
+  let t = 0;
+  for (let x of xs) {
+    x = x != null ? {
+      ...x,
+      items: [...x.items]
+    } : x;
+    x.items.push(1);
+    x.n += 1;
+    t += x.items.length;
+  }
+  return t;
+}
+function patMut(o) {
+  const _t0 = o;
+  if (_t0 !== undefined) {
+    const _t1 = _t0;
+    let c = _t1 != null ? {
+      ..._t1,
+      items: [..._t1.items]
+    } : _t1;
+    c.items.push(3);
+    return c.items.length;
+  } else {
+    return 0;
+  }
+}
+function matchMut(o) {
+  if (o !== undefined) {
+    const _t2 = o;
+    let c = _t2 != null ? {
+      ..._t2,
+      items: [..._t2.items]
+    } : _t2;
+    c.items.push(3);
+    return c.items.length;
+  } else {
+    return 0;
+  }
+}
+function getSet(m) {
+  let m2 = ((_togi_dc_src) => {
+    const _togi_dc_out = new Map();
+    for (const _togi_dc_elem of _togi_dc_src) {
+      _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+    }
+    return _togi_dc_out;
+  })(m);
+  const _t3 = m2.get('k');
+  if (_t3 !== undefined) {
+    const _t4 = _t3;
+    let v = _t4 != null ? [..._t4] : _t4;
+    v.push(1);
+    m2.set('k', v);
+  }
+  let _t5;
+  const _t6 = m2.get('k');
+  const _t7 = [];
+  _t5 = _t6 == null ? _t7 : _t6;
+  return _t5.length;
+}
+function destr(c) {
+  c = c != null ? {
+    ...c,
+    items: [...c.items]
+  } : c;
+  const _t8 = c.items;
+  let items = _t8 != null ? [..._t8] : _t8;
+  const n = c.n;
+  items.push(1);
+  return items.length;
+}
+function pdestr({ items }) {
+  items = items != null ? [...items] : items;
+  items.push(1);
+  return items.length;
+}
+function tup(t) {
+  let u = [[...t[0]], t[1]];
+  u[0].push(1);
+  return u[0].length;
+}
+const c0 = {
+  items: [1],
+  n: 0
+};
+show('let alias', letAlias({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1 && c0.items[0] === 1);
+show('param', param({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1);
+show('back', back());
+show('elem', elem());
+show('elemIn', elemIn());
+show('pushed', pushed());
+show('assignedField', assignedField());
+show('assignedIndex', assignedIndex());
+show('readField', readField());
+const d0 = {
+  carts: [{
+    ...c0,
+    items: [...c0.items]
+  }],
+  by: new Map(),
+  tags: new Set()
+};
+show('deep', deep({
+  ...d0,
+  carts: d0.carts.map((_togi_dc) => ({
+    ..._togi_dc,
+    items: [..._togi_dc.items]
+  })),
+  by: ((_togi_dc_src) => {
+    const _togi_dc_out = new Map();
+    for (const _togi_dc_elem of _togi_dc_src) {
+      _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+    }
+    return _togi_dc_out;
+  })(d0.by),
+  tags: new Set(d0.tags)
+}) === 2 && d0.carts.length === 1 && d0.carts[0].items.length === 1 && d0.by.size === 0 && d0.tags.size === 0);
+const cs = [{
+  ...c0,
+  items: [...c0.items]
+}];
+show('for', forMut(cs.map((_togi_dc) => ({
+  ..._togi_dc,
+  items: [..._togi_dc.items]
+}))) === 2 && cs[0].items.length === 1 && cs[0].n === 0);
+show('pat', patMut({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1);
+show('match', matchMut({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1);
+let m0 = new Map();
+m0.set('k', [1]);
+const ms = ((_togi_dc_src) => {
+  const _togi_dc_out = new Map();
+  for (const _togi_dc_elem of _togi_dc_src) {
+    _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+  }
+  return _togi_dc_out;
+})(m0);
+const _t12 = getSet(((_togi_dc_src) => {
+  const _togi_dc_out = new Map();
+  for (const _togi_dc_elem of _togi_dc_src) {
+    _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
+  }
+  return _togi_dc_out;
+})(m0)) === 2;
+let _t13;
+if (_t12) {
+  let _t9;
+  const _t10 = m0.get('k');
+  const _t11 = [];
+  _t9 = _t10 == null ? _t11 : _t10;
+  _t13 = _t9.length === 1;
+} else {
+  _t13 = _t12;
+}
+show('getSet', _t13);
+show('destr', destr({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1);
+const rec = { items: [1] };
+show('pdestr', pdestr({
+  ...rec,
+  items: [...rec.items]
+}) === 2 && rec.items.length === 1);
+const tp = [[1], 2];
+show('tup', tup([[...tp[0]], tp[1]]) === 2 && tp[0].length === 1);
+const f = (c) => {
+  c = c != null ? {
+    ...c,
+    items: [...c.items]
+  } : c;
+  c.items.push(1);
+  return c.items.length;
+};
+show('closure', f({
+  ...c0,
+  items: [...c0.items]
+}) === 2 && c0.items.length === 1);
+const opt = {
+  ...c0,
+  items: [...c0.items]
+};
+let _t14;
+let _t16;
+const _t17 = opt;
+if (_t17 == null) {
+  _t16 = undefined;
+} else {
+  const _t18 = _t17;
+  let _t19 = _t18 != null ? {
+    ..._t18,
+    items: [..._t18.items]
+  } : _t18;
+  _t19.items.push(1);
+  _t16 = _t19.items.length;
+}
+const _t15 = _t16;
+_t14 = _t15 == null ? 0 : _t15;
+show('optmap', _t14 === 2 && c0.items.length === 1);
+//# sourceMappingURL=nested_writes_roots.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+let alias true
+param true
+back true
+elem true
+elemIn true
+pushed true
+assignedField true
+assignedIndex true
+readField true
+deep true
+for true
+pat true
+match true
+getSet true
+destr true
+pdestr true
+tup true
+closure true
+optmap true
+```
+
+stderr:
+```
+```

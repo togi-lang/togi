@@ -9,9 +9,8 @@
 //!   with `_`.
 //! - `sumu/unused-import`: an imported name never referenced in the module.
 //! - `sumu/unnecessary-mut`: a `let mut` binding that is neither
-//!   reassigned nor mutated in place via a mutating collection method
-//!   (`push`, `pop`, `sort`, `set`, ... — ADR-0006/0024 requires `mut` for
-//!   those, e.g. `let mut arr = []; arr.push(1)` is legitimate).
+//!   reassigned nor written through (a field, an index, or a mutating
+//!   method such as `push`; ADR-0006).
 //! - `sumu/pedantic-copy`: an aliasing copy of a collection/record
 //!   binding (`let ys = xs`) whose source is still used afterwards
 //!   (ADR-0006/0024); a copy whose source is dead afterwards is

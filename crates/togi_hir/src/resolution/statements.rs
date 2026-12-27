@@ -14,6 +14,7 @@ use super::{
   TextRange,
   TypeId,
   TypeWalk,
+  WriteRootKind,
   duplicate_param_diagnostics,
   index_of_expr,
   is_js_global,
@@ -41,7 +42,7 @@ impl Resolver<'_> {
   pub(super) fn hoist_local_fns(&mut self, statements: &[Statement]) {
     for statement in statements {
       if let Statement::LocalFn { name, .. } = statement {
-        self.bind_with_range(name, false, None);
+        self.bind_with_range(name, false, None, WriteRootKind::Item);
       }
     }
   }
@@ -75,7 +76,12 @@ impl Resolver<'_> {
         // `let` binds only after its initializer: `let x = parse(x)`
         // refers to an outer `x`. A `let … else` pattern is a test;
         // a plain `let` pattern only binds.
-        self.bind_pattern(pattern, else_block.is_some());
+        // A pattern parameter is lowered to a `let` over `$param…`.
+        let root = match self.body.exprs.get(index_of_expr(init)) {
+          Some(Expr::Name(name)) if name.starts_with("$param") => WriteRootKind::Param,
+          _ => WriteRootKind::Let,
+        };
+        self.bind_pattern_as(pattern, else_block.is_some(), root);
       },
       Statement::Return(value) =>
         if let Some(value) = value {
@@ -102,7 +108,7 @@ impl Resolver<'_> {
           },
         }
         self.push_scope();
-        self.bind_pattern(pattern, false);
+        self.bind_pattern_as(pattern, false, WriteRootKind::For);
         self.expr(body);
         self.pop_scope();
       },
@@ -128,7 +134,7 @@ impl Resolver<'_> {
           IfCondition::Let { pattern, value } => {
             self.expr(value);
             self.push_scope();
-            self.bind_pattern(pattern, true);
+            self.bind_pattern_as(pattern, true, WriteRootKind::Pattern);
             self.expr(body);
             self.pop_scope();
           },
@@ -205,9 +211,12 @@ impl Resolver<'_> {
           None => self.unresolved_name(&name, range),
         }
       },
-      // Member/index targets assign through a value, not a binding: only
-      // the sub-expressions resolve.
-      Some(_) => self.expr(target),
+      // Member/index targets write along a path (ADR-0006): resolution
+      // records the binding it starts at, and `togi_types` checks it.
+      Some(_) => {
+        self.expr(target);
+        self.record_write_root(target);
+      },
       None => {},
     }
   }
@@ -240,7 +249,7 @@ impl Resolver<'_> {
         if let Some(ty) = param.ty {
           self.resolve_type(ty);
         }
-        self.bind_with_range(&param.name, param.mutable, None);
+        self.bind_param(param, None);
       }
       self.expr(body);
       self.pop_scope();
@@ -293,7 +302,7 @@ impl Resolver<'_> {
     let param_ranges = self.map.closure_param_ranges.get(index_of_expr(id));
     for (index, param) in params.iter().enumerate() {
       let range = param_ranges.and_then(|ranges| ranges.get(index)).copied();
-      self.bind_with_range(&param.name, param.mutable, range);
+      self.bind_param(param, range);
     }
     self.expr(body);
     self.pop_scope();
@@ -325,7 +334,7 @@ impl Resolver<'_> {
       IfCondition::Let { pattern, value } => {
         self.expr(value);
         self.push_scope();
-        self.bind_pattern(pattern, true);
+        self.bind_pattern_as(pattern, true, WriteRootKind::Pattern);
         self.expr(then_branch);
         self.pop_scope();
       },

@@ -7,12 +7,12 @@
 //! every other shape reads as the default).
 //!
 //! Detection rides the interaction walk in `walk.rs`: a mutating
-//! collection call (`push`, `set`, …) whose receiver is
+//! collection call (`push`, `set`, …) or an index write whose object is
 //! `Extern`-typed gets classified by receiver origin, probed in the
 //! shadow program (see `shadow::CollectionOrigin`), and a plain
-//! (fresh) collection mutated through an immutable `let` binding is
-//! reported here as `togi/assign-to-immutable`, mirroring the gate
-//! `togi_types` applies to declared `Array`s. Receivers whose type
+//! (fresh) collection written through a root that may not be written is
+//! reported here, by the rule `togi_types` applies to declared `Array`s
+//! (ADR-0006). Receivers whose type
 //! is already concrete (`Array`/`JsArray`/…) keep that gate and are
 //! never classified.
 
@@ -20,28 +20,22 @@ use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
 use togi_db::Diagnostic;
-use togi_hir::{Expr, ExprId, Item, Statement};
+use togi_hir::{Expr, ExprId, Item, Statement, WriteRoot};
 use togi_types::MUTATING_COLLECTION_METHODS;
 
-use super::{
-  Builder,
-  ModuleChecker,
-  await_::name_extern_init,
-  collect::{pattern_binding_mutable, pattern_origin_expr},
-};
+use super::{Builder, ModuleChecker, await_::name_extern_init, collect::pattern_origin_expr};
 use crate::shadow::{CollectionOrigin, ProjectedType};
 
-/// One mutating call on an extern collection receiver.
+/// One write into an extern collection.
 pub(super) struct ProjectionCandidate {
-  /// Context index of the call (and its receiver as written).
+  /// Context index of the write.
   ctx: usize,
-  /// The receiver expression as written (the binding a plain
-  /// fallthrough diagnosis points at).
-  receiver: ExprId,
-  /// The receiver binding name, when the receiver is a plain name.
-  binding: Option<String>,
-  /// That binding's `let mut` flag, when a `let` initializer was found.
-  mutable: Option<bool>,
+  /// What the diagnostic points at: the receiver of a mutating call, or
+  /// an assignment target.
+  at: ExprId,
+  /// The binding the write starts at, when the collection is a plain
+  /// name.
+  root: Option<WriteRoot>,
   /// Context holding the expression to probe (the defining
   /// initializer's context for a bound name).
   probe_ctx: usize,
@@ -52,8 +46,8 @@ pub(super) struct ProjectionCandidate {
   /// Root imported/global name of the probed value, for the
   /// `togi.returnArrays` override lookup.
   root_name: Option<String>,
-  /// The mutating method name.
-  method: String,
+  /// The start of the message ("cannot …").
+  action: String,
 }
 
 /// The classification of one receiver expression.
@@ -83,7 +77,33 @@ impl ModuleChecker<'_> {
     if !MUTATING_COLLECTION_METHODS.contains(&name.as_str()) {
       return;
     }
-    let (object, name) = (*object, name.clone());
+    let action = format!("cannot call mutating method `{name}` on");
+    let object = *object;
+    self.note_write(ctx_index, object, object, action);
+  }
+
+  /// Records a projection candidate when `target` assigns to a member or
+  /// an index of an `Extern`-typed value.
+  pub(super) fn note_projection_write(&mut self, ctx_index: usize, target: ExprId) {
+    // `projection_seen` marks every visited expression, so a target may
+    // be in it already.
+    if self
+      .projection_candidates
+      .iter()
+      .any(|candidate| (candidate.ctx, candidate.at) == (ctx_index, target))
+    {
+      return;
+    }
+    let Some(Expr::Member { object, .. } | Expr::Index { object, .. }) =
+      self.contexts[ctx_index].body.exprs.get(target.index())
+    else {
+      return;
+    };
+    let object = *object;
+    self.note_write(ctx_index, object, target, "cannot write into".to_owned());
+  }
+
+  fn note_write(&mut self, ctx_index: usize, object: ExprId, at: ExprId, action: String) {
     // Concrete receiver types (`Array`/`JsArray`/…) already carry
     // the `togi_types` mutability gate; only opaque receivers are
     // projected here. `Unknown` counts as opaque, not concrete: a
@@ -101,28 +121,21 @@ impl ModuleChecker<'_> {
     let Some(classified) = self.classify_receiver(ctx_index, object, 0) else {
       return;
     };
-    let (binding, mutable) = match self.contexts[ctx_index].body.exprs.get(object.index()) {
-      Some(Expr::Name(receiver)) => {
-        let mutable =
-          self
-            .find_binding(ctx_index, receiver, object)
-            .and_then(|(init_ctx, pattern, _init)| {
-              pattern_binding_mutable(&self.contexts[init_ctx].body, pattern, receiver, 0)
-            });
-        (Some(receiver.clone()), mutable)
-      },
-      _ => (None, None),
-    };
+    let ctx = &self.contexts[ctx_index];
+    let root = ctx
+      .write_roots
+      .iter()
+      .find(|(id, _)| *id == object)
+      .map(|(_, root)| root.clone());
     self.projection_candidates.push(ProjectionCandidate {
       ctx: ctx_index,
-      receiver: object,
-      binding,
-      mutable,
+      at,
+      root,
       probe_ctx: classified.probe_ctx,
       probe_expr: classified.probe_expr,
       origin: classified.origin,
       root_name: classified.root_name,
-      method: name,
+      action,
     });
   }
 
@@ -682,11 +695,10 @@ impl ModuleChecker<'_> {
     text
   }
 
-  /// The assign-to-immutable diagnostics for candidates whose
-  /// probed type is a plain (fresh) collection mutated through an
-  /// immutable `let` binding (ADR-0024). Live projections, `let mut`
-  /// bindings, and unbound receivers (an ephemeral return value)
-  /// pass.
+  /// The diagnostics for candidates whose probed type is a plain
+  /// (fresh) collection written through a root that may not be written
+  /// (ADR-0006, ADR-0024). Live projections, `let mut` bindings, and
+  /// unbound receivers (an ephemeral return value) pass.
   pub(super) fn projection_diagnostics(
     &self,
     probe_types: &[(String, ProjectedType)],
@@ -734,21 +746,31 @@ impl ModuleChecker<'_> {
       {
         continue;
       }
-      let (Some(binding), Some(false)) = (&candidate.binding, candidate.mutable) else {
+      let Some(root) = &candidate.root else {
         continue;
       };
-      let range = self.contexts[candidate.ctx].range(candidate.receiver);
-      diagnostics.push(Diagnostic::new(
-        togi_db::ASSIGN_TO_IMMUTABLE_CODE,
+      let Some((code, reason)) = togi_types::write_root_error(root) else {
+        continue;
+      };
+      let ctx = &self.contexts[candidate.ctx];
+      let diagnostic = Diagnostic::new(
+        code,
         format!(
-          "cannot call mutating method `{}` on immutable binding `{binding}`; \
-           declare it with `let mut` (the extern value is a fresh function return, \
+          "{} `{}` {reason} (the extern value is a fresh function return, \
            which projects to a plain `{kind}` — ADR-0024; set \
            `\"togi\": {{ \"returnArrays\": \"JsArray\" }}` in the providing \
            package's package.json to project returns as live `{live}`)",
-          candidate.method
+          candidate.action, root.name
         ),
-        range,
+        ctx.range(candidate.at),
+      );
+      let ranges = togi_hir::write_root_ranges(self.db, self.package, self.file, ctx.item);
+      diagnostics.push(togi_types::with_write_root(
+        diagnostic,
+        &ctx.body,
+        candidate.at,
+        &ctx.write_roots,
+        &ranges,
       ));
     }
     diagnostics

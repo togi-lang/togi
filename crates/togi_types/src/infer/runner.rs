@@ -66,6 +66,7 @@ impl<'a> Checker<'a> {
       resolved_patterns: resolved.patterns.into_iter().collect(),
       expr_candidates: resolved.expr_candidates.into_iter().collect(),
       pattern_candidates: resolved.pattern_candidates.into_iter().collect(),
+      write_roots: resolved.write_roots.into_iter().collect(),
       expr_choices: BTreeMap::new(),
       pattern_choices: BTreeMap::new(),
       exhaustive_matches: BTreeSet::new(),
@@ -145,6 +146,7 @@ impl<'a> Checker<'a> {
       resolved_patterns: BTreeMap::new(),
       expr_candidates: BTreeMap::new(),
       pattern_candidates: BTreeMap::new(),
+      write_roots: BTreeMap::new(),
       expr_choices: BTreeMap::new(),
       pattern_choices: BTreeMap::new(),
       exhaustive_matches: BTreeSet::new(),
@@ -1170,6 +1172,7 @@ impl<'a> Checker<'a> {
     // have settled, and before anything is pruned for the result.
     self.check_propagates();
     self.check_casts();
+    self.check_writes();
     // Effects: every definitely-async call not awaited is reported,
     // and the performed row is settled against the declaration rule
     // (exported functions must declare their row; top-level code may

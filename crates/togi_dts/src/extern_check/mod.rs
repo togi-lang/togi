@@ -18,7 +18,16 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use togi_db::{Db, Diagnostic, Package, SourceFile};
-use togi_hir::{Body, BodySourceMap, ExprId, ModuleItemTree, ResolvedExpr, Statement};
+use togi_hir::{
+  Body,
+  BodySourceMap,
+  ExprId,
+  ItemId,
+  ModuleItemTree,
+  ResolvedExpr,
+  Statement,
+  WriteRoot,
+};
 use togi_syntax::TextRange;
 use togi_types::{BodyTypes, DeclKey, Type};
 
@@ -64,10 +73,13 @@ pub fn check_module_externs(
 
 /// One lowered body plus its inference and resolution side tables.
 struct BodyCtx {
+  item: ItemId,
   body: Body,
   source_map: BodySourceMap,
   types: BodyTypes,
   resolved: FxHashMap<ExprId, ResolvedExpr>,
+  /// See `togi_hir::ResolvedBody::write_roots`.
+  write_roots: Vec<(ExprId, WriteRoot)>,
   declared_names: FxHashSet<String>,
   /// Whether this context is a top-level statement item: its `let`
   /// bindings are module values visible to later contexts.

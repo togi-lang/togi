@@ -1004,7 +1004,7 @@ fn extern_return_push_on_immutable_let_is_rejected() {
   let diagnostic = &diagnostics[0];
   assert_eq!(diagnostic.code(), "togi/assign-to-immutable");
   assert!(
-    diagnostic.message().contains("immutable") && diagnostic.message().contains("let mut"),
+    diagnostic.message().contains("not declared `mut`") && diagnostic.message().contains("let mut"),
     "message must name the fix: {}",
     diagnostic.message()
   );
@@ -1013,6 +1013,22 @@ fn extern_return_push_on_immutable_let_is_rejected() {
     offset_of(source, "xs.push"),
     "diagnostic must point at the receiver binding: {diagnostic:?}"
   );
+
+  assert_eq!(
+    diagnostic
+      .fixes()
+      .first()
+      .map(|fix| fix.edits[0].replacement.as_str()),
+    Some("mut ")
+  );
+
+  // An index write into the same array follows the same rule.
+  let index_write = source.replace("xs.push(1)", "xs[0] = 1");
+  let diagnostics = check_with_libpkg(&index_write, false);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), "togi/assign-to-immutable");
+  let diagnostics = check_with_libpkg(&index_write.replace("let xs", "let mut xs"), false);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
   // `let mut` binds the fresh array mutably: passes.
   let diagnostics = check_with_libpkg(&source.replace("let xs", "let mut xs"), false);

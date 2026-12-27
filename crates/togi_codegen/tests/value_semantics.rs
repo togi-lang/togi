@@ -1,5 +1,5 @@
-//! ADR-0006/ADR-0024 value semantics: mutating collection methods
-//! (`push`, `set`, `add`, …) require a `let mut` receiver binding,
+//! ADR-0006/ADR-0024 value semantics: writes (fields, indexes and
+//! mutating collection methods) need a `let mut` root,
 //! and binding or assigning a collection read from an existing
 //! binding copies it, so mutating the source never leaks into the
 //! alias. Fresh literals stay uncopied.
@@ -64,6 +64,21 @@ fn compile_and_run(case: &str, source: &str) -> String {
     String::from_utf8_lossy(&output.stderr)
   );
   String::from_utf8(output.stdout).expect("node stdout is UTF-8")
+}
+
+fn assert_immutable(source: &str) {
+  let diags = diagnostics(source);
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.code() == togi_db::ASSIGN_TO_IMMUTABLE_CODE),
+    "expected togi/assign-to-immutable for {source:?}, got: {}",
+    diags
+      .iter()
+      .map(|d| format!("{}: {}", d.code(), d.message()))
+      .collect::<Vec<_>>()
+      .join("; ")
+  );
 }
 
 #[test]
@@ -284,13 +299,12 @@ fn mut_record_parameter_does_not_clobber_the_caller() {
 
 #[test]
 fn docs_bindings_example_matches_shipped_copy_semantics() {
-  // The `docs/syntax.md` Bindings example: `let alias = counter`
-  // copies the record, so mutating `counter` leaves `alias.value`
-  // at 0; the array alias likewise stays length 1, while the
-  // closure mutating `tally.value` in place still prints 1.
+  // `let alias = counter` copies the record, so mutating `counter`
+  // leaves `alias.value` at 0; the array alias likewise stays
+  // length 1, while the closure updating the `tally` cell prints 1.
   let stdout = compile_and_run(
     "docs-bindings-example",
-    "let counter = { value: 0 }\nlet alias = counter\ncounter.value = 2\nconsole.log(alias.value)\nlet mut xs = [1]\nlet ys = xs\nxs.push(2)\nconsole.log(ys.length)\nlet tally = { value: 0 }\nlet bump = () => {\n  tally.value += 1\n}\nbump()\nconsole.log(tally.value)\n",
+    "let mut counter = { value: 0 }\nlet alias = counter\ncounter.value = 2\nconsole.log(alias.value)\nlet mut xs = [1]\nlet ys = xs\nxs.push(2)\nconsole.log(ys.length)\nlet tally = Ref::new(0)\nlet bump = () => {\n  tally.update(n => n + 1)\n}\nbump()\nconsole.log(tally.get())\n",
   );
   assert_eq!(stdout, "0\n1\n1\n");
 }
@@ -495,13 +509,26 @@ fn untyped_mut_closure_param_does_not_clobber_the_caller() {
 }
 
 #[test]
-fn non_mut_record_params_copy_on_entry() {
-  // HIGH-3: record/struct parameters copy on entry unconditionally
-  // (field assignment on an immutable binding is sanctioned), for
+fn writes_through_plain_record_params_are_rejected() {
+  // ADR-0006: a plain parameter cannot be written. (Until 2026-12 this
+  // was legal and changed a local copy.)
+  let point = "struct Point { x: Int, y: Int }\n";
+  for source in [
+    "fn bump(p: Point) -> Int {\n  p.x = 9\n  p.x\n}\n",
+    "fn bump(p: { x: Int }) -> Int {\n  p.x = 9\n  p.x\n}\n",
+    "let bump = (p: Point) => {\n  p.x = 9\n}\n",
+  ] {
+    assert_immutable(&format!("{point}{source}"));
+  }
+}
+
+#[test]
+fn mut_record_params_copy_on_entry() {
+  // HIGH-3: a `mut` record/struct parameter is a local copy, for
   // top-level fns and closures alike.
   let stdout = compile_and_run(
-    "nonmut-record-param",
-    "struct Point { x: Int, y: Int }\nfn bump(p: Point) -> Int {\n  p.x = 9\n  p.x\n}\nlet mut p = Point { x: 1, y: 2 }\nconsole.log(bump(p))\nconsole.log(p.x)\nfn bumpAnon(p: { x: Int }) -> Int {\n  p.x = 9\n  p.x\n}\nlet mut q = { x: 1 }\nconsole.log(bumpAnon(q))\nconsole.log(q.x)\nlet bumpClosure = (p: Point) => {\n  p.x = 9\n}\nlet mut r = Point { x: 1, y: 2 }\nbumpClosure(r)\nconsole.log(r.x)\n",
+    "mut-record-param",
+    "struct Point { x: Int, y: Int }\nfn bump(mut p: Point) -> Int {\n  p.x = 9\n  p.x\n}\nlet p = Point { x: 1, y: 2 }\nconsole.log(bump(p))\nconsole.log(p.x)\nfn bumpAnon(mut p: { x: Int }) -> Int {\n  p.x = 9\n  p.x\n}\nlet q = { x: 1 }\nconsole.log(bumpAnon(q))\nconsole.log(q.x)\nlet bumpClosure = (mut p: Point) => {\n  p.x = 9\n}\nlet r = Point { x: 1, y: 2 }\nbumpClosure(r)\nconsole.log(r.x)\n",
   );
   assert_eq!(stdout, "9\n1\n9\n1\n1\n");
 }
@@ -519,13 +546,12 @@ fn ref_update_clones_closure_result() {
 
 #[test]
 fn handler_clause_params_copy_on_entry() {
-  // HIGH-1: handler-clause params copy on entry like fn params —
-  // unconditionally for records (field assignment), mut-only for
-  // collections (unambiguous mutating call). Params here are
+  // HIGH-1: handler-clause params copy on entry like `mut`
+  // fn params, for records and collections. Params here are
   // unannotated, so the body-use fallback decides the shape.
   let stdout = compile_and_run(
     "handler-param-copy",
-    "struct Point { x: Int, y: Int }\neffect Bump { fn bump(p: Point) -> Int }\nlet mut p = Point { x: 1, y: 2 }\nconsole.log(handle bump(p) {\n  bump(q) => {
+    "struct Point { x: Int, y: Int }\neffect Bump { fn bump(p: Point) -> Int }\nlet mut p = Point { x: 1, y: 2 }\nconsole.log(handle bump(p) {\n  bump(mut q) => {
   q.x = 9
   q.x
 }\n})\nconsole.log(p.x)\neffect PushAll { fn pushAll(ys: Array<Int>) -> Int }\nlet mut ys = [1]\nconsole.log(handle pushAll(ys) {\n  pushAll(mut zs) => {
@@ -560,14 +586,13 @@ fn handler_clause_immutable_param_rejects_mutating_call() {
 #[test]
 fn option_result_combinator_params_copy_on_entry() {
   // HIGH-2: inlined Option/Result combinator closures copy their
-  // parameter on entry (record unconditional, collection mut-only),
-  // so mutating it never clobbers the receiver's payload.
+  // `mut` parameter on entry, so mutating it never clobbers the receiver's payload.
   let stdout = compile_and_run(
     "combinator-param-copy",
-    "struct Point { x: Int, y: Int }\nlet opt = Some(Point { x: 1, y: 2 })\nlet _ = opt.map(q => {
+    "struct Point { x: Int, y: Int }\nlet opt = Some(Point { x: 1, y: 2 })\nlet _ = opt.map((mut q) => {
   q.x = 9
   q.x
-})\nconsole.log(opt.unwrapOr(Point { x: 0, y: 0 }).x)\nlet arrOpt = Some([1, 2])\nlet _ = arrOpt.map((mut xs) => xs.push(9))\nconsole.log(arrOpt.unwrapOr([]).length)\nstruct Holder { x: Int }\nlet res: Result<Point, String> = Ok(Point { x: 3, y: 4 })\nlet _ = res.map(q => {
+})\nconsole.log(opt.unwrapOr(Point { x: 0, y: 0 }).x)\nlet arrOpt = Some([1, 2])\nlet _ = arrOpt.map((mut xs) => xs.push(9))\nconsole.log(arrOpt.unwrapOr([]).length)\nstruct Holder { x: Int }\nlet res: Result<Point, String> = Ok(Point { x: 3, y: 4 })\nlet _ = res.map((mut q) => {
   q.x = 9
   q.x
 })\nconsole.log(res.unwrapOr(Point { x: 0, y: 0 }).x)\nlet resArr: Result<Array<Int>, String> = Ok([5])\nlet _ = resArr.map((mut xs) => xs.push(9))\nconsole.log(resArr.unwrapOr([]).length)\n",
@@ -581,7 +606,7 @@ fn pattern_param_and_destructured_record_bindings_copy() {
   // record/struct values copy on bind like aliasing bindings.
   let stdout = compile_and_run(
     "pattern-param-copy",
-    "struct Point { x: Int, y: Int }\nfn card({ p }: { p: Point }) -> Int {\n  p.x = 9\n  p.x\n}\nlet props = { p: Point { x: 1, y: 2 } }\nconsole.log(card(props))\nconsole.log(props.p.x)\nlet { p } = props\np.x = 7\nconsole.log(props.p.x)\n",
+    "struct Point { x: Int, y: Int }\nfn card({ mut p }: { p: Point }) -> Int {\n  p.x = 9\n  p.x\n}\nlet props = { p: Point { x: 1, y: 2 } }\nconsole.log(card(props))\nconsole.log(props.p.x)\nlet { mut p } = props\np.x = 7\nconsole.log(props.p.x)\n",
   );
   assert_eq!(stdout, "9\n1\n1\n");
 }
@@ -602,7 +627,7 @@ fn imported_handler_clause_params_copy_on_entry() {
       ),
       (
         "main.tg",
-        "import { Point, Wrap } from './shapes.tg'\nimport * as shapes from './shapes.tg'\ntype P = shapes.Point\neffect Bump { fn bump(p: Point) -> Int }\neffect WrapIt { fn wrapIt(w: Wrap) -> Wrap }\nlet mut a = Point { x: 1, y: 2 }\nconsole.log(handle bump(a) {\n  bump(q: Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(a.x)\nlet mut b = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump(b) {\n  bump(q: shapes.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(b.x)\nlet mut c = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump(c) {\n  bump(q: P) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(c.x)\nconsole.log(handle wrapIt(Wrap(3)) {\n  wrapIt(w: Wrap) => w\n})\n",
+        "import { Point, Wrap } from './shapes.tg'\nimport * as shapes from './shapes.tg'\ntype P = shapes.Point\neffect Bump { fn bump(p: Point) -> Int }\neffect WrapIt { fn wrapIt(w: Wrap) -> Wrap }\nlet mut a = Point { x: 1, y: 2 }\nconsole.log(handle bump(a) {\n  bump(mut q: Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(a.x)\nlet mut b = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump(b) {\n  bump(mut q: shapes.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(b.x)\nlet mut c = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump(c) {\n  bump(mut q: P) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(c.x)\nconsole.log(handle wrapIt(Wrap(3)) {\n  wrapIt(w: Wrap) => w\n})\n",
       ),
     ],
     "main.tg",
@@ -623,7 +648,7 @@ fn or_pattern_record_bindings_copy() {
   // never field-assigned) aliases the subject's element.
   let stdout = compile_and_run(
     "or-pattern-record-copy",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet result = match pair {\n  [p, 1] | [p, 2] => {\n    p.x = 9\n    p.x\n  }\n  _ => 0\n}\nconsole.log(result)\nconsole.log(first.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet result = match pair {\n  [mut p, 1] | [mut p, 2] => {\n    p.x = 9\n    p.x\n  }\n  _ => 0\n}\nconsole.log(result)\nconsole.log(first.x)\n",
   );
   assert_eq!(stdout, "9\n1\n");
 }
@@ -643,7 +668,7 @@ fn reexported_namespace_handler_params_copy_on_entry() {
       ("barrel.tg", "export * as shapes from './shapes.tg'\n"),
       (
         "main.tg",
-        "import { shapes as sp } from './barrel.tg'\nimport { shapes } from './barrel.tg'\neffect Bump { fn bump(p: sp.Point) -> Int }\neffect Bump2 { fn bump2(p: shapes.Point) -> Int }\nlet mut a = sp.Point { x: 1, y: 2 }\nconsole.log(handle bump(a) {\n  bump(q: sp.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(a.x)\nlet mut b = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump2(b) {\n  bump2(q: shapes.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(b.x)\n",
+        "import { shapes as sp } from './barrel.tg'\nimport { shapes } from './barrel.tg'\neffect Bump { fn bump(p: sp.Point) -> Int }\neffect Bump2 { fn bump2(p: shapes.Point) -> Int }\nlet mut a = sp.Point { x: 1, y: 2 }\nconsole.log(handle bump(a) {\n  bump(mut q: sp.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(a.x)\nlet mut b = shapes.Point { x: 1, y: 2 }\nconsole.log(handle bump2(b) {\n  bump2(mut q: shapes.Point) => {\n    q.x = 9\n    q.x\n  }\n})\nconsole.log(b.x)\n",
       ),
     ],
     "main.tg",
@@ -663,26 +688,27 @@ fn uninformed_pattern_leaves_copy_in_let_and_if_let() {
   // read back through the read-only `first`/`first2` leaves.
   let stdout = compile_and_run(
     "uninformed-pattern-let-iflet",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet [q, 1] = pair\nq.x = 8\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nif let [p, 1] | [p, 2] = pair2 {\n  p.x = 7\n}\nconsole.log(first2.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet [mut q, 1] = pair\nq.x = 8\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nif let [mut p, 1] | [mut p, 2] = pair2 {\n  p.x = 7\n}\nconsole.log(first2.x)\n",
   );
   assert_eq!(stdout, "1\n1\n");
 }
 
 #[test]
-fn top_level_pattern_leaf_copy_scans_later_fn_bodies() {
-  // DeepSeek final-review MEDIUM: a top-level `let` pattern's
-  // uninformed leaf falls back to uses in later items' bodies —
-  // including a later `fn` capturing the leaf — so mutating it in
-  // that fn copies on bind and leaves the subject unchanged. S6b:
-  // the dynamic second element is `JSON.parse('1')` (`Extern`
-  // leaf, still uninformed) instead of a literal `1` (joins to
-  // `Unknown`, stored by S6b and rejected on field access); the
-  // subject is read back through the read-only `first` leaf.
-  let stdout = compile_and_run(
-    "top-level-pattern-later-fn",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet [q, 1] = pair\nfn bump() -> Int {\n  q.x = 8\n  q.x\n}\nconsole.log(bump())\nconsole.log(first.x)\n",
+fn writes_to_a_top_level_pattern_name_in_a_fn_are_rejected() {
+  // ADR-0006: a write is legal only in the body that declares the name,
+  // so a `fn` cannot write through a top-level binding, `mut` or not.
+  // (Until 2026-12 this was legal.)
+  let source = |name: &str| {
+    format!(
+      "struct Point {{ x: Int, y: Int }}\nlet [{name}] = [Point {{ x: 1, y: 2 }}]\nfn bump() -> Int {{\n  q.x = 8\n  q.x\n}}\nconsole.log(bump())\n"
+    )
+  };
+  assert_immutable(&source("q"));
+  assert!(
+    diagnostics(&source("mut q"))
+      .iter()
+      .any(|d| d.code() == togi_db::MUTABLE_CAPTURE_CODE)
   );
-  assert_eq!(stdout, "8\n1\n");
 }
 
 #[test]
@@ -695,7 +721,7 @@ fn uninformed_pattern_leaves_copy_in_for_and_while_let() {
   // subjects are read back through the read-only `first` leaves.
   let stdout = compile_and_run(
     "uninformed-pattern-for-whilelet",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet pairs = [pair]\nfor [p, 1] in pairs {\n  p.x = 6\n}\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nwhile let [p, 1] = pair2 {\n  p.x = 5\n  break\n}\nconsole.log(first2.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet pairs = [pair]\nfor [mut p, 1] in pairs {\n  p.x = 6\n}\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nwhile let [mut p, 1] = pair2 {\n  p.x = 5\n  break\n}\nconsole.log(first2.x)\n",
   );
   assert_eq!(stdout, "1\n1\n");
 }
@@ -803,24 +829,12 @@ fn nested_map_set_deep_clone_emits_single_pass_iife_loops() {
 }
 
 #[test]
-fn mutating_method_on_non_name_receiver_is_rejected() {
-  // R2-4: `a[0].push(2)` mutates through a computed receiver, not
-  // a `let mut` binding.
-  for source in [
-    "let a = [[1, 2]]\nlet _ = a[0].push(3)\n",
-    "let mut a = [[1]]\nlet _ = a[0].push(2)\n",
-  ] {
-    let diags = diagnostics(source);
-    assert!(
-      diags
-        .iter()
-        .any(|d| d.code() == togi_db::ASSIGN_TO_IMMUTABLE_CODE),
-      "expected togi/assign-to-immutable for {source:?}, got: {}",
-      diags
-        .iter()
-        .map(|d| format!("{}: {}", d.code(), d.message()))
-        .collect::<Vec<_>>()
-        .join("; ")
-    );
-  }
+fn mutating_method_on_a_path_needs_a_mut_root() {
+  // ADR-0006: `a[0].push(3)` writes along a path from `a`.
+  assert_immutable("let a = [[1, 2]]\nlet _ = a[0].push(3)\n");
+  let stdout = compile_and_run(
+    "mut-path-push",
+    "let mut a = [[1]]\nlet b = a\nlet _ = a[0].push(2)\nconsole.log(a[0].length)\nconsole.log(b[0].length)\n",
+  );
+  assert_eq!(stdout, "2\n1\n");
 }

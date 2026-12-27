@@ -39,7 +39,7 @@ handle summarize(tasks) {
 ## Language highlights
 
 - Static types without `any` or `null`. `Unknown` values must be decoded before use, and `Int` is checked against the safe integer range.
-- Structural equality (`==`) and value semantics for `Array`, `Map`, and `Set`. In-place collection mutation requires `let mut`, and shared mutable cells use `Ref<T>`.
+- Structural equality (`==`) and value semantics for `Array`, `Map`, and `Set`. Every write (a field, an index, or a mutating method such as `push`) requires a `let mut` binding, and shared mutable cells use `Ref<T>`.
 - Algebraic effects (`effect`, `with`, `handle`, `ctl`) for testable I/O, state, and async control flow.
 - Nominal `struct` and `enum` types, exhaustive `match`, pipes (`|>`), and built-in derives (`Eq`, `Hash`, `Default`, `Decode`, `Encode`, `Inspect`).
 - Contracts (`#[requires]`, `#[ensures]`, `#[invariant]`) discharged statically by Z3 or checked at runtime.

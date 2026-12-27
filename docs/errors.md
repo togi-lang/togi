@@ -466,15 +466,17 @@ Example message: duplicate item name `{display}`
 
 ### `togi/assign-to-immutable`
 
-Assignment to a binding declared without `mut`.
+A write through a name declared without `mut`: an assignment to the name, a field or an index, or a call of a mutating method such as `push`.
 
-Example message: cannot assign to `{name}` because it is not declared `mut`
+Example message: cannot write to `{name}.{field}` because `{name}` is not declared `mut`; declare it with `let mut`
+
+For a `let`, add `mut`. A parameter or a name in a pattern can also be declared `mut`, which changes a local copy. A path that goes through a call, such as `m.get(k).push(v)`, cannot be written: get the value into a `let mut` name, change it, and set it back.
 
 <a id="togi-mutable-capture"></a>
 
 ### `togi/mutable-capture`
 
-A closure captures a mutable binding it may not mutate.
+A closure writes to a `let mut` binding declared outside it, or a `fn` writes through a top-level one. Return the new value, or share the state through a `Ref`.
 
 <a id="togi-ambiguous-variant"></a>
 

@@ -22,6 +22,7 @@ use super::{
   TextRange,
   TextSize,
   UNRESOLVED_NAME_CODE,
+  WriteRootKind,
   did_you_mean,
   is_pascal_case,
   unknown_message,
@@ -82,6 +83,11 @@ pub(super) fn declared_type_names(tree: &ModuleItemTree) -> BTreeSet<String> {
 pub(super) struct Binding {
   pub(super) mutable: bool,
   pub(super) kind: BindingKind,
+  /// How the name is bound, for the write rule (ADR-0006).
+  pub(super) root: WriteRootKind,
+  /// Whether this is a top-level `let`, which a `fn` body may read but
+  /// not write through.
+  pub(super) top_level: bool,
   /// How many closures enclose the binding's declaration (ADR-0006):
   /// `0` at module and function level, incremented per nested closure.
   /// An assignment from a greater depth captures the binding mutably.
@@ -127,10 +133,16 @@ impl Resolver<'_> {
         },
       }
     }
-    self.bind_with_range(name, mutable, Some(range));
+    self.bind_with_range(name, mutable, Some(range), self.pattern_root);
   }
 
-  pub(super) fn bind_with_range(&mut self, name: &str, mutable: bool, range: Option<TextRange>) {
+  pub(super) fn bind_with_range(
+    &mut self,
+    name: &str,
+    mutable: bool,
+    range: Option<TextRange>,
+    root: WriteRootKind,
+  ) {
     if name.is_empty() || name == "_" {
       return;
     }
@@ -138,6 +150,8 @@ impl Resolver<'_> {
       scope.insert(name.to_owned(), Binding {
         mutable,
         kind: BindingKind::Value,
+        root,
+        top_level: false,
         closure_depth: self.closure_depth,
         range,
       });

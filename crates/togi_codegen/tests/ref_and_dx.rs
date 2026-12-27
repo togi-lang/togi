@@ -171,17 +171,22 @@ fn ref_get_result_returned_still_clones() {
 }
 
 #[test]
-fn ref_get_assignment_target_keeps_clone() {
-  // A store through `r.get().field` is not a pure read: it keeps
-  // the cloning `get()` lowering, so the cell's field is unchanged.
-  let code = emit(
-    "struct Point { x: Int, y: Int }\nfn count() -> Int {\n  let r = Ref::new(Point { x: 1, y: 2 })\n  r.get().x = 9\n  r.get().x\n}\n\nconsole.log(count())\n",
+fn writing_through_ref_get_is_rejected() {
+  // ADR-0006: a path ends at a call, so a store through
+  // `r.get().field` is an error. (Until 2026-12 it wrote into a copy.)
+  let (db, package, file) = module(
+    "struct Point { x: Int, y: Int }\nfn count() -> Int {\n  let r = Ref::new(Point { x: 1, y: 2 })\n  r.get().x = 9\n  r.get().x\n}\n",
   );
+  let diagnostics = togi_types::module_diagnostics(&db, package, file);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), togi_db::ASSIGN_TO_IMMUTABLE_CODE);
   assert!(
-    code.contains("{ ...r.value }.x = 9") || code.contains("({ ...r.value }).x = 9"),
-    "assignment through r.get() must keep the clone:\n{code}"
+    diagnostics[0]
+      .message()
+      .contains("`get`, change, then `set`"),
+    "{}",
+    diagnostics[0].message()
   );
-  assert_eq!(run_node("get-assign-clone", &code).trim(), "1", "{code}");
 }
 
 #[test]

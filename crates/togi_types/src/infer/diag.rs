@@ -1,3 +1,5 @@
+use togi_db::{ASSIGN_TO_IMMUTABLE_CODE, MUTABLE_CAPTURE_CODE};
+
 use super::{
   AMBIGUOUS_VARIANT_CODE,
   BTreeMap,
@@ -38,6 +40,7 @@ use super::{
   qualified_variant_name,
   struct_fields,
   union_rows,
+  writes::with_write_root,
 };
 
 /// The signature diagnostics of one item (missing annotations, cyclic
@@ -156,6 +159,7 @@ pub fn infer_body_diagnostics(
   let item_map = tree_with.source_map.items.get(item.index());
   let empty = TextRange::empty(TextSize::from(0));
   let origins = issue_origins(db, package, file, item, &types);
+  let mut root_ranges = None;
   let mut diagnostics: Vec<Diagnostic> = types
     .issues
     .iter()
@@ -301,6 +305,13 @@ pub fn infer_body_diagnostics(
             }],
           });
         }
+      }
+      if (issue.code == ASSIGN_TO_IMMUTABLE_CODE || issue.code == MUTABLE_CAPTURE_CODE)
+        && let IssueAt::Expr(id) = issue.at
+      {
+        let ranges = root_ranges
+          .get_or_insert_with(|| togi_hir::write_root_ranges(db, package, file, item));
+        diagnostic = with_write_root(diagnostic, &with.body, id, &resolved.write_roots, ranges);
       }
       with_origins(diagnostic, origins)
     })

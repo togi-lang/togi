@@ -10,6 +10,7 @@ A side-by-side reference for TypeScript developers picking up **togi** (`.tg` / 
 | --- | --- | --- |
 | Immutable binding | `const x = 1;` | `let x = 1` |
 | Mutable binding | `let n = 0; n++;` | `let mut n = 0` then `n += 1` |
+| Change a field, element or collection | `const c = …; c.n = 1; c.items.push(2);` | `let mut c = …` then `c.n = 1` and `c.items.push(2)` |
 | Equality | `a === b` (reference for objects/arrays) | `a == b` (SameValueZero for `Number`; structural for `Array`, `Tuple`, `Record`, `Set`, `Map`, `Option`, `Result`, `#[derive(Eq)]`) |
 | Inequality | `a !== b` | `a != b` |
 | Primitives | `number`, `string`, `boolean`, `bigint`, `void`, `never` | `Number`, `Int`, `String`, `Bool`, `BigInt`, `()`, `Never` |

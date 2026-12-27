@@ -42,13 +42,11 @@ impl<'a> Emitter<'a> {
     let mut body_sink = Vec::new();
     self.push_scope();
     let js = self.bind_here(&name);
+    let copy = self.loop_variable_copy(pattern_span, pattern, mutable, &js);
+    let kind = Self::loop_variable_kind(mutable, copy.is_some());
+    body_sink.extend(copy);
     self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
     self.pop_scope();
-    let kind = if mutable {
-      VariableDeclarationKind::Let
-    } else {
-      VariableDeclarationKind::Const
-    };
     let left = ForStatementLeft::VariableDeclaration(self.variable_declaration_boxed(
       pattern_span,
       kind,

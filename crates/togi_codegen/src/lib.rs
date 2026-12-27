@@ -81,6 +81,7 @@ mod exports;
 mod expr;
 mod items;
 mod loops;
+mod nested_writes;
 mod patterns;
 mod resolved;
 mod scope;
@@ -278,6 +279,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     eq_shapes: BTreeMap::new(),
     plain_object_nominals: BTreeSet::new(),
     copy_shapes: BTreeMap::new(),
+    nested_writes: false,
     written_ref_kinds: BTreeMap::new(),
     pattern_use_ctx: None,
     none_prefix,

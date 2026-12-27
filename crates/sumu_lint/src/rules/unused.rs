@@ -536,9 +536,9 @@ pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
         );
       }
       if binding.is_mut {
-        // `mut` is required both for rebinding and for in-place mutation
-        // via a mutating collection method (ADR-0006/0024), so either use
-        // makes the binding genuinely mutable.
+        // Every write along a path from the binding needs `mut`
+        // (ADR-0006): rebinding, a field or index write, and a mutating
+        // collection method.
         let in_scope = |range: &TextRange| {
           range.start() >= after_let && range.start() >= scope_start && range.end() <= scope_end
         };
@@ -564,7 +564,7 @@ pub fn check_unused_bindings(root: &TogiSyntaxNode, state: &mut State) {
             )
             .with_hint(
               "remove `mut`: it is only needed when the binding is reassigned or \
-               mutated in place (e.g. `arr.push(...)`)",
+               mutated in place (e.g. `p.x = 1`, `arr.push(...)`)",
             ),
           );
         }

@@ -61,6 +61,8 @@ pub use crate::{
     module_diagnostics,
     module_type_diagnostics,
     signature_diagnostics,
+    with_write_root,
+    write_root_error,
   },
   signatures::{
     AliasTarget,

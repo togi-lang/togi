@@ -1,0 +1,349 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "// Writes along a path from a `mut` root never change another value\n// (ADR-0006). Every line prints `true`.\n\nstruct Cart { items: Array<Int>, n: Int }\nstruct Box(Array<Int>)\nfn keep(row: Array<Int>) -> fn() -> Int = () => row.length\nfn Cart::raw(self) -> Array<Int> = self.items\nfn check(label: String, got: Int, want: Int) -> () with Js { console.log(label, got == want) }\nfn sliced() -> Int {\n  let mut ys = [[1]]\n  let zs = ys.slice()\n  ys[0].push(2)\n  zs[0].length\n}\nfn filtered() -> Int {\n  let ys = [[1]]\n  let mut zs = ys.filter(r => r.length > 0)\n  zs[0].push(2)\n  ys[0].length\n}\nfn spread() -> Int {\n  let ys = [[1]]\n  let mut zs = [...ys]\n  zs[0].push(2)\n  ys[0].length\n}\nfn update() -> Int {\n  let c = Cart { items: [1], n: 0 }\n  let mut d = Cart { ...c, n: 1 }\n  d.items.push(2)\n  c.items.length\n}\nfn recSpread() -> Int {\n  let c = { items: [1], n: 0 }\n  let mut d = { a: c }\n  d.a.items.push(2)\n  c.items.length\n}\nfn at() -> Int {\n  let mut ys = [[1]]\n  let o = ys.at(0)\n  ys[0].push(2)\n  o.unwrapOr([]).length\n}\nfn some() -> Int {\n  let mut c = Cart { items: [1], n: 0 }\n  let o = Some(c.items)\n  c.items.push(2)\n  o.unwrapOr([]).length\n}\nfn ifLet() -> Int {\n  let mut ys = [[1]]\n  if let Some(v) = ys.at(0) {\n    ys[0].push(2)\n    v.length\n  } else { 0 }\n}\nfn loop() -> Int {\n  let mut ys = [[1], [2]]\n  let mut t = 0\n  for row in ys {\n    ys[0].push(5)\n    t += row.length\n  }\n  t\n}\nfn filled() -> Int {\n  let row = [1]\n  let mut ys = [[0], [0]]\n  ys.fill(row)\n  ys[0].push(2)\n  ys[1].length * 10 + row.length\n}\nfn within() -> Int {\n  let mut ys = [[0, 1], [0]]\n  ys.copyWithin(0, 1)\n  ys[0].push(2)\n  ys[1].length\n}\nfn kept() -> Int {\n  let mut ys = [[1]]\n  let f = keep(ys[0])\n  ys[0].push(2)\n  f()\n}\nfn method() -> Int {\n  let mut c = Cart { items: [1], n: 0 }\n  let r = c.raw()\n  c.items.push(2)\n  r.length\n}\nfn branch(b: Bool) -> Int {\n  let mut c = Cart { items: [1], n: 0 }\n  let r = if b { c.items } else { [] }\n  c.items.push(2)\n  r.length\n}\nfn matched(b: Int) -> Int {\n  let mut c = Cart { items: [1], n: 0 }\n  let r = match b {\n    1 => c.items\n    _ => []\n  }\n  c.items.push(2)\n  r.length\n}\nfn setAdd() -> Int {\n  let row = Cart { items: [1], n: 0 }\n  let mut m: Map<String, Cart> = Map::new()\n  let mut c = [row]\n  m.set('a', c[0])\n  c[0].items.push(2)\n  m.get('a').map(x => x.items.length).unwrapOr(0) * 10 + row.items.length\n}\nfn unshifted() -> Int {\n  let row = [1]\n  let mut ys = [[0]]\n  ys.unshift(row)\n  ys.splice(1, 0, row)\n  ys[0].push(2)\n  ys[1].push(2)\n  row.length\n}\nfn pushSpread() -> Int {\n  let rows = [[1]]\n  let mut ys = [[0]]\n  ys.push(...rows)\n  ys[1].push(2)\n  rows[0].length\n}\nfn piped() -> Int {\n  let mut ys = [[1]]\n  let f = ys[0] |> keep\n  ys[0].push(2)\n  f()\n}\nfn refd() -> Int {\n  let mut ys = [[1]]\n  let r = Ref::new(ys[0])\n  ys[0].push(2)\n  r.set(ys[0])\n  ys[0].push(2)\n  r.get().length\n}\nfn mutTuple(mut t: (Array<Int>, Int)) -> Int {\n  t[0].push(1)\n  t[0].length\n}\nfn mapped() -> Int {\n  let ys = [[1]]\n  let mut zs = ys.map(r => r)\n  zs[0].push(2)\n  ys[0].length\n}\nfn propagated(ys: Array<Array<Int>>) -> Option<Int> {\n  let mut zs = [ys.at(0)?]\n  zs[0].push(2)\n  Some(ys[0].length)\n}\nfn mapVals() -> Int {\n  let mut c = { by: Map::new(), xs: [1] }\n  c.by.set('a', c.xs)\n  c.xs.push(2)\n  c.by.get('a').unwrapOr([]).length\n}\nfn destruct() -> Int {\n  let mut ys = [[1], [2]]\n  let[a, b] = ys\n  ys[0].push(3)\n  a.length\n}\ncheck('slice', sliced(), 1)\ncheck('filter', filtered(), 1)\ncheck('spread', spread(), 1)\ncheck('update', update(), 1)\ncheck('recspread', recSpread(), 1)\ncheck('at', at(), 1)\ncheck('some', some(), 1)\ncheck('iflet', ifLet(), 1)\ncheck('loop', loop(), 2)\ncheck('fill', filled(), 11)\ncheck('copyWithin', within(), 1)\ncheck('kept', kept(), 1)\ncheck('method', method(), 1)\ncheck('branch', branch(true), 1)\ncheck('match', matched(1), 1)\ncheck('setAdd', setAdd(), 11)\ncheck('unshift', unshifted(), 1)\ncheck('pushSpread', pushSpread(), 1)\ncheck('piped', piped(), 1)\ncheck('ref', refd(), 2)\nlet t = ([1], 0)\ncheck('mutTuple', mutTuple(t), 2)\ncheck('mutTuple2', t[0].length, 1)\ncheck('mapped', mapped(), 1)\ncheck('prop', propagated([[1]]).unwrapOr(0), 1)\ncheck('mapVals', mapVals(), 1)\ncheck('destruct', destruct(), 1)\nlet mut grid = [[1], [2]]\nlet old = grid.slice()\ngrid[0].push(7)\ncheck('top', old[0].length, 1)\nlet total = () => grid[0].length\ncheck('topclosure', total(), 2)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/nested_writes_aliases.tg
+---
+## JavaScript
+
+function keep(row) {
+  return () => row.length;
+}
+function Cart$raw(self) {
+  self = self != null ? {
+    ...self,
+    items: [...self.items]
+  } : self;
+  return self.items;
+}
+function check(label, got, want) {
+  return console.log(label, got === want);
+}
+function sliced() {
+  let ys = [[1]];
+  const zs = ((_togi_dc) => _togi_dc.map((_togi_dc) => [..._togi_dc]))(ys.slice());
+  ys[0].push(2);
+  return zs[0].length;
+}
+function filtered() {
+  const ys = [[1]];
+  let zs = ((_togi_dc) => _togi_dc.map((_togi_dc) => [..._togi_dc]))(ys.filter((r) => r.length > 0));
+  zs[0].push(2);
+  return ys[0].length;
+}
+function spread() {
+  const ys = [[1]];
+  let zs = [...ys.map((_togi_dc) => [..._togi_dc])];
+  zs[0].push(2);
+  return ys[0].length;
+}
+function update() {
+  const c = {
+    items: [1],
+    n: 0
+  };
+  let d = {
+    ...{
+      ...c,
+      items: [...c.items]
+    },
+    n: 1
+  };
+  d.items.push(2);
+  return c.items.length;
+}
+function recSpread() {
+  const c = {
+    items: [1],
+    n: 0
+  };
+  let d = { a: {
+    ...c,
+    items: [...c.items]
+  } };
+  d.a.items.push(2);
+  return c.items.length;
+}
+function at() {
+  let ys = [[1]];
+  const o = ((_togi_dc) => _togi_dc != null ? [..._togi_dc] : _togi_dc)(ys.at(0));
+  ys[0].push(2);
+  let _t0;
+  const _t1 = o;
+  const _t2 = [];
+  _t0 = _t1 == null ? _t2 : _t1;
+  return _t0.length;
+}
+function some() {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const o = [...c.items];
+  c.items.push(2);
+  let _t3;
+  const _t4 = o;
+  const _t5 = [];
+  _t3 = _t4 == null ? _t5 : _t4;
+  return _t3.length;
+}
+function ifLet() {
+  let ys = [[1]];
+  const _t6 = ys.at(0);
+  if (_t6 !== undefined) {
+    const _t7 = _t6;
+    const v = _t7 != null ? [..._t7] : _t7;
+    ys[0].push(2);
+    return v.length;
+  } else {
+    return 0;
+  }
+}
+function loop() {
+  let ys = [[1], [2]];
+  let t$1 = 0;
+  for (let row of ys) {
+    row = row != null ? [...row] : row;
+    ys[0].push(5);
+    t$1 += row.length;
+  }
+  return t$1;
+}
+function filled() {
+  const row = [1];
+  let ys = [[0], [0]];
+  ys.fill([...row]).map((_togi_polyslot, _togi_polyindex, _togi_polyall) => _togi_polyall[_togi_polyindex] = [..._togi_polyslot]);
+  ys[0].push(2);
+  return ys[1].length * 10 + row.length;
+}
+function within() {
+  let ys = [[0, 1], [0]];
+  ys.copyWithin(0, 1).map((_togi_polyslot, _togi_polyindex, _togi_polyall) => _togi_polyall[_togi_polyindex] = [..._togi_polyslot]);
+  ys[0].push(2);
+  return ys[1].length;
+}
+function kept() {
+  let ys = [[1]];
+  const f = keep([...ys[0]]);
+  ys[0].push(2);
+  return f();
+}
+function method() {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const r = [...Cart$raw(c)];
+  c.items.push(2);
+  return r.length;
+}
+function branch(b) {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const r = [...b ? c.items : []];
+  c.items.push(2);
+  return r.length;
+}
+function matched(b) {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  let r;
+  if (b === 1) {
+    r = c.items;
+  } else {
+    r = [];
+  }
+  r = [...r];
+  c.items.push(2);
+  return r.length;
+}
+function setAdd() {
+  const row = {
+    items: [1],
+    n: 0
+  };
+  let m = new Map();
+  let c = [{
+    ...row,
+    items: [...row.items]
+  }];
+  m.set('a', ((_togi_dc) => ({
+    ..._togi_dc,
+    items: [..._togi_dc.items]
+  }))(c[0]));
+  c[0].items.push(2);
+  let _t8;
+  let _t10;
+  const _t11 = m.get('a');
+  if (_t11 == null) {
+    _t10 = undefined;
+  } else {
+    const _t12 = _t11;
+    const _t13 = _t12 != null ? {
+      ..._t12,
+      items: [..._t12.items]
+    } : _t12;
+    _t10 = _t13.items.length;
+  }
+  const _t9 = _t10;
+  _t8 = _t9 == null ? 0 : _t9;
+  return _t8 * 10 + row.items.length;
+}
+function unshifted() {
+  const row = [1];
+  let ys = [[0]];
+  ys.unshift([...row]);
+  ys.splice(1, 0, [...row]);
+  ys[0].push(2);
+  ys[1].push(2);
+  return row.length;
+}
+function pushSpread() {
+  const rows = [[1]];
+  let ys = [[0]];
+  ys.push(...rows.map((_togi_dc) => [..._togi_dc]));
+  ys[1].push(2);
+  return rows[0].length;
+}
+function piped() {
+  let ys = [[1]];
+  const f = keep([...ys[0]]);
+  ys[0].push(2);
+  return f();
+}
+function refd() {
+  let ys = [[1]];
+  const r = { value: [...ys[0]] };
+  ys[0].push(2);
+  r.value = [...ys[0]];
+  undefined;
+  ys[0].push(2);
+  return r.value.length;
+}
+function mutTuple(t) {
+  t = t != null ? [[...t[0]], t[1]] : t;
+  t[0].push(1);
+  return t[0].length;
+}
+function mapped() {
+  const ys = [[1]];
+  let zs = ((_togi_dc) => _togi_dc.map((_togi_dc) => [..._togi_dc]))(ys.map((r) => r));
+  zs[0].push(2);
+  return ys[0].length;
+}
+function propagated(ys) {
+  let _t14;
+  let _t15;
+  let _t16;
+  _t16 = ys.at(0);
+  if (_t16 == null) {
+    return;
+  }
+  _t15 = _t16;
+  _t14 = [[..._t15]];
+  let zs = _t14;
+  zs[0].push(2);
+  return ys[0].length;
+}
+function mapVals() {
+  let c = {
+    by: new Map(),
+    xs: [1]
+  };
+  c.by.set('a', [...c.xs]);
+  c.xs.push(2);
+  let _t17;
+  const _t18 = c.by.get('a');
+  const _t19 = [];
+  _t17 = _t18 == null ? _t19 : _t18;
+  return _t17.length;
+}
+function destruct() {
+  let ys = [[1], [2]];
+  const _t20 = ys[0];
+  const a = _t20 != null ? [..._t20] : _t20;
+  const _t21 = ys[1];
+  const b = _t21 != null ? [..._t21] : _t21;
+  ys[0].push(3);
+  return a.length;
+}
+check('slice', sliced(), 1);
+check('filter', filtered(), 1);
+check('spread', spread(), 1);
+check('update', update(), 1);
+check('recspread', recSpread(), 1);
+check('at', at(), 1);
+check('some', some(), 1);
+check('iflet', ifLet(), 1);
+check('loop', loop(), 2);
+check('fill', filled(), 11);
+check('copyWithin', within(), 1);
+check('kept', kept(), 1);
+check('method', method(), 1);
+check('branch', branch(true), 1);
+check('match', matched(1), 1);
+check('setAdd', setAdd(), 11);
+check('unshift', unshifted(), 1);
+check('pushSpread', pushSpread(), 1);
+check('piped', piped(), 1);
+check('ref', refd(), 2);
+const t = [[1], 0];
+check('mutTuple', mutTuple([[...t[0]], t[1]]), 2);
+check('mutTuple2', t[0].length, 1);
+check('mapped', mapped(), 1);
+let _t22;
+const _t23 = propagated([[1]]);
+_t22 = _t23 == null ? 0 : _t23;
+check('prop', _t22, 1);
+check('mapVals', mapVals(), 1);
+check('destruct', destruct(), 1);
+let grid = [[1], [2]];
+const old = ((_togi_dc) => _togi_dc.map((_togi_dc) => [..._togi_dc]))(grid.slice());
+grid[0].push(7);
+check('top', old[0].length, 1);
+const total = () => grid[0].length;
+check('topclosure', total(), 2);
+//# sourceMappingURL=nested_writes_aliases.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+slice true
+filter true
+spread true
+update true
+recspread true
+at true
+some true
+iflet true
+loop true
+fill true
+copyWithin true
+kept true
+method true
+branch true
+match true
+setAdd true
+unshift true
+pushSpread true
+piped true
+ref true
+mutTuple true
+mutTuple2 true
+mapped true
+prop true
+mapVals true
+destruct true
+top true
+topclosure true
+```
+
+stderr:
+```
+```

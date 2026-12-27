@@ -37,6 +37,7 @@ use crate::{
     match_expr::MatchParts,
     value::{IfParts, ValueTarget},
   },
+  nested_writes::plain_option_payload,
 };
 
 /// The shallow-copy shape emitted when a collection or record value
@@ -773,6 +774,9 @@ impl<'a> Emitter<'a> {
   /// those are already unaliased. `None` for primitives and every
   /// other shape, keeping those paths zero-overhead.
   pub fn collection_clone_kind(&self, body: &Body, id: ExprId) -> Option<CollectionClone> {
+    if self.nested_writes {
+      return self.nested_write_clone_kind(body, id);
+    }
     // `opt.unwrapOr(default)` / `res.unwrapOr(default)` returns the
     // payload itself, which may alias a caller's collection; a
     // binding of that result copies it like any other collection
@@ -1151,6 +1155,11 @@ impl<'a> Emitter<'a> {
       | TypeData::Record { .. }
       | TypeData::Tuple(_) => true,
       TypeData::Nominal { decl, args, .. } => {
+        if self.nested_writes
+          && let Some(payload) = plain_option_payload(ty)
+        {
+          return self.is_copyable_type(&payload, depth + 1);
+        }
         if decl.module == "core" {
           return matches!(decl.name.as_str(), "Array" | "Map" | "Set");
         }
@@ -1200,6 +1209,11 @@ impl<'a> Emitter<'a> {
         .iter()
         .any(|elem| self.is_copyable_type(elem, depth + 1)),
       TypeData::Nominal { decl, args, .. } => {
+        if self.nested_writes
+          && let Some(payload) = plain_option_payload(ty)
+        {
+          return self.is_copyable_type(&payload, depth + 1);
+        }
         if decl.module == "core" {
           return match decl.name.as_str() {
             "Array" | "Set" => args
@@ -1321,6 +1335,17 @@ impl<'a> Emitter<'a> {
         }
       },
       TypeData::Nominal { decl, args, .. } => {
+        if self.nested_writes
+          && let Some(payload) = plain_option_payload(ty)
+          && self.is_copyable_type(&payload, depth + 1)
+        {
+          return self.none_guarded(
+            span,
+            base(),
+            self.deep_clone_expr(span, &payload, base, depth + 1),
+            base(),
+          );
+        }
         if decl.module == "core" {
           return match decl.name.as_str() {
             "Array" if let Some(elem) = args.first() => self.deep_clone_expr(

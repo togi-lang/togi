@@ -209,10 +209,12 @@ impl<'a> ModuleChecker<'a> {
         }
       }
       self.contexts.push(BodyCtx {
+        item: item_id,
         body: with.body,
         source_map: with.source_map,
         types,
         resolved: resolved.exprs.into_iter().collect(),
+        write_roots: resolved.write_roots,
         declared_names,
         top_level: matches!(
           self.tree.items.get(item_id.index()),

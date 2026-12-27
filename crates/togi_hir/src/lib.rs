@@ -110,6 +110,7 @@ pub use crate::{
     is_js_global_type,
     resolve_body,
     resolve_module,
+    write_root_ranges,
   },
   resolved::{
     DerivedKind,
@@ -122,6 +123,9 @@ pub use crate::{
     ResolvedBody,
     ResolvedExpr,
     ResolvedPattern,
+    WriteCapture,
+    WriteRoot,
+    WriteRootKind,
     is_js_reserved_word,
     js_binding_base,
     js_binding_candidate,

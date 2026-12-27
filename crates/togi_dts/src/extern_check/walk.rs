@@ -287,6 +287,7 @@ impl ModuleChecker<'_> {
           }
         },
         Statement::Assign { target, value, .. } => {
+          self.note_projection_write(index, *target);
           if self.is_extern_member_or_index(index, *target) {
             found.push(Interaction {
               ctx: index,

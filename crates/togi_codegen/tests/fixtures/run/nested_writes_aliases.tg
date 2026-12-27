@@ -1,0 +1,204 @@
+// Writes along a path from a `mut` root never change another value
+// (ADR-0006). Every line prints `true`.
+
+struct Cart { items: Array<Int>, n: Int }
+struct Box(Array<Int>)
+fn keep(row: Array<Int>) -> fn() -> Int = () => row.length
+fn Cart::raw(self) -> Array<Int> = self.items
+fn check(label: String, got: Int, want: Int) -> () with Js { console.log(label, got == want) }
+fn sliced() -> Int {
+  let mut ys = [[1]]
+  let zs = ys.slice()
+  ys[0].push(2)
+  zs[0].length
+}
+fn filtered() -> Int {
+  let ys = [[1]]
+  let mut zs = ys.filter(r => r.length > 0)
+  zs[0].push(2)
+  ys[0].length
+}
+fn spread() -> Int {
+  let ys = [[1]]
+  let mut zs = [...ys]
+  zs[0].push(2)
+  ys[0].length
+}
+fn update() -> Int {
+  let c = Cart { items: [1], n: 0 }
+  let mut d = Cart { ...c, n: 1 }
+  d.items.push(2)
+  c.items.length
+}
+fn recSpread() -> Int {
+  let c = { items: [1], n: 0 }
+  let mut d = { a: c }
+  d.a.items.push(2)
+  c.items.length
+}
+fn at() -> Int {
+  let mut ys = [[1]]
+  let o = ys.at(0)
+  ys[0].push(2)
+  o.unwrapOr([]).length
+}
+fn some() -> Int {
+  let mut c = Cart { items: [1], n: 0 }
+  let o = Some(c.items)
+  c.items.push(2)
+  o.unwrapOr([]).length
+}
+fn ifLet() -> Int {
+  let mut ys = [[1]]
+  if let Some(v) = ys.at(0) {
+    ys[0].push(2)
+    v.length
+  } else { 0 }
+}
+fn loop() -> Int {
+  let mut ys = [[1], [2]]
+  let mut t = 0
+  for row in ys {
+    ys[0].push(5)
+    t += row.length
+  }
+  t
+}
+fn filled() -> Int {
+  let row = [1]
+  let mut ys = [[0], [0]]
+  ys.fill(row)
+  ys[0].push(2)
+  ys[1].length * 10 + row.length
+}
+fn within() -> Int {
+  let mut ys = [[0, 1], [0]]
+  ys.copyWithin(0, 1)
+  ys[0].push(2)
+  ys[1].length
+}
+fn kept() -> Int {
+  let mut ys = [[1]]
+  let f = keep(ys[0])
+  ys[0].push(2)
+  f()
+}
+fn method() -> Int {
+  let mut c = Cart { items: [1], n: 0 }
+  let r = c.raw()
+  c.items.push(2)
+  r.length
+}
+fn branch(b: Bool) -> Int {
+  let mut c = Cart { items: [1], n: 0 }
+  let r = if b { c.items } else { [] }
+  c.items.push(2)
+  r.length
+}
+fn matched(b: Int) -> Int {
+  let mut c = Cart { items: [1], n: 0 }
+  let r = match b {
+    1 => c.items
+    _ => []
+  }
+  c.items.push(2)
+  r.length
+}
+fn setAdd() -> Int {
+  let row = Cart { items: [1], n: 0 }
+  let mut m: Map<String, Cart> = Map::new()
+  let mut c = [row]
+  m.set('a', c[0])
+  c[0].items.push(2)
+  m.get('a').map(x => x.items.length).unwrapOr(0) * 10 + row.items.length
+}
+fn unshifted() -> Int {
+  let row = [1]
+  let mut ys = [[0]]
+  ys.unshift(row)
+  ys.splice(1, 0, row)
+  ys[0].push(2)
+  ys[1].push(2)
+  row.length
+}
+fn pushSpread() -> Int {
+  let rows = [[1]]
+  let mut ys = [[0]]
+  ys.push(...rows)
+  ys[1].push(2)
+  rows[0].length
+}
+fn piped() -> Int {
+  let mut ys = [[1]]
+  let f = ys[0] |> keep
+  ys[0].push(2)
+  f()
+}
+fn refd() -> Int {
+  let mut ys = [[1]]
+  let r = Ref::new(ys[0])
+  ys[0].push(2)
+  r.set(ys[0])
+  ys[0].push(2)
+  r.get().length
+}
+fn mutTuple(mut t: (Array<Int>, Int)) -> Int {
+  t[0].push(1)
+  t[0].length
+}
+fn mapped() -> Int {
+  let ys = [[1]]
+  let mut zs = ys.map(r => r)
+  zs[0].push(2)
+  ys[0].length
+}
+fn propagated(ys: Array<Array<Int>>) -> Option<Int> {
+  let mut zs = [ys.at(0)?]
+  zs[0].push(2)
+  Some(ys[0].length)
+}
+fn mapVals() -> Int {
+  let mut c = { by: Map::new(), xs: [1] }
+  c.by.set('a', c.xs)
+  c.xs.push(2)
+  c.by.get('a').unwrapOr([]).length
+}
+fn destruct() -> Int {
+  let mut ys = [[1], [2]]
+  let[a, b] = ys
+  ys[0].push(3)
+  a.length
+}
+check('slice', sliced(), 1)
+check('filter', filtered(), 1)
+check('spread', spread(), 1)
+check('update', update(), 1)
+check('recspread', recSpread(), 1)
+check('at', at(), 1)
+check('some', some(), 1)
+check('iflet', ifLet(), 1)
+check('loop', loop(), 2)
+check('fill', filled(), 11)
+check('copyWithin', within(), 1)
+check('kept', kept(), 1)
+check('method', method(), 1)
+check('branch', branch(true), 1)
+check('match', matched(1), 1)
+check('setAdd', setAdd(), 11)
+check('unshift', unshifted(), 1)
+check('pushSpread', pushSpread(), 1)
+check('piped', piped(), 1)
+check('ref', refd(), 2)
+let t = ([1], 0)
+check('mutTuple', mutTuple(t), 2)
+check('mutTuple2', t[0].length, 1)
+check('mapped', mapped(), 1)
+check('prop', propagated([[1]]).unwrapOr(0), 1)
+check('mapVals', mapVals(), 1)
+check('destruct', destruct(), 1)
+let mut grid = [[1], [2]]
+let old = grid.slice()
+grid[0].push(7)
+check('top', old[0].length, 1)
+let total = () => grid[0].length
+check('topclosure', total(), 2)

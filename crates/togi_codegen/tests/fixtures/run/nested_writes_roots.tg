@@ -1,0 +1,159 @@
+// Writes along a path from a `mut` root never change another value
+// (ADR-0006). Every line prints `true`.
+
+struct Cart { items: Array<Int>, n: Int }
+struct Deep { carts: Array<Cart>, by: Map<String, Array<Int>>, tags: Set<Int> }
+fn show(label: String, ok: Bool) -> () with Js { console.log(label, ok) }
+fn letAlias(d: Cart) -> Int {
+  let mut c = d
+  c.items.push(1)
+  c.items[0] = 9
+  c.items.length
+}
+fn param(mut c: Cart) -> Int {
+  c.items.push(1)
+  c.items.length
+}
+fn back() -> Bool {
+  let mut c = Cart { items: [1], n: 0 }
+  let snap = c
+  c.items.push(2)
+  snap.items.length == 1
+}
+fn elem() -> Bool {
+  let mut ys = [[1], [2]]
+  let row = ys[0]
+  ys[0].push(9)
+  row.length == 1 && ys[0].length == 2
+}
+fn elemIn() -> Bool {
+  let row = [1]
+  let mut ys = [row]
+  ys[0].push(9)
+  row.length == 1
+}
+fn pushed() -> Bool {
+  let row = [1]
+  let mut ys: Array<Array<Int>> = []
+  ys.push(row)
+  ys[0].push(9)
+  row.length == 1
+}
+fn assignedField() -> Bool {
+  let row = [1]
+  let mut c = Cart { items: [], n: 0 }
+  c.items = row
+  c.items.push(2)
+  row.length == 1
+}
+fn assignedIndex() -> Bool {
+  let row = [1]
+  let mut ys = [[0]]
+  ys[0] = row
+  ys[0].push(2)
+  row.length == 1
+}
+fn readField() -> Bool {
+  let mut c = Cart { items: [1], n: 0 }
+  let old = c.items
+  c.items.push(2)
+  old.length == 1
+}
+fn deep(d: Deep) -> Int {
+  let mut e = d
+  e.carts[0].items.push(5)
+  e.by.set('a', [1, 2])
+  e.tags.add(7)
+  e.carts.push(Cart { items: [], n: 1 })
+  e.carts.length
+}
+fn forMut(xs: Array<Cart>) -> Int {
+  let mut t = 0
+  for mut x in xs {
+    x.items.push(1)
+    x.n += 1
+    t += x.items.length
+  }
+  t
+}
+fn patMut(o: Option<Cart>) -> Int {
+  if let Some(mut c) = o {
+    c.items.push(3)
+    c.items.length
+  } else { 0 }
+}
+fn matchMut(o: Option<Cart>) -> Int = match o {
+  Some(mut c) => {
+    c.items.push(3)
+    c.items.length
+  }
+  None => 0
+}
+fn getSet(m: Map<String, Array<Int>>) -> Int {
+  let mut m2 = m
+  if let Some(mut v) = m2.get('k') {
+    v.push(1)
+    m2.set('k', v)
+  }
+  m2.get('k').unwrapOr([]).length
+}
+fn destr(c: Cart) -> Int {
+  let Cart { mut items, n } = c
+  items.push(1)
+  items.length
+}
+fn pdestr({ mut items }: { items: Array<Int> }) -> Int {
+  items.push(1)
+  items.length
+}
+fn tup(t: (Array<Int>, Int)) -> Int {
+  let mut u = t
+  u[0].push(1)
+  u[0].length
+}
+let c0 = Cart { items: [1], n: 0 }
+show('let alias', letAlias(c0) == 2 && c0.items.length == 1 && c0.items[0] == 1)
+show('param', param(c0) == 2 && c0.items.length == 1)
+show('back', back())
+show('elem', elem())
+show('elemIn', elemIn())
+show('pushed', pushed())
+show('assignedField', assignedField())
+show('assignedIndex', assignedIndex())
+show('readField', readField())
+let d0 = Deep { carts: [c0], by: Map::new(), tags: Set::new() }
+show(
+  'deep',
+  deep(
+    d0,
+  ) == 2 && d0.carts.length == 1 && d0.carts[0].items.length == 1 && d0.by.size == 0 && d0.tags.size
+    == 0,
+)
+let cs = [c0]
+show('for', forMut(cs) == 2 && cs[0].items.length == 1 && cs[0].n == 0)
+show('pat', patMut(Some(c0)) == 2 && c0.items.length == 1)
+show('match', matchMut(Some(c0)) == 2 && c0.items.length == 1)
+let mut m0: Map<String, Array<Int>> = Map::new()
+m0.set('k', [1])
+let ms = m0
+show('getSet', getSet(m0) == 2 && m0.get('k').unwrapOr([]).length == 1)
+show('destr', destr(c0) == 2 && c0.items.length == 1)
+let rec = { items: [1] }
+show('pdestr', pdestr(rec) == 2 && rec.items.length == 1)
+let tp = ([1], 2)
+show('tup', tup(tp) == 2 && tp[0].length == 1)
+let f = (mut c: Cart) => {
+  c.items.push(1)
+  c.items.length
+}
+show('closure', f(c0) == 2 && c0.items.length == 1)
+let opt = Some(c0)
+show(
+  'optmap',
+  opt.map(
+    (mut c) => {
+      c.items.push(1)
+      c.items.length
+    },
+  ).unwrapOr(0) == 2 && c0.items.length == 1,
+)

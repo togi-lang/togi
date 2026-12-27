@@ -323,4 +323,52 @@ pub struct ResolvedBody {
   pub expr_candidates: Vec<(ExprId, Vec<ConstructorTarget>)>,
   /// Bare-variant candidate sets by pattern, likewise.
   pub pattern_candidates: Vec<(PatternId, Vec<ConstructorTarget>)>,
+  /// The binding each possible write path starts at (ADR-0006), keyed
+  /// by the root name expression: the roots of member and index
+  /// assignment targets and of method-call receivers. Resolution does
+  /// not know types, so it records every candidate and `togi_types`
+  /// decides which ones are writes. A JavaScript global has no entry.
+  pub write_roots: Vec<(ExprId, WriteRoot)>,
+}
+
+/// The binding a write path starts at (ADR-0006). Position-free, so an
+/// edit that only moves code does not re-run type inference.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WriteRoot {
+  /// The binding's name.
+  pub name: String,
+  /// How the name is bound.
+  pub kind: WriteRootKind,
+  /// Whether the name itself is declared `mut`.
+  pub mutable: bool,
+  /// The boundary between the binding and the write, when the binding
+  /// belongs to another body.
+  pub captured: Option<WriteCapture>,
+}
+
+/// How the root of a write path is bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WriteRootKind {
+  /// A `let`, plain or destructuring.
+  Let,
+  /// A function, closure or handler-clause parameter, or a name inside
+  /// a parameter pattern.
+  Param,
+  /// The `self` of a method.
+  SelfParam,
+  /// A `for` variable.
+  For,
+  /// A name in a `match`, `if let` or `while let` pattern.
+  Pattern,
+  /// A `fn` or an import.
+  Item,
+}
+
+/// The boundary a captured write crosses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WriteCapture {
+  /// The write is in a closure (or local `fn`) inside the binding's body.
+  Closure,
+  /// The binding is a top-level `let` and the write is in a `fn`.
+  Function,
 }
