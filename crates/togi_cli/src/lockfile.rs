@@ -24,8 +24,9 @@
 //! }
 //! ```
 //!
-//! A successful build writes the lockfile when none exists; builds
-//! and checks verify an existing lockfile and fail — naming every
+//! A successful build writes the lockfile when none exists; every
+//! command that loads a package (`build`, `check`, `run`, `test`,
+//! `verify`, `why`) verifies an existing lockfile and fails — naming every
 //! drifted dependency/entrypoint (added, version or hash changed) —
 //! when the inputs resolved in that invocation no longer match it.
 //! Verification has subset semantics at entrypoint granularity: only

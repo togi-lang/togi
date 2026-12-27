@@ -2,7 +2,8 @@ use std::{fmt::Write as _, fs, path::Path, process::ExitCode};
 
 use togi_cli::{
   json::json_string,
-  workspace::{LoadedPackage, load_package_dir, single_package, write_output},
+  paths::{normalize_path, output_layout_prefix},
+  workspace::{LoadedPackage, load_package_dir, single_package, write_output, write_output_below},
 };
 
 pub fn verify_command(
@@ -17,7 +18,13 @@ pub fn verify_command(
   let Some(loaded) = verify_package_inputs(path) else {
     return ExitCode::from(2);
   };
-  let LoadedPackage { db, package, .. } = &loaded;
+  let LoadedPackage {
+    db, package, files, ..
+  } = &loaded;
+  let lean_layout = output_layout_prefix(
+    Path::new(package.root(db)),
+    files.iter().map(|file| file.rel.as_str()),
+  );
   let receipt = togi_verify::verify_package(db, *package, only);
   if let Some(dir) = emit_smt
     && let Err(code) = emit_smt_files(&receipt, dir)
@@ -30,13 +37,13 @@ pub fn verify_command(
   // dir cannot inflate the proven count.
   let mut emitted_lean: Vec<std::path::PathBuf> = Vec::new();
   if let Some(dir) = emit_lean {
-    match emit_lean_files(&receipt, dir) {
+    match emit_lean_files(&receipt, &lean_layout, dir) {
       Ok(paths) => emitted_lean = paths,
       Err(code) => return code,
     }
   }
   let lean_summary = if check_lean {
-    match check_lean_files(&receipt, &emitted_lean, emit_lean.is_some()) {
+    match check_lean_files(&receipt, &lean_layout, &emitted_lean, emit_lean.is_some()) {
       Ok(summary) => Some(summary),
       Err(code) => return code,
     }
@@ -97,6 +104,7 @@ struct LeanSummary {
 /// (SV4 #65), so unrelated `.lean` files cannot be counted.
 fn check_lean_files(
   receipt: &togi_verify::VerificationReceipt,
+  layout: &Path,
   emitted: &[std::path::PathBuf],
   emit_lean_given: bool,
 ) -> Result<LeanSummary, ExitCode> {
@@ -118,7 +126,7 @@ fn check_lean_files(
     emitted.to_vec()
   } else {
     match &temp_dir {
-      Some(dir) => emit_lean_files(receipt, dir.path())?,
+      Some(dir) => emit_lean_files(receipt, layout, dir.path())?,
       None => Vec::new(),
     }
   };
@@ -190,8 +198,13 @@ fn emit_smt_files(receipt: &togi_verify::VerificationReceipt, dir: &Path) -> Res
 /// emitted location, which the caller then checks as-is; delete
 /// it manually to regenerate the `sorry` skeleton. `axioms.json`
 /// is a generated manifest and is always rewritten.
+///
+/// `layout` is where the entry directory's files go below `dir`, so
+/// that a module reached through `../` stays inside `dir` (see
+/// [`output_layout_prefix`]).
 fn emit_lean_files(
   receipt: &togi_verify::VerificationReceipt,
+  layout: &Path,
   dir: &Path,
 ) -> Result<Vec<std::path::PathBuf>, ExitCode> {
   if let Err(error) = fs::create_dir_all(dir) {
@@ -206,24 +219,23 @@ fn emit_lean_files(
   }
   let mut emitted = Vec::new();
   for file in &files {
-    let lean_path = {
-      let rel = Path::new(file);
-      let stem = rel.with_extension("lean");
-      dir.join(stem)
-    };
+    let lean_path = dir.join(normalize_path(
+      &layout.join(Path::new(file).with_extension("lean")),
+    ));
     if lean_path.exists() {
       emitted.push(lean_path);
       continue;
     }
     let content = togi_verify::lean::emit_lean_for_file(receipt, &receipt.functions, file);
-    if let Err(error) = write_output(&lean_path, &content) {
+    if let Err(error) = write_output_below(dir, &lean_path, &content) {
       togi_cli::report::print_error(format!("cannot write {}", lean_path.display()), error);
       return Err(ExitCode::from(2));
     }
     emitted.push(lean_path);
   }
   let axioms_path = dir.join("axioms.json");
-  if let Err(error) = write_output(
+  if let Err(error) = write_output_below(
+    dir,
     &axioms_path,
     &togi_verify::lean::axioms_json(&receipt.axioms),
   ) {

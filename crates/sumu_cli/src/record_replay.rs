@@ -54,6 +54,8 @@
 
 use std::{
   fmt::Write as _,
+  fs,
+  io::{self, BufRead as _},
   path::{Path, PathBuf},
   process::ExitCode,
 };
@@ -560,16 +562,63 @@ fn render_runner(
   runner
 }
 
+/// Whether recording may truncate `path`: nothing is there yet, or an
+/// earlier trace is.
+///
+/// A togi source path is refused outright, since an empty source would
+/// pass for the trace of a run that made no calls. A device such as
+/// `/dev/null` has no contents to lose.
+fn check_record_target(path: &Path) -> Result<(), String> {
+  if !path.parent().is_some_and(Path::is_dir) {
+    return Err("its directory does not exist".to_owned());
+  }
+  let is_source = path
+    .extension()
+    .and_then(|ext| ext.to_str())
+    .is_some_and(|ext| togi_syntax::FileKind::from_extension(ext).is_some());
+  if is_source {
+    return Err("it is a togi source path".to_owned());
+  }
+  match fs::metadata(path) {
+    Ok(metadata) if metadata.is_dir() => return Err("it is a directory".to_owned()),
+    Ok(metadata) if !metadata.is_file() => return Ok(()),
+    Ok(_) => {},
+    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+    Err(error) => return Err(error.to_string()),
+  }
+  let file = fs::File::open(path).map_err(|error| error.to_string())?;
+  for line in io::BufReader::new(file).lines() {
+    let is_entry = match line {
+      Ok(line) => line.trim().is_empty() || is_trace_entry(&line),
+      Err(error) if error.kind() == io::ErrorKind::InvalidData => false,
+      Err(error) => return Err(error.to_string()),
+    };
+    if !is_entry {
+      return Err("the existing file is not a trace; move or delete it first".to_owned());
+    }
+  }
+  Ok(())
+}
+
+/// Whether `line` has the shape the replaying runner accepts.
+fn is_trace_entry(line: &str) -> bool {
+  serde_json::from_str::<serde_json::Value>(line).is_ok_and(|entry| {
+    entry["effect"].is_string()
+      && entry["op"].is_string()
+      && entry["args"].is_array()
+      && entry.get("result").is_some()
+  })
+}
+
 /// `sumu run --record/--replay <trace> <file>`: compiles `file`
 /// with its top-level statements moved into wrapper functions and
 /// runs them under the recording resp. replaying handlers.
 pub fn run_file_record_replay(file: &Path, args: &[String], mode: &RecordReplay) -> ExitCode {
   let trace_abs = absolute_normalized(mode.trace_path());
   if mode.is_record() {
-    let parent_ok = trace_abs.parent().is_some_and(Path::is_dir);
-    if !parent_ok {
+    if let Err(reason) = check_record_target(&trace_abs) {
       eprintln!(
-        "error: cannot record trace to {}: its directory does not exist",
+        "error: cannot record trace to {}: {reason}",
         trace_abs.display()
       );
       return ExitCode::from(2);

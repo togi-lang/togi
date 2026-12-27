@@ -6,8 +6,10 @@ use std::{
 
 use crate::{
   json::{DiagSink, report_build_gate},
-  paths::{common_ancestor, normalize_path},
+  ownership::{is_togi_output, manifest_text},
+  paths::{normalize_path, output_layout_prefix},
   workspace::{
+    check_output_below,
     load_package_dir,
     package_type_for_path,
     remove_stale_output_below,
@@ -84,9 +86,6 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
   if report_output_stem_collisions(&rels, &out_root) {
     return ExitCode::from(2);
   }
-  if let Err(code) = crate::lockfile::verify_lockfile(db, *package, file_ids) {
-    return code;
-  }
   let mut sink = DiagSink::new(json);
   if report_build_gate(db, *package, files, file_ids, dir, &mut sink) {
     if let Err(code) = remove_stale_package_outputs(guard, &out_root, files) {
@@ -96,62 +95,33 @@ fn build_package_dir(dir: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode
     return ExitCode::FAILURE;
   }
   let mut effectful_modules: Vec<String> = Vec::new();
+  let mut modules = Vec::with_capacity(files.len());
   for (disk, file) in files.iter().zip(file_ids.iter()) {
-    let emitted = togi_codegen::emit_js(db, *package, *file);
-    let ext = emitted.extension();
+    let js_path = out_root.join(Path::new(&disk.rel).with_extension("js"));
+    let module = match emit_module(db, *package, *file, &disk.rel, &js_path) {
+      Ok(module) => module,
+      Err(code) => return code,
+    };
     if togi_codegen::module_has_effectful_top_level(db, *package, *file) {
       effectful_modules.push(format!(
         "./{}",
         Path::new(&disk.rel)
-          .with_extension(ext)
+          .with_extension(module.ext)
           .to_string_lossy()
           .replace('\\', "/")
       ));
     }
-    let (Some(code), Some(source_map)) = (emitted.code, emitted.source_map) else {
-      eprintln!(
-        "error: internal error: emission produced no code for {}",
-        disk.rel
-      );
-      return ExitCode::from(2);
-    };
-    let rel_path = Path::new(&disk.rel);
-    let js_path = out_root.join(rel_path.with_extension(ext));
-    if let Err(error) = write_output_below(guard, &js_path, &code) {
-      crate::report::print_error(format!("cannot write {}", js_path.display()), error);
-      return ExitCode::from(2);
-    }
-    let map_path = out_root.join(rel_path.with_extension(format!("{ext}.map")));
-    if let Err(error) = write_output_below(guard, &map_path, &source_map) {
-      crate::report::print_error(format!("cannot write {}", map_path.display()), error);
-      return ExitCode::from(2);
-    }
-    // Remove stale opposite-extension outputs when switching between
-    // `"jsx": "preserve"` (`.jsx`) and runtime lowering (`.js`).
-    let other_ext = if ext == "jsx" { "js" } else { "jsx" };
-    let _ = std::fs::remove_file(out_root.join(rel_path.with_extension(other_ext)));
-    let _ =
-      std::fs::remove_file(out_root.join(rel_path.with_extension(format!("{other_ext}.map"))));
-    let Some(declarations) = togi_dts::emit_dts(db, *package, *file) else {
-      eprintln!(
-        "error: internal error: declaration emission produced nothing for {}",
-        disk.rel
-      );
-      return ExitCode::from(2);
-    };
-    let dts_path = out_root.join(rel_path.with_extension("d.ts"));
-    if let Err(error) = write_output_below(guard, &dts_path, &declarations) {
-      crate::report::print_error(format!("cannot write {}", dts_path.display()), error);
-      return ExitCode::from(2);
-    }
+    modules.push(module);
   }
-  if let Err(code) = write_side_effects_manifest(
-    guard,
-    &out_root,
-    &effectful_modules,
-    files.len(),
-    package_type_for_path(dir).as_deref(),
-  ) {
+  let manifest = OutputFile {
+    path: out_root.join("package.json"),
+    text: side_effects_manifest(
+      &effectful_modules,
+      files.len(),
+      package_type_for_path(dir).as_deref(),
+    ),
+  };
+  if let Err(code) = write_outputs(Some(guard), &modules, Some(&manifest)) {
     return code;
   }
   if let Err(code) = crate::lockfile::record_lockfile(db, *package, file_ids) {
@@ -179,10 +149,12 @@ fn out_dir_holds_package(out_root: &Path, package_dir: &Path) -> bool {
   package_dir.starts_with(out_root)
 }
 
-/// Write the emitted `package.json` carrying the computed
-/// `sideEffects` (ADR-0016): `false` when no module runs effectful
-/// top-level code, `true` when every module does, else the list of
-/// modules that do (relative to the output directory).
+/// The emitted `package.json` carrying the computed `sideEffects`
+/// (ADR-0016).
+///
+/// `false` when no module runs effectful top-level code, `true` when
+/// every module does, else the list of modules that do (relative to the
+/// output directory).
 ///
 /// `declared_type` is the source package's declared `"type"`. The
 /// emitted manifest shadows it inside the output directory, so a
@@ -194,38 +166,22 @@ fn out_dir_holds_package(out_root: &Path, package_dir: &Path) -> bool {
 /// inherited verbatim or omitted — both leave the outputs unrunnable
 /// as emitted. With no declared type the manifest is unchanged
 /// (today's typeless shape).
-fn write_side_effects_manifest(
-  guard: &Path,
-  out_root: &Path,
+fn side_effects_manifest(
   effectful_modules: &[String],
   total_modules: usize,
   declared_type: Option<&str>,
-) -> Result<(), ExitCode> {
+) -> String {
   let side_effects = if effectful_modules.is_empty() {
     serde_json::Value::Bool(false)
   } else if effectful_modules.len() == total_modules {
     serde_json::Value::Bool(true)
   } else {
-    serde_json::Value::Array(
-      effectful_modules
-        .iter()
-        .map(|module| serde_json::Value::String(module.clone()))
-        .collect(),
-    )
+    serde_json::Value::from(effectful_modules)
   };
-  let type_field = match declared_type {
-    Some("module" | "commonjs") => "\"type\":\"module\",",
-    _ => "",
-  };
-  let manifest = format!(
-    "{{{type_field}\"sideEffects\":{}}}\n",
-    serde_json::to_string(&side_effects).unwrap_or_else(|_| "true".to_owned())
-  );
-  let manifest_path = out_root.join("package.json");
-  write_output_below(guard, &manifest_path, &manifest).map_err(|error| {
-    crate::report::print_error(format!("cannot write {}", manifest_path.display()), error);
-    ExitCode::from(2)
-  })
+  manifest_text(
+    matches!(declared_type, Some("module" | "commonjs")),
+    &side_effects,
+  )
 }
 
 fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCode {
@@ -245,7 +201,7 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     },
-    |out_dir| single_file_layout_dir(out_dir, &entry.dir, &rels),
+    |out_dir| out_dir.join(output_layout_prefix(&entry.dir, rels.iter().copied())),
   );
   let outputs: Vec<(PathBuf, PathBuf, PathBuf)> = rels
     .iter()
@@ -281,9 +237,6 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
       return ExitCode::from(2);
     }
   }
-  if let Err(code) = crate::lockfile::verify_lockfile(db, package, sorted_ids) {
-    return code;
-  }
   let mut sink = DiagSink::new(json);
   if report_build_gate(db, package, sorted_files, sorted_ids, &entry.dir, &mut sink) {
     for (js_path, map_path, dts_path) in &outputs {
@@ -302,41 +255,21 @@ fn build_single_file(file: &Path, out_dir: Option<&Path>, json: bool) -> ExitCod
     sink.finish();
     return ExitCode::FAILURE;
   }
-  for ((disk, file_id), (js_path, _map_path, dts_path)) in
-    sorted_files.iter().zip(sorted_ids).zip(&outputs)
-  {
-    if let Err(code) =
-      write_emitted_file(db, package, *file_id, &disk.rel, guard, js_path, dts_path)
-    {
-      return code;
+  let mut modules = Vec::with_capacity(sorted_files.len());
+  for ((disk, file_id), (js_path, ..)) in sorted_files.iter().zip(sorted_ids).zip(&outputs) {
+    match emit_module(db, package, *file_id, &disk.rel, js_path) {
+      Ok(module) => modules.push(module),
+      Err(code) => return code,
     }
+  }
+  if let Err(code) = write_outputs(guard, &modules, None) {
+    return code;
   }
   if let Err(code) = crate::lockfile::record_lockfile(db, package, sorted_ids) {
     return code;
   }
   sink.finish();
   ExitCode::SUCCESS
-}
-
-/// Where the entry directory's outputs go under an explicit `--out-dir`.
-///
-/// Package-relative paths are relative to the entry's directory, so a
-/// module the entry reaches through `../` has a path that leaves it, and
-/// joining that onto `out_dir` would write outside the output directory.
-/// The outputs instead mirror the sources from the deepest directory
-/// that holds all of them: the entry directory's outputs move down by
-/// its path below that directory, and every `../` stays inside
-/// `out_dir`. With no module outside the entry directory this is
-/// `out_dir` itself.
-fn single_file_layout_dir(out_dir: &Path, entry_dir: &Path, rels: &[&str]) -> PathBuf {
-  let sources: Vec<PathBuf> = rels
-    .iter()
-    .map(|rel| normalize_path(&entry_dir.join(rel)))
-    .collect();
-  let root = common_ancestor(&sources);
-  entry_dir
-    .strip_prefix(&root)
-    .map_or_else(|_| out_dir.to_path_buf(), |below| out_dir.join(below))
 }
 
 /// Remove what an earlier successful build of these files left behind.
@@ -381,51 +314,104 @@ fn guard_root<'a>(guard: Option<&'a Path>, output: &'a Path) -> &'a Path {
   guard.or_else(|| output.parent()).unwrap_or(output)
 }
 
-fn write_emitted_file(
+struct OutputFile {
+  path: PathBuf,
+  text: String,
+}
+
+/// One module's emitted files, not written yet.
+struct EmittedModule {
+  /// `js`, or `jsx` under `"jsx": "preserve"`.
+  ext: &'static str,
+  js: OutputFile,
+  map: OutputFile,
+  dts: OutputFile,
+}
+
+/// Emit one module; `js_path` is its output path with a `.js` extension.
+fn emit_module(
   db: &togi_db::Database,
   package: togi_db::Package,
   file_id: togi_db::SourceFile,
   rel: &str,
-  guard: Option<&Path>,
   js_path: &Path,
-  dts_path: &Path,
-) -> Result<(), ExitCode> {
+) -> Result<EmittedModule, ExitCode> {
   let emitted = togi_codegen::emit_js(db, package, file_id);
   let ext = emitted.extension();
-  let js_path_owned = js_path.with_extension(ext);
-  let js_path = &js_path_owned;
-  let map_path_owned = js_path.with_extension(format!("{ext}.map"));
-  let map_path = &map_path_owned;
-  let Some(code) = emitted.code else {
+  let (Some(code), Some(source_map)) = (emitted.code, emitted.source_map) else {
     crate::report::print_message(&format!(
       "internal error: emission produced no code for {rel}"
     ));
     return Err(ExitCode::from(2));
   };
-  if let Err(error) = write_output_below(guard_root(guard, js_path), js_path, &code) {
-    crate::report::print_error(format!("cannot write {}", js_path.display()), error);
-    return Err(ExitCode::from(2));
-  }
-  if let Some(source_map) = emitted.source_map
-    && let Err(error) = write_output_below(guard_root(guard, map_path), map_path, &source_map)
-  {
-    crate::report::print_error(format!("cannot write {}", map_path.display()), error);
-    return Err(ExitCode::from(2));
-  }
-  // Remove stale opposite-extension outputs when switching between
-  // `"jsx": "preserve"` (`.jsx`) and runtime lowering (`.js`).
-  let other_ext = if ext == "jsx" { "js" } else { "jsx" };
-  let _ = std::fs::remove_file(js_path.with_extension(other_ext));
-  let _ = std::fs::remove_file(js_path.with_extension(format!("{other_ext}.map")));
   let Some(declarations) = togi_dts::emit_dts(db, package, file_id) else {
     crate::report::print_message(&format!(
       "internal error: declaration emission produced nothing for {rel}"
     ));
     return Err(ExitCode::from(2));
   };
-  if let Err(error) = write_output_below(guard_root(guard, dts_path), dts_path, &declarations) {
-    crate::report::print_error(format!("cannot write {}", dts_path.display()), error);
+  Ok(EmittedModule {
+    ext,
+    js: OutputFile {
+      path: js_path.with_extension(ext),
+      text: code,
+    },
+    map: OutputFile {
+      path: js_path.with_extension(format!("{ext}.map")),
+      text: source_map,
+    },
+    dts: OutputFile {
+      path: js_path.with_extension("d.ts"),
+      text: declarations,
+    },
+  })
+}
+
+/// Write every output, or none when one of them would replace a file
+/// togi did not write.
+///
+/// A module's source map goes first: it is what marks the `.js` beside
+/// it as togi's, so after a build that stopped between two files the
+/// next one still recognizes them.
+fn write_outputs(
+  guard: Option<&Path>,
+  modules: &[EmittedModule],
+  manifest: Option<&OutputFile>,
+) -> Result<(), ExitCode> {
+  let files: Vec<&OutputFile> = modules
+    .iter()
+    .flat_map(|module| [&module.map, &module.js, &module.dts])
+    .chain(manifest)
+    .collect();
+  let mut refused = false;
+  for file in &files {
+    if let Err(error) = check_output_below(guard_root(guard, &file.path), &file.path) {
+      crate::report::print_error(format!("cannot write {}", file.path.display()), error);
+      refused = true;
+    }
+  }
+  if refused {
     return Err(ExitCode::from(2));
+  }
+  // Remove stale opposite-extension outputs when switching between
+  // `"jsx": "preserve"` (`.jsx`) and runtime lowering (`.js`). The
+  // `.js` goes before the map that marks it as togi's.
+  for module in modules {
+    let other_ext = if module.ext == "jsx" { "js" } else { "jsx" };
+    for stale in [
+      module.js.path.with_extension(other_ext),
+      module.js.path.with_extension(format!("{other_ext}.map")),
+    ] {
+      if is_togi_output(&stale) {
+        let _ = std::fs::remove_file(stale);
+      }
+    }
+  }
+  for file in files {
+    if let Err(error) = write_output_below(guard_root(guard, &file.path), &file.path, &file.text) {
+      crate::report::print_error(format!("cannot write {}", file.path.display()), error);
+      return Err(ExitCode::from(2));
+    }
   }
   Ok(())
 }

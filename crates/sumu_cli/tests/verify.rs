@@ -706,3 +706,70 @@ fn verify_package_directory() {
   assert_eq!(status, 0, "package verify must pass: {stdout}\n{stderr}");
   assert!(stdout.contains("receipt"), "{stdout}");
 }
+
+#[test]
+#[cfg(unix)]
+fn verify_lean_output_stays_inside_its_directory() {
+  use std::os::unix::fs::PermissionsExt;
+
+  let dir = root("lean-parent-import");
+  write(
+    &dir,
+    "app/main.tg",
+    "import { clamp } from '../lib/util.tg'\n\n\
+     #[ensures(ok: result >= 0)]\nexport fn pos(value: Int) -> Int = clamp(value, 0)\n",
+  );
+  write(
+    &dir,
+    "lib/util.tg",
+    "#[ensures(low: result >= min)]\nexport fn clamp(value: Int, min: Int) -> Int =\n  \
+     if value < min { min } else { value }\n",
+  );
+  let app = dir.join("app");
+  run(&app, &["main.tg", "--emit-lean", "out"]);
+  assert!(app.join("out/app/main.lean").is_file());
+  assert!(app.join("out/lib/util.lean").is_file());
+  assert!(!app.join("lib").exists(), "nothing is written beside out/");
+
+  // `--check-lean` alone: both files are checked, in a directory of its
+  // own that is gone afterwards.
+  let tmp = dir.join("tmp");
+  fs::create_dir_all(&tmp).unwrap();
+  let log = dir.join("lean.log");
+  let lean = dir.join("lean.sh");
+  fs::write(
+    &lean,
+    format!(
+      "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *.lean) echo \"$a\" >> '{}';; esac; done\n",
+      log.display()
+    ),
+  )
+  .unwrap();
+  fs::set_permissions(&lean, fs::Permissions::from_mode(0o755)).unwrap();
+  let (_status, stdout, stderr) = run_with_env(&app, &["main.tg", "--check-lean"], &[
+    ("TOGI_Z3_BIN", "/nonexistent-togi-z3-for-tests"),
+    ("TOGI_LEAN_BIN", lean.to_str().unwrap()),
+    ("TMPDIR", tmp.to_str().unwrap()),
+  ]);
+  assert!(
+    stdout.contains("lean: 2 file(s) checked"),
+    "{stdout}\n{stderr}"
+  );
+  // The checker also runs probe files of its own; the emitted ones are
+  // `<private dir>/<source dir>/<stem>.lean`.
+  let log = fs::read_to_string(&log).unwrap();
+  let mut checked: Vec<PathBuf> = log
+    .lines()
+    .map(|path| Path::new(path).strip_prefix(&tmp).unwrap())
+    .map(|path| path.components().skip(1).collect::<PathBuf>())
+    .filter(|path| !path.as_os_str().is_empty())
+    .collect();
+  checked.sort();
+  checked.dedup();
+  assert_eq!(checked, [
+    Path::new("app/main.lean"),
+    Path::new("lib/util.lean")
+  ]);
+  assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
+  let _ = fs::remove_dir_all(&dir);
+}

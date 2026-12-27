@@ -275,42 +275,51 @@ pub fn dedupe_key(path: &Path) -> PathBuf {
   fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Every `.tg`/`.tgx` file below `root`, sorted.
+///
+/// Dot-entries and `node_modules` are skipped, unless `root` itself is
+/// one. So are symbolic links: `sumu fmt` and `sumu migrate` write what
+/// is collected here, and a link can lead out of `root` or to a file
+/// that is no source. A linked source inside `root` is still collected
+/// under its own name, and a link named on the command line is followed.
 pub fn collect_dir(root: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
   let mut found = Vec::new();
-  // `WalkDir` does not follow symlinks by default, so a symlinked dir
-  // (including a cycle back into an ancestor) is yielded but never
-  // descended. The root itself is exempt from the hidden-entry skip,
-  // matching the previous hand-rolled walk. Final sort preserves the
-  // previous deterministic output order.
-  let walker = walkdir::WalkDir::new(root)
+  for entry in walk_sources(root) {
+    let entry = entry.map_err(|error| {
+      error
+        .into_io_error()
+        .unwrap_or_else(|| std::io::Error::other("directory traversal failed without an I/O error"))
+    })?;
+    if entry.file_type().is_file() && file_kind_for(entry.path()).is_some() {
+      found.push(entry.into_path());
+    }
+  }
+  found.sort();
+  Ok(found)
+}
+
+/// The sources below `root` that are only read, to resolve names the
+/// target files import.
+///
+/// Walks like [`collect_dir`], but ignores unreadable entries and keeps
+/// linked files.
+pub fn package_context_files(root: &Path) -> Vec<PathBuf> {
+  walk_sources(root)
+    .flatten()
+    .map(walkdir::DirEntry::into_path)
+    .filter(|path| file_kind_for(path).is_some() && path.is_file())
+    .collect()
+}
+
+/// Walks `root` without following links below it, so a link cycle ends.
+fn walk_sources(root: &Path) -> impl Iterator<Item = walkdir::Result<walkdir::DirEntry>> {
+  walkdir::WalkDir::new(root)
     .into_iter()
     .filter_entry(|entry| {
       entry.depth() == 0
         || !entry
           .file_name()
           .to_str()
-          .is_some_and(|name| name.starts_with('.'))
-    });
-  for entry in walker {
-    let entry = entry.map_err(|error| {
-      error
-        .into_io_error()
-        .unwrap_or_else(|| std::io::Error::other("directory traversal failed without an I/O error"))
-    })?;
-    if entry.depth() == 0 || entry.file_type().is_dir() {
-      continue;
-    }
-    // A symlinked dir is not descended, but `file_type()` reports the
-    // link itself, so skip it explicitly: a link named `*.tg` pointing
-    // at a dir must not be collected as a file. Symlinked `.tg` files
-    // fall through and are collected, as before.
-    if entry.file_type().is_symlink() && entry.path().is_dir() {
-      continue;
-    }
-    if file_kind_for(entry.path()).is_some() {
-      found.push(entry.path().to_path_buf());
-    }
-  }
-  found.sort();
-  Ok(found)
+          .is_some_and(|name| name.starts_with('.') || name == "node_modules")
+    })
 }

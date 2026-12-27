@@ -3,7 +3,8 @@
 //! Subcommands:
 //!
 //! - `sumu fmt [--check] <file-or-dir>...` formats `.tg`/`.tgx` sources
-//!   in place (walking directories recursively). With `--check` nothing
+//!   in place (walking directories recursively, past `node_modules`,
+//!   dot-entries and symbolic links). With `--check` nothing
 //!   is written and the exit code is 1 when any file differs from its
 //!   formatted form. Parse errors are reported and exit 1; usage and I/O
 //!   errors exit 2.

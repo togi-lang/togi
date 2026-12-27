@@ -43,10 +43,6 @@ fn check_package_dir(dir: &Path, types: bool, json: bool) -> ExitCode {
     Ok(loaded) => loaded,
     Err(code) => return code,
   };
-  if let Err(code) = crate::lockfile::verify_lockfile(&loaded.db, loaded.package, &loaded.file_ids)
-  {
-    return code;
-  }
   let mut sink = DiagSink::new(json);
   let mut any = report_diagnostics(
     &loaded.db,
@@ -100,10 +96,6 @@ fn check_single_file(file: &Path, types: bool, json: bool) -> ExitCode {
     Ok(found) => found,
     Err(code) => return code,
   };
-  if let Err(code) = crate::lockfile::verify_lockfile(&loaded.db, loaded.package, &loaded.file_ids)
-  {
-    return code;
-  }
   let mut sink = DiagSink::new(json);
   let mut any = report_diagnostics(
     &loaded.db,

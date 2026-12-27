@@ -96,3 +96,26 @@ pub fn mirror_rel(path: &Path, root: &Path) -> String {
     |rel| rel.to_string_lossy().replace('\\', "/"),
   )
 }
+
+/// Where an entry directory's outputs go below an output directory.
+///
+/// Package-relative paths are relative to the entry's directory, so a
+/// module the entry reaches through `../` has a path that leaves it, and
+/// joining that onto the output directory would write outside it. The
+/// outputs instead mirror the sources from the deepest directory that
+/// holds all of them: the entry directory's outputs move down by the
+/// returned path, and every `../` in `rels` stays inside the output
+/// directory. With no module outside the entry directory it is empty.
+#[must_use]
+pub fn output_layout_prefix<'a>(
+  entry_dir: &Path,
+  rels: impl IntoIterator<Item = &'a str>,
+) -> PathBuf {
+  let sources: Vec<PathBuf> = rels
+    .into_iter()
+    .map(|rel| normalize_path(&entry_dir.join(rel)))
+    .collect();
+  entry_dir
+    .strip_prefix(common_ancestor(&sources))
+    .map_or_else(|_| PathBuf::new(), Path::to_path_buf)
+}

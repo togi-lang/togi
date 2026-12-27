@@ -399,3 +399,42 @@ fn replay_of_missing_trace_is_a_usage_error() {
     "stderr must name the problem:\n{stderr}"
   );
 }
+
+#[test]
+fn record_refuses_an_existing_file_that_is_not_a_trace() {
+  let dir = root("record-target");
+  let source = "console.log(randomInt(0, 100))\n";
+  write(&dir, "m.tg", source);
+  write(&dir, "empty.tg", "");
+  write(&dir, "notes.txt", "KEEP\n");
+  write(&dir, "data.json", "{\"effect\":\"Random\"}\n");
+  for (target, text) in [
+    ("m.tg", source),
+    ("empty.tg", ""),
+    ("notes.txt", "KEEP\n"),
+    ("data.json", "{\"effect\":\"Random\"}\n"),
+  ] {
+    let (status, stdout, stderr) = run_sumu(&dir, &["run", "--record", target, "m.tg"]);
+    assert_eq!(status, 2, "{target}: {stdout}\n{stderr}");
+    assert!(stderr.contains("cannot record trace"), "{stderr}");
+    assert_eq!(fs::read_to_string(dir.join(target)).unwrap(), text);
+  }
+}
+
+#[test]
+fn record_replaces_an_earlier_trace() {
+  if !has_node() {
+    eprintln!("skipping record/replay test: no node on PATH");
+    return;
+  }
+  let dir = root("record-again");
+  write(&dir, "m.tg", "console.log(randomInt(0, 100))\n");
+  // An empty trace is what a run that made no calls leaves.
+  write(&dir, "t.jsonl", "");
+  for _ in 0 .. 2 {
+    let (status, stdout, stderr) = run_sumu(&dir, &["run", "--record", "t.jsonl", "m.tg"]);
+    assert_eq!(status, 0, "{stdout}\n{stderr}");
+    let trace = fs::read_to_string(dir.join("t.jsonl")).unwrap();
+    assert_eq!(trace.lines().count(), 1, "{trace}");
+  }
+}

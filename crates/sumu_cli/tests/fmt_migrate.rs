@@ -521,7 +521,7 @@ fn fmt_directory_symlink_cycle_terminates_and_skips_hidden_and_linked_dirs() {
 
 #[test]
 #[cfg(unix)]
-fn fmt_directory_collects_symlinked_tg_file_but_not_symlinked_dir() {
+fn fmt_directory_skips_symlinked_files_and_dirs() {
   let dir = temp_dir("fmt-filelink");
   let outside = dir.join("outside");
   let target = outside.join("target.tg");
@@ -529,9 +529,8 @@ fn fmt_directory_collects_symlinked_tg_file_but_not_symlinked_dir() {
   write(&outside.join("inner.tg"), "let   inner = 1\n");
   let root = dir.join("root");
   write(&root.join("ok.tg"), "let ok = 1\n");
-  // A symlinked `.tg` file is collected (and formatted through the
-  // link); a symlinked dir named `*.tg` is neither descended nor
-  // collected as a file.
+  // Neither a symlinked `.tg` file nor a symlinked dir named `*.tg` is
+  // collected: both would write outside the given root.
   std::os::unix::fs::symlink("../outside/target.tg", root.join("alias.tg")).expect("file link");
   std::os::unix::fs::symlink("../outside", root.join("fake.tg")).expect("dir link");
 
@@ -542,11 +541,21 @@ fn fmt_directory_collects_symlinked_tg_file_but_not_symlinked_dir() {
   assert_eq!(applied.status.code(), Some(0), "{applied:?}");
   assert_eq!(
     fs::read_to_string(&target).expect("read back"),
-    "let target = 1\n"
+    "let   target = 1\n"
   );
   assert_eq!(
     fs::read_to_string(outside.join("inner.tg")).expect("read back"),
     "let   inner = 1\n"
+  );
+  // Naming the link on the command line is asking for its target.
+  let applied = sumu()
+    .args(["fmt", &root.join("alias.tg").to_string_lossy()])
+    .output()
+    .expect("run sumu fmt");
+  assert_eq!(applied.status.code(), Some(0), "{applied:?}");
+  assert_eq!(
+    fs::read_to_string(&target).expect("read back"),
+    "let target = 1\n"
   );
   let _ = fs::remove_dir_all(&dir);
 }
@@ -600,5 +609,84 @@ fn migrate_directory_symlink_cycle_terminates() {
     fs::read_to_string(&file).expect("read back"),
     "fn f() -> String = 'hi'\n"
   );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn directory_targets_skip_node_modules_unless_named() {
+  let dir = temp_dir("node-modules");
+  let own = dir.join("src/a.tg");
+  let dep = dir.join("node_modules/dep/src/d.tg");
+  let text = "fn   f() -> String = \"hi\"\n";
+  write(&own, text);
+  write(&dep, text);
+  let run = |args: &[&str], target: &Path| {
+    sumu()
+      .args(args)
+      .arg(target)
+      .output()
+      .expect("run sumu")
+      .status
+      .code()
+  };
+  let migrate = ["migrate", "double-quotes-to-single"];
+  assert_eq!(run(&migrate, &dir), Some(0));
+  assert_eq!(run(&["fmt"], &dir), Some(0));
+  assert_eq!(
+    fs::read_to_string(&own).expect("read back"),
+    "fn f() -> String = 'hi'\n"
+  );
+  assert_eq!(fs::read_to_string(&dep).expect("read back"), text);
+  let linted = sumu()
+    .args(["lint", "--json"])
+    .arg(&dir)
+    .output()
+    .expect("run sumu lint");
+  assert!(
+    !String::from_utf8_lossy(&linted.stdout).contains("node_modules"),
+    "{linted:?}"
+  );
+
+  assert_eq!(run(&migrate, &dir.join("node_modules")), Some(0));
+  assert_eq!(
+    fs::read_to_string(&dep).expect("read back"),
+    "fn   f() -> String = 'hi'\n"
+  );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn migrate_does_not_write_through_a_link_out_of_the_root() {
+  let dir = temp_dir("migrate-filelink");
+  let text = "fn f() -> String = \"hi\"\n";
+  let target = dir.join("outside/notes.txt");
+  write(&target, text);
+  write(&dir.join("root/ok.tg"), text);
+  std::os::unix::fs::symlink("../outside/notes.txt", dir.join("root/n.tg")).expect("file link");
+  let applied = sumu()
+    .args(["migrate", "double-quotes-to-single"])
+    .arg(dir.join("root"))
+    .output()
+    .expect("run sumu migrate");
+  assert_eq!(applied.status.code(), Some(0), "{applied:?}");
+  assert_eq!(fs::read_to_string(&target).expect("read back"), text);
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// Two self links make a walk that follows them take 2^40 steps, so a
+/// regression here hangs until the runner's timeout.
+#[test]
+#[cfg(unix)]
+fn lint_and_bare_migrate_terminate_on_link_cycles() {
+  let dir = temp_dir("context-cycle");
+  write(&dir.join("src/a.tg"), "let a = 1\n");
+  for name in ["l1", "l2"] {
+    std::os::unix::fs::symlink(".", dir.join("src").join(name)).expect("cycle link");
+  }
+  for command in ["lint", "migrate"] {
+    let done = sumu().arg(command).arg(&dir).output().expect("run sumu");
+    assert_eq!(done.status.code(), Some(0), "{command}: {done:?}");
+  }
   let _ = fs::remove_dir_all(&dir);
 }

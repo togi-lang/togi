@@ -1465,11 +1465,15 @@ fn single_file_build_refuses_symlinks_in_the_output_tree() {
     fs::read_to_string(outside.join("victim.txt")).unwrap(),
     "KEEP\n"
   );
-  // A failed build removes the stale link itself, never its target.
+  // togi never writes a link, so a failed build leaves this one alone,
+  // and its target too.
   write(&single, "x.tg", broken);
   let (code, _) = build_in(&["x.tg"], &single);
   assert_eq!(code, 1);
-  assert!(fs::symlink_metadata(single.join("x.js")).is_err());
+  assert_eq!(
+    fs::read_link(single.join("x.js")).unwrap(),
+    outside.join("victim.txt")
+  );
   assert_eq!(
     fs::read_to_string(outside.join("victim.txt")).unwrap(),
     "KEEP\n"
@@ -1494,5 +1498,136 @@ fn single_file_build_refuses_symlinks_in_the_output_tree() {
     fs::read_to_string(outside.join("victim.txt")).unwrap(),
     "KEEP\n"
   );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+/// Files no togi build writes, though a build of `util.tg` would use
+/// their names. The `.js` is what `tsc` emits for a `util.ts`.
+const FOREIGN: &[(&str, &str)] = &[
+  (
+    "util.js",
+    "export const a = 1;\n//# sourceMappingURL=util.js.map\n",
+  ),
+  (
+    "util.js.map",
+    "{\"version\":3,\"sources\":[\"util.ts\"],\"names\":[],\"mappings\":\"\"}",
+  ),
+  ("util.jsx", "export const View = () => <p />;\n"),
+  ("util.d.ts", "export declare const a: number;\n"),
+];
+
+#[test]
+fn failed_build_leaves_foreign_files_alone() {
+  let dir = root("foreign-failed");
+  let broken = "export fn f() -> Int = nope\n";
+  write(&dir, "util.tg", broken);
+  write(&dir, "pkg/src/util.tg", broken);
+  let manifest = "{ \"name\": \"mine\" }\n";
+  write(&dir, "pkg/dist/package.json", manifest);
+  for (name, text) in FOREIGN {
+    write(&dir, name, text);
+    write(&dir, &format!("pkg/dist/{name}"), text);
+  }
+  for target in ["util.tg", "pkg"] {
+    let (status, _stdout, stderr) = run(&dir, target);
+    assert_eq!(status, 1, "{stderr}");
+    assert!(!stderr.contains("removed stale output"), "{stderr}");
+  }
+  for (name, text) in FOREIGN {
+    assert_eq!(&fs::read_to_string(dir.join(name)).unwrap(), text);
+    assert_eq!(
+      &fs::read_to_string(dir.join("pkg/dist").join(name)).unwrap(),
+      text
+    );
+  }
+  assert_eq!(
+    fs::read_to_string(dir.join("pkg/dist/package.json")).unwrap(),
+    manifest
+  );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn build_refuses_to_overwrite_a_foreign_file_and_writes_nothing() {
+  let ok = "export fn f() -> Int = 1\n";
+  for (name, text) in FOREIGN {
+    let dir = root("foreign-overwrite");
+    write(&dir, "util.tg", ok);
+    write(&dir, "pkg/src/util.tg", ok);
+    write(&dir, "pkg/src/a.tg", ok);
+    write(&dir, name, text);
+    write(&dir, &format!("pkg/dist/{name}"), text);
+    for target in ["util.tg", "pkg"] {
+      let (status, _stdout, stderr) = run(&dir, target);
+      // A `.jsx` is in nobody's way: this build writes `.js`.
+      if *name == "util.jsx" {
+        assert_eq!(status, 0, "{target}: {stderr}");
+      } else {
+        assert_eq!(status, 2, "{target}, {name}: {stderr}");
+        assert!(
+          stderr.contains(name) && stderr.contains("not written by togi"),
+          "{stderr}"
+        );
+      }
+    }
+    if *name != "util.jsx" {
+      assert_eq!(files_under(&dir.join("pkg/dist")), [*name]);
+    }
+    assert_eq!(&fs::read_to_string(dir.join(name)).unwrap(), text);
+    assert_eq!(
+      &fs::read_to_string(dir.join("pkg/dist").join(name)).unwrap(),
+      text
+    );
+    let _ = fs::remove_dir_all(&dir);
+  }
+}
+
+#[test]
+fn package_build_refuses_to_overwrite_a_foreign_manifest() {
+  let dir = root("foreign-manifest");
+  write(&dir, "src/main.tg", "console.log(1)\n");
+  let manifest = "{ \"type\": \"module\" }\n";
+  write(&dir, "dist/package.json", manifest);
+  let (status, _stdout, stderr) = run(&dir, ".");
+  assert_eq!(status, 2, "{stderr}");
+  assert!(stderr.contains("not written by togi"), "{stderr}");
+  assert_eq!(files_under(&dir.join("dist")), ["package.json"]);
+  assert_eq!(
+    fs::read_to_string(dir.join("dist/package.json")).unwrap(),
+    manifest
+  );
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn build_replaces_output_an_earlier_togi_wrote() {
+  // The bytes togi has emitted since before builds checked for them.
+  let dir = root("older-output");
+  write(&dir, "src/util.tg", "export fn f() -> Int = 2\n");
+  write(
+    &dir,
+    "dist/util.js",
+    "export function f() {\n  return 1;\n}\n//# sourceMappingURL=util.js.map\n",
+  );
+  write(
+    &dir,
+    "dist/util.js.map",
+    "{\"version\":3,\"names\":[],\"sources\":[\"util.tg\"],\"mappings\":\"\"}",
+  );
+  write(
+    &dir,
+    "dist/util.d.ts",
+    "/** @togi-interface 1 */\n\nexport function f(): number;\n",
+  );
+  write(&dir, "dist/package.json", "{\"sideEffects\":false}\n");
+  let (status, _stdout, stderr) = run(&dir, ".");
+  assert_eq!(status, 0, "{stderr}");
+  let js = fs::read_to_string(dir.join("dist/util.js")).unwrap();
+  assert!(js.contains("return 2"), "{js}");
+
+  // Without the map, the `.d.ts` still identifies the `.js`.
+  fs::remove_file(dir.join("dist/util.js.map")).unwrap();
+  let (status, _stdout, stderr) = run(&dir, ".");
+  assert_eq!(status, 0, "{stderr}");
   let _ = fs::remove_dir_all(&dir);
 }

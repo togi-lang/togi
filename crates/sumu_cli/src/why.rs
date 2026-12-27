@@ -11,7 +11,6 @@ use clap::Args;
 use serde::Serialize;
 use togi_cli::{
   json::{JsonRange, line_column},
-  lockfile::verify_lockfile,
   workspace::{LoadedPackage, load_package_dir, single_package},
 };
 use togi_db::{MISSING_EFFECTS_CODE, SourceFile, UNHANDLED_EFFECT_CODE};
@@ -115,7 +114,6 @@ fn why(args: &WhyArgs) -> Result<(), ExitCode> {
     let (loaded, entry) = single_package(&args.path)?;
     (loaded, Some(entry.rel))
   };
-  verify_lockfile(&loaded.db, loaded.package, &loaded.file_ids)?;
   let function = find_function(&loaded, entry.as_deref(), &args.symbol)?;
 
   // An import can rename an effect, but chains carry the declared name.

@@ -8,6 +8,7 @@ use togi_syntax::FileKind;
 use walkdir::WalkDir;
 
 pub use crate::paths::{absolute_normalized, common_ancestor, mirror_rel, normalize_path};
+use crate::{lockfile::verify_lockfile, ownership::is_togi_output};
 
 /// One source file read from disk, with its package-relative path.
 pub struct DiskFile {
@@ -158,11 +159,32 @@ pub fn write_output_below(root: &Path, path: &Path, contents: &str) -> Result<()
   write_output(path, contents)
 }
 
+/// Fail when a build may not write its output to `path`.
+///
+/// Nothing may be there yet, or a file an earlier build wrote (see
+/// `ownership`). Called for every output before the first write, so a
+/// refused build changes nothing.
+///
+/// # Errors
+///
+/// Returns an error when a component below `root` is a symbolic link,
+/// when `path` holds something togi did not write, or on I/O problems.
+pub fn check_output_below(root: &Path, path: &Path) -> Result<(), std::io::Error> {
+  refuse_symlink_below(root, path)?;
+  match fs::symlink_metadata(path) {
+    Ok(_) if is_togi_output(path) => Ok(()),
+    Ok(_) => Err(std::io::Error::other(
+      "the existing file was not written by togi; move or delete it, or choose another --out-dir",
+    )),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+    Err(error) => Err(error),
+  }
+}
+
 /// [`remove_stale_output`] for a build output below `root`.
 ///
 /// Fails instead of removing through a symbolic link in the directory
-/// part of `path` (below `root`). A link in the final position is
-/// itself the stale output and is removed, never followed.
+/// part of `path` (below `root`).
 ///
 /// # Errors
 ///
@@ -178,12 +200,18 @@ pub fn remove_stale_output_below(root: &Path, path: &Path) -> Result<(), std::io
   remove_stale_output(path)
 }
 
-/// Remove a stale output file, printing a note; missing files are fine.
+/// Remove a stale output file, printing a note.
+///
+/// A missing file is fine, and one togi did not write (see `ownership`)
+/// is left alone.
 ///
 /// # Errors
 ///
 /// Returns an error (already reported on stderr) on I/O or usage problems.
 pub fn remove_stale_output(path: &Path) -> Result<(), std::io::Error> {
+  if !is_togi_output(path) {
+    return Ok(());
+  }
   match fs::remove_file(path) {
     Ok(()) => {
       eprintln!("removed stale output {}", path.display());
@@ -435,9 +463,13 @@ fn contains_togi_file(dir: &Path) -> bool {
 
 /// Load a package directory (every `.tg`/`.tgx` file under `src/`).
 ///
+/// An existing `togi.lock` is enforced here rather than in each command,
+/// so no command can run on drifted dependencies (ADR-0033).
+///
 /// # Errors
 ///
-/// Returns an error (already reported on stderr) on I/O or usage problems.
+/// Returns an error (already reported on stderr) on I/O or usage
+/// problems, or when `togi.lock` does not match.
 pub fn load_package_dir(dir: &Path, verb: &str) -> Result<LoadedPackage, ExitCode> {
   let src = dir.join("src");
   if !src.is_dir() {
@@ -485,6 +517,7 @@ pub fn load_package_dir(dir: &Path, verb: &str) -> Result<LoadedPackage, ExitCod
   // `SourceFile.path` itself package-relative).
   let root = absolute_normalized(&src).to_string_lossy().into_owned();
   let package = togi_db::Package::new(&db, root, file_ids.clone());
+  verify_lockfile(&db, package, &file_ids)?;
   Ok(LoadedPackage {
     db,
     package,
@@ -548,9 +581,12 @@ pub fn load_entry(path: &Path) -> Result<EntryFile, ExitCode> {
 
 /// Load a single file plus the relative `.tg`/`.tgx` modules it imports.
 ///
+/// Enforces `togi.lock` as [`load_package_dir`] does.
+///
 /// # Errors
 ///
-/// Returns an error (already reported on stderr) on I/O or usage problems.
+/// Returns an error (already reported on stderr) on I/O or usage
+/// problems, or when `togi.lock` does not match.
 pub fn single_package(path: &Path) -> Result<(LoadedPackage, EntryFile), ExitCode> {
   let entry = load_entry(path)?;
   let db = togi_db::Database::default();
@@ -568,6 +604,7 @@ pub fn single_package(path: &Path) -> Result<(LoadedPackage, EntryFile), ExitCod
     entry.dir.to_string_lossy().into_owned(),
     file_ids.clone(),
   );
+  verify_lockfile(&db, package, &file_ids)?;
   Ok((
     LoadedPackage {
       db,

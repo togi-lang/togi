@@ -7,7 +7,7 @@ use std::{
   process::ExitCode,
 };
 
-use crate::fmt::{collect_target_files, file_kind_for};
+use crate::fmt::{collect_target_files, file_kind_for, package_context_files};
 
 pub struct LintFinding {
   file: String,
@@ -226,35 +226,6 @@ pub fn lint(args: LintArgs) -> ExitCode {
   } else {
     ExitCode::SUCCESS
   }
-}
-
-/// Every `.tg`/`.tgx` file under `root`, recursively, skipping
-/// hidden entries and `node_modules` (sibling context for the
-/// package-level lint registries).
-fn package_context_files(root: &Path) -> Vec<PathBuf> {
-  let mut found = Vec::new();
-  let mut stack = vec![root.to_path_buf()];
-  while let Some(current) = stack.pop() {
-    let Ok(entries) = fs::read_dir(&current) else {
-      continue;
-    };
-    for entry in entries.flatten() {
-      let path = entry.path();
-      let name = entry.file_name();
-      let name = name.to_string_lossy();
-      if name.starts_with('.') {
-        continue;
-      }
-      if path.is_dir() {
-        if name != "node_modules" {
-          stack.push(path);
-        }
-      } else if file_kind_for(&path).is_some() {
-        found.push(path);
-      }
-    }
-  }
-  found
 }
 
 fn common_parent(files: &[PathBuf]) -> PathBuf {
