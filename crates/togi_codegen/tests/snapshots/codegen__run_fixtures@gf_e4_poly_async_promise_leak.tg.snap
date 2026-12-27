@@ -1,0 +1,57 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn delayed(value: Int) = new Promise(resolve => {\n  setTimeout(() => resolve(value), 1)\n})\nfn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\nfn twice<e>(f: fn(Int) -> Int with e) -> Int with e = f(1) + f(2)\nfn mapEff<T, U, e>(xs: Array<T>, f: fn(T) -> U with e) -> Array<U> with e {\n  let mut out: Array<U> = []\n  for x in xs { out.push(f(x)) }\n  out\n}\nfn main() -> () with Async + Js {\n  let r = twice(load).await\n  console.log(r)\n  let m = mapEff([1, 2], load).await\n  console.log(m)\n}\nmain().await\n"
+input_file: crates/togi_codegen/tests/fixtures/run/gf_e4_poly_async_promise_leak.tg
+---
+## JavaScript
+
+function delayed(value) {
+  return new Promise((resolve) => {
+    return setTimeout(() => resolve(value), 1);
+  });
+}
+async function load(n) {
+  return await delayed(n * 2);
+}
+function twice(f, $h) {
+  return f(1, $h) + f(2, $h);
+}
+async function twice$async(f, $h) {
+  return await f(1, $h) + await f(2, $h);
+}
+function mapEff(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(f(x, $h));
+  }
+  return out;
+}
+async function mapEff$async(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(await f(x, $h));
+  }
+  return out;
+}
+async function main() {
+  const r = await twice$async(load);
+  console.log(r);
+  const m = await mapEff$async([1, 2], load);
+  return console.log(m);
+}
+await main();
+//# sourceMappingURL=gf_e4_poly_async_promise_leak.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+6
+[ 2, 4 ]
+```
+
+stderr:
+```
+```

@@ -336,7 +336,7 @@ impl<'a> Emitter<'a> {
         let value = self.lower_expr(body, map, *component, sink);
         self.callee = saved_callee;
         if needs_evidence && !passes_evidence {
-          self.evidence_forwarding_arrow(span, *component, value)
+          self.evidence_forwarding_arrow(span, *component, value, togi_types::ConcreteMode::Direct)
         } else {
           value
         }

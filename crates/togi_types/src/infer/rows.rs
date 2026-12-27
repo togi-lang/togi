@@ -1,4 +1,15 @@
-use super::{BTreeMap, BTreeSet, Checker, DeclKey, EffectApp, EffectRow, EffectVar, ExprId, Type};
+use super::{
+  BTreeMap,
+  BTreeSet,
+  Checker,
+  DeclKey,
+  EffectApp,
+  EffectRow,
+  EffectVar,
+  ExprId,
+  FnConvention,
+  Type,
+};
 
 impl Checker<'_> {
   pub(super) fn fresh(&mut self) -> Type {
@@ -372,6 +383,35 @@ impl Checker<'_> {
       .call_rows
       .get(&call_id)
       .is_some_and(|row| self.row_definitely_async(row))
+  }
+
+  /// The calling convention of `row` after solving (ADR-0007):
+  /// concrete `Async`/`ctl` bits, plus `enclosing` when a rigid
+  /// effect parameter remains. Unbound inference variables (after
+  /// resolution) are unconstrained and record as plain.
+  pub(super) fn convention_of_row(&self, row: &EffectRow) -> FnConvention {
+    let resolved = self.resolve_row(row);
+    FnConvention {
+      is_async: resolved
+        .effects
+        .iter()
+        .any(|app| app.is_native() && app.name == "Async"),
+      is_ctl: resolved
+        .effects
+        .iter()
+        .any(|app| crate::signatures::effect_has_ctl(self.db, self.package, &app.decl)),
+      enclosing: resolved
+        .vars
+        .iter()
+        .any(|var| matches!(var, EffectVar::Param { .. })),
+    }
+  }
+
+  /// Whether `row` needs the evidence argument (ADR-0007): a
+  /// handled (non-native) effect or a remaining row variable.
+  pub(super) fn row_needs_evidence_of(&self, row: &EffectRow) -> bool {
+    let resolved = self.resolve_row(row);
+    resolved.effects.iter().any(|app| !app.is_native()) || !resolved.vars.is_empty()
   }
 
   /// Instantiates a declared row for a use: type arguments are

@@ -70,16 +70,25 @@ impl Checker<'_> {
         ty,
       );
     }
-    let params: Vec<Type> = sig
-      .params
-      .iter()
-      .map(|param| {
-        param
-          .ty
-          .as_ref()
-          .map_or_else(|| self.fresh(), |ty| Self::subst_params(&map, ty))
-      })
-      .collect();
+    // Parameters and the return instantiate through
+    // `instantiate_with` (for both the method's and its receiver
+    // type's owners), not plain substitution: a nested function
+    // type's `with e` must freshen to the same row variable as the
+    // method's own row (F9: `Box::apply<e>(f: fn(..) with e)` kept
+    // the rigid parameter, so a `ctl` callback never fitted).
+    self.instantiate_row_vars.clear();
+    let instantiate = |checker: &mut Self, map: &mut BTreeMap<(String, u32), Type>, ty: &Type| {
+      let ty = checker.instantiate_with(map, &sig.owner, ty);
+      checker.instantiate_with(map, &sig.type_owner, &ty)
+    };
+    let mut params: Vec<Type> = Vec::new();
+    for param in &sig.params {
+      let ty = match &param.ty {
+        Some(ty) => instantiate(self, &mut map, ty),
+        None => self.fresh(),
+      };
+      params.push(ty);
+    }
     let is_self_call = (method.file, method.item) == (self.file, self.item_id);
     let inferred_ret = if sig.return_type.is_none() && !is_self_call {
       fn_return_type(self.db, self.package, method.file, method.item)
@@ -87,10 +96,11 @@ impl Checker<'_> {
     } else {
       None
     };
-    let ret = inferred_ret
-      .or_else(|| sig.return_type.clone())
-      .map_or_else(|| self.fresh(), |ty| Self::subst_params(&map, &ty));
-    self.instantiate_row_vars.clear();
+    let ret_source = inferred_ret.or_else(|| sig.return_type.clone());
+    let ret = match &ret_source {
+      Some(ty) => instantiate(self, &mut map, ty),
+      None => self.fresh(),
+    };
     let row_source = sig.effects.clone().or_else(|| {
       if method.file == self.file
         && let Some(row) = self
@@ -150,6 +160,27 @@ impl Checker<'_> {
     )
   }
 
+  /// The convention of a method's declared row (its minimal
+  /// variant, ADR-0007): its written row, else its inferred row
+  /// from the declaring module.
+  pub(super) fn method_concrete(&self, method: &MethodDecl) -> super::ConcreteMode {
+    let row = method.signature.effects.clone().or_else(|| {
+      if (method.file, method.item) == (self.file, self.item_id) {
+        None
+      } else {
+        Some(fn_effect_row(
+          self.db,
+          self.package,
+          method.file,
+          method.item,
+        ))
+      }
+    });
+    row.map_or(super::ConcreteMode::Direct, |row| {
+      self.convention_of_row(&row).concrete()
+    })
+  }
+
   /// Records a settled method call and its callee value for codegen.
   pub(super) fn record_method(
     &mut self,
@@ -160,17 +191,20 @@ impl Checker<'_> {
     arity: usize,
   ) {
     let (js_name, module) = self.method_js(method);
+    let concrete = self.method_concrete(method);
     self.method_calls.insert(call_id, MethodCall {
       js_name: js_name.clone(),
       module: module.clone(),
       has_self: method.signature.has_self,
       receiver,
+      concrete,
     });
     self.method_values.insert(callee, MethodValue {
       js_name,
       module,
       receiver,
       arity,
+      concrete,
     });
   }
 
@@ -183,11 +217,13 @@ impl Checker<'_> {
     arity: usize,
   ) {
     let (js_name, module) = self.method_js(method);
+    let concrete = self.method_concrete(method);
     self.method_values.insert(id, MethodValue {
       js_name,
       module,
       receiver,
       arity,
+      concrete,
     });
   }
 

@@ -1,0 +1,7 @@
+effect Ask {
+  ctl ask() -> Int
+}
+struct Cursor { next: fn() -> Int }
+fn apply<T, U, e>(f: fn(T) -> U with e, x: T) -> U with e = f(x)
+let c = apply(x => Cursor { next: () => x }, 7)
+console.log(c)

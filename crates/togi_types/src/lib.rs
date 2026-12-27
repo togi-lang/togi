@@ -52,6 +52,7 @@ pub use crate::{
     MethodCall,
     MethodValue,
     PropagateKind,
+    ValueConvention,
     call_graph_sccs,
     dump_types,
     explain_effect,
@@ -90,7 +91,17 @@ pub use crate::{
     type_alias_target,
     visible_methods_of_decl,
   },
-  ty::{DeclKey, EffectApp, EffectRow, EffectVar, RowTail, Type, TypeData},
+  ty::{
+    ConcreteMode,
+    DeclKey,
+    EffectApp,
+    EffectRow,
+    EffectVar,
+    FnConvention,
+    RowTail,
+    Type,
+    TypeData,
+  },
 };
 
 /// Crate name.

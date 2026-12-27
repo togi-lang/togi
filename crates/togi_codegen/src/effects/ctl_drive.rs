@@ -14,7 +14,7 @@ use oxc_ast::ast::{
   VariableDeclarationKind,
 };
 use oxc_span::{SPAN, Span};
-use togi_hir::{Body, BodySourceMap, ExprId, NeverKind};
+use togi_hir::{Body, BodySourceMap, ExprId};
 
 use crate::emitter::Emitter;
 
@@ -155,71 +155,6 @@ impl<'a> Emitter<'a> {
   /// of a branded forward throw.
   fn ctl_forward_value(&self, span: Span, base: Expression<'a>) -> Expression<'a> {
     self.ctl_branded_member(span, base, "togi.ctl.forward")
-  }
-
-  /// The `ctl` done-assert helper name (`_togi_ctl_done`), in the
-  /// same prefix slot as the trampoline helpers.
-  pub fn ctl_done_helper_name(&self) -> String {
-    format!("{}done", self.ctl_prefix)
-  }
-
-  /// `_togi_ctl_done(step)`: registers the helper for emission and
-  /// asserts the driven step finished, returning its value.
-  pub fn ctl_done_call(&mut self, span: Span, step: Expression<'a>) -> Expression<'a> {
-    self.ctl_done_used = true;
-    let name = self.ctl_done_helper_name();
-    self.call_expr(span, self.ident_expr(span, &name), vec![step])
-  }
-
-  /// `function _togi_ctl_done($step) { if (!$step.done) { throw new
-  /// Error('togi: generator yielded instead of returning'); }
-  /// return $step.value; }`: the one-shot drive of a known
-  /// generator must land on its return, never leak a yielded value.
-  pub fn ctl_done_helper_statement(&self, span: Span) -> Statement<'a> {
-    const STEP: &str = "$step";
-    let body: Vec<Statement<'a>> = vec![
-      Statement::new_if_statement(
-        span,
-        self.ctl_not(
-          span,
-          self.member_expr(span, self.ident_expr(span, STEP), "done"),
-        ),
-        self.block_statement(span, vec![self.throw_statement(
-          span,
-          NeverKind::Panic,
-          Some(Expression::new_string_literal(
-            span,
-            self.alloc("togi: generator yielded instead of returning"),
-            None,
-            &self.builder,
-          )),
-        )]),
-        None,
-        &self.builder,
-      ),
-      Statement::new_return_statement(
-        span,
-        Some(self.member_expr(span, self.ident_expr(span, STEP), "value")),
-        &self.builder,
-      ),
-    ];
-    let name = self.ctl_done_helper_name();
-    let id = oxc_ast::ast::BindingIdentifier::new(span, self.ident(&name), &self.builder);
-    let params = self.formal_params(&[STEP.to_owned()], &[], span);
-    Statement::from(Declaration::new_function_declaration(
-      span,
-      FunctionType::FunctionDeclaration,
-      Some(id),
-      false,
-      false,
-      false,
-      None,
-      None,
-      params,
-      None,
-      Some(self.function_body_boxed(span, body)),
-      &self.builder,
-    ))
   }
 
   /// `$step.value && $step.value[Symbol.for('togi.ctl.asyncGen')]`:
@@ -1053,9 +988,6 @@ impl<'a> Emitter<'a> {
   /// emitted after the imports like the cached-`None` consts.
   pub fn ctl_helper_statements(&mut self, span: Span) -> Vec<Statement<'a>> {
     let mut helpers = Vec::new();
-    if self.ctl_done_used {
-      helpers.push(self.ctl_done_helper_statement(span));
-    }
     if self.ctl_used_sync {
       helpers.push(self.ctl_helper_statement(span, false, false));
     }

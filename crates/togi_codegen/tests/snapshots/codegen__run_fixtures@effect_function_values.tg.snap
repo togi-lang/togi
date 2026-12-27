@@ -5,13 +5,6 @@ input_file: crates/togi_codegen/tests/fixtures/run/effect_function_values.tg
 ---
 ## JavaScript
 
-let _togi_poly;
-function _togi_ctl_done($step) {
-  if (!$step.done) {
-    throw new Error('togi: generator yielded instead of returning');
-  }
-  return $step.value;
-}
 function shout(m, $h) {
   $h.Log.log(m);
   return m.toUpperCase();
@@ -43,13 +36,13 @@ function run4() {
     return shout('e', $h);
   }
 }
-function* apply(f, x, $h) {
-  return _togi_poly = f(x, $h), _togi_poly != null && typeof _togi_poly[Symbol.asyncIterator] === 'function' ? yield { [Symbol.for('togi.ctl.asyncGen')]: _togi_poly } : _togi_poly != null && typeof _togi_poly.next === 'function' ? yield* _togi_poly : _togi_poly;
+function apply(f, x, $h) {
+  return f(x, $h);
 }
 function run5() {
   {
     const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
-    return _togi_ctl_done(apply((_t2) => shout(_t2, $h), 'f', $h).next());
+    return apply((_t2) => shout(_t2, $h), 'f', $h);
   }
 }
 console.log(run4(), run5());

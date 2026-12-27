@@ -28,7 +28,7 @@ use togi_hir::{
 
 use crate::{
   derive::{HelperImports, decl_derives_kind, derived_js_name, js_key, js_prop, js_sq},
-  emitter::{Emitter, ctl_name_prefix, none_name_prefix, poly_temp_name, span_of},
+  emitter::{Emitter, ctl_name_prefix, none_name_prefix, span_of},
   expr::jsx::jsx_helper_name,
   patterns::{PathSeg, array_layout},
   scope::Scope,
@@ -461,8 +461,6 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     handle_effects: BTreeMap::new(),
     ctl_handle_effects: BTreeMap::new(),
     operation_arities: BTreeMap::new(),
-    poly_callee_exprs: BTreeSet::new(),
-    poly_alias_init_exprs: BTreeSet::new(),
     jsx_used: false,
     jsxs_used: false,
     fragment_used: false,
@@ -488,9 +486,20 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     ctl_used_async: false,
     ctl_used_gen: false,
     ctl_used_async_gen: false,
-    ctl_done_used: false,
-    poly_temp: poly_temp_name(&ctx.all_user_names),
-    poly_temp_used: false,
+    variant: togi_types::ConcreteMode::Direct,
+    in_async_gen: false,
+    call_conventions: BTreeMap::new(),
+    value_conventions: BTreeMap::new(),
+    poly_targets: BTreeMap::new(),
+    local_fn_modes: BTreeMap::new(),
+    alias_init_modes: BTreeMap::new(),
+    plan_targets: BTreeMap::new(),
+    plan_alias_inits: BTreeMap::new(),
+    plan_local_modes: BTreeMap::new(),
+    awaited_call: None,
+    variant_imports: Vec::new(),
+    variant_import_locals: BTreeMap::new(),
+    variant_import_taken: BTreeSet::new(),
   };
   let span = Span::new(0, 0);
   emitter.push_inline_scope();

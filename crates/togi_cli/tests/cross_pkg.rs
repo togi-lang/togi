@@ -565,3 +565,96 @@ fn cross_pkg_generic_fn_instantiates() {
   cleanup(&app);
   cleanup(&app.parent().unwrap().join("cross-pkg-dep-generic-src"));
 }
+
+/// ADR-0007 (ticket 03): a togi package importing an
+/// effect-polymorphic function from another togi package names
+/// the statically chosen variant (`apply$async`, `apply$gen`)
+/// exported by the dep's built JavaScript, while the plain
+/// variant stays the unsuffixed `.d.ts` declaration.
+#[test]
+fn cross_pkg_poly_variants_imported_and_run() {
+  let app = root("poly-variants");
+  let dep_src = app.parent().unwrap().join("cross-pkg-poly-dep-src");
+  let _ = fs::remove_dir_all(&dep_src);
+  fs::create_dir_all(dep_src.join("src")).unwrap();
+  write(
+    &dep_src,
+    "package.json",
+    "{\n  \"name\": \"dep-poly\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    &dep_src,
+    "src/lib.tg",
+    "export fn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e = f(x)\n",
+  );
+  let (status, stdout, stderr) = run_togi(&dep_src, "build", ".");
+  assert_eq!(status, 0, "dep build must pass: {stdout}\n{stderr}");
+  let dts = fs::read_to_string(dep_src.join("dist/lib.d.ts")).expect("dep .d.ts");
+  assert!(
+    dts.contains("fn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e"),
+    "the @togi tag must tell importers the function is polymorphic:\n{dts}"
+  );
+  let js = fs::read_to_string(dep_src.join("dist/lib.js")).expect("dep .js");
+  assert!(
+    js.contains("export async function apply$async")
+      && js.contains("export function* apply$gen")
+      && js.contains("export function apply("),
+    "the dep must export every variant with the plain name unsuffixed:\n{js}"
+  );
+  write(
+    &app,
+    "package.json",
+    "{\n  \"name\": \"app\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    &app,
+    "node_modules/dep-poly/package.json",
+    "{\n  \"name\": \"dep-poly\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.js\"\n    }\n  }\n}\n",
+  );
+  write(&app, "node_modules/dep-poly/dist/index.d.ts", &dts);
+  write(&app, "node_modules/dep-poly/dist/index.js", &js);
+  write(
+    &app,
+    "src/main.tg",
+    "import { apply } from 'dep-poly'\n\
+     \n\
+     effect Ask { ctl ask() -> Int }\n\
+     fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })\n\
+     fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\n\
+     fn incAsk(n: Int) -> Int with Ask = n + ask()\n\
+     fn inc(n: Int) -> Int = n + 1\n\
+     fn main() -> Int with Async + Js {\n\
+       let a = apply(load, 3).await\n\
+       let b = handle apply(incAsk, 4) { ask() => resume(10) }\n\
+       let c = apply(inc, 5)\n\
+       a + b + c\n\
+     }\n\
+     console.log(main().await)\n",
+  );
+  let (status, stdout, stderr) = run_togi(&app, "build", ".");
+  assert_eq!(status, 0, "app build must pass: {stdout}\n{stderr}");
+  let built = fs::read_to_string(app.join("dist/main.js")).expect("app main.js");
+  assert!(
+    built.contains("apply$async") && built.contains("apply$gen"),
+    "the app must import the statically chosen variants:\n{built}"
+  );
+  let node = env::var_os("PATH")
+    .and_then(|paths| {
+      env::split_paths(&paths)
+        .map(|dir| dir.join("node"))
+        .find(|candidate| candidate.is_file())
+    })
+    .expect("node on PATH (run through nix develop)");
+  let output = Command::new(node)
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "node must run the app: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(String::from_utf8_lossy(&output.stdout), "26\n");
+  cleanup(&app);
+  cleanup(&dep_src);
+}

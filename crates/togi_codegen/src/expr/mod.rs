@@ -144,6 +144,7 @@ impl<'a> Emitter<'a> {
     } else if let Some(call) = self.method_calls.get(&id.0).cloned() {
       self.lower_method_call(
         MethodCallParts {
+          call_id: id,
           callee_id: callee,
           call: &call,
           args,
@@ -191,10 +192,22 @@ impl<'a> Emitter<'a> {
       {
         return self.ctl_request_expr(span, &target, args, body, map, sink);
       }
+      if let Some(expr) = self.try_lower_array_hom_loop(id, callee, args, body, map, sink) {
+        return expr;
+      }
       let saved_callee = self.callee.replace(callee);
-      let lowered_callee = self.lower_callee_seq(callee, body, map, sink);
+      let named_mode = self.call_mode(id, callee);
+      let lowered_callee = named_mode
+        .and_then(|mode| self.ns_named_callee_expr(span, callee, body, map, sink, mode))
+        .or_else(|| named_mode.and_then(|mode| self.named_callee_expr(span, callee, mode)))
+        .unwrap_or_else(|| self.lower_callee_seq(callee, body, map, sink));
       self.callee = saved_callee;
       let mut arguments = self.lower_call_args(body, map, args, sink, None);
+      if self.poly_targets.contains_key(&callee.0)
+        && let Some(mode) = named_mode
+      {
+        self.adapt_call_args_to_mode(span, args, &mut arguments, false, mode, sink);
+      }
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
         span,
@@ -205,7 +218,7 @@ impl<'a> Emitter<'a> {
         &self.builder,
       );
       let call = self.separate_slots(body, callee, span, call);
-      self.delegate_if_gen(span, callee, call)
+      self.delegate_call(span, id, callee, call)
     }
   }
 
@@ -214,6 +227,22 @@ impl<'a> Emitter<'a> {
     reason = "one arm per expression kind lowering into the sink"
   )]
   pub fn lower_expr(
+    &mut self,
+    body: &Body,
+    map: &BodySourceMap,
+    id: ExprId,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Expression<'a> {
+    let span = span_of(map.expr_range(id));
+    let value = self.lower_expr_inner(body, map, id, sink);
+    self.adapt_function_value(span, id, value, sink)
+  }
+
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind lowering into the sink"
+  )]
+  fn lower_expr_inner(
     &mut self,
     body: &Body,
     map: &BodySourceMap,
@@ -288,6 +317,11 @@ impl<'a> Emitter<'a> {
           &self.builder,
         )
       },
+      Expr::Path(_) if self.poly_targets.contains_key(&id.0) =>
+        match self.named_value_expr(span, id) {
+          Some(value) => self.evidence_bound_value(span, id, value),
+          None => Expression::new_null_literal(span, &self.builder),
+        },
       Expr::Path(_) => match self.expr_resolved.get(&id.0).cloned() {
         Some(ResolvedExpr::Constructor(target)) => self.ctor_value(span, &target, Some(id)),
         Some(ResolvedExpr::Number(name)) => self.ident_expr(span, &name),
@@ -295,7 +329,16 @@ impl<'a> Emitter<'a> {
           if let Some(value) = self.method_values.get(&id.0).cloned() {
             self.bound_method_value(span, id, &value, body, map, sink)
           } else {
-            self.method_fn_expr(span, &target.js_name, &target.module)
+            let concrete = match self.poly_targets.get(&id.0) {
+              Some(crate::emitter::PolyTarget::Method { concrete, .. }) => *concrete,
+              _ => togi_types::ConcreteMode::Direct,
+            };
+            let mode = self.slot_mode(id).unwrap_or(concrete);
+            self.method_fn_expr(
+              span,
+              &crate::emitter::variant_name(&target.js_name, mode, concrete),
+              &target.module,
+            )
           }
         },
         Some(ResolvedExpr::Operation(target)) => self.operation_expr(span, id, &target),
@@ -351,6 +394,15 @@ impl<'a> Emitter<'a> {
             false,
             &self.builder,
           );
+        }
+        if let Some(crate::emitter::PolyTarget::NsMember { concrete, .. }) =
+          self.poly_targets.get(&id.0).cloned()
+        {
+          let object_expr = self.lower_expr(body, map, object, sink);
+          let mode = self.slot_mode(id).unwrap_or(concrete);
+          let member = crate::emitter::variant_name(&name, mode, concrete);
+          let value = self.member_expr(span, object_expr, &member);
+          return self.evidence_bound_value(span, id, value);
         }
         let object_expr = self.lower_expr(body, map, object, sink);
         let property = IdentifierName::new(span, self.ident(&name), &self.builder);

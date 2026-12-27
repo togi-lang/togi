@@ -1,0 +1,84 @@
+effect Ask {
+  ctl ask() -> Int
+}
+effect Log {
+  fn log(message: String) -> ()
+}
+fn delayed(v: Int) = new Promise(resolve => {
+  setTimeout(() => resolve(v), 1)
+})
+fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await
+fn incAsk(n: Int) -> Int with Ask = n + ask()
+fn inc(n: Int) -> Int = n + 1
+fn shout(n: Int) -> Int with Log {
+  log('shout {n}')
+  n + 1
+}
+fn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e = f(x)
+fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {
+  let mut out: Array<B> = []
+  for x in xs {
+    out.push(f(x))
+  }
+  out
+}
+fn twice<T, e>(xs: Array<T>, f: fn(T) -> T with e) -> Array<T> with e = mapEff(mapEff(xs, f), f)
+fn count<e>(f: fn(Int) -> Bool with e, n: Int) -> Int with e {
+  if n <= 0 {
+    0
+  } else {
+    count(f, n - 1) + if f(n) { 1 } else { 0 }
+  }
+}
+fn compose<A, B, C, e>(f: fn(A) -> B with e, g: fn(B) -> C with e) -> fn(A) -> C with e = x => g(f(x))
+fn both<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> Int with e1 + e2 = f(1) + g(2)
+fn runGen(f: fn(Int) -> Int with Ask) -> Int with Ask = f(1)
+fn runLogCtl(f: fn(Int) -> Int with Ask + Log) -> Int with Ask + Log = f(1)
+fn runAsyncAsk(f: fn(Int) -> Int with Ask + Async + Js) -> Int with Ask + Async + Js = f(1).await
+fn loadAsk(n: Int) -> Int with Async + Ask + Js = delayed(n).await + ask()
+fn gt1Async(n: Int) -> Bool with Async + Js = delayed(n).await > 1
+struct AsyncHolder { f: fn(Int) -> Int with Async }
+struct CtlHolder { f: fn(Int) -> Int with Ask }
+struct Box { v: Int }
+fn Box::apply<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)
+let applyAsync = apply
+let applyCtl = apply
+fn main() -> Int with Async + Js {
+  let a = applyAsync(load, 3).await
+  let b = handle applyCtl(incAsk, 4) { ask() => resume(10) }
+  let c = handle runGen(inc) { ask() => resume(10) }
+  let d = handle runLogCtl(shout) {
+    ask() => resume(0)
+    log(message) => console.log('LOG {message}')
+  }
+  let e = handle runLogCtl(x => {
+    log('closure {x}')
+    x + 1
+  }) {
+    ask() => resume(0)
+    log(message) => console.log('LOG {message}')
+  }
+  let f = handle runAsyncAsk(loadAsk).await { ask() => resume(10) }
+  let g = handle both(load, incAsk).await { ask() => resume(10) }
+  let h = both(inc, inc)
+  let i = handle both(incAsk, load).await { ask() => resume(10) }
+  let holderA = AsyncHolder { f: inc }
+  let j = holderA.f(5).await
+  let holderC = CtlHolder { f: inc }
+  let k = handle holderC.f(1) { ask() => resume(10) }
+  let stored: Array<fn(Int) -> Int with Ask> = [incAsk, inc]
+  let l = handle stored[0](1) { ask() => resume(10) }
+  let m = handle stored[1](2) { ask() => resume(10) }
+  let box = Box { v: 1 }
+  let bound = box.apply
+  let n = handle bound(x => x + 5) { ask() => resume(10) }
+  let o = handle compose(incAsk, incAsk)(1) { ask() => resume(10) }
+  let p = compose(load, load)(3).await
+  let q = handle twice([1, 2], incAsk) { ask() => resume(10) }
+  let r = twice([1, 2], inc)
+  let s = count(x => x > 1, 3)
+  let t = count(gt1Async, 3).await
+  let u = handle count(x => x + ask() > 1, 3) { ask() => resume(2) }
+  a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q[0] + q[1] + r[0] + r[1] + s + t + u
+}
+console.log(main().await)

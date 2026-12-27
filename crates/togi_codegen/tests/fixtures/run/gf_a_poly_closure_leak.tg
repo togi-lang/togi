@@ -1,0 +1,8 @@
+fn filterEff<T, e>(xs: Array<T>, p: fn(T) -> Bool with e) -> Array<T> with e = xs.filter(x => p(x))
+console.log(filterEff([1, 2, 3], x => x > 1))
+fn mapEff<T, U, e>(xs: Array<T>, f: fn(T) -> U with e) -> Array<U> with e = xs.map(x => f(x))
+console.log(mapEff([1, 2, 3], x => x + 1))
+fn compose<A, B, C, e>(f: fn(A) -> B with e, g: fn(B) -> C with e) -> fn(A) -> C with e = x => g(f(x))
+fn inc(x: Int) -> Int = x + 1
+fn dbl(x: Int) -> Int = x * 2
+console.log(compose(inc, dbl)(1))

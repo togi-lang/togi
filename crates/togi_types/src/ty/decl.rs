@@ -126,6 +126,111 @@ pub struct EffectRow {
   pub vars: Vec<EffectVar>,
 }
 
+/// The calling convention of a function row once solved (ADR-0007).
+///
+/// Neither `Async` nor a `ctl` effect is a plain function
+/// (`Direct`), `Async` an `async` function, `ctl` a generator
+/// (`Gen`), both an async generator (`AsyncGen`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum ConcreteMode {
+  /// A plain function: no `Async`, no `ctl`.
+  #[default]
+  Direct,
+  /// An `async` function.
+  Async,
+  /// A generator function.
+  Gen,
+  /// An async generator function.
+  AsyncGen,
+}
+
+impl ConcreteMode {
+  /// Every mode, in emission order.
+  pub const ALL: [Self; 4] = [Self::Direct, Self::Async, Self::Gen, Self::AsyncGen];
+
+  /// Whether this convention suspends on `await` (`Async` / `AsyncGen`).
+  #[must_use]
+  pub const fn is_async(self) -> bool {
+    matches!(self, Self::Async | Self::AsyncGen)
+  }
+
+  /// Whether this convention suspends on `yield` (`Gen` / `AsyncGen`).
+  #[must_use]
+  pub const fn is_ctl(self) -> bool {
+    matches!(self, Self::Gen | Self::AsyncGen)
+  }
+
+  /// The join of two conventions.
+  #[must_use]
+  pub const fn join(self, other: Self) -> Self {
+    match (
+      self.is_async() || other.is_async(),
+      self.is_ctl() || other.is_ctl(),
+    ) {
+      (true, true) => Self::AsyncGen,
+      (true, false) => Self::Async,
+      (false, true) => Self::Gen,
+      (false, false) => Self::Direct,
+    }
+  }
+
+  /// The variant-name suffix (`""`, `$async`, `$gen`, `$asyncGen`).
+  #[must_use]
+  pub const fn suffix(self) -> &'static str {
+    match self {
+      Self::Direct => "",
+      Self::Async => "$async",
+      Self::Gen => "$gen",
+      Self::AsyncGen => "$asyncGen",
+    }
+  }
+}
+
+/// The convention of an effect row as recorded after solving.
+///
+/// The concrete `Async`/`ctl` bits, plus whether the row still
+/// carries an enclosing function's effect parameter
+/// (`enclosing`), whose bits come from the variant of the
+/// enclosing function being emitted. An unconstrained inference
+/// variable records as plain `Direct`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct FnConvention {
+  /// The row concretely contains `Async`.
+  pub is_async: bool,
+  /// The row concretely contains a `ctl` effect.
+  pub is_ctl: bool,
+  /// The row contains an enclosing function's effect parameter.
+  pub enclosing: bool,
+}
+
+impl FnConvention {
+  /// The concrete convention from the concrete bits alone.
+  #[must_use]
+  pub const fn concrete(self) -> ConcreteMode {
+    match (self.is_async, self.is_ctl) {
+      (true, true) => ConcreteMode::AsyncGen,
+      (true, false) => ConcreteMode::Async,
+      (false, true) => ConcreteMode::Gen,
+      (false, false) => ConcreteMode::Direct,
+    }
+  }
+
+  /// The effective convention inside a variant of the enclosing
+  /// function: enclosing parameters take that variant's bits.
+  #[must_use]
+  pub const fn effective(self, variant: ConcreteMode) -> ConcreteMode {
+    match (
+      self.is_async || (self.enclosing && variant.is_async()),
+      self.is_ctl || (self.enclosing && variant.is_ctl()),
+    ) {
+      (true, true) => ConcreteMode::AsyncGen,
+      (true, false) => ConcreteMode::Async,
+      (false, true) => ConcreteMode::Gen,
+      (false, false) => ConcreteMode::Direct,
+    }
+  }
+}
+
 impl EffectRow {
   /// The empty (pure, closed) row.
   #[must_use]

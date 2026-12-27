@@ -5,13 +5,6 @@ input_file: crates/togi_codegen/tests/fixtures/run/effects.tg
 ---
 ## JavaScript
 
-let _togi_poly;
-function _togi_ctl_done($step) {
-  if (!$step.done) {
-    throw new Error('togi: generator yielded instead of returning');
-  }
-  return $step.value;
-}
 function greet(name, $h) {
   $h.Log.log(`hello ${name}`);
   return `hi ${name}`;
@@ -48,8 +41,8 @@ function runTransformed() {
     value: text
   }))(_t0);
 }
-function* apply(action, value, $h) {
-  return _togi_poly = action(value, $h), _togi_poly != null && typeof _togi_poly[Symbol.asyncIterator] === 'function' ? yield { [Symbol.for('togi.ctl.asyncGen')]: _togi_poly } : _togi_poly != null && typeof _togi_poly.next === 'function' ? yield* _togi_poly : _togi_poly;
+function apply(action, value, $h) {
+  return action(value, $h);
 }
 function shoutAll(names, $h) {
   return names.map((name) => {
@@ -123,10 +116,10 @@ let _t5;
   const $h = { Log: { log: (message) => {
     return console.log(`apply: ${message}`);
   } } };
-  _t5 = _togi_ctl_done(apply((text) => {
+  _t5 = apply((text) => {
     $h.Log.log(text);
     return text;
-  }, 'via-apply', $h).next());
+  }, 'via-apply', $h);
 }
 console.log(_t5);
 let _t6;

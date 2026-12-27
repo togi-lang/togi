@@ -1103,10 +1103,8 @@ impl<'a> Emitter<'a> {
 
   #[allow(
     clippy::too_many_arguments,
-    reason = "the function parts bundled like the other lowering helpers"
-  )]
-  #[allow(
     clippy::too_many_lines,
+    clippy::fn_params_excessive_bools,
     reason = "the function parts bundled like the other lowering helpers"
   )]
   pub fn lower_function(
@@ -1117,9 +1115,13 @@ impl<'a> Emitter<'a> {
     map: &BodySourceMap,
     tree_map: &ModuleItemTreeSourceMap,
     needs_evidence: bool,
-    is_gen: bool,
+    mode: togi_types::ConcreteMode,
+    concrete: togi_types::ConcreteMode,
+    is_poly: bool,
+    export_decl: bool,
     pure_export: bool,
   ) -> Vec<Statement<'a>> {
+    let is_gen = mode.is_ctl();
     let item_map = tree_map.item(item.id);
     let span = span_of(item_map.range);
     let evidence_param = needs_evidence.then(|| self.evidence_name_after(None));
@@ -1155,8 +1157,9 @@ impl<'a> Emitter<'a> {
           taken.insert(js);
         }
       }
-      resolved
+      crate::emitter::variant_name(&resolved, mode, concrete)
     };
+    let public_name = crate::emitter::variant_name(&item.js_name(), mode, concrete);
     self.push_scope();
     let (params, skip, destructured_params) = self.bind_and_formal_params(
       &body.params,
@@ -1177,7 +1180,11 @@ impl<'a> Emitter<'a> {
     self.evidence = evidence_param;
     let has_contracts =
       !body.requires.is_empty() || !body.ensures.is_empty() || !body.refinements.is_empty();
-    let tco_ctx = if body_contains_await(body) || has_contracts || is_gen {
+    let tco_ctx = if body_contains_await(body)
+      || has_contracts
+      || is_gen
+      || (is_poly && mode != togi_types::ConcreteMode::Direct)
+    {
       None
     } else {
       let param_js: Vec<String> = body
@@ -1199,7 +1206,11 @@ impl<'a> Emitter<'a> {
     let saved_refinements = std::mem::replace(&mut self.refinement_returns, returns);
     let saved_fn_name = std::mem::replace(&mut self.contract_fn_name, item.name.clone());
     let saved_gen = self.in_gen;
+    let saved_variant = self.variant;
+    let saved_async_gen = self.in_async_gen;
     self.in_gen = is_gen;
+    self.in_async_gen = mode == togi_types::ConcreteMode::AsyncGen;
+    self.variant = mode;
     let mut statements = Vec::new();
     if jsx_eligible {
       statements.push(self.jsx_evidence_unpack_statement(span, &jsx_evidence, &jsx_props_js));
@@ -1227,6 +1238,8 @@ impl<'a> Emitter<'a> {
       &mut statements,
     );
     self.in_gen = saved_gen;
+    self.variant = saved_variant;
+    self.in_async_gen = saved_async_gen;
     self.evidence = saved_evidence;
     self.tco = saved_tco;
     self.ensures = saved_ensures;
@@ -1249,7 +1262,7 @@ impl<'a> Emitter<'a> {
       FunctionType::FunctionDeclaration,
       Some(id),
       is_gen,
-      body_contains_await(body),
+      (is_poly && mode.is_async()) || body_contains_await(body),
       false,
       None,
       None,
@@ -1264,7 +1277,7 @@ impl<'a> Emitter<'a> {
     if pure_export && let Declaration::FunctionDeclaration(function) = &mut declaration {
       function.pure = true;
     }
-    if item.is_exported_value(tree) && !is_test_fn && fn_js_name != item.js_name() {
+    if export_decl && !is_test_fn && fn_js_name != public_name {
       let declaration = Statement::from(declaration);
       // A renamed (reserved-word) export: declare under the internal
       // name and alias the public name back (`export { delete_ as
@@ -1273,7 +1286,7 @@ impl<'a> Emitter<'a> {
       specifiers.push(ExportSpecifier::new(
         span,
         self.module_export_name(span, &fn_js_name),
-        self.module_export_name(span, &item.js_name()),
+        self.module_export_name(span, &public_name),
         ImportOrExportKind::Value,
         &self.builder,
       ));
@@ -1286,7 +1299,7 @@ impl<'a> Emitter<'a> {
           &self.builder,
         )),
       ]
-    } else if item.is_exported_value(tree) || is_test_fn {
+    } else if export_decl || is_test_fn {
       let export = ModuleDeclaration::new_export_declaration(span, declaration, &self.builder);
       vec![Statement::from(export)]
     } else {
@@ -1391,6 +1404,58 @@ impl<'a> Emitter<'a> {
       span,
       Some(specifiers),
       self.source_literal(span, &specifier),
+      None,
+      None,
+      ImportOrExportKind::Value,
+      &self.builder,
+    );
+    Statement::from(declaration)
+  }
+
+  /// `export { f$async, f$gen };` for the suffixed variants of a
+  /// function exported only through a local `export { … }`.
+  pub fn export_names_statement(&self, span: Span, names: &[&str]) -> Statement<'a> {
+    let mut specifiers = ArenaVec::new_in(&self.builder);
+    for name in names {
+      let exported = self.module_export_name(span, name);
+      specifiers.push(ExportSpecifier::new(
+        span,
+        self.module_export_name(span, name),
+        exported,
+        ImportOrExportKind::Value,
+        &self.builder,
+      ));
+    }
+    let declaration = ModuleDeclaration::new_export_named_declaration(
+      span,
+      specifiers,
+      ImportOrExportKind::Value,
+      &self.builder,
+    );
+    Statement::from(declaration)
+  }
+
+  /// `import { f$async as local } from '<source>'` for one
+  /// registered polymorphic-function variant.
+  pub fn variant_import_statement(
+    &self,
+    span: Span,
+    source: &str,
+    exported: &str,
+    local: &str,
+  ) -> Statement<'a> {
+    let mut specifiers = ArenaVec::new_in(&self.builder);
+    specifiers.push(ImportDeclarationSpecifier::new_import_specifier(
+      span,
+      self.module_export_name(span, exported),
+      self.binding_identifier(span, local),
+      ImportOrExportKind::Value,
+      &self.builder,
+    ));
+    let declaration = ModuleDeclaration::new_import_declaration(
+      span,
+      Some(specifiers),
+      self.source_literal(span, source),
       None,
       None,
       ImportOrExportKind::Value,

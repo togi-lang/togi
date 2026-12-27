@@ -1,0 +1,16 @@
+import * as lib from './lib.tg'
+import { mapEff, mapAlias, libNs, dfl, Ask, Log, getAsk, Pt, ask } from './barrel.tg'
+import d2 from './lib.tg'
+fn inc(x: Int) -> Int = x + 1
+fn incAsk(x: Int) -> Int with Ask = x + ask()
+console.log('ns:', lib.mapEff([1, 2], inc))
+console.log('barrel:', mapEff([1, 2], inc))
+console.log('alias:', mapAlias([1, 2], inc))
+console.log('reexported ns:', libNs.mapEff([1, 2], inc))
+console.log('default:', d2(() => 1), dfl(() => 1))
+console.log('ctl via ns:', handle lib.getAsk() { ask() => resume(10) })
+console.log('ctl via reexp ns:', handle libNs.getAsk() { ask() => resume(10) })
+console.log('ctl poly ns:', handle lib.mapEff([1, 2], incAsk) { ask() => resume(10) })
+console.log('eq ns:', lib.Pt { x: [1] } == Pt { x: [1] })
+let g = lib.mapEff
+console.log('ns value:', g([1], inc))

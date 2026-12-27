@@ -1,0 +1,17 @@
+fn delayed(value: Int) = new Promise(resolve => {
+  setTimeout(() => resolve(value), 1)
+})
+fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await
+fn twice<e>(f: fn(Int) -> Int with e) -> Int with e = f(1) + f(2)
+fn mapEff<T, U, e>(xs: Array<T>, f: fn(T) -> U with e) -> Array<U> with e {
+  let mut out: Array<U> = []
+  for x in xs { out.push(f(x)) }
+  out
+}
+fn main() -> () with Async + Js {
+  let r = twice(load).await
+  console.log(r)
+  let m = mapEff([1, 2], load).await
+  console.log(m)
+}
+main().await

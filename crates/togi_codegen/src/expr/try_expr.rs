@@ -253,7 +253,9 @@ impl<'a> Emitter<'a> {
     map: &BodySourceMap,
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
+    let saved_awaited = self.awaited_call.replace(argument);
     let argument = self.lower_expr(body, map, argument, sink);
+    self.awaited_call = saved_awaited;
     Expression::new_await_expression(span, argument, &self.builder)
   }
 

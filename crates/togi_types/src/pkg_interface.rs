@@ -1241,6 +1241,23 @@ fn parse_row(row: &str, ctx: &TypeCtx) -> EffectRow {
     };
     let bare = name.rsplit("::").next().unwrap_or(name);
     let bare = bare.rsplit('.').next().unwrap_or(bare);
+    // A lowercase term naming one of the declaration's generics is
+    // its effect parameter (`with e`, ADR-0007), not a concrete
+    // effect: importers freshen it per use like a type parameter.
+    if bare
+      .chars()
+      .next()
+      .is_some_and(|first| first.is_lowercase() || first == '_')
+      && let Some(index) = ctx.generics.iter().position(|g| g == bare)
+    {
+      let index = u32::try_from(index).unwrap_or(u32::MAX);
+      out.vars.push(crate::ty::EffectVar::Param {
+        owner: ctx.owner.clone(),
+        index,
+        name: bare.to_owned(),
+      });
+      continue;
+    }
     let args: Vec<Type> = args_text.map_or_else(Vec::new, |a| {
       if a.trim().is_empty() {
         Vec::new()

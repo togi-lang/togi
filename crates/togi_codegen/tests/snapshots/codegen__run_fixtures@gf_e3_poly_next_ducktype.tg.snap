@@ -1,0 +1,26 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Ask {\n  ctl ask() -> Int\n}\nstruct Cursor { next: fn() -> Int }\nfn apply<T, U, e>(f: fn(T) -> U with e, x: T) -> U with e = f(x)\nlet c = apply(x => Cursor { next: () => x }, 7)\nconsole.log(c)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/gf_e3_poly_next_ducktype.tg
+---
+## JavaScript
+
+function apply(f, x, $h) {
+  return f(x, $h);
+}
+const c = { ...apply((x) => ({ next: () => x }), 7) };
+console.log(c);
+//# sourceMappingURL=gf_e3_poly_next_ducktype.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+{ next: [Function: next] }
+```
+
+stderr:
+```
+```

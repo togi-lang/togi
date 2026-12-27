@@ -91,6 +91,7 @@ impl<'a> Checker<'a> {
       fn_clause_checks: BTreeMap::new(),
       task_calls: Vec::new(),
       call_rows: BTreeMap::new(),
+      expected_types: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
       ctl_handle_effects: BTreeMap::new(),
@@ -169,6 +170,7 @@ impl<'a> Checker<'a> {
       fn_clause_checks: BTreeMap::new(),
       task_calls: Vec::new(),
       call_rows: BTreeMap::new(),
+      expected_types: BTreeMap::new(),
       effect_uses: Vec::new(),
       handle_effects: BTreeMap::new(),
       ctl_handle_effects: BTreeMap::new(),
@@ -1345,6 +1347,34 @@ impl<'a> Checker<'a> {
       }
     }
     self.check_reference_keys(&expr_types);
+    // Calling conventions after solving (ADR-0007): each call's
+    // instantiated row, pruned through the substitutions it earned.
+    let call_conventions: Vec<(ExprId, super::FnConvention)> = self
+      .call_rows
+      .iter()
+      .map(|(id, row)| (*id, self.convention_of_row(row)))
+      .collect();
+    let value_conventions: Vec<(ExprId, super::ValueConvention)> = expr_types
+      .iter()
+      .filter_map(|(id, ty)| {
+        let own_row = ty.effect_row()?;
+        let slot = self.expected_types.get(id).and_then(|expected| {
+          let pruned = self.prune(expected);
+          pruned.effect_row().map(|row| {
+            (
+              self.convention_of_row(&row),
+              self.row_needs_evidence_of(&row),
+            )
+          })
+        });
+        Some((*id, super::ValueConvention {
+          own: self.convention_of_row(&own_row),
+          slot: slot.map(|(convention, _)| convention),
+          own_needs_evidence: self.row_needs_evidence_of(&own_row),
+          slot_needs_evidence: slot.is_some_and(|(_, needs)| needs),
+        }))
+      })
+      .collect();
     BodyTypes {
       expr_types,
       pattern_types,
@@ -1406,6 +1436,8 @@ impl<'a> Checker<'a> {
       ctl_handle_effects: std::mem::take(&mut self.ctl_handle_effects)
         .into_iter()
         .collect(),
+      call_conventions,
+      value_conventions,
     }
   }
 }

@@ -111,13 +111,13 @@ function loop() {
 function filled() {
   const row = [1];
   let ys = [[0], [0]];
-  ys.fill([...row]).map((_togi_polyslot, _togi_polyindex, _togi_polyall) => _togi_polyall[_togi_polyindex] = [..._togi_polyslot]);
+  ys.fill([...row]).map((_togi_slot, _togi_index, _togi_all) => _togi_all[_togi_index] = [..._togi_slot]);
   ys[0].push(2);
   return ys[1].length * 10 + row.length;
 }
 function within() {
   let ys = [[0, 1], [0]];
-  ys.copyWithin(0, 1).map((_togi_polyslot, _togi_polyindex, _togi_polyall) => _togi_polyall[_togi_polyindex] = [..._togi_polyslot]);
+  ys.copyWithin(0, 1).map((_togi_slot, _togi_index, _togi_all) => _togi_all[_togi_index] = [..._togi_slot]);
   ys[0].push(2);
   return ys[1].length;
 }

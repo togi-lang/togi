@@ -20,7 +20,7 @@ use oxc_ast::{
   builder::AstBuilder,
 };
 use oxc_span::Span;
-use togi_db::{Db, Package};
+use togi_db::Package;
 use togi_hir::{self, BinaryOp, ExprId, ResolvedExpr, ResolvedPattern, UnaryOp};
 use togi_syntax::TextRange;
 
@@ -38,40 +38,89 @@ pub fn row_needs_evidence(row: &togi_types::EffectRow) -> bool {
   row.effects.iter().any(|app| !app.is_native()) || !row.vars.is_empty()
 }
 
-/// Whether any effect in `row` declares a `ctl` operation (ADR-0016):
-/// a function with such a residual row emits as a generator.
-pub fn row_has_ctl_effect(db: &dyn Db, package: Package, row: &togi_types::EffectRow) -> bool {
-  row
-    .effects
-    .iter()
-    .any(|app| togi_types::effect_has_ctl(db, package, &app.decl))
-}
-
-/// Whether `row` has an open effect variable (`with e`): such a
-/// function's row can be instantiated with a `ctl` effect at a call
-/// site, so it emits as a generator and call sites drive or delegate
-/// it depending on the calling context (P0-1).
+/// Whether `row` has an open effect variable (`with e`).
 pub const fn row_has_var(row: &togi_types::EffectRow) -> bool {
   !row.vars.is_empty()
 }
 
-/// Whether `row` has a concrete `ctl` effect or an open effect
-/// variable: a function with either emits as a generator.
-pub fn row_has_ctl_or_var(db: &dyn Db, package: Package, row: &togi_types::EffectRow) -> bool {
-  row_has_ctl_effect(db, package, row) || row_has_var(row)
+/// The variant name of `base` at `mode`: the unsuffixed name is the
+/// minimal (concrete-row) variant, the others take the mode suffix
+/// (ADR-0007).
+#[must_use]
+pub fn variant_name(
+  base: &str,
+  mode: togi_types::ConcreteMode,
+  concrete: togi_types::ConcreteMode,
+) -> String {
+  if mode == concrete {
+    base.to_owned()
+  } else {
+    format!("{base}{}", mode.suffix())
+  }
 }
 
-/// The module-level temporary (`_togi_poly`, …) holding a
-/// polymorphic call's result for the runtime generator check,
-/// avoiding every name the user wrote in the module.
-pub fn poly_temp_name(all_user_names: &BTreeSet<String>) -> String {
-  let mut attempt = 0_u32;
-  loop {
-    let candidate = format!("_togi_poly{}", "$".repeat(attempt as usize));
-    if !all_user_names.contains(&candidate) {
-      return candidate;
+/// A reference to an effect-polymorphic named function (ADR-0007):
+/// codegen names the variant of the slot/call instead of the plain
+/// declaration. Recorded per body by the variant analysis in
+/// `lib.rs`, keyed by expression arena index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolyTarget {
+  /// A same-module function: its plain JavaScript name.
+  Local {
+    /// The plain (unsuffixed) JavaScript name.
+    base: String,
+    /// The declared row's concrete convention.
+    concrete: togi_types::ConcreteMode,
+  },
+  /// An imported function: variant imports are registered lazily
+  /// under the origin module's exported variant name.
+  Import {
+    /// The local binding name as written.
+    local: String,
+    /// The specifier as written in this module.
+    source: String,
+    /// The exported stem in the origin module.
+    exported: String,
+    /// The declared row's concrete convention.
+    concrete: togi_types::ConcreteMode,
+  },
+  /// A namespace member (`ns.member`): the member name varies.
+  NsMember {
+    /// The exported member name.
+    member: String,
+    /// The declared row's concrete convention.
+    concrete: togi_types::ConcreteMode,
+  },
+  /// A method (dot call, qualified call or method value).
+  Method {
+    /// The plain JavaScript name (`Type$name`).
+    js_name: String,
+    /// The declaring module's package-relative path.
+    module: String,
+    /// The declared row's concrete convention.
+    concrete: togi_types::ConcreteMode,
+  },
+  /// A local `fn` declaration: its suffixed declarations share the
+  /// looked-up JavaScript base name.
+  LocalFn {
+    /// The local function's written name.
+    name: String,
+    /// The declared row's concrete convention.
+    concrete: togi_types::ConcreteMode,
+  },
+}
+
+impl PolyTarget {
+  /// The declared row's concrete convention.
+  #[must_use]
+  pub const fn concrete(&self) -> togi_types::ConcreteMode {
+    match self {
+      Self::Local { concrete, .. }
+      | Self::Import { concrete, .. }
+      | Self::NsMember { concrete, .. }
+      | Self::Method { concrete, .. }
+      | Self::LocalFn { concrete, .. } => *concrete,
     }
-    attempt += 1;
   }
 }
 
@@ -316,25 +365,48 @@ pub struct Emitter<'a> {
   pub ctl_used_async: bool,
   pub ctl_used_gen: bool,
   pub ctl_used_async_gen: bool,
-  /// Whether a driven generator call (`drive_gen_call` or the
-  /// non-generator arm of `poly_call_expr`) asserted `step.done`
-  /// through the `_togi_ctl_done` helper, so that helper is emitted
-  /// once per module in the `ctl` prefix slot.
-  pub ctl_done_used: bool,
-  /// Callee expression arena indices (current body) naming an
-  /// effect-polymorphic top-level function (its declared row has a
-  /// variable): emitted as a generator, so call sites delegate or
-  /// drive it even though the instantiated call-site type no longer
-  /// shows the variable.
-  pub poly_callee_exprs: BTreeSet<u32>,
-  /// Initializer expressions (current body) of unannotated `let`
-  /// bindings aliasing a polymorphic function (`let myMap =
-  /// mapEff`): the value stays a generator there, never a
-  /// drive-wrapped plain function (see `evidence_bound_value`).
-  pub poly_alias_init_exprs: BTreeSet<u32>,
-  /// Module-level temporary for polymorphic-call runtime checks.
-  pub poly_temp: String,
-  pub poly_temp_used: bool,
+  /// The variant of the function currently being lowered
+  /// (ADR-0007): an enclosing row variable resolves against it.
+  /// `Direct` at module top level and inside handler clauses.
+  pub variant: togi_types::ConcreteMode,
+  /// Whether the code being lowered runs inside an async generator
+  /// function (a variant or closure of mode `AsyncGen`, or an async
+  /// `ctl` wrapper): `yield*` there delegates an async generator.
+  pub in_async_gen: bool,
+  /// Calling conventions of the current body's calls, by call
+  /// expression arena index (see `BodyTypes::call_conventions`).
+  pub call_conventions: BTreeMap<u32, togi_types::FnConvention>,
+  /// Own/slot conventions of the current body's function-valued
+  /// expressions, by arena index (`BodyTypes::value_conventions`).
+  pub value_conventions: BTreeMap<u32, togi_types::ValueConvention>,
+  /// References to effect-polymorphic named functions in the
+  /// current body, by expression arena index (see [`PolyTarget`]).
+  pub poly_targets: BTreeMap<u32, PolyTarget>,
+  /// Variant modes a local `fn` name is referenced at in the
+  /// current body, by written name: its declaration emits once per
+  /// resolved mode.
+  pub local_fn_modes: BTreeMap<String, BTreeSet<togi_types::ConcreteMode>>,
+  /// Top-level alias initializers in the current body whose variant
+  /// is decided module-wide, by initializer expression arena index.
+  pub alias_init_modes: BTreeMap<u32, togi_types::ConcreteMode>,
+  /// The module-wide variant plan (see `lib.rs`): per-item targets,
+  /// alias-initializer modes and local-`fn` reference modes.
+  pub plan_targets: BTreeMap<u32, BTreeMap<u32, PolyTarget>>,
+  pub plan_alias_inits: BTreeMap<(u32, u32), togi_types::ConcreteMode>,
+  pub plan_local_modes: BTreeMap<u32, BTreeMap<String, BTreeSet<togi_types::ConcreteMode>>>,
+  /// The call expression currently being lowered under a source
+  /// `.await`, if any: an `Async` call there already gets its
+  /// `await` from the source spelling (ADR-0007).
+  pub awaited_call: Option<ExprId>,
+  /// Variant imports registered so far, in registration order:
+  /// `(specifier as written, exported variant name, local name)`.
+  pub variant_imports: Vec<(String, String, String)>,
+  /// `(specifier, exported)` keys already registered, with their
+  /// local names.
+  pub variant_import_locals: BTreeMap<(String, String), String>,
+  /// Local names a variant import may not take (every user name in
+  /// the module plus registered locals).
+  pub variant_import_taken: BTreeSet<String>,
 }
 
 pub const fn binary_operator(op: BinaryOp) -> BinaryOperator {
@@ -409,6 +481,86 @@ pub fn span_of(range: TextRange) -> Span {
   Span::new(u32::from(range.start()), u32::from(range.end()))
 }
 
+/// Whether `ty` mentions an effect parameter owned by `owner`
+/// anywhere in its function rows (ADR-0007): such a signature
+/// needs variants even when the function's own row is undeclared
+/// (a returned closure over the variable, as in `compose`).
+pub fn type_mentions_effect_param(ty: &togi_types::Type, owner: &str) -> bool {
+  match ty.data() {
+    togi_types::TypeData::Function {
+      params,
+      ret,
+      effects,
+    } =>
+      effects
+        .vars
+        .iter()
+        .any(|var| matches!(var, togi_types::EffectVar::Param { owner: o, .. } if o == owner))
+        || params
+          .iter()
+          .any(|param| type_mentions_effect_param(param, owner))
+        || type_mentions_effect_param(ret, owner),
+    togi_types::TypeData::Array(elem) | togi_types::TypeData::Set(elem) =>
+      type_mentions_effect_param(elem, owner),
+    togi_types::TypeData::Promise(inner) => type_mentions_effect_param(inner, owner),
+    togi_types::TypeData::Map(key, value) =>
+      type_mentions_effect_param(key, owner) || type_mentions_effect_param(value, owner),
+    togi_types::TypeData::Tuple(elems) | togi_types::TypeData::Union(elems) => elems
+      .iter()
+      .any(|elem| type_mentions_effect_param(elem, owner)),
+    togi_types::TypeData::Record { fields, .. } => fields
+      .iter()
+      .any(|(_, ty)| type_mentions_effect_param(ty, owner)),
+    togi_types::TypeData::Nominal { args, .. } => args
+      .iter()
+      .any(|arg| type_mentions_effect_param(arg, owner)),
+    _ => false,
+  }
+}
+
+/// Whether the function `item` in `file` is effect-polymorphic:
+/// its own row, parameter types or return type mention one of its
+/// effect parameters (ADR-0007).
+pub fn signature_is_poly(
+  db: &dyn togi_db::Db,
+  package: togi_db::Package,
+  file: togi_db::SourceFile,
+  item: togi_hir::ItemId,
+) -> bool {
+  let sig = togi_types::item_signature(db, package, file, item);
+  if sig.name.is_empty() {
+    return false;
+  }
+  let owner = sig.owner.clone();
+  if sig.effects.as_ref().is_some_and(|row| {
+    row
+      .vars
+      .iter()
+      .any(|var| matches!(var, togi_types::EffectVar::Param { owner: o, .. } if *o == owner))
+  }) {
+    return true;
+  }
+  if sig
+    .params
+    .iter()
+    .filter_map(|param| param.ty.as_ref())
+    .any(|ty| type_mentions_effect_param(ty, &owner))
+  {
+    return true;
+  }
+  if sig
+    .return_type
+    .as_ref()
+    .is_some_and(|ty| type_mentions_effect_param(ty, &owner))
+  {
+    return true;
+  }
+  togi_types::fn_effect_row(db, package, file, item)
+    .vars
+    .iter()
+    .any(|var| matches!(var, togi_types::EffectVar::Param { .. }))
+}
+
 impl<'a> Emitter<'a> {
   pub fn alloc(&self, text: &str) -> &'a str {
     self.builder.allocator().alloc_str(text)
@@ -420,6 +572,141 @@ impl<'a> Emitter<'a> {
 
   pub fn ident_expr(&self, span: Span, js_name: &str) -> Expression<'a> {
     Expression::new_identifier(span, self.ident(js_name), &self.builder)
+  }
+
+  /// The convention of a pruned row (ADR-0007): concrete
+  /// `Async`/`ctl` bits plus an enclosing parameter when a rigid
+  /// effect variable remains.
+  pub fn convention_of_row(&self, row: &togi_types::EffectRow) -> togi_types::FnConvention {
+    togi_types::FnConvention {
+      is_async: row
+        .effects
+        .iter()
+        .any(|app| app.is_native() && app.name == "Async"),
+      is_ctl: self.row_has_ctl(row),
+      enclosing: row
+        .vars
+        .iter()
+        .any(|var| matches!(var, togi_types::EffectVar::Param { .. })),
+    }
+  }
+
+  /// Registers (once) and returns the local name for importing
+  /// `exported` from `source`, allocating the plain name or the
+  /// next free `<name>_<n>` when a user name collides.
+  pub fn variant_import_local(&mut self, source: &str, exported: &str) -> String {
+    let key = (source.to_owned(), exported.to_owned());
+    if let Some(local) = self.variant_import_locals.get(&key) {
+      return local.clone();
+    }
+    let mut local = exported.to_owned();
+    if self.variant_import_taken.contains(&local) {
+      let mut suffix = 2_usize;
+      loop {
+        let candidate = format!("{exported}_{suffix}");
+        if !self.variant_import_taken.contains(&candidate) {
+          local = candidate;
+          break;
+        }
+        suffix += 1;
+      }
+    }
+    self.variant_import_taken.insert(local.clone());
+    self.variant_import_locals.insert(key, local.clone());
+    self
+      .variant_imports
+      .push((source.to_owned(), exported.to_owned(), local.clone()));
+    local
+  }
+
+  /// The join of the conventions of every function row in `ty`
+  /// (its own row plus nested parameter/return function rows):
+  /// the variant a named polymorphic callee of this type resolves
+  /// to at a call site (ADR-0007).
+  pub fn convention_of_type(&self, ty: &togi_types::Type) -> togi_types::FnConvention {
+    match ty.data() {
+      togi_types::TypeData::Function {
+        params,
+        ret,
+        effects,
+      } => {
+        let mut joined = self.convention_of_row(effects);
+        for param in params {
+          let c = self.convention_of_type(param);
+          joined.is_async |= c.is_async;
+          joined.is_ctl |= c.is_ctl;
+          joined.enclosing |= c.enclosing;
+        }
+        let c = self.convention_of_type(ret);
+        joined.is_async |= c.is_async;
+        joined.is_ctl |= c.is_ctl;
+        joined.enclosing |= c.enclosing;
+        joined
+      },
+      togi_types::TypeData::Array(elem) | togi_types::TypeData::Set(elem) =>
+        self.convention_of_type(elem),
+      togi_types::TypeData::Promise(inner) => self.convention_of_type(inner),
+      togi_types::TypeData::Map(key, value) => {
+        let mut joined = self.convention_of_type(key);
+        let c = self.convention_of_type(value);
+        joined.is_async |= c.is_async;
+        joined.is_ctl |= c.is_ctl;
+        joined.enclosing |= c.enclosing;
+        joined
+      },
+      togi_types::TypeData::Tuple(elems) | togi_types::TypeData::Union(elems) => {
+        let mut joined = togi_types::FnConvention::default();
+        for elem in elems {
+          let c = self.convention_of_type(elem);
+          joined.is_async |= c.is_async;
+          joined.is_ctl |= c.is_ctl;
+          joined.enclosing |= c.enclosing;
+        }
+        joined
+      },
+      togi_types::TypeData::Record { fields, .. } => {
+        let mut joined = togi_types::FnConvention::default();
+        for (_, field_ty) in fields {
+          let c = self.convention_of_type(field_ty);
+          joined.is_async |= c.is_async;
+          joined.is_ctl |= c.is_ctl;
+          joined.enclosing |= c.enclosing;
+        }
+        joined
+      },
+      togi_types::TypeData::Nominal { args, .. } => {
+        let mut joined = togi_types::FnConvention::default();
+        for arg in args {
+          let c = self.convention_of_type(arg);
+          joined.is_async |= c.is_async;
+          joined.is_ctl |= c.is_ctl;
+          joined.enclosing |= c.enclosing;
+        }
+        joined
+      },
+      _ => togi_types::FnConvention::default(),
+    }
+  }
+
+  /// The effective convention of the function-valued expression
+  /// `id`'s slot in the current variant, when recorded.
+  #[must_use]
+  pub fn slot_mode(&self, id: ExprId) -> Option<togi_types::ConcreteMode> {
+    self
+      .value_conventions
+      .get(&id.0)
+      .and_then(|vc| vc.slot)
+      .map(|slot| slot.effective(self.variant))
+  }
+
+  /// The effective convention of the function-valued expression
+  /// `id` itself in the current variant, when recorded.
+  #[must_use]
+  pub fn own_mode(&self, id: ExprId) -> Option<togi_types::ConcreteMode> {
+    self
+      .value_conventions
+      .get(&id.0)
+      .map(|vc| vc.own.effective(self.variant))
   }
 
   /// A fresh temporary (`_t0`, `_t1`, …) that no user name collides with.

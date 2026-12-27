@@ -28,6 +28,8 @@ pub struct SpecialParts<'a> {
 /// The parts of a method call lowering, bundled for the helpers.
 #[derive(Clone, Copy)]
 pub struct MethodCallParts<'a> {
+  /// The call expression (its recorded convention decides the variant).
+  pub call_id: ExprId,
   /// The callee expression (its type decides the evidence argument).
   pub callee_id: ExprId,
   /// The resolved method call.
@@ -326,19 +328,26 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
     let MethodCallParts {
+      call_id,
       callee_id,
       call,
       args,
       span,
     } = parts;
-    let callee = self.method_fn_expr(span, &call.js_name, &call.module);
+    let mode = self.call_mode(call_id, callee_id).unwrap_or(call.concrete);
+    let variant_js = crate::emitter::variant_name(&call.js_name, mode, call.concrete);
+    let callee = self.method_fn_expr(span, &variant_js, &call.module);
     let receiver = call
       .receiver
       .map(|object| self.lower_expr(body, map, object, sink));
+    let skip_first = receiver.is_some();
     let mut arguments = self.lower_call_args(body, map, args, sink, receiver);
+    if self.poly_targets.contains_key(&callee_id.0) {
+      self.adapt_call_args_to_mode(span, args, &mut arguments, skip_first, mode, sink);
+    }
     self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee_id));
     let call = Expression::new_call_expression(span, callee, None, arguments, false, &self.builder);
-    self.delegate_if_gen(span, callee_id, call)
+    self.delegate_call(span, call_id, callee_id, call)
   }
 
   /// A method used as a value: a bound member (`shape.area`) is an
@@ -360,8 +369,11 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
     let needs_evidence = self.expr_needs_evidence(id);
+    let mode = self.slot_mode(id).unwrap_or(value.concrete);
+    let variant_js = crate::emitter::variant_name(&value.js_name, mode, value.concrete);
     if value.receiver.is_none() && !(needs_evidence && self.evidence.is_some()) {
-      return self.method_fn_expr(span, &value.js_name, &value.module);
+      let callee = self.method_fn_expr(span, &variant_js, &value.module);
+      return self.evidence_bound_value(span, id, callee);
     }
     let receiver = value
       .receiver
@@ -384,7 +396,7 @@ impl<'a> Emitter<'a> {
       names.push(evidence.clone());
     }
     let formal = self.formal_params(&names, &[], span);
-    let callee = self.method_fn_expr(span, &value.js_name, &value.module);
+    let callee = self.method_fn_expr(span, &variant_js, &value.module);
     let mut arguments = ArenaVec::new_in(&self.builder);
     if let Some(receiver) = receiver {
       arguments.push(Argument::from(receiver));
@@ -397,15 +409,40 @@ impl<'a> Emitter<'a> {
       arguments.push(Argument::from(evidence));
     }
     let call = Expression::new_call_expression(span, callee, None, arguments, false, &self.builder);
-    Expression::new_arrow_function_expression(
-      span,
-      false,
-      None,
-      formal,
-      None,
-      ArrowFunctionBody::from(call),
-      &self.builder,
-    )
+    match mode {
+      togi_types::ConcreteMode::Direct | togi_types::ConcreteMode::Async =>
+        Expression::new_arrow_function_expression(
+          span,
+          false,
+          None,
+          formal,
+          None,
+          ArrowFunctionBody::from(call),
+          &self.builder,
+        ),
+      togi_types::ConcreteMode::Gen | togi_types::ConcreteMode::AsyncGen => {
+        let delegated = self.yield_expr(span, true, call);
+        let body = vec![Statement::new_return_statement(
+          span,
+          Some(delegated),
+          &self.builder,
+        )];
+        Expression::new_function_expression(
+          span,
+          oxc_ast::ast::FunctionType::FunctionExpression,
+          None,
+          true,
+          mode == togi_types::ConcreteMode::AsyncGen,
+          false,
+          None,
+          None,
+          formal,
+          None,
+          Some(self.function_body_boxed(span, body)),
+          &self.builder,
+        )
+      },
+    }
   }
 
   /// A call whose callee resolution classified as a constructor is a

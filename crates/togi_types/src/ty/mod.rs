@@ -22,7 +22,7 @@ mod display;
 mod handle;
 
 pub use data::TypeData;
-pub use decl::{DeclKey, EffectApp, EffectRow, EffectVar, RowTail};
+pub use decl::{ConcreteMode, DeclKey, EffectApp, EffectRow, EffectVar, FnConvention, RowTail};
 pub use handle::Type;
 
 #[cfg(test)]

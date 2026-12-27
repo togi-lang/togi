@@ -169,7 +169,17 @@ use crate::{
     struct_fields,
     visible_methods_of_decl,
   },
-  ty::{DeclKey, EffectApp, EffectRow, EffectVar, RowTail, Type, TypeData},
+  ty::{
+    ConcreteMode,
+    DeclKey,
+    EffectApp,
+    EffectRow,
+    EffectVar,
+    FnConvention,
+    RowTail,
+    Type,
+    TypeData,
+  },
 };
 
 const MAX_DEPTH: usize = 256;
@@ -238,7 +248,15 @@ pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
 pub(crate) use queries::module_let_bindings;
 pub use queries::{fn_effect_row, fn_return_type, infer_body};
-pub use types::{BindingType, BodyTypes, IntrinsicCall, MethodCall, MethodValue, PropagateKind};
+pub use types::{
+  BindingType,
+  BodyTypes,
+  IntrinsicCall,
+  MethodCall,
+  MethodValue,
+  PropagateKind,
+  ValueConvention,
+};
 pub use why::{
   DEFAULT_MAX_CHAINS,
   EffectExplanation,
@@ -381,6 +399,10 @@ struct Checker<'a> {
   /// The (instantiated) row of each call expression, for the
   /// `.await` rule.
   call_rows: BTreeMap<ExprId, EffectRow>,
+  /// The expected type each expression was checked against, when
+  /// inference passed one: the slot a function value flows into
+  /// (see [`BodyTypes::value_conventions`]).
+  expected_types: BTreeMap<ExprId, Type>,
   /// Expressions codegen cannot emit yet (see
   /// [`BodyTypes::effect_uses`]).
   effect_uses: Vec<(ExprId, String)>,

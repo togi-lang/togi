@@ -1,0 +1,49 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn filterEff<T, e>(xs: Array<T>, p: fn(T) -> Bool with e) -> Array<T> with e = xs.filter(x => p(x))\nconsole.log(filterEff([1, 2, 3], x => x > 1))\nfn mapEff<T, U, e>(xs: Array<T>, f: fn(T) -> U with e) -> Array<U> with e = xs.map(x => f(x))\nconsole.log(mapEff([1, 2, 3], x => x + 1))\nfn compose<A, B, C, e>(f: fn(A) -> B with e, g: fn(B) -> C with e) -> fn(A) -> C with e = x => g(f(x))\nfn inc(x: Int) -> Int = x + 1\nfn dbl(x: Int) -> Int = x * 2\nconsole.log(compose(inc, dbl)(1))\n"
+input_file: crates/togi_codegen/tests/fixtures/run/gf_a_poly_closure_leak.tg
+---
+## JavaScript
+
+function filterEff(xs, p, $h) {
+  return xs.filter((x) => p(x, $h));
+}
+console.log(filterEff([
+  1,
+  2,
+  3
+], (x) => x > 1));
+function mapEff(xs, f, $h) {
+  return xs.map((x) => f(x, $h));
+}
+console.log(mapEff([
+  1,
+  2,
+  3
+], (x) => x + 1));
+function compose(f, g) {
+  return (x, $h) => g(f(x, $h), $h);
+}
+function inc(x) {
+  return x + 1;
+}
+function dbl(x) {
+  return x * 2;
+}
+console.log(compose(inc, dbl)(1));
+//# sourceMappingURL=gf_a_poly_closure_leak.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+[ 2, 3 ]
+[ 2, 3, 4 ]
+4
+```
+
+stderr:
+```
+```

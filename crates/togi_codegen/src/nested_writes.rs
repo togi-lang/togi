@@ -130,7 +130,8 @@ impl<'a> Emitter<'a> {
       return call;
     };
     // `call.map((slot, index, all) => all[index] = copy(slot))`
-    let names = ["slot", "index", "all"].map(|part| format!("{}{part}", self.poly_temp));
+    // The arrow refers to nothing but these parameters.
+    let names = ["slot", "index", "all"].map(|part| format!("_togi_{part}"));
     let [slot, index, all] = &names;
     let copy = self.clone_value_typed(span, Some(elem), kind, self.ident_expr(span, slot));
     let place = Expression::new_computed_member_expression(

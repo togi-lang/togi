@@ -93,15 +93,7 @@ use derive::{
   decode::decode_expr,
   derived::{derived_functions, reserve_local_derived_names},
 };
-use emitter::{
-  Emitter,
-  ctl_name_prefix,
-  none_name_prefix,
-  poly_temp_name,
-  row_has_ctl_or_var,
-  row_has_var,
-  row_needs_evidence,
-};
+use emitter::{Emitter, PolyTarget, ctl_name_prefix, none_name_prefix, row_needs_evidence};
 use expr::jsx::jsx_helper_name;
 use items::print_program;
 use scope::{collect_used_names, collect_user_names, final_module_scope, seed_module_scope};
@@ -139,7 +131,7 @@ pub fn effect_codegen_diagnostics(
   file: SourceFile,
 ) -> Vec<Diagnostic> {
   let tree = togi_hir::module_item_tree(db, file);
-  let mut diagnostics = Vec::new();
+  let mut diagnostics = variant_plan(db, package, file, &tree).diagnostics;
   for item in &tree.items {
     if !matches!(
       item,
@@ -226,7 +218,8 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
   let final_module_scope = final_module_scope(db, package, file, &tree.tree, &all_user_names);
   let none_prefix = none_name_prefix(&all_user_names);
   let ctl_prefix = ctl_name_prefix(&all_user_names);
-  let poly_temp = poly_temp_name(&all_user_names);
+  let all_user_names_for_variants = all_user_names.clone();
+  let plan = variant_plan(db, package, file, &tree.tree);
   let mut emitter = Emitter {
     builder,
     temp_counter: 0,
@@ -289,126 +282,25 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     ctl_used_async: false,
     ctl_used_gen: false,
     ctl_used_async_gen: false,
-    ctl_done_used: false,
-    poly_callee_exprs: BTreeSet::new(),
-    poly_alias_init_exprs: BTreeSet::new(),
-    poly_temp,
-    poly_temp_used: false,
+    variant: togi_types::ConcreteMode::Direct,
+    in_async_gen: false,
+    call_conventions: BTreeMap::new(),
+    value_conventions: BTreeMap::new(),
+    poly_targets: BTreeMap::new(),
+    local_fn_modes: BTreeMap::new(),
+    alias_init_modes: BTreeMap::new(),
+    plan_targets: plan.targets_map(),
+    plan_alias_inits: plan.alias_inits.clone(),
+    plan_local_modes: BTreeMap::new(),
+    awaited_call: None,
+    variant_imports: Vec::new(),
+    variant_import_locals: BTreeMap::new(),
+    variant_import_taken: all_user_names_for_variants,
   };
   // This module's own derived helpers (`Type$eq`, …) claim their
   // names before any body lowers, so a same-named helper imported
   // from another module is aliased apart from the local declaration.
   reserve_local_derived_names(&tree.tree, &mut emitter.helper_imports);
-
-  // Effect-polymorphic top-level functions (`with e`): emitted as
-  // generators, so references to them in any body are marked as
-  // polymorphic callees (their instantiated call-site types hide
-  // the variable). Plain names carry no `ResolvedExpr`, so the mark
-  // is a scope-aware walk of the body ([`mark_poly_exprs`]): a name
-  // counts only when it is not bound by any enclosing local scope
-  // (parameter, `let`, pattern, local `fn`, closure) and it names a
-  // polymorphic declaration of this module or of the module an
-  // import traces to. A local binding initialized from a
-  // polymorphic reference (an alias, `let myMap = mapEff`) is marked
-  // polymorphic in turn; a binding with a concrete annotation
-  // (which coerces the value at its definition) is not.
-  let mut poly_names: BTreeSet<String> = BTreeSet::new();
-  for item in &tree.tree.items {
-    if let Item::Function(fn_item) = item
-      && !fn_item.is_method()
-    {
-      let row = togi_types::fn_effect_row(db, package, file, fn_item.id);
-      if row_has_var(&row) {
-        poly_names.insert(fn_item.name.clone());
-      }
-    }
-  }
-  let mut namespace_modules: BTreeMap<String, SourceFile> = BTreeMap::new();
-  for item in &tree.tree.items {
-    let Item::Import(import_item) = item else {
-      continue;
-    };
-    let Some(source) = import_item.source.as_deref() else {
-      continue;
-    };
-    let Some(target) = togi_types::signatures::target_module(db, package, file.path(db), source)
-    else {
-      continue;
-    };
-    for binding in &import_item.bindings {
-      if binding.kind == togi_hir::ImportBindingKind::Namespace {
-        namespace_modules.insert(binding.local.clone(), target);
-        continue;
-      }
-      let mut visited = BTreeSet::new();
-      let Some((origin_file, origin_name)) =
-        togi_types::signatures::export_origin(db, package, target, &binding.imported, &mut visited)
-      else {
-        continue;
-      };
-      let origin_tree = togi_hir::module_item_tree(db, origin_file);
-      for origin_item in &origin_tree.items {
-        if let Item::Function(origin_fn) = origin_item
-          && !origin_fn.is_method()
-          && origin_fn.name == origin_name
-          && row_has_var(&togi_types::fn_effect_row(
-            db,
-            package,
-            origin_file,
-            origin_fn.id,
-          ))
-        {
-          poly_names.insert(binding.local.clone());
-        }
-      }
-    }
-  }
-  // Top-level unannotated aliases (`let myMap = mapEff` as a
-  // top-level statement) live in their own bodies, invisible to
-  // the per-body walk below: fold them into the module-level set
-  // (in source order, so chains resolve and a later non-polymorphic
-  // rebinding wins, mirroring the final module scope).
-  for item in &tree.tree.items {
-    let Item::TopLevel(top_level) = item else {
-      continue;
-    };
-    let top_body = togi_hir::function_body(db, file, top_level.id);
-    for statement in &top_body.statements {
-      let togi_hir::Statement::Let {
-        pattern,
-        init,
-        ty: None,
-        ..
-      } = statement
-      else {
-        continue;
-      };
-      let Some(name) = (match top_body.patterns.get(pattern.index()) {
-        Some(togi_hir::Pattern::Bind { name, .. } | togi_hir::Pattern::Identifier { name, .. }) =>
-          Some(name.clone()),
-        _ => None,
-      }) else {
-        continue;
-      };
-      let denotes_poly = match top_body.exprs.get(init.index()) {
-        Some(togi_hir::Expr::Name(value)) => poly_names.contains(value),
-        Some(togi_hir::Expr::Path(segments)) =>
-          segments.len() == 1 && poly_names.contains(&segments[0]),
-        _ => false,
-      };
-      if denotes_poly {
-        poly_names.insert(name);
-      } else {
-        poly_names.remove(&name);
-      }
-    }
-  }
-  let mark_poly_callees = |emitter: &mut Emitter<'_>, body: &togi_hir::Body| {
-    let (callees, alias_inits) =
-      mark_poly_exprs(db, package, emitter, body, &poly_names, &namespace_modules);
-    emitter.poly_callee_exprs = callees;
-    emitter.poly_alias_init_exprs = alias_inits;
-  };
 
   let mut statements: Vec<Statement<'_>> = Vec::new();
   for (item_index, item) in tree.tree.items.iter().enumerate() {
@@ -420,10 +312,14 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
         let saved = std::mem::replace(&mut emitter.scopes[0], emitter.final_module_scope.clone());
         emitter.set_resolved(db, file, fn_item.id);
         let with = togi_hir::function_body_with_source_map(db, file, fn_item.id);
-        mark_poly_callees(&mut emitter, &with.body);
         let fn_row = togi_types::fn_effect_row(db, package, file, fn_item.id);
         let needs_evidence = row_needs_evidence(&fn_row);
-        let is_gen = row_has_ctl_or_var(db, package, &fn_row);
+        let is_poly = crate::emitter::signature_is_poly(db, package, file, fn_item.id);
+        let concrete = plan
+          .concrete
+          .get(&u32::try_from(item_index).unwrap_or(u32::MAX))
+          .copied()
+          .unwrap_or_else(|| concrete_of_row(db, package, &fn_row));
         let saved_normalize = emitter.normalize_option_return;
         let listed = tree.tree.items.iter().any(|item| {
           matches!(item, Item::ExportNamed(named)
@@ -443,24 +339,61 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
           && (fn_item.is_exported_value(&tree.tree) || listed)
           && fn_row.effects.is_empty()
           && fn_row.vars.is_empty();
-        let function_statements = emitter.lower_function(
-          fn_item,
-          &tree.tree,
-          &with.body,
-          &with.source_map,
-          &tree.source_map,
-          needs_evidence,
-          is_gen,
-          pure_export,
-        );
+        // ADR-0007: a polymorphic function lowers once per needed
+        // variant (exported ones: every join); a concrete function
+        // lowers once, at its row's convention.
+        let modes: Vec<togi_types::ConcreteMode> = if is_poly && !(fn_item.is_test && test_mode) {
+          togi_types::ConcreteMode::ALL
+            .iter()
+            .copied()
+            .filter(|mode| {
+              plan
+                .needed
+                .get(&u32::try_from(item_index).unwrap_or(u32::MAX))
+                .is_some_and(|needed| needed.contains(mode))
+            })
+            .collect()
+        } else {
+          vec![concrete]
+        };
+        let export_decl = fn_item.is_exported_value(&tree.tree);
+        for mode in &modes {
+          let function_statements = emitter.lower_function(
+            fn_item,
+            &tree.tree,
+            &with.body,
+            &with.source_map,
+            &tree.source_map,
+            needs_evidence,
+            *mode,
+            concrete,
+            is_poly,
+            export_decl,
+            pure_export && *mode == concrete,
+          );
+          statements.extend(function_statements);
+        }
+        // Suffixed variants of a merely listed (`export { f }`)
+        // function are named exports too.
+        if is_poly && listed && !export_decl {
+          let names: Vec<String> = modes
+            .iter()
+            .filter(|mode| **mode != concrete)
+            .map(|mode| emitter::variant_name(&fn_item.js_name(), *mode, concrete))
+            .collect();
+          if !names.is_empty() {
+            statements.push(emitter.export_names_statement(
+              oxc_span::Span::new(0, 0),
+              &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            ));
+          }
+        }
         emitter.normalize_option_return = saved_normalize;
         emitter.scopes[0] = saved;
-        statements.extend(function_statements);
       },
       Item::TopLevel(top_level) => {
         emitter.set_resolved(db, file, top_level.id);
         let with = togi_hir::function_body_with_source_map(db, file, top_level.id);
-        mark_poly_callees(&mut emitter, &with.body);
         for (index, stmt) in with.body.statements.iter().enumerate() {
           // A pattern `let`'s following statements are the rest of
           // this body plus the later top-level items' bodies (each
@@ -510,7 +443,6 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
       Item::ExportDefault(default_item) => {
         emitter.set_resolved(db, file, default_item.id);
         let with = togi_hir::function_body_with_source_map(db, file, default_item.id);
-        mark_poly_callees(&mut emitter, &with.body);
         statements.extend(emitter.lower_export_default(
           default_item,
           &with.body,
@@ -582,13 +514,17 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
   for (module, names) in emitter.helper_imports.by_module() {
     program.push(emitter.method_import_statement(&module, &names));
   }
+  for (source, exported, local) in emitter.variant_imports.clone() {
+    program.push(emitter.variant_import_statement(
+      oxc_span::Span::new(0, 0),
+      &source,
+      &exported,
+      &local,
+    ));
+  }
   let top_span = oxc_span::Span::new(0, 0);
   for level in &none_levels {
     program.push(emitter.none_const_statement(top_span, *level));
-  }
-  if emitter.poly_temp_used {
-    let temp = emitter.poly_temp.clone();
-    program.push(emitter.declare_temp(top_span, &temp));
   }
   program.extend(emitter.ctl_helper_statements(top_span));
   program.extend(statements);
@@ -615,75 +551,740 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
   output
 }
 
-/// Whether the method `target` resolves to declares an open effect
-/// row (`with e`) in its origin module: such a method always emits
-/// as a generator, whatever the call-site instantiation.
-fn method_is_poly(db: &dyn Db, package: Package, target: &togi_hir::MethodTarget) -> bool {
-  let Some(origin) = togi_db::package_file(db, package, target.module.clone()) else {
-    return false;
-  };
-  row_has_var(&togi_types::fn_effect_row(
-    db,
-    package,
-    origin,
-    togi_hir::ItemId(target.item),
-  ))
+/// The single name an expression spells (`Name` or a one-segment
+/// `Path`), if any.
+fn single_name_of(expr: Option<&togi_hir::Expr>) -> Option<String> {
+  match expr {
+    Some(togi_hir::Expr::Name(name)) => Some(name.clone()),
+    Some(togi_hir::Expr::Path(segments)) if segments.len() == 1 => Some(segments[0].clone()),
+    _ => None,
+  }
 }
 
-/// The scope-aware walk marking effect-polymorphic references in one
-/// body: unshadowed names of polymorphic top-level/imported
-/// functions, namespace members (`ns.mapEff(…)`) of polymorphic
-/// exports, polymorphic methods (via their `ResolvedExpr::Method`
-/// classification and origin row), and local aliases of any of
-/// those. A name bound in any enclosing local scope (parameter,
-/// `let`, pattern binding, closure parameter, local `fn`) never
-/// counts as the top-level function it spells.
+/// The concrete convention of a declared row (ADR-0007).
+fn concrete_of_row(
+  db: &dyn Db,
+  package: Package,
+  row: &togi_types::EffectRow,
+) -> togi_types::ConcreteMode {
+  togi_types::FnConvention {
+    is_async: row
+      .effects
+      .iter()
+      .any(|app| app.is_native() && app.name == "Async"),
+    is_ctl: row
+      .effects
+      .iter()
+      .any(|app| togi_types::effect_has_ctl(db, package, &app.decl)),
+    enclosing: false,
+  }
+  .concrete()
+}
+
+/// The module-wide variant plan (ADR-0007, ticket 03): which
+/// variants of each same-module polymorphic function this module
+/// needs, each body's named-polymorphic references, and the
+/// variant of each top-level alias initializer.
+struct VariantPlan {
+  /// Modes to emit per same-module item index.
+  needed: BTreeMap<u32, BTreeSet<togi_types::ConcreteMode>>,
+  /// Declared-row concrete convention per function item index.
+  concrete: BTreeMap<u32, togi_types::ConcreteMode>,
+  /// Per item index: expression arena index -> polymorphic target.
+  targets: BTreeMap<u32, BTreeMap<u32, PolyTarget>>,
+  /// `(item index, initializer expression)` -> alias variant.
+  alias_inits: BTreeMap<(u32, u32), togi_types::ConcreteMode>,
+  /// Alias-at-two-conventions diagnostics.
+  diagnostics: Vec<Diagnostic>,
+}
+
+impl VariantPlan {
+  fn targets_map(&self) -> BTreeMap<u32, BTreeMap<u32, PolyTarget>> {
+    self.targets.clone()
+  }
+}
+
+/// Import information for one import binding: enough to name its
+/// polymorphic variants.
+#[derive(Clone)]
+struct ImportInfo {
+  source: String,
+  exported: String,
+  concrete: togi_types::ConcreteMode,
+  is_poly: bool,
+}
+
+/// The join of the conventions of every function row in `ty`,
+/// for the variant plan (see `Emitter::convention_of_type`).
+fn convention_of_type_at(
+  db: &dyn Db,
+  package: Package,
+  ty: &togi_types::Type,
+) -> togi_types::FnConvention {
+  let join = |a: &mut togi_types::FnConvention, b: togi_types::FnConvention| {
+    a.is_async |= b.is_async;
+    a.is_ctl |= b.is_ctl;
+    a.enclosing |= b.enclosing;
+  };
+  match ty.data() {
+    togi_types::TypeData::Function {
+      params,
+      ret,
+      effects,
+    } => {
+      let mut joined = togi_types::FnConvention {
+        is_async: effects
+          .effects
+          .iter()
+          .any(|app| app.is_native() && app.name == "Async"),
+        is_ctl: effects
+          .effects
+          .iter()
+          .any(|app| togi_types::effect_has_ctl(db, package, &app.decl)),
+        enclosing: effects
+          .vars
+          .iter()
+          .any(|var| matches!(var, togi_types::EffectVar::Param { .. })),
+      };
+      for param in params {
+        let c = convention_of_type_at(db, package, param);
+        join(&mut joined, c);
+      }
+      let c = convention_of_type_at(db, package, ret);
+      join(&mut joined, c);
+      joined
+    },
+    togi_types::TypeData::Array(elem) | togi_types::TypeData::Set(elem) =>
+      convention_of_type_at(db, package, elem),
+    togi_types::TypeData::Promise(inner) => convention_of_type_at(db, package, inner),
+    togi_types::TypeData::Map(key, value) => {
+      let mut joined = convention_of_type_at(db, package, key);
+      let c = convention_of_type_at(db, package, value);
+      join(&mut joined, c);
+      joined
+    },
+    togi_types::TypeData::Tuple(elems) | togi_types::TypeData::Union(elems) => {
+      let mut joined = togi_types::FnConvention::default();
+      for elem in elems {
+        let c = convention_of_type_at(db, package, elem);
+        join(&mut joined, c);
+      }
+      joined
+    },
+    togi_types::TypeData::Record { fields, .. } => {
+      let mut joined = togi_types::FnConvention::default();
+      for (_, field_ty) in fields {
+        let c = convention_of_type_at(db, package, field_ty);
+        join(&mut joined, c);
+      }
+      joined
+    },
+    togi_types::TypeData::Nominal { args, .. } => {
+      let mut joined = togi_types::FnConvention::default();
+      for arg in args {
+        let c = convention_of_type_at(db, package, arg);
+        join(&mut joined, c);
+      }
+      joined
+    },
+    _ => togi_types::FnConvention::default(),
+  }
+}
+
+/// Computes the variant plan for one module (see [`VariantPlan`]).
+/// One body's references for the variant fixpoint.
+struct BodyRefs {
+  refs: Vec<(u32, togi_types::FnConvention)>,
+  alias_uses: Vec<(String, togi_types::FnConvention)>,
+}
+
+#[allow(
+  clippy::too_many_lines,
+  reason = "the plan passes bundled like the module emission gate"
+)]
+fn variant_plan(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  tree: &togi_hir::ModuleItemTree,
+) -> VariantPlan {
+  use togi_types::ConcreteMode;
+  // Same-module polymorphic functions and methods, by name.
+  let mut local_poly: BTreeMap<String, (u32, String, ConcreteMode)> = BTreeMap::new();
+  let mut method_item_by_js: BTreeMap<String, u32> = BTreeMap::new();
+  let mut concrete: BTreeMap<u32, ConcreteMode> = BTreeMap::new();
+  let mut is_poly_item: BTreeMap<u32, bool> = BTreeMap::new();
+  let mut exported_all: BTreeSet<u32> = BTreeSet::new();
+  for (index, item) in tree.items.iter().enumerate() {
+    let Item::Function(fn_item) = item else {
+      continue;
+    };
+    let idx = u32::try_from(index).unwrap_or(u32::MAX);
+    let row = togi_types::fn_effect_row(db, package, file, fn_item.id);
+    let mode = concrete_of_row(db, package, &row);
+    concrete.insert(idx, mode);
+    is_poly_item.insert(
+      idx,
+      crate::emitter::signature_is_poly(db, package, file, fn_item.id),
+    );
+    method_item_by_js.insert(fn_item.js_name(), idx);
+    if is_poly_item[&idx] && !fn_item.is_method() {
+      local_poly.insert(fn_item.name.clone(), (idx, fn_item.js_name(), mode));
+    }
+    let listed = tree.items.iter().any(|other| {
+      matches!(other, Item::ExportNamed(named) if named.source.is_none()
+        && named.specifiers.iter().any(|sp| sp.name == fn_item.name || sp.name == fn_item.js_name()))
+    });
+    if fn_item.is_exported_value(tree) || listed {
+      exported_all.insert(idx);
+    }
+  }
+  // Default-exported polymorphic functions emit every join too.
+  for item in &tree.items {
+    if let Item::ExportDefault(default_item) = item {
+      let body = togi_hir::function_body(db, file, default_item.id);
+      if let Some(tail) = body.tail
+        && let Some(name) = single_name_of(body.exprs.get(tail.index()))
+        && let Some((idx, _, _)) = local_poly.get(&name)
+      {
+        exported_all.insert(*idx);
+      }
+    }
+  }
+  // Import bindings and namespace modules.
+  let mut import_infos: BTreeMap<String, ImportInfo> = BTreeMap::new();
+  let mut namespaces: BTreeMap<String, SourceFile> = BTreeMap::new();
+  for item in &tree.items {
+    let Item::Import(import_item) = item else {
+      continue;
+    };
+    let Some(source) = import_item.source.as_deref() else {
+      continue;
+    };
+    for binding in &import_item.bindings {
+      if let Some(module) =
+        togi_types::signatures::namespace_module(db, package, tree, file, &binding.local)
+      {
+        namespaces.insert(binding.local.clone(), module);
+      }
+      if binding.kind == togi_hir::ImportBindingKind::Namespace {
+        continue;
+      }
+      let info = import_info_for(db, package, file, source, binding);
+      if let Some(info) = info
+        && info.is_poly
+      {
+        import_infos.insert(binding.local.clone(), info);
+      }
+    }
+  }
+  // Top-level alias names, folded in source order (the last
+  // binding wins), as the old marking walk did.
+  let mut top_alias_names: BTreeSet<String> = BTreeSet::new();
+  {
+    let mut known_poly: BTreeSet<String> = local_poly.keys().cloned().collect();
+    known_poly.extend(import_infos.keys().cloned());
+    for item in &tree.items {
+      let Item::TopLevel(top_level) = item else {
+        continue;
+      };
+      let top_body = togi_hir::function_body(db, file, top_level.id);
+      for statement in &top_body.statements {
+        let togi_hir::Statement::Let {
+          pattern,
+          init,
+          ty: None,
+          ..
+        } = statement
+        else {
+          continue;
+        };
+        let Some(name) = (match top_body.patterns.get(pattern.index()) {
+          Some(
+            togi_hir::Pattern::Bind { name, .. } | togi_hir::Pattern::Identifier { name, .. },
+          ) => Some(name.clone()),
+          _ => None,
+        }) else {
+          continue;
+        };
+        let denotes_poly = match top_body.exprs.get(init.index()) {
+          Some(togi_hir::Expr::Name(value)) => known_poly.contains(value),
+          Some(togi_hir::Expr::Path(segments)) =>
+            segments.len() == 1 && known_poly.contains(&segments[0]),
+          Some(togi_hir::Expr::Member { object, name }) => {
+            matches!(top_body.exprs.get(object.index()), Some(togi_hir::Expr::Name(ns))
+            if !namespaces.get(ns).is_none_or(|module| {
+              let mut visited = BTreeSet::new();
+              let Some((origin_file, origin_name)) = togi_types::signatures::export_origin(
+                db, package, *module, name, &mut visited,
+              ) else { return false };
+              let origin_tree = togi_hir::module_item_tree(db, origin_file);
+              !origin_tree.items.iter().any(|origin_item| {
+                matches!(origin_item, Item::Function(f) if !f.is_method() && f.name == origin_name
+                  && crate::emitter::signature_is_poly(db, package, origin_file, f.id))
+              })
+            }))
+          },
+          _ => false,
+        };
+        if denotes_poly {
+          known_poly.insert(name.clone());
+          top_alias_names.insert(name);
+        } else {
+          known_poly.remove(&name);
+          top_alias_names.remove(&name);
+        }
+      }
+    }
+  }
+
+  // Per-body analysis.
+  let mut targets: BTreeMap<u32, BTreeMap<u32, PolyTarget>> = BTreeMap::new();
+  let mut body_refs: BTreeMap<u32, BodyRefs> = BTreeMap::new();
+  // Top-level alias definitions: name -> (item index, init expr index, target item, init alias).
+  let mut alias_defs: BTreeMap<String, (u32, u32, Option<u32>, Option<String>)> = BTreeMap::new();
+  for (index, item) in tree.items.iter().enumerate() {
+    let idx = u32::try_from(index).unwrap_or(u32::MAX);
+    let item_id = item.id();
+    let body = togi_hir::function_body(db, file, item_id);
+    let resolved = togi_hir::resolve_body(db, package, file, item_id);
+    let types = togi_types::infer_body(db, package, file, item_id);
+    let expr_resolved: BTreeMap<u32, togi_hir::ResolvedExpr> = resolved
+      .exprs
+      .iter()
+      .map(|(id, r)| (id.0, r.clone()))
+      .collect();
+    let classified: BTreeMap<togi_hir::PatternId, togi_hir::ResolvedPattern> =
+      resolved.patterns.into_iter().collect();
+    let analysis = analyze_body_poly_refs(&BodyAnalysisInput {
+      db,
+      package,
+      body: &body,
+      expr_resolved: &expr_resolved,
+      classified: &classified,
+      value_conventions: &types
+        .value_conventions
+        .iter()
+        .map(|(id, vc)| (id.0, *vc))
+        .collect(),
+      local_poly: &local_poly,
+      import_infos: &import_infos,
+      namespaces: &namespaces,
+      top_alias_names: &top_alias_names,
+    });
+    // Callee -> call map for this body.
+    let mut callee_to_call: BTreeMap<u32, u32> = BTreeMap::new();
+    for (expr_index, expr) in body.exprs.iter().enumerate() {
+      if let togi_hir::Expr::Call { callee, .. } = expr {
+        callee_to_call.insert(callee.0, u32::try_from(expr_index).unwrap_or(u32::MAX));
+      }
+    }
+    let call_convs: BTreeMap<u32, togi_types::FnConvention> = types
+      .call_conventions
+      .iter()
+      .map(|(id, c)| (id.0, *c))
+      .collect();
+    let value_convs: BTreeMap<u32, togi_types::ValueConvention> = types
+      .value_conventions
+      .iter()
+      .map(|(id, vc)| (id.0, *vc))
+      .collect();
+    let expr_types_map: BTreeMap<u32, togi_types::Type> = types
+      .expr_types
+      .iter()
+      .map(|(id, ty)| (id.0, ty.clone()))
+      .collect();
+    let convention_at = |expr_idx: u32, is_callee: bool| -> togi_types::FnConvention {
+      // A named polymorphic target resolves by the join of its
+      // whole instantiated signature (see `Emitter::call_mode`).
+      if analysis.targets.contains_key(&expr_idx)
+        && let Some(ty) = expr_types_map.get(&expr_idx)
+      {
+        return convention_of_type_at(db, package, ty);
+      }
+      if is_callee
+        && let Some(call_idx) = callee_to_call.get(&expr_idx)
+        && let Some(conv) = call_convs.get(call_idx)
+      {
+        return *conv;
+      }
+      if let Some(vc) = value_convs.get(&expr_idx) {
+        return vc.slot.unwrap_or(vc.own);
+      }
+      // Fall back to the target's concrete bits.
+      analysis
+        .targets
+        .get(&expr_idx)
+        .map_or_else(togi_types::FnConvention::default, |target| {
+          let concrete = target.concrete();
+          togi_types::FnConvention {
+            is_async: concrete.is_async(),
+            is_ctl: concrete.is_ctl(),
+            enclosing: false,
+          }
+        })
+    };
+    let mut refs: Vec<(u32, togi_types::FnConvention)> = Vec::new();
+    for (expr_idx, target) in &analysis.targets {
+      let target_item = match target {
+        PolyTarget::Local { base, .. } => method_item_by_js.get(base).copied(),
+        PolyTarget::Method {
+          js_name, module, ..
+        } if *module == file.path(db) => method_item_by_js.get(js_name).copied(),
+        _ => None,
+      };
+      if let Some(target_item) = target_item {
+        let is_callee = callee_to_call.contains_key(expr_idx);
+        refs.push((target_item, convention_at(*expr_idx, is_callee)));
+      }
+    }
+    // Alias uses at a top-level alias initializer are not uses for
+    // mode purposes: the receiving alias's mode flows back instead.
+    let mut alias_init_exprs: BTreeSet<u32> = BTreeSet::new();
+    if let Item::TopLevel(_) = item {
+      for statement in &body.statements {
+        if let togi_hir::Statement::Let {
+          pattern,
+          init,
+          ty: None,
+          ..
+        } = statement
+          && let Some(name) = (match body.patterns.get(pattern.index()) {
+            Some(
+              togi_hir::Pattern::Bind { name, .. } | togi_hir::Pattern::Identifier { name, .. },
+            ) => Some(name.clone()),
+            _ => None,
+          })
+        {
+          let init_idx = init.0;
+          let target_item = match analysis.targets.get(&init_idx) {
+            Some(PolyTarget::Local { base, .. }) => method_item_by_js.get(base).copied(),
+            Some(PolyTarget::Method {
+              js_name, module, ..
+            }) if *module == file.path(db) => method_item_by_js.get(js_name).copied(),
+            _ => None,
+          };
+          let init_alias = match body.exprs.get(init.index()) {
+            Some(togi_hir::Expr::Name(n)) if top_alias_names.contains(n) => Some(n.clone()),
+            Some(togi_hir::Expr::Path(segments))
+              if segments.len() == 1 && top_alias_names.contains(&segments[0]) =>
+              Some(segments[0].clone()),
+            _ => None,
+          };
+          if target_item.is_some() || init_alias.is_some() {
+            alias_init_exprs.insert(init_idx);
+            alias_defs.insert(name, (idx, init_idx, target_item, init_alias));
+          } else {
+            alias_defs.remove(&name);
+          }
+        }
+      }
+    }
+    let mut alias_uses: Vec<(String, togi_types::FnConvention)> = Vec::new();
+    for expr_idx in &analysis.alias_uses {
+      if alias_init_exprs.contains(expr_idx) {
+        continue;
+      }
+      if let Some(name) = single_name_of(body.exprs.get(*expr_idx as usize)) {
+        let is_callee = callee_to_call.contains_key(expr_idx);
+        alias_uses.push((name, convention_at(*expr_idx, is_callee)));
+      }
+    }
+    targets.insert(idx, analysis.targets.clone());
+    body_refs.insert(idx, BodyRefs { refs, alias_uses });
+  }
+
+  // The fixpoint over needed variants and alias modes.
+  let joins_of = |concrete_mode: ConcreteMode| -> BTreeSet<ConcreteMode> {
+    ConcreteMode::ALL
+      .iter()
+      .map(|mode| concrete_mode.join(*mode))
+      .collect()
+  };
+  let mut needed: BTreeMap<u32, BTreeSet<ConcreteMode>> = BTreeMap::new();
+  for (idx, poly) in &is_poly_item {
+    if *poly {
+      let mut modes = BTreeSet::new();
+      modes.insert(concrete[idx]);
+      if exported_all.contains(idx) {
+        modes = joins_of(concrete[idx]);
+      }
+      needed.insert(*idx, modes);
+    }
+  }
+  let mut alias_modes: BTreeMap<String, BTreeSet<ConcreteMode>> = BTreeMap::new();
+  loop {
+    let mut changed = false;
+    for (idx, refs) in &body_refs {
+      let ctx_modes: Vec<ConcreteMode> = if is_poly_item.get(idx).copied().unwrap_or(false) {
+        needed
+          .get(idx)
+          .map_or_else(Vec::new, |modes| modes.iter().copied().collect())
+      } else if let Some(mode) = concrete.get(idx) {
+        vec![*mode]
+      } else {
+        vec![ConcreteMode::Direct]
+      };
+      for (target_item, convention) in &refs.refs {
+        let Some(modes) = needed.get_mut(target_item) else {
+          continue;
+        };
+        for ctx in &ctx_modes {
+          if modes.insert(convention.effective(*ctx)) {
+            changed = true;
+          }
+        }
+      }
+      for (alias_name, convention) in &refs.alias_uses {
+        let entry = alias_modes.entry(alias_name.clone()).or_default();
+        for ctx in &ctx_modes {
+          if entry.insert(convention.effective(*ctx)) {
+            changed = true;
+          }
+        }
+      }
+    }
+    // Alias chains: an initializer alias takes the receiving
+    // alias's modes.
+    for (name, (_, _, _, init_alias)) in &alias_defs {
+      if let Some(init_alias) = init_alias
+        && let Some(modes) = alias_modes.get(name).cloned()
+      {
+        let entry = alias_modes.entry(init_alias.clone()).or_default();
+        for mode in modes {
+          if entry.insert(mode) {
+            changed = true;
+          }
+        }
+      }
+    }
+    // A named target flows into its alias initializer at the
+    // alias's mode.
+    for (name, (_, _, target_item, _)) in &alias_defs {
+      if let Some(target_item) = target_item
+        && let Some(modes) = needed.get_mut(target_item)
+      {
+        let alias_set = alias_modes.get(name).cloned().unwrap_or_default();
+        for mode in alias_set {
+          if modes.insert(mode) {
+            changed = true;
+          }
+        }
+      }
+    }
+    if !changed {
+      break;
+    }
+  }
+
+  // Alias initializer variants and diagnostics.
+  let mut alias_inits: BTreeMap<(u32, u32), ConcreteMode> = BTreeMap::new();
+  let mut diagnostics: Vec<Diagnostic> = Vec::new();
+
+  for (name, (item_idx, init_idx, target_item, init_alias)) in &alias_defs {
+    let modes = alias_modes.get(name).cloned().unwrap_or_default();
+    let mode = if modes.len() == 1 {
+      modes.iter().copied().next().expect("one mode")
+    } else if modes.is_empty() {
+      target_item.map_or(ConcreteMode::Direct, |target| concrete[&target])
+    } else {
+      // Two conventions through one alias: one emitted value
+      // cannot serve both (ADR-0007).
+      let mut sorted: Vec<&str> = modes.iter().map(|m| m.suffix()).collect();
+      sorted.sort_unstable();
+      let range = alias_init_range(db, file, tree, *item_idx, *init_idx);
+      diagnostics.push(
+        Diagnostic::new(
+          togi_db::EFFECT_MISMATCH_CODE,
+          format!(
+            "`{name}` is used at multiple calling conventions ({}); a `let` alias \
+             has one row for all its uses, so call the function directly at each site",
+            sorted.join(", ")
+          ),
+          range,
+        )
+        .with_hint("call the function directly at each use instead of through the alias"),
+      );
+      modes
+        .iter()
+        .copied()
+        .reduce(togi_types::ConcreteMode::join)
+        .unwrap_or(ConcreteMode::Direct)
+    };
+    let _ = init_alias;
+    alias_inits.insert((*item_idx, *init_idx), mode);
+  }
+
+  VariantPlan {
+    needed,
+    concrete,
+    targets,
+    alias_inits,
+    diagnostics,
+  }
+}
+
+/// The source range of expression `init_idx` in item `item_idx`'s
+/// body, for alias diagnostics.
+fn alias_init_range(
+  db: &dyn Db,
+  file: SourceFile,
+  tree: &togi_hir::ModuleItemTree,
+  item_idx: u32,
+  init_idx: u32,
+) -> togi_syntax::TextRange {
+  let Some(item) = tree.items.get(item_idx as usize) else {
+    return togi_syntax::TextRange::empty(togi_syntax::TextSize::from(0));
+  };
+  let with = togi_hir::function_body_with_source_map(db, file, item.id());
+  with
+    .source_map
+    .expr_ranges
+    .get(init_idx as usize)
+    .copied()
+    .unwrap_or_else(|| togi_syntax::TextRange::empty(togi_syntax::TextSize::from(0)))
+}
+
+/// The import information for one binding, when its origin function
+/// is effect-polymorphic.
+fn import_info_for(
+  db: &dyn Db,
+  package: Package,
+  file: SourceFile,
+  source: &str,
+  binding: &togi_hir::ImportBinding,
+) -> Option<ImportInfo> {
+  if let Some(target) = togi_types::signatures::target_module(db, package, file.path(db), source) {
+    let imported = if binding.kind == togi_hir::ImportBindingKind::Default {
+      "default"
+    } else {
+      &binding.imported
+    };
+    let (origin_file, origin_name) =
+      togi_types::signatures::export_origin(db, package, target, imported, &mut BTreeSet::new())?;
+    let origin_tree = togi_hir::module_item_tree(db, origin_file);
+    for origin_item in &origin_tree.items {
+      if let Item::Function(f) = origin_item
+        && !f.is_method()
+        && f.name == origin_name
+      {
+        let row = togi_types::fn_effect_row(db, package, origin_file, f.id);
+        return Some(ImportInfo {
+          source: source.to_owned(),
+          exported: if binding.kind == togi_hir::ImportBindingKind::Default {
+            origin_name
+          } else {
+            binding.imported.clone()
+          },
+          concrete: concrete_of_row(db, package, &row),
+          is_poly: crate::emitter::signature_is_poly(db, package, origin_file, f.id),
+        });
+      }
+    }
+    return None;
+  }
+  // A bare (package) specifier: the `@togi` tag type carries the row.
+  let ty = togi_types::bare_pkg_fn_type(db, package, source, &binding.imported)?;
+  let row = ty.effect_row()?;
+  Some(ImportInfo {
+    source: source.to_owned(),
+    exported: binding.imported.clone(),
+    concrete: concrete_of_row(db, package, &row),
+    is_poly: type_has_effect_var(&ty),
+  })
+}
+
+/// Whether `ty` mentions any rigid effect parameter in any of
+/// its function rows (for bare-package tag types, whose owner
+/// keys are the package's, not this module's).
+fn type_has_effect_var(ty: &togi_types::Type) -> bool {
+  match ty.data() {
+    togi_types::TypeData::Function {
+      params,
+      ret,
+      effects,
+    } =>
+      !effects.vars.is_empty() || params.iter().any(type_has_effect_var) || type_has_effect_var(ret),
+    togi_types::TypeData::Array(elem) | togi_types::TypeData::Set(elem) =>
+      type_has_effect_var(elem),
+    togi_types::TypeData::Promise(inner) => type_has_effect_var(inner),
+    togi_types::TypeData::Map(key, value) => type_has_effect_var(key) || type_has_effect_var(value),
+    togi_types::TypeData::Tuple(elems) | togi_types::TypeData::Union(elems) =>
+      elems.iter().any(type_has_effect_var),
+    togi_types::TypeData::Record { fields, .. } =>
+      fields.iter().any(|(_, ty)| type_has_effect_var(ty)),
+    togi_types::TypeData::Nominal { args, .. } => args.iter().any(type_has_effect_var),
+    _ => false,
+  }
+}
+
+/// One body's polymorphic-reference analysis.
+struct BodyAnalysisInput<'a> {
+  db: &'a dyn Db,
+  package: Package,
+  body: &'a togi_hir::Body,
+  expr_resolved: &'a BTreeMap<u32, togi_hir::ResolvedExpr>,
+  classified: &'a BTreeMap<togi_hir::PatternId, togi_hir::ResolvedPattern>,
+  value_conventions: &'a BTreeMap<u32, togi_types::ValueConvention>,
+  local_poly: &'a BTreeMap<String, (u32, String, togi_types::ConcreteMode)>,
+  import_infos: &'a BTreeMap<String, ImportInfo>,
+  namespaces: &'a BTreeMap<String, SourceFile>,
+  top_alias_names: &'a BTreeSet<String>,
+}
+
+struct BodyAnalysis {
+  targets: BTreeMap<u32, PolyTarget>,
+  alias_uses: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+enum BindKind {
+  Plain,
+  /// A local `fn` whose own row carries an effect parameter (its
+  /// own or an enclosing function's): only these name variants.
+  LocalFn(togi_types::ConcreteMode),
+}
+
+/// The scope-aware walk recording references to effect-polymorphic
+/// named functions in one body: unshadowed top-level/imported
+/// function names, namespace members, polymorphic methods, and
+/// local `fn`s, plus uses of top-level aliases.
 #[allow(
   clippy::too_many_lines,
   reason = "one walk arm per expression/statement form, like the other analysis walks"
 )]
-fn mark_poly_exprs(
-  db: &dyn Db,
-  package: Package,
-  emitter: &Emitter<'_>,
-  body: &togi_hir::Body,
-  module_poly: &BTreeSet<String>,
-  namespaces: &BTreeMap<String, SourceFile>,
-) -> (BTreeSet<u32>, BTreeSet<u32>) {
+fn analyze_body_poly_refs(input: &BodyAnalysisInput<'_>) -> BodyAnalysis {
   struct Walk<'b> {
     db: &'b dyn Db,
     package: Package,
-    emitter: &'b Emitter<'b>,
     body: &'b togi_hir::Body,
-    module_poly: &'b BTreeSet<String>,
-    namespaces: &'b BTreeMap<String, SourceFile>,
     classified: BTreeMap<togi_hir::PatternId, togi_hir::ResolvedPattern>,
-    marked: BTreeSet<u32>,
-    alias_inits: BTreeSet<u32>,
-    scopes: Vec<BTreeMap<String, bool>>,
+    value_conventions: &'b BTreeMap<u32, togi_types::ValueConvention>,
+    local_poly: &'b BTreeMap<String, (u32, String, togi_types::ConcreteMode)>,
+    import_infos: &'b BTreeMap<String, ImportInfo>,
+    namespaces: &'b BTreeMap<String, SourceFile>,
+    top_alias_names: &'b BTreeSet<String>,
+    targets: BTreeMap<u32, PolyTarget>,
+    alias_uses: Vec<u32>,
+    scopes: Vec<BTreeMap<String, BindKind>>,
   }
 
   impl Walk<'_> {
-    fn lookup(&self, name: &str) -> bool {
+    fn lookup(&self, name: &str) -> Option<BindKind> {
       self
         .scopes
         .iter()
         .rev()
         .find_map(|scope| scope.get(name).copied())
-        .unwrap_or_else(|| self.module_poly.contains(name))
     }
 
     fn locally_bound(&self, name: &str) -> bool {
-      self
-        .scopes
-        .iter()
-        .rev()
-        .any(|scope| scope.contains_key(name))
+      self.scopes.iter().any(|scope| scope.contains_key(name))
     }
 
-    fn bind(&mut self, name: &str, poly: bool) {
+    fn bind(&mut self, name: &str, kind: BindKind) {
       if let Some(scope) = self.scopes.last_mut() {
-        scope.insert(name.to_owned(), poly);
+        scope.insert(name.to_owned(), kind);
       }
     }
 
@@ -693,92 +1294,96 @@ fn mark_poly_exprs(
       binds.into_iter().map(|(name, _)| name).collect()
     }
 
-    fn bind_pattern(&mut self, pattern: togi_hir::PatternId, poly: bool) {
+    fn bind_pattern(&mut self, pattern: togi_hir::PatternId) {
       for name in self.pattern_names(pattern) {
-        self.bind(&name, poly);
+        self.bind(&name, BindKind::Plain);
       }
     }
 
     fn bind_params(&mut self, params: &[togi_hir::Param]) {
       for param in params {
-        self.bind(&param.name, false);
+        self.bind(&param.name, BindKind::Plain);
         if let Some(pattern) = param.pattern {
-          self.bind_pattern(pattern, false);
+          self.bind_pattern(pattern);
         }
       }
     }
 
-    /// Whether the closure with ID `id` declares an open row (a
-    /// local `fn … with e`).
-    fn closure_is_poly(&self, id: togi_hir::ExprId) -> bool {
-      self
-        .emitter
-        .expr_types
-        .get(&id.0)
-        .and_then(togi_types::Type::effect_row)
-        .is_some_and(|row| row_has_var(&row))
+    /// Records the named-polymorphic target (or top-level alias
+    /// use) of the name/path expression `id`.
+    fn record_name(&mut self, id: togi_hir::ExprId, name: &str) {
+      let index = id.0;
+      match self.lookup(name) {
+        Some(BindKind::LocalFn(concrete)) => {
+          self.targets.insert(index, PolyTarget::LocalFn {
+            name: name.to_owned(),
+            concrete,
+          });
+        },
+        Some(BindKind::Plain) => {},
+        None =>
+          if let Some((_, base, concrete)) = self.local_poly.get(name) {
+            self.targets.insert(index, PolyTarget::Local {
+              base: base.clone(),
+              concrete: *concrete,
+            });
+          } else if let Some(info) = self.import_infos.get(name) {
+            self.targets.insert(index, PolyTarget::Import {
+              local: name.to_owned(),
+              source: info.source.clone(),
+              exported: info.exported.clone(),
+              concrete: info.concrete,
+            });
+          } else if self.top_alias_names.contains(name) {
+            self.alias_uses.push(index);
+          },
+      }
     }
 
     /// Whether `object.name` names a polymorphic export of the
     /// namespace module `object`'s name imports.
-    fn namespace_member_is_poly(&self, object: togi_hir::ExprId, name: &str) -> bool {
+    fn namespace_member(&self, object: togi_hir::ExprId, name: &str) -> Option<PolyTarget> {
       let Some(togi_hir::Expr::Name(ns)) = self.body.exprs.get(object.index()) else {
-        return false;
+        return None;
       };
       if self.locally_bound(ns) {
-        return false;
+        return None;
       }
-      let Some(module) = self.namespaces.get(ns) else {
-        return false;
-      };
+      let module = self.namespaces.get(ns)?;
       let mut visited = BTreeSet::new();
-      let Some((origin_file, origin_name)) =
-        togi_types::signatures::export_origin(self.db, self.package, *module, name, &mut visited)
-      else {
-        return false;
-      };
+      let (origin_file, origin_name) =
+        togi_types::signatures::export_origin(self.db, self.package, *module, name, &mut visited)?;
       let origin_tree = togi_hir::module_item_tree(self.db, origin_file);
-      origin_tree.items.iter().any(|item| {
-        matches!(item, Item::Function(origin_fn)
-        if !origin_fn.is_method()
-          && origin_fn.name == origin_name
-          && row_has_var(&togi_types::fn_effect_row(
-            self.db,
-            self.package,
-            origin_file,
-            origin_fn.id,
-          )))
-      })
-    }
-
-    /// Whether the expression `id` denotes an always-generator
-    /// polymorphic function value (a named/imported function, a
-    /// namespace member, a polymorphic method, or an alias of one):
-    /// the initializer shape that makes `let alias = …` polymorphic.
-    fn denotes_poly(&self, id: togi_hir::ExprId) -> bool {
-      match self.body.exprs.get(id.index()) {
-        Some(togi_hir::Expr::Name(name)) => self.lookup(name),
-        Some(togi_hir::Expr::Path(segments)) => segments.len() == 1 && self.lookup(&segments[0]),
-        Some(togi_hir::Expr::Member { object, name }) =>
-          self.namespace_member_is_poly(*object, name),
-        _ => matches!(
-          self.emitter.expr_resolved.get(&id.0),
-          Some(togi_hir::ResolvedExpr::Method(target)) if method_is_poly(self.db, self.package, target)
-        ),
-      }
-    }
-
-    fn mark(&mut self, id: togi_hir::ExprId) {
-      self
-        .marked
-        .insert(u32::try_from(id.index()).unwrap_or(u32::MAX));
+      origin_tree
+        .items
+        .iter()
+        .find_map(|origin_item| match origin_item {
+          Item::Function(f) if !f.is_method() && f.name == origin_name => {
+            let row = togi_types::fn_effect_row(self.db, self.package, origin_file, f.id);
+            crate::emitter::signature_is_poly(self.db, self.package, origin_file, f.id).then_some(
+              PolyTarget::NsMember {
+                member: name.to_owned(),
+                concrete: concrete_of_row(self.db, self.package, &row),
+              },
+            )
+          },
+          _ => None,
+        })
     }
 
     fn prebind_local_fns(&mut self, statements: &[togi_hir::Statement]) {
       for statement in statements {
         if let togi_hir::Statement::LocalFn { name, definition } = statement {
-          let poly = self.closure_is_poly(*definition);
-          self.bind(name, poly);
+          let own = self
+            .value_conventions
+            .get(&definition.0)
+            .map_or_else(togi_types::FnConvention::default, |vc| vc.own);
+          let kind = if own.enclosing {
+            BindKind::LocalFn(own.concrete())
+          } else {
+            BindKind::Plain
+          };
+          self.bind(name, kind);
         }
       }
     }
@@ -808,44 +1413,18 @@ fn mark_poly_exprs(
         togi_hir::Statement::Let {
           pattern,
           init,
-          ty,
           else_block,
+          ..
         } => {
           self.walk_expr(init, depth + 1);
           if let Some(else_block) = else_block {
             self.walk_expr(else_block, depth + 1);
           }
-          // An unannotated initializer that denotes a polymorphic
-          // function makes its single bound name a polymorphic
-          // alias; an annotated binding coerces the value to the
-          // written (concrete) type instead.
-          let poly = ty.is_none() && self.denotes_poly(init);
-          if poly {
-            self
-              .alias_inits
-              .insert(u32::try_from(init.index()).unwrap_or(u32::MAX));
-          }
-          let names = self.pattern_names(pattern);
-          let single = names.len() == 1;
-          for name in names {
-            self.bind(&name, poly && single);
-          }
+          self.bind_pattern(pattern);
         },
         togi_hir::Statement::Assign { target, value, .. } => {
           self.walk_expr(target, depth + 1);
           self.walk_expr(value, depth + 1);
-          if let Some(togi_hir::Expr::Name(name)) = self.body.exprs.get(target.index()).cloned() {
-            let poly = self.denotes_poly(value);
-            if let Some(scope) = self
-              .scopes
-              .iter_mut()
-              .rev()
-              .find(|scope| scope.contains_key(&name))
-              && let Some(slot) = scope.get_mut(&name)
-            {
-              *slot = poly;
-            }
-          }
         },
         togi_hir::Statement::Expr(id) | togi_hir::Statement::Return(Some(id)) => {
           self.walk_expr(id, depth + 1);
@@ -870,7 +1449,7 @@ fn mark_poly_exprs(
             },
           }
           self.scopes.push(BTreeMap::new());
-          self.bind_pattern(pattern, false);
+          self.bind_pattern(pattern);
           self.walk_expr(loop_body, depth + 1);
           self.scopes.pop();
         },
@@ -885,7 +1464,7 @@ fn mark_poly_exprs(
           togi_hir::IfCondition::Let { pattern, value } => {
             self.walk_expr(value, depth + 1);
             self.scopes.push(BTreeMap::new());
-            self.bind_pattern(pattern, false);
+            self.bind_pattern(pattern);
             self.walk_expr(loop_body, depth + 1);
             self.scopes.pop();
           },
@@ -901,17 +1480,14 @@ fn mark_poly_exprs(
         return;
       };
       match expr {
-        togi_hir::Expr::Name(name) =>
-          if self.lookup(&name) {
-            self.mark(id);
-          },
+        togi_hir::Expr::Name(name) => self.record_name(id, &name),
         togi_hir::Expr::Path(segments) =>
-          if segments.len() == 1 && self.lookup(&segments[0]) {
-            self.mark(id);
+          if segments.len() == 1 {
+            self.record_name(id, &segments[0]);
           },
         togi_hir::Expr::Member { object, name } => {
-          if self.namespace_member_is_poly(object, &name) {
-            self.mark(id);
+          if let Some(target) = self.namespace_member(object, &name) {
+            self.targets.insert(id.0, target);
           }
           self.walk_expr(object, depth + 1);
         },
@@ -962,7 +1538,7 @@ fn mark_poly_exprs(
             self.scopes.push(BTreeMap::new());
           }
           if let Some(pattern) = extra {
-            self.bind_pattern(pattern, false);
+            self.bind_pattern(pattern);
           }
           self.walk_expr(then_branch, depth + 1);
           if let Some(else_branch) = else_branch {
@@ -990,7 +1566,7 @@ fn mark_poly_exprs(
           self.walk_expr(subject, depth + 1);
           for arm in arms {
             self.scopes.push(BTreeMap::new());
-            self.bind_pattern(arm.pattern, false);
+            self.bind_pattern(arm.pattern);
             if let Some(guard) = arm.guard {
               self.walk_expr(guard, depth + 1);
             }
@@ -1057,52 +1633,75 @@ fn mark_poly_exprs(
   }
 
   let mut walk = Walk {
-    db,
-    package,
-    emitter,
-    body,
-    module_poly,
-    namespaces,
-    classified: emitter
-      .pattern_resolved
-      .iter()
-      .map(|(index, resolved)| (togi_hir::PatternId(*index), resolved.clone()))
-      .collect(),
-    marked: BTreeSet::new(),
-    alias_inits: BTreeSet::new(),
+    db: input.db,
+    package: input.package,
+    body: input.body,
+    classified: input.classified.clone(),
+    value_conventions: input.value_conventions,
+    local_poly: input.local_poly,
+    import_infos: input.import_infos,
+    namespaces: input.namespaces,
+    top_alias_names: input.top_alias_names,
+    targets: BTreeMap::new(),
+    alias_uses: Vec::new(),
     scopes: vec![BTreeMap::new()],
   };
-  walk.bind_params(&body.params.clone());
-  walk.prebind_local_fns(&body.statements.clone());
-  for statement in body.statements.clone() {
+  walk.bind_params(&input.body.params.clone());
+  walk.prebind_local_fns(&input.body.statements.clone());
+  for statement in input.body.statements.clone() {
     walk.walk_statement(&statement, 0);
   }
-  if let Some(tail) = body.tail {
+  if let Some(tail) = input.body.tail {
     walk.walk_expr(tail, 0);
   }
-  for clause in &body.requires {
+  for clause in &input.body.requires {
     walk.walk_expr(clause.expr, 0);
   }
   walk.scopes.push(BTreeMap::new());
-  walk.bind("result", false);
-  for clause in &body.ensures {
+  walk.bind("result", BindKind::Plain);
+  for clause in &input.body.ensures {
     walk.walk_expr(clause.expr, 0);
   }
   walk.scopes.pop();
   walk.scopes.push(BTreeMap::new());
-  walk.bind("self", false);
-  for refinement in &body.refinements {
+  walk.bind("self", BindKind::Plain);
+  for refinement in &input.body.refinements {
     walk.walk_expr(refinement.expr, 0);
   }
   walk.scopes.pop();
-  for (index, resolved) in &emitter.expr_resolved {
+  // Polymorphic methods, by their resolution classification.
+  for (index, resolved) in input.expr_resolved {
     if let togi_hir::ResolvedExpr::Method(target) = resolved
-      && method_is_poly(db, package, target)
+      && !walk.targets.contains_key(index)
     {
-      walk.marked.insert(*index);
+      let Some(origin) = togi_db::package_file(input.db, input.package, target.module.clone())
+      else {
+        continue;
+      };
+      let row = togi_types::fn_effect_row(
+        input.db,
+        input.package,
+        origin,
+        togi_hir::ItemId(target.item),
+      );
+      if crate::emitter::signature_is_poly(
+        input.db,
+        input.package,
+        origin,
+        togi_hir::ItemId(target.item),
+      ) {
+        walk.targets.insert(*index, PolyTarget::Method {
+          js_name: target.js_name.clone(),
+          module: target.module.clone(),
+          concrete: concrete_of_row(input.db, input.package, &row),
+        });
+      }
     }
   }
-  (walk.marked, walk.alias_inits)
+  BodyAnalysis {
+    targets: walk.targets,
+    alias_uses: walk.alias_uses,
+  }
 }
 
 /// Crate name.

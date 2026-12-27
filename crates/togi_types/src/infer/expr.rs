@@ -81,6 +81,15 @@ impl Checker<'_> {
     if self.unsafe_depth > 0 && self.cast_arguments.contains(&id) {
       self.allowed_casts.insert(id);
     }
+    // The slot this expression flows into (ADR-0007): the first
+    // expected type inference checks it against wins, so an outer
+    // context's slot is not displaced by an inner re-check.
+    if let Some(expected_ty) = expected {
+      self
+        .expected_types
+        .entry(id)
+        .or_insert_with(|| expected_ty.clone());
+    }
     let Some(expr) = self.body.exprs.get(id.index()).cloned() else {
       return Type::unknown();
     };
@@ -890,6 +899,14 @@ fn collect_param_owners(ty: &Type, owners: &mut BTreeSet<String>) {
       for app in &effects.effects {
         for arg in &app.args {
           collect_param_owners(arg, owners);
+        }
+      }
+      // Effect-parameter owners too (ADR-0007): a bare package's
+      // `apply<e>` must freshen `e` like its type parameters, or
+      // the rigid parameter leaks into the caller's row.
+      for var in &effects.vars {
+        if let crate::ty::EffectVar::Param { owner, .. } = var {
+          owners.insert(owner.clone());
         }
       }
     },

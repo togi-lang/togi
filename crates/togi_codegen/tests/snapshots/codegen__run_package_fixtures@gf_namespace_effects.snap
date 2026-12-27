@@ -1,0 +1,231 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "--- barrel.tg\nexport * from './lib.tg'\nexport * as libNs from './lib.tg'\nexport { mapEff as mapAlias, default as dfl } from './lib.tg'\n\n--- lib.tg\nexport effect Ask {\n  ctl ask() -> Int\n}\nexport effect Log {\n  fn log(m: String) -> ()\n}\nexport fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {\n  let mut out: Array<B> = []\n  for x in xs {\n    out.push(f(x))\n  }\n  out\n}\nexport fn getAsk() -> Int with Ask = ask() + 1\nexport fn say(m: String) -> String with Log {\n  log(m)\n  m\n}\nfn dflt<e>(f: fn() -> Int with e) -> Int with e = f() + 1\nexport default dflt\n#[derive(Eq)]\nexport struct Pt { x: Array<Int> }\n\n--- main.tg\nimport * as lib from './lib.tg'\nimport { mapEff, mapAlias, libNs, dfl, Ask, Log, getAsk, Pt, ask } from './barrel.tg'\nimport d2 from './lib.tg'\nfn inc(x: Int) -> Int = x + 1\nfn incAsk(x: Int) -> Int with Ask = x + ask()\nconsole.log('ns:', lib.mapEff([1, 2], inc))\nconsole.log('barrel:', mapEff([1, 2], inc))\nconsole.log('alias:', mapAlias([1, 2], inc))\nconsole.log('reexported ns:', libNs.mapEff([1, 2], inc))\nconsole.log('default:', d2(() => 1), dfl(() => 1))\nconsole.log('ctl via ns:', handle lib.getAsk() { ask() => resume(10) })\nconsole.log('ctl via reexp ns:', handle libNs.getAsk() { ask() => resume(10) })\nconsole.log('ctl poly ns:', handle lib.mapEff([1, 2], incAsk) { ask() => resume(10) })\nconsole.log('eq ns:', lib.Pt { x: [1] } == Pt { x: [1] })\nlet g = lib.mapEff\nconsole.log('ns value:', g([1], inc))\n"
+---
+## barrel.tg → barrel.js
+
+export * from './lib.js';
+export * as libNs from './lib.js';
+export { mapEff as mapAlias, mapEff$async as mapAlias$async, mapEff$gen as mapAlias$gen, mapEff$asyncGen as mapAlias$asyncGen, default as dfl } from './lib.js';
+//# sourceMappingURL=barrel.js.map
+
+## lib.tg → lib.js
+
+export function mapEff(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(f(x, $h));
+  }
+  return out;
+}
+export async function mapEff$async(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(await f(x, $h));
+  }
+  return out;
+}
+export function* mapEff$gen(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(yield* f(x, $h));
+  }
+  return out;
+}
+export async function* mapEff$asyncGen(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(yield* f(x, $h));
+  }
+  return out;
+}
+export function* getAsk($h) {
+  return (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  }) + 1;
+}
+export function say(m, $h) {
+  $h.Log.log(m);
+  return m;
+}
+function dflt(f, $h) {
+  return f($h) + 1;
+}
+async function dflt$async(f, $h) {
+  return await f($h) + 1;
+}
+function* dflt$gen(f, $h) {
+  return (yield* f($h)) + 1;
+}
+async function* dflt$asyncGen(f, $h) {
+  return (yield* f($h)) + 1;
+}
+export default dflt;
+export function Pt$eq(a, b) {
+  return (a.x.length === b.x.length && a.x.every((_v1, _i2) => _v1 === b.x[_i2]));
+}
+//# sourceMappingURL=lib.js.map
+
+## main.tg → main.js
+
+import { Pt$eq } from './lib.js';
+function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
+  const _t12 = (_t20) => {
+    let _t15 = $gen.next(_t20);
+    while (!_t15.done) {
+      const _t16 = _t15.value;
+      if (!$handled.includes(_t16.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t16 };
+      }
+      const _t17 = $handlers[_t16.effect][_t16.op];
+      let _t18 = false;
+      let _t19 = true;
+      const _t21 = (_t22) => {
+        if (_t18 || !_t19) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t18 = true;
+        return _t12(_t22);
+      };
+      let _t23;
+      try {
+        _t23 = _t17(..._t16.args, _t21);
+      } finally {
+        _t19 = false;
+      }
+      return _t23;
+    }
+    return $onReturn ? $onReturn(_t15.value) : _t15.value;
+  };
+  let _t13;
+  let _t14 = $gen.next();
+  while (true) {
+    if (_t14.done) {
+      _t13 = $onReturn ? $onReturn(_t14.value) : _t14.value;
+      break;
+    }
+    const _t24 = _t14.value;
+    if (!$handled.includes(_t24.effect)) {
+      throw new Error('unhandled effect ' + _t24.effect + ('::' + _t24.op));
+    } else {
+      const _t25 = $handlers[_t24.effect][_t24.op];
+      let _t26 = false;
+      let _t27 = true;
+      const _t28 = (_t29) => {
+        if (_t26 || !_t27) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t26 = true;
+        return _t12(_t29);
+      };
+      let _t31 = false;
+      let _t32;
+      let _t33 = false;
+      while (!_t31) {
+        try {
+          _t13 = _t33 ? _t12(_t32) : _t25(..._t24.args, _t28);
+          _t31 = true;
+        } catch (_t34) {
+          if (_t34 && _t34[Symbol.for('togi.ctl.forward')]) {
+            const _t35 = _t34[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t35.effect + ('::' + _t35.op));
+          } else {
+            throw _t34;
+          }
+        } finally {
+          _t27 = false;
+        }
+      }
+      break;
+    }
+  }
+  return _t13;
+}
+import * as lib from './lib.js';
+import { mapEff, mapAlias, libNs, dfl } from './barrel.js';
+import d2 from './lib.js';
+function inc(x) {
+  return x + 1;
+}
+function* incAsk(x, $h) {
+  return x + (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  });
+}
+console.log('ns:', lib.mapEff([1, 2], inc));
+console.log('barrel:', mapEff([1, 2], inc));
+console.log('alias:', mapAlias([1, 2], inc));
+console.log('reexported ns:', libNs.mapEff([1, 2], inc));
+console.log('default:', d2(() => 1), dfl(() => 1));
+let _t0;
+{
+  const $h = { Ask: { ask: (resume) => resume(10) } };
+  let _t2;
+  _t2 = _togi_ctl_handle(function* () {
+    let _t1;
+    _t1 = yield* lib.getAsk($h);
+    return _t1;
+  }(), $h, ['Ask'], null);
+  _t0 = _t2;
+}
+console.log('ctl via ns:', _t0);
+let _t3;
+{
+  const $h = { Ask: { ask: (resume) => resume(10) } };
+  let _t5;
+  _t5 = _togi_ctl_handle(function* () {
+    let _t4;
+    _t4 = yield* libNs.getAsk($h);
+    return _t4;
+  }(), $h, ['Ask'], null);
+  _t3 = _t5;
+}
+console.log('ctl via reexp ns:', _t3);
+let _t6;
+{
+  const $h = { Ask: { ask: (resume) => resume(10) } };
+  let _t9;
+  _t9 = _togi_ctl_handle(function* () {
+    let _t7;
+    _t7 = yield* lib.mapEff$gen([1, 2], function* (_t8) {
+      return yield* incAsk(_t8, $h);
+    }, $h);
+    return _t7;
+  }(), $h, ['Ask'], null);
+  _t6 = _t9;
+}
+console.log('ctl poly ns:', _t6);
+let _t10;
+_t10 = { x: [1] };
+let _t11;
+_t11 = { x: [1] };
+console.log('eq ns:', Pt$eq(_t10, _t11));
+const g = lib.mapEff;
+console.log('ns value:', g([1], inc));
+//# sourceMappingURL=main.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+ns: [ 2, 3 ]
+barrel: [ 2, 3 ]
+alias: [ 2, 3 ]
+reexported ns: [ 2, 3 ]
+default: 2 2
+ctl via ns: 11
+ctl via reexp ns: 11
+ctl poly ns: [ 11, 12 ]
+eq ns: true
+ns value: [ 2 ]
+```
+
+stderr:
+```
+```

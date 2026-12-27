@@ -1,0 +1,144 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Ask {\n  ctl ask() -> Int\n}\nstruct Box { v: Int }\nfn Box::apply<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\nfn Box::get(self) -> Int with Ask = ask() + self.v\nlet b = Box { v: 1 }\nconsole.log(b.apply(x => x + 1))\nconsole.log(Box::apply(b, x => x + 1))\nlet g = b.apply\nconsole.log(g(x => x + 5))\nconsole.log(handle b.get() { ask() => resume(10) })\nfn viaMethodValue() -> Int with Ask {\n  let h = b.get\n  h()\n}\nconsole.log(handle viaMethodValue() { ask() => resume(20) })\n"
+input_file: crates/togi_codegen/tests/fixtures/run/gf_e7_poly_method_generator_leak.tg
+---
+## JavaScript
+
+function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
+  const _t7 = (_t15) => {
+    let _t10 = $gen.next(_t15);
+    while (!_t10.done) {
+      const _t11 = _t10.value;
+      if (!$handled.includes(_t11.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t11 };
+      }
+      const _t12 = $handlers[_t11.effect][_t11.op];
+      let _t13 = false;
+      let _t14 = true;
+      const _t16 = (_t17) => {
+        if (_t13 || !_t14) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t13 = true;
+        return _t7(_t17);
+      };
+      let _t18;
+      try {
+        _t18 = _t12(..._t11.args, _t16);
+      } finally {
+        _t14 = false;
+      }
+      return _t18;
+    }
+    return $onReturn ? $onReturn(_t10.value) : _t10.value;
+  };
+  let _t8;
+  let _t9 = $gen.next();
+  while (true) {
+    if (_t9.done) {
+      _t8 = $onReturn ? $onReturn(_t9.value) : _t9.value;
+      break;
+    }
+    const _t19 = _t9.value;
+    if (!$handled.includes(_t19.effect)) {
+      throw new Error('unhandled effect ' + _t19.effect + ('::' + _t19.op));
+    } else {
+      const _t20 = $handlers[_t19.effect][_t19.op];
+      let _t21 = false;
+      let _t22 = true;
+      const _t23 = (_t24) => {
+        if (_t21 || !_t22) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t21 = true;
+        return _t7(_t24);
+      };
+      let _t26 = false;
+      let _t27;
+      let _t28 = false;
+      while (!_t26) {
+        try {
+          _t8 = _t28 ? _t7(_t27) : _t20(..._t19.args, _t23);
+          _t26 = true;
+        } catch (_t29) {
+          if (_t29 && _t29[Symbol.for('togi.ctl.forward')]) {
+            const _t30 = _t29[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t30.effect + ('::' + _t30.op));
+          } else {
+            throw _t29;
+          }
+        } finally {
+          _t22 = false;
+        }
+      }
+      break;
+    }
+  }
+  return _t8;
+}
+function Box$apply(self, f, $h) {
+  self = self != null ? { ...self } : self;
+  return f(self.v, $h);
+}
+function* Box$get(self, $h) {
+  self = self != null ? { ...self } : self;
+  return (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  }) + self.v;
+}
+const b = { v: 1 };
+console.log(Box$apply(b, (x) => x + 1));
+console.log(Box$apply(b, (x) => x + 1));
+const g = (_t0) => Box$apply(b, _t0);
+console.log(g((x) => x + 5));
+let _t1;
+{
+  const $h = { Ask: { ask: (resume) => resume(10) } };
+  let _t3;
+  _t3 = _togi_ctl_handle(function* () {
+    let _t2;
+    _t2 = yield* Box$get(b, $h);
+    return _t2;
+  }(), $h, ['Ask'], null);
+  _t1 = _t3;
+}
+console.log(_t1);
+function* viaMethodValue($h) {
+  const h = function* () {
+    return yield* Box$get(b, $h);
+  };
+  return yield* h($h);
+}
+let _t4;
+{
+  const $h = { Ask: { ask: (resume) => resume(20) } };
+  let _t6;
+  _t6 = _togi_ctl_handle(function* () {
+    let _t5;
+    _t5 = yield* viaMethodValue($h);
+    return _t5;
+  }(), $h, ['Ask'], null);
+  _t4 = _t6;
+}
+console.log(_t4);
+//# sourceMappingURL=gf_e7_poly_method_generator_leak.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+2
+2
+6
+11
+21
+```
+
+stderr:
+```
+```

@@ -1,0 +1,22 @@
+export effect Ask {
+  ctl ask() -> Int
+}
+export effect Log {
+  fn log(m: String) -> ()
+}
+export fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {
+  let mut out: Array<B> = []
+  for x in xs {
+    out.push(f(x))
+  }
+  out
+}
+export fn getAsk() -> Int with Ask = ask() + 1
+export fn say(m: String) -> String with Log {
+  log(m)
+  m
+}
+fn dflt<e>(f: fn() -> Int with e) -> Int with e = f() + 1
+export default dflt
+#[derive(Eq)]
+export struct Pt { x: Array<Int> }

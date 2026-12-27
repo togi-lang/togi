@@ -251,6 +251,7 @@ impl<'a> Emitter<'a> {
         all_args.extend(args);
         return self.lower_method_call(
           MethodCallParts {
+            call_id: right,
             callee_id: callee,
             call: &call,
             args: &all_args,
@@ -262,11 +263,20 @@ impl<'a> Emitter<'a> {
         );
       }
       let saved_callee = self.callee.replace(callee);
-      let lowered_callee = self.lower_callee_seq(callee, body, map, sink);
+      let named_mode = self.call_mode(right, callee);
+      let lowered_callee = named_mode
+        .and_then(|mode| self.ns_named_callee_expr(span, callee, body, map, sink, mode))
+        .or_else(|| named_mode.and_then(|mode| self.named_callee_expr(span, callee, mode)))
+        .unwrap_or_else(|| self.lower_callee_seq(callee, body, map, sink));
       self.callee = saved_callee;
       let first = self.lower_expr(body, map, left, sink);
       let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
       let mut arguments = self.lower_call_args(body, map, &args, sink, Some(first));
+      if self.poly_targets.contains_key(&callee.0)
+        && let Some(mode) = named_mode
+      {
+        self.adapt_call_args_to_mode(span, &args, &mut arguments, true, mode, sink);
+      }
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
         span,
@@ -276,7 +286,7 @@ impl<'a> Emitter<'a> {
         false,
         &self.builder,
       );
-      self.delegate_if_gen(span, callee, call)
+      self.delegate_call(span, right, callee, call)
     } else if let Some((param, inner)) = self.synthetic_capture_body(body, right) {
       let first = self.lower_expr(body, map, left, sink);
       let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
@@ -320,7 +330,7 @@ impl<'a> Emitter<'a> {
         false,
         &self.builder,
       );
-      self.delegate_if_gen(span, right, call)
+      self.delegate_call(span, right, right, call)
     }
   }
 
@@ -558,6 +568,175 @@ impl<'a> Emitter<'a> {
       scope.js_names.insert(temp.clone());
       scope.map.insert(param.name.clone(), temp);
     }
+  }
+
+  /// `xs.map(cb)` / `xs.filter(cb)` with an effect-variable
+  /// callback inside a polymorphic function (the `gf_a` repro form):
+  /// in a non-plain variant the native method would collect
+  /// generators/promises, so the loop is inlined and the callback
+  /// is applied with the variant's convention. The plain variant
+  /// and concrete-declared callbacks keep the native method
+  /// (effectful `Array` methods are ticket 04's work).
+  #[allow(clippy::too_many_lines, reason = "the inline loop built in one pass")]
+  pub fn try_lower_array_hom_loop(
+    &mut self,
+    id: ExprId,
+    callee: ExprId,
+    args: &[CallArg],
+    body: &Body,
+    map: &BodySourceMap,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Option<Expression<'a>> {
+    use oxc_ast::ast::{
+      BinaryOperator,
+      ForStatementInit,
+      IdentifierReference,
+      SimpleAssignmentTarget,
+      UpdateOperator,
+    };
+    let Some(Expr::Member { object, name }) = body.exprs.get(callee.index()).cloned() else {
+      return None;
+    };
+    if !matches!(name.as_str(), "map" | "filter") || args.len() != 1 {
+      return None;
+    }
+    let cb = Self::call_arg_expr(args, 0)?;
+    let vc = self.value_conventions.get(&cb.0).copied()?;
+    if !vc.own.enclosing {
+      return None;
+    }
+    let mode = vc.own.effective(self.variant);
+    if mode == togi_types::ConcreteMode::Direct {
+      return None;
+    }
+    let receiver_ty = self.expr_types.get(&object.0)?;
+    let is_array =
+      matches!(receiver_ty.data(), togi_types::TypeData::Array(_)) || receiver_ty.is_js_array();
+    if !is_array {
+      return None;
+    }
+    let span = span_of(map.expr_range(id));
+    let recv = self.fresh_temp();
+    let recv_value = self.lower_expr(body, map, object, sink);
+    sink.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &recv,
+      Some(recv_value),
+    ));
+    let cb_temp = self.fresh_temp();
+    let cb_value = self.lower_expr(body, map, cb, sink);
+    sink.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &cb_temp,
+      Some(cb_value),
+    ));
+    let result = self.fresh_temp();
+    sink.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Let,
+      &result,
+      Some(Expression::new_array_expression(
+        span,
+        ArenaVec::new_in(&self.builder),
+        &self.builder,
+      )),
+    ));
+    let index = self.fresh_temp();
+    let init = ForStatementInit::VariableDeclaration(self.variable_declaration_boxed(
+      span,
+      VariableDeclarationKind::Let,
+      &index,
+      Some(self.lower_number(span, "0")),
+    ));
+    let test = Expression::new_binary_expression(
+      span,
+      self.ident_expr(span, &index),
+      BinaryOperator::LessThan,
+      self.length_of(span, self.ident_expr(span, &recv)),
+      &self.builder,
+    );
+    let update_target = SimpleAssignmentTarget::AssignmentTargetIdentifier(
+      IdentifierReference::boxed(span, self.ident(&index), &self.builder),
+    );
+    let update = Expression::new_update_expression(
+      span,
+      UpdateOperator::Increment,
+      false,
+      update_target,
+      &self.builder,
+    );
+    let elem = self.fresh_temp();
+    let element = Expression::new_computed_member_expression(
+      span,
+      self.ident_expr(span, &recv),
+      self.ident_expr(span, &index),
+      false,
+      &self.builder,
+    );
+    let mut loop_body: Vec<Statement<'a>> =
+      vec![self.variable_statement(span, VariableDeclarationKind::Const, &elem, Some(element))];
+    let mut cb_args: Vec<Expression<'a>> = vec![
+      self.ident_expr(span, &elem),
+      self.ident_expr(span, &index),
+      self.ident_expr(span, &recv),
+    ];
+    if vc.own_needs_evidence {
+      cb_args.push(self.evidence_argument(span));
+    }
+    let call = self.call_expr(span, self.ident_expr(span, &cb_temp), cb_args);
+    let applied = match mode {
+      togi_types::ConcreteMode::Async =>
+        Expression::new_await_expression(span, call, &self.builder),
+      togi_types::ConcreteMode::Gen => self.yield_expr(span, true, call),
+      togi_types::ConcreteMode::AsyncGen =>
+        if self.in_async_gen {
+          self.yield_expr(span, true, call)
+        } else {
+          self.yield_expr(span, false, self.ctl_async_gen_object(span, call))
+        },
+      togi_types::ConcreteMode::Direct => call,
+    };
+    let push_elem = self.call_expr(
+      span,
+      self.member_expr(span, self.ident_expr(span, &result), "push"),
+      vec![self.ident_expr(span, &elem)],
+    );
+    if name == "map" {
+      let pushed = self.call_expr(
+        span,
+        self.member_expr(span, self.ident_expr(span, &result), "push"),
+        vec![applied],
+      );
+      let _ = push_elem;
+      loop_body.push(Statement::new_expression_statement(
+        span,
+        pushed,
+        &self.builder,
+      ));
+    } else {
+      loop_body.push(Statement::new_if_statement(
+        span,
+        applied,
+        self.block_statement(span, vec![Statement::new_expression_statement(
+          span,
+          push_elem,
+          &self.builder,
+        )]),
+        None,
+        &self.builder,
+      ));
+    }
+    sink.push(Statement::new_for_statement(
+      span,
+      Some(init),
+      Some(test),
+      Some(update),
+      self.block_statement(span, loop_body),
+      &self.builder,
+    ));
+    Some(self.ident_expr(span, &result))
   }
 
   /// The literal closure passed as argument 0 of an intrinsic
@@ -1525,6 +1704,9 @@ impl<'a> Emitter<'a> {
     }
     if let Some(target) = self.ctor_of_expr(id).cloned() {
       return self.ctor_value(span, &target, Some(id));
+    }
+    if let Some(value) = self.named_value_expr(span, id) {
+      return self.evidence_bound_value(span, id, value);
     }
     let js = self.lookup(name);
     let value = self.ident_expr(span, &js);

@@ -129,16 +129,16 @@ fn poly_ctl_abort_resume_pure_and_fn_log() {
     "abort, resumed, pure and Log instantiations of mapEff"
   );
   assert!(
-    code.contains("function* mapEff"),
-    "the polymorphic function must emit as a generator, got:\n{code}"
+    code.contains("function* mapEff$gen"),
+    "the ctl instantiation must name the $gen variant statically, got:\n{code}"
   );
   assert!(
-    code.contains("typeof _togi_poly.next === 'function'"),
-    "the var-row callee must be runtime-checked, got:\n{code}"
+    !code.contains("_togi_poly") && !code.contains("asyncIterator"),
+    "no runtime generator probe may remain, got:\n{code}"
   );
   assert!(
-    code.contains("_togi_ctl_done(") && code.contains(".next()"),
-    "the pure call site must drive the generator to its return, got:\n{code}"
+    code.contains("function mapEff("),
+    "the plain variant must exist for the pure call site, got:\n{code}"
   );
   assert!(
     !stdout.contains("undefined::undefined"),
@@ -268,12 +268,31 @@ console.log(JSON.stringify(handle mapEff([-1, 2], check) {
   assert_eq!(stdout, "[2,4,6]\nfailed: neg -1\n[-1]\n");
 }
 
-/// Finding #2: an alias of a polymorphic function (`let myMap =
-/// mapEff`) stays polymorphic (driven purely, delegated under
-/// `ctl`), while the same function coerced to a concrete pure
-/// function type behaves as that plain function.
+/// Finding #2: an alias of a polymorphic function has one row
+/// for all its uses (ADR-0007): used at one convention it behaves
+/// as that variant, and the same function coerced to a concrete
+/// pure function type behaves as that plain function. Used at two
+/// conventions it is a check-time error telling the user to call
+/// the function directly.
 #[test]
 fn poly_alias_and_typed_coercion() {
+  let source = format!(
+    "{SOURCE_PREFIX}\
+let myMap = mapEff
+
+console.log(JSON.stringify(myMap([1, 2, 3], x => x * 2)))
+
+let cb: fn(Array<Int>, fn(Int) -> Int) -> Array<Int> = mapEff
+
+console.log(JSON.stringify(cb([3, 4], x => x * 2)))
+"
+  );
+  let (_code, stdout) = compile_and_run("alias", &source);
+  assert_eq!(stdout, "[2,4,6]\n[6,8]\n");
+}
+
+#[test]
+fn poly_alias_at_two_conventions_is_an_error() {
   let source = format!(
     "{SOURCE_PREFIX}\
 let myMap = mapEff
@@ -284,17 +303,27 @@ console.log(JSON.stringify(handle myMap([2, -1], askOr) {{
   ask() => resume(7)
   fail(_) => [-1]
 }}))
-
-let cb: fn(Array<Int>, fn(Int) -> Int) -> Array<Int> = mapEff
-
-console.log(JSON.stringify(cb([3, 4], x => x * 2)))
 "
   );
-  let (code, stdout) = compile_and_run("alias", &source);
-  assert_eq!(stdout, "[2,4,6]\n[20,7]\n[6,8]\n");
+  let db = Database::default();
+  let file = SourceFile::new(&db, "main.tg".to_owned(), source, FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let mut diagnostics = togi_types::module_diagnostics(&db, package, file);
+  diagnostics.extend(togi_codegen::effect_codegen_diagnostics(&db, package, file));
+  let rendered = diagnostics
+    .iter()
+    .map(|d| format!("{}: {}", d.code(), d.message()))
+    .collect::<Vec<_>>()
+    .join("\n");
   assert!(
-    code.contains("_togi_ctl_done(") && code.contains(".next()"),
-    "the coerced callback must drive the generator to its return, got:\n{code}"
+    rendered.contains("multiple calling conventions")
+      && rendered.contains("call the function directly"),
+    "the alias at two conventions must be diagnosed with help, got:\n{rendered}"
+  );
+  let emitted = togi_codegen::emit_js(&db, package, file);
+  assert!(
+    emitted.code.is_none(),
+    "emission must refuse while diagnosed"
   );
 }
 
@@ -353,10 +382,11 @@ console.log(handle callEff((n: Int) => {
   );
 }
 
-/// Step-done assert: a JavaScript generator passed as the callback
-/// to a polymorphic callee yields on its first step, so the pure
-/// (non-generator) drive of `mapEff` must raise the done error
-/// instead of leaking the yielded value as the mapped result.
+/// A JavaScript generator passed as the callback to a
+/// polymorphic callee: the static variants no longer drive or
+/// probe it (the cast lies about the callback's type), so the
+/// plain variant's result holds the generator object itself. The
+/// pure togi calls still compute their values.
 #[test]
 fn poly_first_yield_js_generator_raises_done_error() {
   let source = format!(
@@ -365,24 +395,19 @@ let genFn: fn(Int) -> Int = eval(r'(function* (x) {{ yield x + 100; return x + 2
 
 let r: Result<Array<Int>, Unknown> = mapEff([1], genFn).try
 console.log(r.ok)
-console.log(r.error.message)
+console.log(JSON.stringify(r.value))
 
 console.log(JSON.stringify(mapEff([1, 2], x => x * 2)))
 "
   );
   let (code, stdout) = compile_and_run("first-yield", &source);
   assert_eq!(
-    stdout, "false\ntogi: generator yielded instead of returning\n[2,4]\n",
-    "a first-yield JS generator raises the done error; pure calls still work"
+    stdout, "true\n[{}]\n[2,4]\n",
+    "a JS generator callback is passed through as a value; pure calls still work"
   );
   assert!(
-    code.contains("function _togi_ctl_done($step)"),
-    "the done-assert helper must be emitted once, got:\n{code}"
-  );
-  assert_eq!(
-    code.matches("function _togi_ctl_done($step)").count(),
-    1,
-    "the done-assert helper must be defined exactly once, got:\n{code}"
+    !code.contains("_togi_poly") && !code.contains("_togi_ctl_done"),
+    "no probe or drive helper may be emitted, got:\n{code}"
   );
 }
 

@@ -1,0 +1,520 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect Ask {\n  ctl ask() -> Int\n}\neffect Log {\n  fn log(message: String) -> ()\n}\nfn delayed(v: Int) = new Promise(resolve => {\n  setTimeout(() => resolve(v), 1)\n})\nfn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\nfn incAsk(n: Int) -> Int with Ask = n + ask()\nfn inc(n: Int) -> Int = n + 1\nfn shout(n: Int) -> Int with Log {\n  log('shout {n}')\n  n + 1\n}\nfn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e = f(x)\nfn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {\n  let mut out: Array<B> = []\n  for x in xs {\n    out.push(f(x))\n  }\n  out\n}\nfn twice<T, e>(xs: Array<T>, f: fn(T) -> T with e) -> Array<T> with e = mapEff(mapEff(xs, f), f)\nfn count<e>(f: fn(Int) -> Bool with e, n: Int) -> Int with e {\n  if n <= 0 {\n    0\n  } else {\n    count(f, n - 1) + if f(n) { 1 } else { 0 }\n  }\n}\nfn compose<A, B, C, e>(f: fn(A) -> B with e, g: fn(B) -> C with e) -> fn(A) -> C with e = x => g(f(x))\nfn both<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> Int with e1 + e2 = f(1) + g(2)\nfn runGen(f: fn(Int) -> Int with Ask) -> Int with Ask = f(1)\nfn runLogCtl(f: fn(Int) -> Int with Ask + Log) -> Int with Ask + Log = f(1)\nfn runAsyncAsk(f: fn(Int) -> Int with Ask + Async + Js) -> Int with Ask + Async + Js = f(1).await\nfn loadAsk(n: Int) -> Int with Async + Ask + Js = delayed(n).await + ask()\nfn gt1Async(n: Int) -> Bool with Async + Js = delayed(n).await > 1\nstruct AsyncHolder { f: fn(Int) -> Int with Async }\nstruct CtlHolder { f: fn(Int) -> Int with Ask }\nstruct Box { v: Int }\nfn Box::apply<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\nlet applyAsync = apply\nlet applyCtl = apply\nfn main() -> Int with Async + Js {\n  let a = applyAsync(load, 3).await\n  let b = handle applyCtl(incAsk, 4) { ask() => resume(10) }\n  let c = handle runGen(inc) { ask() => resume(10) }\n  let d = handle runLogCtl(shout) {\n    ask() => resume(0)\n    log(message) => console.log('LOG {message}')\n  }\n  let e = handle runLogCtl(x => {\n    log('closure {x}')\n    x + 1\n  }) {\n    ask() => resume(0)\n    log(message) => console.log('LOG {message}')\n  }\n  let f = handle runAsyncAsk(loadAsk).await { ask() => resume(10) }\n  let g = handle both(load, incAsk).await { ask() => resume(10) }\n  let h = both(inc, inc)\n  let i = handle both(incAsk, load).await { ask() => resume(10) }\n  let holderA = AsyncHolder { f: inc }\n  let j = holderA.f(5).await\n  let holderC = CtlHolder { f: inc }\n  let k = handle holderC.f(1) { ask() => resume(10) }\n  let stored: Array<fn(Int) -> Int with Ask> = [incAsk, inc]\n  let l = handle stored[0](1) { ask() => resume(10) }\n  let m = handle stored[1](2) { ask() => resume(10) }\n  let box = Box { v: 1 }\n  let bound = box.apply\n  let n = handle bound(x => x + 5) { ask() => resume(10) }\n  let o = handle compose(incAsk, incAsk)(1) { ask() => resume(10) }\n  let p = compose(load, load)(3).await\n  let q = handle twice([1, 2], incAsk) { ask() => resume(10) }\n  let r = twice([1, 2], inc)\n  let s = count(x => x > 1, 3)\n  let t = count(gt1Async, 3).await\n  let u = handle count(x => x + ask() > 1, 3) { ask() => resume(2) }\n  a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q[0] + q[1] + r[0] + r[1] + s + t + u\n}\nconsole.log(main().await)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/poly_variants.tg
+---
+## JavaScript
+
+function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
+  const _t71 = (_t79) => {
+    let _t74 = $gen.next(_t79);
+    while (!_t74.done) {
+      const _t75 = _t74.value;
+      if (!$handled.includes(_t75.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t75 };
+      }
+      const _t76 = $handlers[_t75.effect][_t75.op];
+      let _t77 = false;
+      let _t78 = true;
+      const _t80 = (_t81) => {
+        if (_t77 || !_t78) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t77 = true;
+        return _t71(_t81);
+      };
+      let _t82;
+      try {
+        _t82 = _t76(..._t75.args, _t80);
+      } finally {
+        _t78 = false;
+      }
+      return _t82;
+    }
+    return $onReturn ? $onReturn(_t74.value) : _t74.value;
+  };
+  let _t72;
+  let _t73 = $gen.next();
+  while (true) {
+    if (_t73.done) {
+      _t72 = $onReturn ? $onReturn(_t73.value) : _t73.value;
+      break;
+    }
+    const _t83 = _t73.value;
+    if (!$handled.includes(_t83.effect)) {
+      throw new Error('unhandled effect ' + _t83.effect + ('::' + _t83.op));
+    } else {
+      const _t84 = $handlers[_t83.effect][_t83.op];
+      let _t85 = false;
+      let _t86 = true;
+      const _t87 = (_t88) => {
+        if (_t85 || !_t86) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t85 = true;
+        return _t71(_t88);
+      };
+      let _t90 = false;
+      let _t91;
+      let _t92 = false;
+      while (!_t90) {
+        try {
+          _t72 = _t92 ? _t71(_t91) : _t84(..._t83.args, _t87);
+          _t90 = true;
+        } catch (_t93) {
+          if (_t93 && _t93[Symbol.for('togi.ctl.forward')]) {
+            const _t94 = _t93[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t94.effect + ('::' + _t94.op));
+          } else {
+            throw _t93;
+          }
+        } finally {
+          _t86 = false;
+        }
+      }
+      break;
+    }
+  }
+  return _t72;
+}
+async function _togi_ctl_handle_async($gen, $handlers, $handled, $onReturn) {
+  const _t95 = async (_t103) => {
+    let _t98 = await $gen.next(_t103);
+    while (!_t98.done) {
+      if (_t98.value && _t98.value[Symbol.for('togi.ctl.asyncGen')]) {
+        const _t107 = await _togi_ctl_handle_async(_t98.value[Symbol.for('togi.ctl.asyncGen')], $handlers, $handled, (_t108) => _t108);
+        _t98 = await $gen.next(_t107);
+        continue;
+      }
+      const _t99 = _t98.value;
+      if (!$handled.includes(_t99.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t99 };
+      }
+      const _t100 = $handlers[_t99.effect][_t99.op];
+      let _t101 = false;
+      let _t102 = true;
+      const _t104 = async (_t105) => {
+        if (_t101 || !_t102) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t101 = true;
+        return await _t95(_t105);
+      };
+      let _t106;
+      try {
+        _t106 = await _t100(..._t99.args, _t104);
+      } finally {
+        _t102 = false;
+      }
+      return _t106;
+    }
+    return $onReturn ? await $onReturn(_t98.value) : _t98.value;
+  };
+  let _t96;
+  let _t97 = await $gen.next();
+  while (true) {
+    if (_t97.done) {
+      _t96 = $onReturn ? await $onReturn(_t97.value) : _t97.value;
+      break;
+    }
+    if (_t97.value && _t97.value[Symbol.for('togi.ctl.asyncGen')]) {
+      const _t121 = await _togi_ctl_handle_async(_t97.value[Symbol.for('togi.ctl.asyncGen')], $handlers, $handled, (_t122) => _t122);
+      _t97 = await $gen.next(_t121);
+      continue;
+    }
+    const _t109 = _t97.value;
+    if (!$handled.includes(_t109.effect)) {
+      throw new Error('unhandled effect ' + _t109.effect + ('::' + _t109.op));
+    } else {
+      const _t110 = $handlers[_t109.effect][_t109.op];
+      let _t111 = false;
+      let _t112 = true;
+      const _t113 = async (_t114) => {
+        if (_t111 || !_t112) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t111 = true;
+        return await _t95(_t114);
+      };
+      let _t116 = false;
+      let _t117;
+      let _t118 = false;
+      while (!_t116) {
+        try {
+          _t96 = _t118 ? await _t95(_t117) : await _t110(..._t109.args, _t113);
+          _t116 = true;
+        } catch (_t119) {
+          if (_t119 && _t119[Symbol.for('togi.ctl.forward')]) {
+            const _t120 = _t119[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t120.effect + ('::' + _t120.op));
+          } else {
+            throw _t119;
+          }
+        } finally {
+          _t112 = false;
+        }
+      }
+      break;
+    }
+  }
+  return _t96;
+}
+function delayed(v) {
+  return new Promise((resolve) => {
+    return setTimeout(() => resolve(v), 1);
+  });
+}
+async function load(n) {
+  return await delayed(n * 2);
+}
+function* incAsk(n, $h) {
+  return n + (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  });
+}
+function inc(n) {
+  return n + 1;
+}
+function shout(n, $h) {
+  $h.Log.log(`shout ${n}`);
+  return n + 1;
+}
+function apply(f, x, $h) {
+  return f(x, $h);
+}
+async function apply$async(f, x, $h) {
+  return await f(x, $h);
+}
+function* apply$gen(f, x, $h) {
+  return yield* f(x, $h);
+}
+function mapEff(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(f(x, $h));
+  }
+  return out;
+}
+function* mapEff$gen(xs, f, $h) {
+  let out = [];
+  for (const x of xs) {
+    out.push(yield* f(x, $h));
+  }
+  return out;
+}
+function twice(xs, f, $h) {
+  return mapEff(mapEff(xs, (_t0) => f(_t0, $h), $h), (_t1) => f(_t1, $h), $h);
+}
+function* twice$gen(xs, f, $h) {
+  return yield* mapEff$gen(yield* mapEff$gen(xs, function* (_t2) {
+    return yield* f(_t2, $h);
+  }, $h), function* (_t3) {
+    return yield* f(_t3, $h);
+  }, $h);
+}
+function count(f, n, $h) {
+  return n <= 0 ? 0 : count((_t4) => f(_t4, $h), n - 1, $h) + (f(n, $h) ? 1 : 0);
+}
+async function count$async(f, n, $h) {
+  return n <= 0 ? 0 : await count$async((_t5) => f(_t5, $h), n - 1, $h) + (await f(n, $h) ? 1 : 0);
+}
+function* count$gen(f, n, $h) {
+  return n <= 0 ? 0 : (yield* count$gen(function* (_t6) {
+    return yield* f(_t6, $h);
+  }, n - 1, $h)) + ((yield* f(n, $h)) ? 1 : 0);
+}
+function compose(f, g) {
+  return (x, $h) => g(f(x, $h), $h);
+}
+async function compose$async(f, g) {
+  return async (x, $h) => await g(await f(x, $h), $h);
+}
+function* compose$gen(f, g) {
+  return function* (x, $h) {
+    return yield* g(yield* f(x, $h), $h);
+  };
+}
+function both(f, g, $h) {
+  return f(1, $h) + g(2, $h);
+}
+async function* both$asyncGen(f, g, $h) {
+  return (yield* f(1, $h)) + (yield* g(2, $h));
+}
+function* runGen(f, $h) {
+  return yield* f(1, $h);
+}
+function* runLogCtl(f, $h) {
+  return yield* f(1, $h);
+}
+async function* runAsyncAsk(f, $h) {
+  return await (yield* f(1, $h));
+}
+async function* loadAsk(n, $h) {
+  return await delayed(n) + (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  });
+}
+async function gt1Async(n) {
+  return await delayed(n) > 1;
+}
+function Box$apply(self, f, $h) {
+  self = self != null ? { ...self } : self;
+  return f(self.v, $h);
+}
+const applyAsync = apply$async;
+const applyCtl = apply$gen;
+async function main() {
+  const a = await applyAsync(load, 3);
+  let _t7;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t10;
+    _t10 = _togi_ctl_handle(function* () {
+      let _t8;
+      _t8 = yield* applyCtl(function* (_t9) {
+        return yield* incAsk(_t9, $h);
+      }, 4, $h);
+      return _t8;
+    }(), $h, ['Ask'], null);
+    _t7 = _t10;
+  }
+  const b = _t7;
+  let _t11;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t14;
+    _t14 = _togi_ctl_handle(function* () {
+      let _t12;
+      _t12 = yield* runGen(function* (_t13) {
+        return inc(_t13, $h);
+      }, $h);
+      return _t12;
+    }(), $h, ['Ask'], null);
+    _t11 = _t14;
+  }
+  const c = _t11;
+  let _t15;
+  {
+    const $h = {
+      Ask: { ask: (resume) => resume(0) },
+      Log: { log: (message) => console.log(`LOG ${message}`) }
+    };
+    let _t20;
+    _t20 = _togi_ctl_handle(function* () {
+      let _t16;
+      const _t18 = (_t17) => shout(_t17, $h);
+      _t16 = yield* runLogCtl(function* (_t19) {
+        return _t18(_t19, $h);
+      }, $h);
+      return _t16;
+    }(), $h, ['Ask'], null);
+    _t15 = _t20;
+  }
+  const d = _t15;
+  let _t21;
+  {
+    const $h = {
+      Ask: { ask: (resume) => resume(0) },
+      Log: { log: (message) => console.log(`LOG ${message}`) }
+    };
+    let _t25;
+    _t25 = _togi_ctl_handle(function* () {
+      let _t22;
+      const _t23 = (x) => {
+        $h.Log.log(`closure ${x}`);
+        return x + 1;
+      };
+      _t22 = yield* runLogCtl(function* (_t24) {
+        return _t23(_t24, $h);
+      }, $h);
+      return _t22;
+    }(), $h, ['Ask'], null);
+    _t21 = _t25;
+  }
+  const e = _t21;
+  let _t26;
+  {
+    const $h = { Ask: { ask: async (resume) => await resume(10) } };
+    let _t29;
+    _t29 = await _togi_ctl_handle_async(async function* () {
+      let _t27;
+      _t27 = await (yield { [Symbol.for('togi.ctl.asyncGen')]: runAsyncAsk(async function* (_t28) {
+        return yield* loadAsk(_t28, $h);
+      }, $h) });
+      return _t27;
+    }(), $h, ['Ask'], null);
+    _t26 = _t29;
+  }
+  const f = _t26;
+  let _t30;
+  {
+    const $h = { Ask: { ask: async (resume) => await resume(10) } };
+    let _t36;
+    _t36 = await _togi_ctl_handle_async(async function* () {
+      let _t31;
+      const _t34 = function* (_t32) {
+        return yield* incAsk(_t32, $h);
+      };
+      _t31 = await (yield { [Symbol.for('togi.ctl.asyncGen')]: both$asyncGen(async function* (_t33) {
+        return await load(_t33);
+      }, async function* (_t35) {
+        return yield* _t34(_t35, $h);
+      }, $h) });
+      return _t31;
+    }(), $h, ['Ask'], null);
+    _t30 = _t36;
+  }
+  const g = _t30;
+  const h = both(inc, inc);
+  let _t37;
+  {
+    const $h = { Ask: { ask: async (resume) => await resume(10) } };
+    let _t43;
+    _t43 = await _togi_ctl_handle_async(async function* () {
+      let _t38;
+      const _t40 = function* (_t39) {
+        return yield* incAsk(_t39, $h);
+      };
+      _t38 = await (yield { [Symbol.for('togi.ctl.asyncGen')]: both$asyncGen(async function* (_t41) {
+        return yield* _t40(_t41, $h);
+      }, async function* (_t42) {
+        return await load(_t42);
+      }, $h) });
+      return _t38;
+    }(), $h, ['Ask'], null);
+    _t37 = _t43;
+  }
+  const i = _t37;
+  const holderA = { f: inc };
+  const j = await holderA.f(5);
+  const holderC = { f: function* (_t44, $h) {
+    return inc(_t44, $h);
+  } };
+  let _t45;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t47;
+    _t47 = _togi_ctl_handle(function* () {
+      let _t46;
+      _t46 = yield* holderC.f(1, $h);
+      return _t46;
+    }(), $h, ['Ask'], null);
+    _t45 = _t47;
+  }
+  const k = _t45;
+  const stored = [incAsk, function* (_t48, $h) {
+    return inc(_t48, $h);
+  }];
+  let _t49;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t51;
+    _t51 = _togi_ctl_handle(function* () {
+      let _t50;
+      _t50 = yield* stored[0](1, $h);
+      return _t50;
+    }(), $h, ['Ask'], null);
+    _t49 = _t51;
+  }
+  const l = _t49;
+  let _t52;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t54;
+    _t54 = _togi_ctl_handle(function* () {
+      let _t53;
+      _t53 = yield* stored[1](2, $h);
+      return _t53;
+    }(), $h, ['Ask'], null);
+    _t52 = _t54;
+  }
+  const m = _t52;
+  const box = { v: 1 };
+  const bound = (_t55) => Box$apply(box, _t55);
+  let _t56;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t58;
+    _t58 = _togi_ctl_handle(function* () {
+      let _t57;
+      _t57 = bound((x) => x + 5);
+      return _t57;
+    }(), $h, ['Ask'], null);
+    _t56 = _t58;
+  }
+  const n = _t56;
+  let _t59;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t63;
+    _t63 = _togi_ctl_handle(function* () {
+      let _t60;
+      _t60 = yield* (yield* compose$gen(function* (_t61) {
+        return yield* incAsk(_t61, $h);
+      }, function* (_t62) {
+        return yield* incAsk(_t62, $h);
+      }))(1, $h);
+      return _t60;
+    }(), $h, ['Ask'], null);
+    _t59 = _t63;
+  }
+  const o = _t59;
+  const p = await (await compose$async(load, load))(3);
+  let _t64;
+  {
+    const $h = { Ask: { ask: (resume) => resume(10) } };
+    let _t67;
+    _t67 = _togi_ctl_handle(function* () {
+      let _t65;
+      _t65 = yield* twice$gen([1, 2], function* (_t66) {
+        return yield* incAsk(_t66, $h);
+      }, $h);
+      return _t65;
+    }(), $h, ['Ask'], null);
+    _t64 = _t67;
+  }
+  const q = _t64;
+  const r = [...twice([1, 2], inc)];
+  const s = count((x) => x > 1, 3);
+  const t = await count$async(gt1Async, 3);
+  let _t68;
+  {
+    const $h = { Ask: { ask: (resume) => resume(2) } };
+    let _t70;
+    _t70 = _togi_ctl_handle(function* () {
+      let _t69;
+      _t69 = yield* count$gen(function* (x) {
+        return x + (yield {
+          effect: 'Ask',
+          op: 'ask',
+          args: []
+        }) > 1;
+      }, 3, $h);
+      return _t69;
+    }(), $h, ['Ask'], null);
+    _t68 = _t70;
+  }
+  const u = _t68;
+  return a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q[0] + q[1] + r[0] + r[1] + s + t + u;
+}
+console.log(await main());
+//# sourceMappingURL=poly_variants.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+LOG shout 1
+LOG closure 1
+189
+```
+
+stderr:
+```
+```

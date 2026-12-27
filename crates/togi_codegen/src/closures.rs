@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use oxc_ast::ast::{ArrowFunctionBody, Declaration, Expression, FunctionType, Statement};
 use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, Expr, ExprId, Param, Statement as HirStatement};
@@ -49,6 +51,65 @@ impl<'a> Emitter<'a> {
     map: &BodySourceMap,
     sink: &mut Vec<Statement<'a>>,
   ) {
+    // A local `fn` emits once per variant it is referenced at in
+    // this body (ADR-0007), resolved against the enclosing variant.
+    let own = self
+      .value_conventions
+      .get(&id.0)
+      .map_or_else(togi_types::FnConvention::default, |vc| vc.own);
+    let mut modes: BTreeSet<togi_types::ConcreteMode> = BTreeSet::new();
+    for (call_id, convention) in &self.call_conventions.clone() {
+      if let Some(togi_hir::Expr::Call { callee, .. }) =
+        body.exprs.get(togi_hir::ExprId(*call_id).index())
+      {
+        let named = match body.exprs.get(callee.index()) {
+          Some(togi_hir::Expr::Name(n)) => n == name,
+          Some(togi_hir::Expr::Path(n)) => n.len() == 1 && n[0] == name,
+          _ => false,
+        };
+        if named {
+          modes.insert(convention.effective(self.variant));
+        }
+      }
+    }
+    for (expr_id, vc) in &self.value_conventions.clone() {
+      let named = match body.exprs.get(togi_hir::ExprId(*expr_id).index()) {
+        Some(togi_hir::Expr::Name(n)) => n == name,
+        Some(togi_hir::Expr::Path(n)) => n.len() == 1 && n[0] == name,
+        _ => false,
+      };
+      if named && let Some(slot) = vc.slot {
+        modes.insert(slot.effective(self.variant));
+      }
+    }
+    if !own.enclosing {
+      // A concrete local `fn` emits once at its own convention;
+      // heavier slots adapt it where it is passed.
+      modes.clear();
+    }
+    if modes.is_empty() {
+      modes.insert(own.effective(self.variant));
+    }
+    for mode in modes {
+      self.emit_local_fn_mode(name, id, body, map, sink, mode, own.concrete());
+    }
+  }
+
+  #[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the local function mode parts bundled like the other lowering helpers"
+  )]
+  fn emit_local_fn_mode(
+    &mut self,
+    name: &str,
+    id: ExprId,
+    body: &Body,
+    map: &BodySourceMap,
+    sink: &mut Vec<Statement<'a>>,
+    mode: togi_types::ConcreteMode,
+    concrete: togi_types::ConcreteMode,
+  ) {
     let span = span_of(map.expr_range(id));
     let Expr::Closure {
       params,
@@ -58,7 +119,7 @@ impl<'a> Emitter<'a> {
     else {
       return;
     };
-    let js_name = self.lookup(name);
+    let js_name = crate::emitter::variant_name(&self.lookup(name), mode, concrete);
     let param_tys = self.closure_param_types(id);
     let ranges = map
       .closure_param_ranges
@@ -96,32 +157,37 @@ impl<'a> Emitter<'a> {
     if let Some(evidence) = &evidence_param {
       self.evidence = Some(evidence.clone());
     }
-    let is_gen = self.expr_performs_ctl(id) || self.expr_row_has_var(id);
-    let tco_ctx = if expr_contains_await(body, closure_body, 0) || is_gen {
-      None
-    } else {
-      let param_js: Vec<String> = params
-        .iter()
-        .map(|param| self.lookup(&param.name))
-        .collect();
-      let candidate = TcoCtx {
-        source_name: Some(name.to_owned()),
-        js_name: js_name.clone(),
-        param_js,
-      };
-      let (plan_statements, plan_tail): (&[HirStatement], Option<ExprId>) =
-        match body.expr(closure_body) {
-          Expr::Block { statements, tail } => (statements, *tail),
-          _ => (&[], Some(closure_body)),
+    let is_gen = mode.is_ctl();
+    let tco_ctx =
+      if expr_contains_await(body, closure_body, 0) || mode != togi_types::ConcreteMode::Direct {
+        None
+      } else {
+        let param_js: Vec<String> = params
+          .iter()
+          .map(|param| self.lookup(&param.name))
+          .collect();
+        let candidate = TcoCtx {
+          source_name: Some(name.to_owned()),
+          js_name: js_name.clone(),
+          param_js,
         };
-      self.plan_tail_call(&candidate, body, &params, plan_statements, plan_tail)
-    };
+        let (plan_statements, plan_tail): (&[HirStatement], Option<ExprId>) =
+          match body.expr(closure_body) {
+            Expr::Block { statements, tail } => (statements, *tail),
+            _ => (&[], Some(closure_body)),
+          };
+        self.plan_tail_call(&candidate, body, &params, plan_statements, plan_tail)
+      };
     let saved_tco = self.tco.clone();
     self.tco.clone_from(&tco_ctx);
     let saved_ensures = std::mem::take(&mut self.ensures);
     let saved_async_resume = self.async_resume.take();
     let saved_gen = self.in_gen;
+    let saved_variant = self.variant;
+    let saved_async_gen = self.in_async_gen;
     self.in_gen = is_gen;
+    self.in_async_gen = mode == togi_types::ConcreteMode::AsyncGen;
+    self.variant = mode;
     let mut inner = Vec::new();
     if jsx_eligible {
       inner.push(self.jsx_evidence_unpack_statement(span, &jsx_evidence, &jsx_props_js));
@@ -145,6 +211,8 @@ impl<'a> Emitter<'a> {
       self.emit_value_to(closure_body, ValueTarget::Return, body, map, &mut inner);
     }
     self.in_gen = saved_gen;
+    self.variant = saved_variant;
+    self.in_async_gen = saved_async_gen;
     self.evidence = saved_evidence;
     self.tco = saved_tco;
     self.ensures = saved_ensures;
@@ -162,7 +230,7 @@ impl<'a> Emitter<'a> {
       FunctionType::FunctionDeclaration,
       Some(binding),
       is_gen,
-      expr_contains_await(body, closure_body, 0),
+      mode.is_async() || expr_contains_await(body, closure_body, 0),
       false,
       None,
       None,
@@ -196,7 +264,7 @@ impl<'a> Emitter<'a> {
     closure_body: ExprId,
     ranges: &[TextRange],
     evidence_param: Option<&str>,
-    is_gen: bool,
+    mode: togi_types::ConcreteMode,
     force_async: bool,
     await_resume: bool,
     param_tys: Option<&[togi_types::Type]>,
@@ -243,7 +311,11 @@ impl<'a> Emitter<'a> {
     let saved_normalize = std::mem::replace(&mut self.normalize_option_return, false);
     let saved_ensures = std::mem::take(&mut self.ensures);
     let saved_gen = self.in_gen;
-    self.in_gen = is_gen;
+    let saved_variant = self.variant;
+    let saved_async_gen = self.in_async_gen;
+    self.in_gen = mode.is_ctl();
+    self.in_async_gen = mode == togi_types::ConcreteMode::AsyncGen;
+    self.variant = mode;
     let mut inner = Vec::new();
     if jsx_eligible {
       inner.push(self.jsx_evidence_unpack_statement(span, &jsx_evidence, &jsx_props_js));
@@ -283,7 +355,7 @@ impl<'a> Emitter<'a> {
       )
     } else {
       let value = self.lower_expr(body, map, closure_body, &mut inner);
-      if inner.is_empty() && !is_gen {
+      if inner.is_empty() && !mode.is_ctl() {
         ArrowFunctionBody::from(value)
       } else {
         let return_span = span_of(map.expr_range(closure_body));
@@ -297,12 +369,14 @@ impl<'a> Emitter<'a> {
     };
     self.evidence = saved_evidence;
     self.in_gen = saved_gen;
+    self.variant = saved_variant;
+    self.in_async_gen = saved_async_gen;
     self.tco = saved_tco;
     self.normalize_option_return = saved_normalize;
     self.ensures = saved_ensures;
     self.async_resume = saved_async_resume;
     self.pop_scope();
-    if is_gen {
+    if mode.is_ctl() {
       let function_body = match arrow_body {
         ArrowFunctionBody::FunctionBody(function_body) => function_body,
         _ => self.function_body_boxed(span, Vec::new()),
@@ -312,7 +386,7 @@ impl<'a> Emitter<'a> {
         FunctionType::FunctionExpression,
         None,
         true,
-        expr_contains_await(body, closure_body, 0),
+        mode.is_async() || expr_contains_await(body, closure_body, 0),
         false,
         None,
         None,
@@ -324,7 +398,7 @@ impl<'a> Emitter<'a> {
     } else {
       Expression::new_arrow_function_expression(
         span,
-        force_async || expr_contains_await(body, closure_body, 0),
+        force_async || mode.is_async() || expr_contains_await(body, closure_body, 0),
         None,
         formal,
         None,
@@ -356,7 +430,16 @@ impl<'a> Emitter<'a> {
       .map_or(&[][..], Vec::as_slice);
     let evidence_param = (self.expr_needs_evidence(id) && self.evidence.is_none())
       .then(|| self.evidence_name_after(None));
-    let is_gen = self.expr_performs_ctl(id) || self.expr_row_has_var(id);
+    let mode = self.value_conventions.get(&id.0).map_or_else(
+      || {
+        if self.expr_performs_ctl(id) || self.expr_row_has_var(id) {
+          togi_types::ConcreteMode::Gen
+        } else {
+          togi_types::ConcreteMode::Direct
+        }
+      },
+      |vc| vc.own.effective(self.variant),
+    );
     let param_tys = self.closure_param_types(id);
     self.lower_arrow(
       body,
@@ -366,7 +449,7 @@ impl<'a> Emitter<'a> {
       closure_body,
       ranges,
       evidence_param.as_deref(),
-      is_gen,
+      mode,
       false,
       false,
       param_tys.as_deref(),
@@ -420,7 +503,7 @@ impl<'a> Emitter<'a> {
       clause_body,
       &[],
       None,
-      false,
+      togi_types::ConcreteMode::Direct,
       await_resume || force_async,
       await_resume,
       None,

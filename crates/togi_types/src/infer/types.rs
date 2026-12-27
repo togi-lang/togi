@@ -2,6 +2,7 @@ use super::{
   ConstructorTarget,
   EffectRow,
   ExprId,
+  FnConvention,
   IntrinsicCallKind,
   PatternId,
   Type,
@@ -107,6 +108,28 @@ pub struct BodyTypes {
   /// pairs in written order: codegen drives such handles with a
   /// generator trampoline instead of evidence passing (ADR-0016).
   pub ctl_handle_effects: Vec<(ExprId, Vec<(String, String)>)>,
+  /// The calling convention of each call's instantiated row after
+  /// solving, by call expression (ADR-0007): codegen names the
+  /// callee variant and applies its convention statically.
+  pub call_conventions: Vec<(ExprId, FnConvention)>,
+  /// For each function-valued expression, its own convention and
+  /// the convention of the slot it flows into (when inference
+  /// checked it against an expected function type), by expression.
+  pub value_conventions: Vec<(ExprId, ValueConvention)>,
+}
+
+/// One function-valued expression's own and slot conventions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ValueConvention {
+  /// The convention of the expression's own (pruned) function type.
+  pub own: FnConvention,
+  /// The convention of the expected type at this expression, when
+  /// inference checked it against one.
+  pub slot: Option<FnConvention>,
+  /// Whether the expression's own row needs the evidence argument.
+  pub own_needs_evidence: bool,
+  /// Whether the slot's row needs the evidence argument.
+  pub slot_needs_evidence: bool,
 }
 
 /// A call resolved to a user method (ADR-0005), for codegen.
@@ -123,6 +146,9 @@ pub struct MethodCall {
   /// for a qualified call (`Shape::area(shape)`), whose first
   /// argument is the receiver.
   pub receiver: Option<ExprId>,
+  /// The convention of the method's declared row (its minimal
+  /// variant): the unsuffixed name is this variant (ADR-0007).
+  pub concrete: super::ConcreteMode,
 }
 
 /// A method used as a value, for codegen.
@@ -139,6 +165,9 @@ pub struct MethodValue {
   /// The method's explicit parameter count (excluding `self`): a
   /// bound member value forwards exactly this many arguments.
   pub arity: usize,
+  /// The convention of the method's declared row (its minimal
+  /// variant): the unsuffixed name is this variant (ADR-0007).
+  pub concrete: super::ConcreteMode,
 }
 
 /// Whether a `?` operand is an `Option`, a `Result`, or too opaque

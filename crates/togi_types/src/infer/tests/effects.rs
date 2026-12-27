@@ -797,3 +797,159 @@ fn ctl_closure_passed_to_a_task_operation_is_rejected() {
   );
   assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+/// The `BodyTypes` of the function item named `name` in `main.tg`.
+fn body_types_named(
+  db: &togi_db::Database,
+  package: togi_db::Package,
+  file: SourceFile,
+  name: &str,
+) -> super::super::BodyTypes {
+  let tree = togi_hir::module_item_tree(db, file);
+  for item in &tree.items {
+    if let togi_hir::Item::Function(f) = item
+      && f.name == name
+    {
+      let id = f.id;
+      return super::super::infer_body(db, package, file, id);
+    }
+  }
+  panic!("no function named {name}");
+}
+
+fn single_file(source: &str) -> (togi_db::Database, togi_db::Package, SourceFile) {
+  let db = Database::default();
+  let file = SourceFile::new(&db, "main.tg".to_owned(), source.to_owned(), FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![file]);
+  (db, package, file)
+}
+
+#[test]
+fn call_conventions_record_instantiated_and_enclosing_rows() {
+  // ADR-0007 (ticket 03): after solving, a call to `twice` with an
+  // `Async` callback records Async with no enclosing variable,
+  // while the call through the parameter inside `twice` records
+  // the enclosing function's variable.
+  let source = "\
+fn load(n: Int) -> Int with Async = n\n\
+fn twice<e>(f: fn(Int) -> Int with e) -> Int with e = f(1) + f(2)\n\
+fn main() -> Int with Async {\n  twice(load).await\n}\n\
+fn pure() -> Int = twice(x => x)\n";
+  let (db, package, file) = single_file(source);
+  assert!(check(source).is_empty(), "{:?}", check(source));
+
+  let main = body_types_named(&db, package, file, "main");
+  let twice_call = main
+    .call_conventions
+    .iter()
+    .find(|(_, convention)| convention.is_async && !convention.is_ctl && !convention.enclosing)
+    .expect("the `twice(load)` call records Async");
+  let _ = twice_call;
+
+  let twice = body_types_named(&db, package, file, "twice");
+  assert!(
+    twice
+      .call_conventions
+      .iter()
+      .any(|(_, convention)| convention.enclosing),
+    "calls through `f` record the enclosing variant: {:?}",
+    twice.call_conventions
+  );
+
+  let pure = body_types_named(&db, package, file, "pure");
+  assert!(
+    pure.call_conventions.iter().any(|(_, convention)| {
+      !convention.is_async && !convention.is_ctl && !convention.enclosing
+    }),
+    "a pure instantiation records Direct: {:?}",
+    pure.call_conventions
+  );
+}
+
+#[test]
+fn value_conventions_record_own_and_slot_rows() {
+  // A pure closure in a `ctl` slot and a pure function passed to a
+  // `ctl` parameter both record own=Direct, slot=Gen (ADR-0007).
+  let source = "\
+effect Ask { ctl ask() -> Int }\n\
+fn runGen(f: fn(Int) -> Int with Ask) -> Int with Ask = f(1)\n\
+fn inc(x: Int) -> Int = x + 1\n\
+fn main() -> Int with Ask {\n  let cb: fn(Int) -> Int with Ask = x => x + 1\n  runGen(inc) + cb(2)\n}\n";
+  let (db, package, file) = single_file(source);
+  assert!(check(source).is_empty(), "{:?}", check(source));
+  let main = body_types_named(&db, package, file, "main");
+  let slots = main
+    .value_conventions
+    .iter()
+    .filter(|(_, vc)| {
+      !vc.own.is_async
+        && !vc.own.is_ctl
+        && !vc.own.enclosing
+        && vc
+          .slot
+          .is_some_and(|slot| slot.is_ctl && !slot.is_async && !slot.enclosing)
+    })
+    .count();
+  assert!(
+    slots >= 2,
+    "the closure and `inc` record a Gen slot: {:?}",
+    main.value_conventions
+  );
+}
+
+#[test]
+fn two_effect_variables_join_in_one_call_convention() {
+  let source = "\
+effect Ask { ctl ask() -> Int }\n\
+fn load(n: Int) -> Int with Async = n\n\
+fn ask1(n: Int) -> Int with Ask = ask() + n\n\
+fn both<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> Int with e1 + e2 = f(1) + g(2)\n\
+fn main() -> Int with Async + Ask {\n  both(load, ask1).await\n}\n";
+  let (db, package, file) = single_file(source);
+  assert!(check(source).is_empty(), "{:?}", check(source));
+  let main = body_types_named(&db, package, file, "main");
+  assert!(
+    main
+      .call_conventions
+      .iter()
+      .any(|(_, c)| c.is_async && c.is_ctl && !c.enclosing),
+    "Async and ctl join to AsyncGen: {:?}",
+    main.call_conventions
+  );
+}
+
+#[test]
+fn method_effect_variables_instantiate_at_calls() {
+  // F9: a `ctl` closure fits a method's effect variable (the
+  // nested `with e` freshens like a plain function's).
+  let source = "\
+effect Ask { ctl ask() -> Int }\n\
+struct Box { v: Int }\n\
+fn Box::apply<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\n\
+fn incAsk(x: Int) -> Int with Ask = x + ask()\n\
+fn main() -> Int with Ask {\n  let b = Box { v: 1 }\n  b.apply(incAsk) + Box::apply(b, incAsk)\n}\n";
+  assert!(check(source).is_empty(), "{:?}", check(source));
+}
+
+#[test]
+fn namespace_member_calls_record_their_rows() {
+  // F22: `ns.member` calls record the member's row, including
+  // through a re-exported namespace.
+  let lib = "\
+export effect Ask { ctl ask() -> Int }\n\
+export fn getAsk() -> Int with Ask = ask() + 1\n\
+export fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {\n  let mut out: Array<B> = []\n  for x in xs { out.push(f(x)) }\n  out\n}\n";
+  let barrel = "export * from './lib.tg'\nexport * as libNs from './lib.tg'\n";
+  let main = "\
+import * as lib from './lib.tg'\n\
+import { libNs, Ask, ask } from './barrel.tg'\n\
+import { getAsk } from './lib.tg'\n\
+fn incAsk(x: Int) -> Int with Ask = x + ask()\n\
+fn go() -> Int with Ask {\n  handle lib.getAsk() { ask() => resume(1) } + handle libNs.getAsk() { ask() => resume(1) }\n}\n\
+fn go2() -> Array<Int> with Ask {\n  handle lib.mapEff([1], incAsk) { ask() => resume(1) }\n}\n";
+  let diagnostics = check_package(
+    &[("lib.tg", lib), ("barrel.tg", barrel), ("main.tg", main)],
+    "main.tg",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

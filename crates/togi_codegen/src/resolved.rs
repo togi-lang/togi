@@ -96,6 +96,34 @@ impl<'a> Emitter<'a> {
       .iter()
       .map(|(id, value)| (id.0, value.clone()))
       .collect();
+    self.call_conventions = types
+      .call_conventions
+      .iter()
+      .map(|(id, convention)| (id.0, *convention))
+      .collect();
+    self.value_conventions = types
+      .value_conventions
+      .iter()
+      .map(|(id, convention)| (id.0, *convention))
+      .collect();
+    // This body's slice of the module-wide variant plan (ADR-0007).
+    let item_index = u32::try_from(item.index()).unwrap_or(u32::MAX);
+    self.poly_targets = self
+      .plan_targets
+      .get(&item_index)
+      .cloned()
+      .unwrap_or_default();
+    self.local_fn_modes = self
+      .plan_local_modes
+      .get(&item_index)
+      .cloned()
+      .unwrap_or_default();
+    self.alias_init_modes = self
+      .plan_alias_inits
+      .iter()
+      .filter(|((owner, _), _)| *owner == item_index)
+      .map(|((_, expr), mode)| (*expr, *mode))
+      .collect();
     self.handle_effects = types
       .handle_effects
       .iter()

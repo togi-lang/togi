@@ -509,8 +509,21 @@ fn run_fixture_output_has_no_helper_functions() {
           .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
           .next()
           .unwrap_or("");
+        // Effect-polymorphic variants (`f$async`, `f$gen`,
+        // `f$asyncGen`, ADR-0007) are the declared function's own
+        // variants, not helpers.
+        let bare = ["$asyncGen", "$async", "$gen"]
+          .iter()
+          .find_map(|suffix| name.strip_suffix(suffix))
+          .unwrap_or(name);
+        let derived = bare.rsplit('$').next().is_some_and(|suffix| {
+          ["eq", "hash", "encode", "decode", "inspect", "default"].contains(&suffix)
+        });
         assert!(
-          declared.contains(name) || name.starts_with("_togi_ctl"),
+          declared.contains(name)
+            || declared.contains(bare)
+            || derived
+            || name.starts_with("_togi_ctl"),
           "{}: helper function `{name}` in output, but the source declares only {declared:?}\n{code}",
           path.display()
         );

@@ -1,0 +1,17 @@
+effect Ask {
+  ctl ask() -> Int
+}
+struct Box { v: Int }
+fn Box::apply<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)
+fn Box::get(self) -> Int with Ask = ask() + self.v
+let b = Box { v: 1 }
+console.log(b.apply(x => x + 1))
+console.log(Box::apply(b, x => x + 1))
+let g = b.apply
+console.log(g(x => x + 5))
+console.log(handle b.get() { ask() => resume(10) })
+fn viaMethodValue() -> Int with Ask {
+  let h = b.get
+  h()
+}
+console.log(handle viaMethodValue() { ask() => resume(20) })
