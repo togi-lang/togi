@@ -19,6 +19,7 @@
 
 pub mod infer;
 pub mod pkg_interface;
+pub mod retention;
 pub mod signatures;
 pub mod ty;
 
@@ -64,6 +65,7 @@ pub use crate::{
     with_write_root,
     write_root_error,
   },
+  retention::{RetentionSummary, builtin_method, fn_retention, imported_fn_retention},
   signatures::{
     AliasTarget,
     DeclKind,

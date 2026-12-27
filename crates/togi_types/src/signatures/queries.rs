@@ -350,7 +350,7 @@ fn default_field_types_of(
 
 /// `ty` with each generic parameter in `params` replaced by the
 /// matching entry of `args` (by name, falling back to position).
-fn substitute_type_params(ty: &Type, params: &[String], args: &[Type], depth: usize) -> Type {
+pub fn substitute_type_params(ty: &Type, params: &[String], args: &[Type], depth: usize) -> Type {
   if depth > 64 {
     return ty.clone();
   }

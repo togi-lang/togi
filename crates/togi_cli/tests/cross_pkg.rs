@@ -155,7 +155,7 @@ fn install_generic_dep(app: &Path) {
   let dts = fs::read_to_string(dep.join("dist/lib.d.ts"))
     .unwrap_or_else(|_| panic!("dep .d.ts missing: {}", dep.join("dist/lib.d.ts").display()));
   assert!(
-    dts.contains("@togi-interface") && dts.contains("@togi fn id"),
+    dts.contains("@togi-interface") && dts.contains("@togi #[retention(result: 0)] fn id"),
     "generic dep .d.ts must carry the @togi interface:\n{dts}"
   );
   write(

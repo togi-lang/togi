@@ -363,7 +363,10 @@ fn emits_methods_generics_and_tsdoc() {
     ),
     "{dts}"
   );
-  assert!(dts.contains("@togi fn swap"), "{dts}");
+  assert!(
+    dts.contains("@togi #[retention(kept: 0; result.x: 0.y; result.y: 0.x)] fn swap"),
+    "{dts}"
+  );
   assert!(
     dts.contains("export function Point$swap<T>(self: Point<T>): Point<T>;"),
     "{dts}"

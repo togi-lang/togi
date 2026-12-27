@@ -236,6 +236,7 @@ use helpers::{CapturedOpArg, EffectFrame, FnClauseCheck, FnClauseTracker, Propag
 pub use intrinsic_kind::IntrinsicCallKind;
 pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
+pub(crate) use queries::module_let_bindings;
 pub use queries::{fn_effect_row, fn_return_type, infer_body};
 pub use types::{BindingType, BodyTypes, IntrinsicCall, MethodCall, MethodValue, PropagateKind};
 pub use why::{

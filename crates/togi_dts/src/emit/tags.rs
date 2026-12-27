@@ -56,8 +56,11 @@ impl Ctx<'_> {
           format!(" with {}", row.display())
         };
         let generics = generics_str(&generics);
+        let retention =
+          togi_types::retention::interface_attribute(self.db, self.package, self.file, item.id)
+            .map_or_else(String::new, |attribute| format!("{attribute} "));
         Some(format!(
-          "fn {}{generics}({}) -> {ret}{with}",
+          "{retention}fn {}{generics}({}) -> {ret}{with}",
           item.name,
           params.join(", ")
         ))

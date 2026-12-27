@@ -189,6 +189,43 @@ fn togi_tag_keeps_every_derive_including_arbitrary() {
 }
 
 #[test]
+fn the_retention_summary_is_an_attribute_other_readers_skip() {
+  // ADR-0006/0028: what a call keeps and shares travels in the tag, and
+  // only when it says more than its absence does.
+  let dts = emit(
+    "export struct In { v: Int }\n\
+     export struct P { inner: In }\n\
+     export fn inner(p: P) -> In = p.inner\n\
+     export fn show(p: P) -> () with Js {\n  console.log(p)\n}\n\
+     export fn add(a: Int, b: Int) -> Int = a + b\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("/** @togi #[retention(result: 0.inner)] fn inner(p: P) -> In */"),
+    "{dts}"
+  );
+  assert!(
+    dts.contains("/** @togi fn show(p: P) -> () with Js */"),
+    "{dts}"
+  );
+  assert!(
+    dts.contains("/** @togi fn add(a: Int, b: Int) -> Int */"),
+    "{dts}"
+  );
+  // The interface reader does not know the attribute.
+  let interface = parse_togi_dts_interface(&dts).expect("the header");
+  let names: Vec<Option<&str>> = interface.items.iter().map(TogiDtsItem::name).collect();
+  assert_eq!(names, [
+    Some("In"),
+    Some("P"),
+    Some("inner"),
+    Some("show"),
+    Some("add")
+  ]);
+}
+
+#[test]
 fn emits_nothing_on_errors() {
   assert!(
     emit("export fn bad(x: Nope) -> Int = 1\n", &[]).is_none(),

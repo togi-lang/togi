@@ -402,6 +402,25 @@ pub fn bare_pkg_fn_type_with_origin(
   None
 }
 
+/// The `@togi fn …` tag body of `imported` from bare package
+/// `specifier`, attributes included, with its parameter count.
+pub(crate) fn bare_pkg_fn_tag(
+  db: &dyn Db,
+  package: Package,
+  specifier: &str,
+  imported: &str,
+) -> Option<(String, usize)> {
+  let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
+  let sig = fn_tag_signatures(&text)
+    .into_iter()
+    .find(|sig| fn_signature_name(sig).as_deref() == Some(imported))?;
+  let ty = parse_fn_signature(&sig, &format!("node_modules/{pkg}"))?;
+  let crate::ty::TypeData::Function { params, .. } = ty.data() else {
+    return None;
+  };
+  Some((sig, params.len()))
+}
+
 /// The module key a bare package's declarations are nominal under
 /// (`node_modules/<pkg>`, the same key [`parse_type`] uses for names
 /// inside the package's own `@togi` signatures).

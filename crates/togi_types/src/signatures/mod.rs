@@ -92,6 +92,7 @@ pub use types::{
   VariantSig,
 };
 
+pub(crate) use self::queries::substitute_type_params;
 use self::{
   effects::{dedup_issues, lower_decl_fields},
   types::{generic_map, owner_key},
