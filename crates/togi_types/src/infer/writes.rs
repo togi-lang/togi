@@ -205,6 +205,11 @@ pub fn write_root_error(root: &WriteRoot) -> Option<(&'static str, String)> {
       "inside a function because `{name}` is a top-level binding; return the new value, or share \
        the state through a `Ref::new(…)` cell and change it with `set`/`update`"
     ),
+    (Some(WriteCapture::Handler), _) => format!(
+      "inside a handler clause because `{name}` is declared outside the handler clause; return \
+       the new value, or share the state through a `Ref::new(…)` cell and change it with \
+       `set`/`update`"
+    ),
     (None, WriteRootKind::Let) =>
       format!("because `{name}` is not declared `mut`; declare it with `let mut`"),
     (None, WriteRootKind::SelfParam) =>

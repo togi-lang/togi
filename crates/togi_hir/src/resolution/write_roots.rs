@@ -70,7 +70,13 @@ impl Resolver<'_> {
       return;
     };
     let captured = if binding.closure_depth < self.closure_depth {
-      Some(WriteCapture::Closure)
+      Some(
+        self
+          .capture_boundaries
+          .last()
+          .copied()
+          .unwrap_or(WriteCapture::Closure),
+      )
     } else if binding.top_level && self.in_function {
       Some(WriteCapture::Function)
     } else {

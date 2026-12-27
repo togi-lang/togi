@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// Self-tail-call optimization: a tail-position self-call becomes a\n// `continue` of a synthetic `_tco: while (true)` loop, so deep tail\n// recursion runs in constant stack (200_000 iterations would overflow\n// V8 as ordinary calls).\n\nfn sum(n: Int, acc: Int) -> Int =\n  if n == 0 { acc } else { sum(n - 1, acc + n) }\n\nconsole.log(sum(200_000, 0))\n\n// Arguments evaluate simultaneously into temporaries first:\n// `fib(n - 1, b, a + b)` must read the old `a` for `a + b`.\nfn fib(n: Int, a: Int, b: Int) -> Int =\n  if n == 0 { a } else { fib(n - 1, b, a + b) }\n\nconsole.log(fib(20, 0, 1))\n\nfn gcd(a: Int, b: Int) -> Int =\n  if b == 0 { a } else { gcd(b, a % b) }\n\nconsole.log(gcd(1071, 462))\n\nfn matchCountdown(n: Int, acc: Int) -> Int = match n {\n  0 => acc\n  _ => matchCountdown(n - 1, acc + 1)\n}\n\nconsole.log(matchCountdown(200_000, 0))\n\nfn earlyReturn(n: Int, acc: Int) -> Int {\n  if n == 0 {\n    return acc\n  }\n  return earlyReturn(n - 1, acc + n)\n}\n\nconsole.log(earlyReturn(100_000, 0))\n\nstruct Counter { value: Int }\n\nfn Counter::countDown(self, n: Int) -> Int =\n  if n == 0 { self.value } else { self.countDown(n - 1) }\n\nlet counter = Counter { value: 7 }\nconsole.log(counter.countDown(200_000))\n\n// User `break`/`continue` still target the inner loop, never `_tco`.\nfn withInnerLoop(n: Int) -> Int {\n  let mut total = 0\n  for i in 0..3 {\n    if i == 1 {\n      continue\n    }\n    if i == 2 {\n      break\n    }\n    total = total + 1\n  }\n  if n == 0 { total } else { withInnerLoop(n - 1) }\n}\n\nconsole.log(withInnerLoop(100_000))\n\n// A local `fn` tail-calls itself the same way.\nfn outer() -> Int {\n  fn down(n: Int, acc: Int) -> Int =\n    if n == 0 { acc } else { down(n - 1, acc + 1) }\n  down(200_000, 0)\n}\n\nconsole.log(outer())\n\n// A parameter captured by a closure disables the optimization: the\n// stashed closure must keep reading the first call's `acc` (0), not\n// the value a loop-carried parameter would have reached (5).\nlet mut stash = () => 0\n\nfn captured(n: Int, acc: Int) -> Int {\n  let read = () => acc\n  if n == 5 {\n    stash = read\n  }\n  if n == 0 { acc } else { captured(n - 1, acc + 1) }\n}\n\nconsole.log(captured(5, 0))\nconsole.log(stash())\n\n// A self-call that is not in tail position stays an ordinary call:\n// the statements after it still run (a miscompiled `continue _tco`\n// would skip the `update` on every recursion).\nlet out: Ref<Array<Int>> = Ref::new([])\n\nfn countdown(n: Int) -> () {\n  if n > 0 {\n    countdown(n - 1)\n    out.update(xs => [...xs, n])\n    ()\n  }\n}\n\ncountdown(3)\nconsole.log(out.get())\n\n// Same, in a function that also has a true tail call (which enables\n// the `_tco` loop): the discarded call, the assignment after it, and\n// the `return 10` must all still happen.\nlet mut mixedLog = ''\n\nfn mixed(n: Int) -> Int {\n  if n > 100 { return mixed(n - 1) }\n  if n == 1 {\n    mixed(2)\n    mixedLog = mixedLog + 'after '\n    return 10\n  }\n  5\n}\n\nconsole.log(mixed(1))\nconsole.log('log=' + mixedLog)\n\n// A self-call inside a loop is not a tail call either: it runs once\n// per iteration instead of restarting the function.\nlet mut hits = 0\n\nfn looped(n: Int) -> Int {\n  if n == 0 { return 0 }\n  for i in 0..3 {\n    hits = hits + 1\n    if i == 0 {\n      looped(n - 1)\n    }\n  }\n  return looped(n - 1)\n}\n\nconsole.log(looped(2))\nconsole.log(hits)\n\n// A self-call as the very last statement of a `()` body is in tail\n// position (nothing runs after it), so it still loops in constant\n// stack.\nlet mut stmtSteps = 0\n\nfn stmtDown(n: Int) -> () {\n  if n == 0 { return }\n  stmtSteps = stmtSteps + 1\n  stmtDown(n - 1)\n}\n\nstmtDown(100_000)\nconsole.log(stmtSteps)\n"
+description: "// Self-tail-call optimization: a tail-position self-call becomes a\n// `continue` of a synthetic `_tco: while (true)` loop, so deep tail\n// recursion runs in constant stack (200_000 iterations would overflow\n// V8 as ordinary calls).\n\nfn sum(n: Int, acc: Int) -> Int =\n  if n == 0 { acc } else { sum(n - 1, acc + n) }\n\nconsole.log(sum(200_000, 0))\n\n// Arguments evaluate simultaneously into temporaries first:\n// `fib(n - 1, b, a + b)` must read the old `a` for `a + b`.\nfn fib(n: Int, a: Int, b: Int) -> Int =\n  if n == 0 { a } else { fib(n - 1, b, a + b) }\n\nconsole.log(fib(20, 0, 1))\n\nfn gcd(a: Int, b: Int) -> Int =\n  if b == 0 { a } else { gcd(b, a % b) }\n\nconsole.log(gcd(1071, 462))\n\nfn matchCountdown(n: Int, acc: Int) -> Int = match n {\n  0 => acc\n  _ => matchCountdown(n - 1, acc + 1)\n}\n\nconsole.log(matchCountdown(200_000, 0))\n\nfn earlyReturn(n: Int, acc: Int) -> Int {\n  if n == 0 {\n    return acc\n  }\n  return earlyReturn(n - 1, acc + n)\n}\n\nconsole.log(earlyReturn(100_000, 0))\n\nstruct Counter { value: Int }\n\nfn Counter::countDown(self, n: Int) -> Int =\n  if n == 0 { self.value } else { self.countDown(n - 1) }\n\nlet counter = Counter { value: 7 }\nconsole.log(counter.countDown(200_000))\n\n// User `break`/`continue` still target the inner loop, never `_tco`.\nfn withInnerLoop(n: Int) -> Int {\n  let mut total = 0\n  for i in 0..3 {\n    if i == 1 {\n      continue\n    }\n    if i == 2 {\n      break\n    }\n    total = total + 1\n  }\n  if n == 0 { total } else { withInnerLoop(n - 1) }\n}\n\nconsole.log(withInnerLoop(100_000))\n\n// A local `fn` tail-calls itself the same way.\nfn outer() -> Int {\n  fn down(n: Int, acc: Int) -> Int =\n    if n == 0 { acc } else { down(n - 1, acc + 1) }\n  down(200_000, 0)\n}\n\nconsole.log(outer())\n\n// A parameter captured by a closure disables the optimization: the\n// stashed closure must keep reading the first call's `acc` (0), not\n// the value a loop-carried parameter would have reached (5).\nlet stash = Ref::new(() => 0)\n\nfn captured(n: Int, acc: Int) -> Int {\n  let read = () => acc\n  if n == 5 {\n    stash.set(read)\n  }\n  if n == 0 { acc } else { captured(n - 1, acc + 1) }\n}\n\nconsole.log(captured(5, 0))\nconsole.log(stash.get()())\n\n// A self-call that is not in tail position stays an ordinary call:\n// the statements after it still run (a miscompiled `continue _tco`\n// would skip the `update` on every recursion).\nlet out: Ref<Array<Int>> = Ref::new([])\n\nfn countdown(n: Int) -> () {\n  if n > 0 {\n    countdown(n - 1)\n    out.update(xs => [...xs, n])\n    ()\n  }\n}\n\ncountdown(3)\nconsole.log(out.get())\n\n// Same, in a function that also has a true tail call (which enables\n// the `_tco` loop): the discarded call, the assignment after it, and\n// the `return 10` must all still happen.\nlet mixedLog = Ref::new('')\n\nfn mixed(n: Int) -> Int {\n  if n > 100 { return mixed(n - 1) }\n  if n == 1 {\n    mixed(2)\n    mixedLog.update(s => s + 'after ')\n    return 10\n  }\n  5\n}\n\nconsole.log(mixed(1))\nconsole.log('log=' + mixedLog.get())\n\n// A self-call inside a loop is not a tail call either: it runs once\n// per iteration instead of restarting the function.\nlet hits = Ref::new(0)\n\nfn looped(n: Int) -> Int {\n  if n == 0 { return 0 }\n  for i in 0..3 {\n    hits.update(h => h + 1)\n    if i == 0 {\n      looped(n - 1)\n    }\n  }\n  return looped(n - 1)\n}\n\nconsole.log(looped(2))\nconsole.log(hits.get())\n\n// A self-call as the very last statement of a `()` body is in tail\n// position (nothing runs after it), so it still loops in constant\n// stack.\nlet stmtSteps = Ref::new(0)\n\nfn stmtDown(n: Int) -> () {\n  if n == 0 { return }\n  stmtSteps.update(s => s + 1)\n  stmtDown(n - 1)\n}\n\nstmtDown(100_000)\nconsole.log(stmtSteps.get())\n"
 input_file: crates/togi_codegen/tests/fixtures/run/tail_calls.tg
 ---
 ## JavaScript
@@ -157,16 +157,17 @@ function outer() {
   return down(2e5, 0);
 }
 console.log(outer());
-let stash = () => 0;
+const stash = { value: () => 0 };
 function captured(n, acc) {
   const read = () => acc;
   if (n === 5) {
-    stash = read;
+    stash.value = read;
+    undefined;
   }
   return n === 0 ? acc : captured(n - 1, acc + 1);
 }
 console.log(captured(5, 0));
-console.log(stash());
+console.log(stash.value());
 const out = { value: [] };
 function countdown(n) {
   if (n > 0) {
@@ -178,7 +179,7 @@ function countdown(n) {
 }
 countdown(3);
 console.log([...out.value]);
-let mixedLog = '';
+const mixedLog = { value: '' };
 function mixed(n) {
   _tco: while (true) {
     if (n > 100) {
@@ -189,7 +190,8 @@ function mixed(n) {
     }
     if (n === 1) {
       mixed(2);
-      mixedLog = mixedLog + 'after ';
+      mixedLog.value = ((s) => s + 'after ')(mixedLog.value);
+      undefined;
       return 10;
     }
     return 5;
@@ -197,8 +199,8 @@ function mixed(n) {
   }
 }
 console.log(mixed(1));
-console.log('log=' + mixedLog);
-let hits = 0;
+console.log('log=' + mixedLog.value);
+const hits = { value: 0 };
 function looped(n) {
   _tco: while (true) {
     if (n === 0) {
@@ -207,7 +209,8 @@ function looped(n) {
     const _t20 = 3;
     for (let _t19 = 0; _t19 < _t20; _t19++) {
       const i = _t19;
-      hits = hits + 1;
+      hits.value = ((h) => h + 1)(hits.value);
+      undefined;
       if (i === 0) {
         looped(n - 1);
       }
@@ -220,14 +223,15 @@ function looped(n) {
   }
 }
 console.log(looped(2));
-console.log(hits);
-let stmtSteps = 0;
+console.log(hits.value);
+const stmtSteps = { value: 0 };
 function stmtDown(n) {
   _tco: while (true) {
     if (n === 0) {
       return;
     }
-    stmtSteps = stmtSteps + 1;
+    stmtSteps.value = ((s) => s + 1)(stmtSteps.value);
+    undefined;
     let _t22;
     _t22 = n - 1;
     n = _t22;
@@ -236,7 +240,7 @@ function stmtDown(n) {
   }
 }
 stmtDown(1e5);
-console.log(stmtSteps);
+console.log(stmtSteps.value);
 //# sourceMappingURL=tail_calls.js.map
 
 ## Node

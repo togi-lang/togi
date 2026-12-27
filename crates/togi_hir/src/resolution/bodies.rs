@@ -166,6 +166,7 @@ pub(super) fn resolve_with_root_ranges(
     depth: 0,
     depth_exceeded_reported: false,
     closure_depth: 0,
+    capture_boundaries: Vec::new(),
     in_function: matches!(item.get(tree), Some(Item::Function(_))),
     pattern_root: WriteRootKind::Pattern,
     write_roots: Vec::new(),
@@ -284,6 +285,9 @@ pub(super) struct Resolver<'a> {
   /// for this body (one report per body, not one per deep node).
   pub(super) depth_exceeded_reported: bool,
   pub(super) closure_depth: usize,
+  /// The closure or handler-clause boundaries enclosing the current
+  /// point, innermost last; parallel to `closure_depth`.
+  pub(super) capture_boundaries: Vec<crate::WriteCapture>,
   /// Whether the body belongs to a `fn`, not to top-level code.
   pub(super) in_function: bool,
   /// How the names of the pattern being bound are bound.

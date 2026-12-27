@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// Function capture (ADR-0008): `_` as a whole call argument turns\n// the call into a one-parameter closure over a fresh name.\nfn add(a: Int, b: Int) -> Int = a + b\nlet inc = add(1, _)\nconsole.log(inc(41))\n\nfn apply(f: fn(Int) -> Int, v: Int) -> Int = f(v)\nconsole.log(apply(add(1, _), 41))\n\n// The other arguments evaluate on each call (Gleam's desugaring):\n// `add(bump(), _)` calls `bump` per invocation, not once.\nlet mut calls = 0\nfn bump() -> Int {\n  calls = calls + 1\n  calls\n}\nlet plusBump = add(bump(), _)\nconsole.log(plusBump(0))\nconsole.log(plusBump(0))\n\n// Pipes place the value in the hole (not the first position) and\n// emit the plain call — no closure.\nfn join2(a: String, b: String) -> String = a + b\nconsole.log('x' |> join2('pre-', _))\nconsole.log(41 |> add(1, _))\nconsole.log(21 |> add(_, 21))\n\nstruct Point { x: Int, y: Int }\n\nfn Point::addX(self, dx: Int) -> Point = Point { x: self.x + dx, y: self.y }\n\nlet moved = Point { x: 1, y: 2 }.addX(_)\nconsole.log(JSON.stringify(moved(10)))\n\n// A named-argument hole captures a constructor's field.\nlet make = Point { x: _, y: 0 }\nconsole.log(JSON.stringify(make(5)))\n"
+description: "// Function capture (ADR-0008): `_` as a whole call argument turns\n// the call into a one-parameter closure over a fresh name.\nfn add(a: Int, b: Int) -> Int = a + b\nlet inc = add(1, _)\nconsole.log(inc(41))\n\nfn apply(f: fn(Int) -> Int, v: Int) -> Int = f(v)\nconsole.log(apply(add(1, _), 41))\n\n// The other arguments evaluate on each call (Gleam's desugaring):\n// `add(bump(), _)` calls `bump` per invocation, not once.\nlet calls = Ref::new(0)\nfn bump() -> Int {\n  calls.update(c => c + 1)\n  calls.get()\n}\nlet plusBump = add(bump(), _)\nconsole.log(plusBump(0))\nconsole.log(plusBump(0))\n\n// Pipes place the value in the hole (not the first position) and\n// emit the plain call — no closure.\nfn join2(a: String, b: String) -> String = a + b\nconsole.log('x' |> join2('pre-', _))\nconsole.log(41 |> add(1, _))\nconsole.log(21 |> add(_, 21))\n\nstruct Point { x: Int, y: Int }\n\nfn Point::addX(self, dx: Int) -> Point = Point { x: self.x + dx, y: self.y }\n\nlet moved = Point { x: 1, y: 2 }.addX(_)\nconsole.log(JSON.stringify(moved(10)))\n\n// A named-argument hole captures a constructor's field.\nlet make = Point { x: _, y: 0 }\nconsole.log(JSON.stringify(make(5)))\n"
 input_file: crates/togi_codegen/tests/fixtures/run/capture.tg
 ---
 ## JavaScript
@@ -14,10 +14,11 @@ function apply(f, v) {
   return f(v);
 }
 console.log(apply(($capture) => add(1, $capture), 41));
-let calls = 0;
+const calls = { value: 0 };
 function bump() {
-  calls = calls + 1;
-  return calls;
+  calls.value = ((c) => c + 1)(calls.value);
+  undefined;
+  return calls.value;
 }
 const plusBump = ($capture) => add(bump(), $capture);
 console.log(plusBump(0));

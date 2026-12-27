@@ -126,9 +126,14 @@ console.log(groups.get('a').unwrapOr([]).length)
 needs no `mut`, and writing a JavaScript object performs `Js`.
 
 A closure may read a `let mut` binding from an enclosing function
-or the module, but it cannot write to it (ADR-0006). The same holds
-for a `fn` and the fields, indexes and collections of a top-level
-`let mut`. Return the new value, or keep shared state in a `Ref<T>`.
+or the module, but it cannot write to it (ADR-0006): neither
+rebinding it (`count = 1`) nor writing through it (`count.items.push(1)`).
+The same holds for a `fn`, a method, a local `fn` and a handler
+clause writing to a `let mut` declared outside that body, at module
+level as well. Top-level statements of the module itself may write
+a top-level `let mut`, also inside top-level `if`, `for`, `while`
+and `match` blocks. Return the new value, or keep shared state in
+a `Ref<T>` and change it with `set`/`update`.
 
 ```togi error
 let mut count = 0

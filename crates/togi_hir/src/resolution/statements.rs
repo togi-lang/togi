@@ -188,10 +188,27 @@ impl Resolver<'_> {
               };
               self.diagnostics.push(diagnostic);
             } else if binding.closure_depth < self.closure_depth {
+              let message = if self.capture_boundaries.last() == Some(&crate::WriteCapture::Handler)
+              {
+                format!(
+                  "cannot assign to `{name}` inside a handler clause because it is a `let mut` binding declared outside the handler clause; return the new value, or share the state through a `Ref::new(…)` cell and change it with `set`/`update`"
+                )
+              } else {
+                format!(
+                  "cannot assign to `{name}` inside a closure because it is a `let mut` binding declared outside the closure; return the new value, or share the state through a `Ref::new(…)` cell and change it with `set`/`update` (for example, have the closure return the new value and assign it outside: `let inc = () => count + 1`)"
+                )
+              };
+              let diagnostic = Diagnostic::new(MUTABLE_CAPTURE_CODE, message, range);
+              let diagnostic = match binding.range {
+                Some(declared) => diagnostic.with_related("binding declared here", declared),
+                None => diagnostic,
+              };
+              self.diagnostics.push(diagnostic);
+            } else if binding.top_level && self.in_function {
               let diagnostic = Diagnostic::new(
                 MUTABLE_CAPTURE_CODE,
                 format!(
-                  "cannot assign to `{name}` inside a closure because it is a `let mut` binding declared outside the closure; return the new value, or keep the state outside the closure (for example, have the closure return the new value and assign it outside: `let inc = () => count + 1`)"
+                  "cannot assign to `{name}` inside a function because it is a top-level `let mut` binding; return the new value, or share the state through a `Ref::new(…)` cell and change it with `set`/`update`"
                 ),
                 range,
               );
@@ -249,6 +266,8 @@ impl Resolver<'_> {
         crate::HandlerClause::Operation { params, body, .. }
         | crate::HandlerClause::Return { params, body } => (params, *body),
       };
+      self.closure_depth += 1;
+      self.capture_boundaries.push(crate::WriteCapture::Handler);
       self.push_scope();
       for param in params {
         if let Some(ty) = param.ty {
@@ -258,6 +277,8 @@ impl Resolver<'_> {
       }
       self.expr(body);
       self.pop_scope();
+      self.capture_boundaries.pop();
+      self.closure_depth -= 1;
     }
   }
 }
@@ -303,6 +324,7 @@ impl Resolver<'_> {
       duplicate_param_diagnostics(params, ranges, self.expr_range(id), &mut self.diagnostics);
     }
     self.closure_depth += 1;
+    self.capture_boundaries.push(crate::WriteCapture::Closure);
     self.push_scope();
     let param_ranges = self.map.closure_param_ranges.get(index_of_expr(id));
     for (index, param) in params.iter().enumerate() {
@@ -314,6 +336,7 @@ impl Resolver<'_> {
     self.expr(body);
     self.fetch_handled = outer_fetch_handled;
     self.pop_scope();
+    self.capture_boundaries.pop();
     self.closure_depth -= 1;
   }
 }

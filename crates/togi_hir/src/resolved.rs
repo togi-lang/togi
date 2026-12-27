@@ -371,4 +371,6 @@ pub enum WriteCapture {
   Closure,
   /// The binding is a top-level `let` and the write is in a `fn`.
   Function,
+  /// The write is in a handler clause inside the binding's body.
+  Handler,
 }

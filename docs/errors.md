@@ -476,7 +476,7 @@ For a `let`, add `mut`. A parameter or a name in a pattern can also be declared 
 
 ### `togi/mutable-capture`
 
-A closure writes to a `let mut` binding declared outside it, or a `fn` writes through a top-level one. Return the new value, or share the state through a `Ref`.
+A closure, `fn`, method, local `fn` or handler clause writes to a `let mut` binding declared outside that body — rebinds it or writes through it — including a top-level one. Return the new value, or share the state through a `Ref`.
 
 <a id="togi-ambiguous-variant"></a>
 

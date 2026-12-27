@@ -301,12 +301,12 @@ fn repeat(message: String, n: Int) -> String with Log {
   let code = emit(
     "captured.tg",
     "\
-let mut stash = () => 0
+let stash = Ref::new(() => 0)
 
 fn captured(n: Int, acc: Int) -> Int {
   let read = () => acc
   if n == 5 {
-    stash = read
+    stash.set(read)
   }
   if n == 0 { acc } else { captured(n - 1, acc + 1) }
 }
@@ -355,12 +355,12 @@ fn countdown(n: Int) -> Unknown {
   let code = emit(
     "non_tail_stmt.tg",
     "\
-let mut log = ''\n\
+let log = Ref::new('')\n\
 fn mixed(n: Int) -> Int {\n\
   if n > 100 { return mixed(n - 1) }\n\
   if n == 1 {\n\
     mixed(2)\n\
-    log = log + 'after '\n\
+    log.update(s => s + 'after ')\n\
     return 10\n\
   }\n\
   5\n\
@@ -412,9 +412,9 @@ fn stmtDown(n: Int) -> () {\n\
 #[test]
 fn guard_side_effect_emitted_once_per_arm() {
   let source = "\
-let mut calls = 0\n\
+let calls = Ref::new(0)\n\
 fn probe(n: Int) -> Bool {\n\
-  calls = calls + 1\n\
+  calls.update(c => c + 1)\n\
   n > 0\n\
 }\n\
 fn classify(n: Int) -> String = match n {\n\
@@ -423,7 +423,7 @@ fn classify(n: Int) -> String = match n {\n\
   _ => 'other'\n\
 }\n\
 console.log(classify(5))\n\
-console.log(calls)\n";
+console.log(calls.get())\n";
   let (db, package, file) = source_file(Path::new("guard_once.tg"), source);
   let diagnostics = togi_types::module_diagnostics(&db, package, file);
   assert!(

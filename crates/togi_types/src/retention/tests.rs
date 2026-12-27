@@ -136,7 +136,7 @@ fn a_returned_container_keeps_what_is_stored_in_it() {
 #[test]
 fn a_store_outside_the_call_keeps() {
   check(
-    "let mut cache: Array<In> = []\nfn f(a: In) -> () {\n  cache = [a]\n}\n",
+    "let cache: Ref<Array<In>> = Ref::new([])\nfn f(a: In) -> () {\n  cache.set([a])\n}\n",
     "kept: 0",
   );
   check(
@@ -258,7 +258,7 @@ fn calls_use_the_summary_of_the_callee() {
     "result: 0.inner",
   );
   check(
-    "let mut cache: Array<In> = []\nfn keep(a: In) -> () {\n  cache = [a]\n}\n\
+    "let cache: Ref<Array<In>> = Ref::new([])\nfn keep(a: In) -> () {\n  cache.set([a])\n}\n\
      fn f(p: P, a: In) -> () {\n  keep(p.inner)\n}\n",
     "kept: 0",
   );

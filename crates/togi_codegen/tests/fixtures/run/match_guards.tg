@@ -21,10 +21,10 @@ console.log(describe(Square { size: 9 }))
 console.log(describe(Square { size: 2 }))
 console.log(describe(Empty))
 
-let mut calls = 0
+let calls = Ref::new(0)
 
 fn probe(n: Int) -> Bool {
-  calls = calls + 1
+  calls.update(c => c + 1)
   console.log('probe {n}')
   n > 0
 }
@@ -37,4 +37,4 @@ fn classify(n: Int) -> String = match n {
 
 console.log(classify(5))
 console.log(classify(-2))
-console.log('calls {calls}')
+console.log('calls', calls.get())

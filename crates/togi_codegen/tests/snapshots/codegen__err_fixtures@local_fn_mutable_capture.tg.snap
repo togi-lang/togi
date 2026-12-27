@@ -6,9 +6,10 @@ input_file: crates/togi_codegen/tests/fixtures/err/local_fn_mutable_capture.tg
 togi/mutable-capture
 
   × cannot assign to `count` inside a closure because it is a `let mut`
-  │ binding declared outside the closure; return the new value, or keep the
-  │ state outside the closure (for example, have the closure return the new
-  │ value and assign it outside: `let inc = () => count + 1`)
+  │ binding declared outside the closure; return the new value, or share the
+  │ state through a `Ref::new(…)` cell and change it with `set`/`update` (for
+  │ example, have the closure return the new value and assign it outside: `let
+  │ inc = () => count + 1`)
    ╭─[local_fn_mutable_capture.tg:6:5]
  3 │ fn demo() -> Int {
  4 │   let mut count = 0

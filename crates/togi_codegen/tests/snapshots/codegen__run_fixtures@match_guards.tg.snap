@@ -1,7 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-assertion_line: 205
-description: "// Guards fold into the arm condition with bindings replaced by their\n// access paths; a guard runs at most once per arm, and only when its\n// pattern matched.\n\nenum Shape {\n  Rect(width: Number, height: Number),\n  Square(size: Number),\n  Empty,\n}\n\nfn describe(shape: Shape) -> String = match shape {\n  Rect(width, height) if width > 10 && height > 2 => 'big rect {width}x{height}'\n  Rect(width, height) => 'rect {width}x{height}'\n  Square(size) if size > 3 => 'big square {size}'\n  _ => 'other'\n}\n\nconsole.log(describe(Rect(width: 20, height: 5)))\nconsole.log(describe(Rect(width: 4, height: 5)))\nconsole.log(describe(Square(size: 9)))\nconsole.log(describe(Square(size: 2)))\nconsole.log(describe(Empty))\n\nlet mut calls = 0\n\nfn probe(n: Int) -> Bool {\n  calls = calls + 1\n  console.log('probe {n}')\n  n > 0\n}\n\nfn classify(n: Int) -> String = match n {\n  99 if probe(99) => 'ninety-nine'\n  v if probe(v) => 'positive'\n  _ => 'other'\n}\n\nconsole.log(classify(5))\nconsole.log(classify(-2))\nconsole.log('calls {calls}')\n"
+description: "// Guards fold into the arm condition with bindings replaced by their\n// access paths; a guard runs at most once per arm, and only when its\n// pattern matched.\n\nenum Shape {\n  Rect { width: Number, height: Number },\n  Square { size: Number },\n  Empty,\n}\n\nfn describe(shape: Shape) -> String = match shape {\n  Rect { width, height } if width > 10 && height > 2 => 'big rect {width}x{height}'\n  Rect { width, height } => 'rect {width}x{height}'\n  Square { size } if size > 3 => 'big square {size}'\n  _ => 'other'\n}\n\nconsole.log(describe(Rect { width: 20, height: 5 }))\nconsole.log(describe(Rect { width: 4, height: 5 }))\nconsole.log(describe(Square { size: 9 }))\nconsole.log(describe(Square { size: 2 }))\nconsole.log(describe(Empty))\n\nlet calls = Ref::new(0)\n\nfn probe(n: Int) -> Bool {\n  calls.update(c => c + 1)\n  console.log('probe {n}')\n  n > 0\n}\n\nfn classify(n: Int) -> String = match n {\n  99 if probe(99) => 'ninety-nine'\n  v if probe(v) => 'positive'\n  _ => 'other'\n}\n\nconsole.log(classify(5))\nconsole.log(classify(-2))\nconsole.log('calls', calls.get())\n"
 input_file: crates/togi_codegen/tests/fixtures/run/match_guards.tg
 ---
 ## JavaScript
@@ -41,9 +40,10 @@ console.log(describe({
   size: 2
 }));
 console.log(describe('Empty'));
-let calls = 0;
+const calls = { value: 0 };
 function probe(n) {
-  calls = calls + 1;
+  calls.value = ((c) => c + 1)(calls.value);
+  undefined;
   console.log(`probe ${n}`);
   return n > 0;
 }
@@ -59,7 +59,7 @@ function classify(n) {
 }
 console.log(classify(5));
 console.log(classify(-2));
-console.log(`calls ${calls}`);
+console.log('calls', calls.value);
 //# sourceMappingURL=match_guards.js.map
 
 ## Node

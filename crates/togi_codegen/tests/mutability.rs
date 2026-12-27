@@ -195,6 +195,80 @@ fn a_closure_reads_but_does_not_write_an_outer_mut() {
 }
 
 #[test]
+fn a_fn_method_local_fn_closure_or_handler_cannot_write_a_module_mut() {
+  // Rebinding and writes through the binding, from every other body.
+  for source in [
+    "let mut n = 0\nfn f() {\n  n = 1\n}\n",
+    "let mut n = 0\nfn f() {\n  n += 1\n}\n",
+    "let mut xs = [1]\nfn f() {\n  xs.push(1)\n}\n",
+    "let mut xs = [1]\nfn f() {\n  xs[0] = 2\n}\n",
+    "let mut c = Cart { items: [], rows: [], n: 0 }\nfn f() {\n  c.n = 1\n}\n",
+    "let mut n = 0\nfn Cart::bump(self) {\n  n = 1\n}\n",
+    "let mut xs = [1]\nfn Cart::bump(self) {\n  xs.push(1)\n}\n",
+    "let mut n = 0\nfn outer() -> Int {\n  fn bump() -> Int {\n    n = 1\n    n\n  }\n  bump()\n}\n",
+    "let mut n = 0\nfn outer() -> Int {\n  fn bump() -> Int {\n    n\n  }\n  let mut xs = [1]\n  fn pushIt() {\n    xs.push(2)\n  }\n  pushIt()\n  bump()\n}\n",
+  ] {
+    let diagnostic = rejects(source, MUTABLE_CAPTURE_CODE);
+    assert!(diagnostic.message().contains("Ref::new"), "{diagnostic:?}");
+  }
+  // A closure's rebinding help is its own (keep the state outside).
+  let diagnostic = rejects(
+    "let mut n = 0\nlet inc = () => {\n  n = 1\n}\n",
+    MUTABLE_CAPTURE_CODE,
+  );
+  assert!(
+    diagnostic.message().contains("inside a closure"),
+    "{diagnostic:?}"
+  );
+  // Handler clauses are their own body too, in a `fn` and at top level.
+  for source in [
+    "effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     fn f() -> String {\n  let mut n = 0\n  handle work() {\n    log(m) => {\n      n = 1\n      m\n    }\n  }\n}\n",
+    "let mut n = 0\n\
+     effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     fn f() -> String = handle work() {\n  log(m) => {\n    n = 1\n    m\n  }\n}\n",
+    "effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     let mut xs = [1]\n\
+     console.log(handle work() {\n  log(m) => {\n    xs.push(2)\n    m\n  }\n})\n",
+    "effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     let mut c = Cart { items: [], rows: [], n: 0 }\n\
+     console.log(handle work() {\n  log(m) => {\n    c.n = 1\n    m\n  }\n})\n",
+  ] {
+    let diagnostic = rejects(source, MUTABLE_CAPTURE_CODE);
+    assert!(
+      diagnostic.message().contains("handler clause") && diagnostic.message().contains("Ref::new"),
+      "{diagnostic:?}"
+    );
+  }
+  // Reading a module `let mut` anywhere, and writing shared state
+  // through a `Ref`, stay legal.
+  accepts("let mut n = 0\nfn f() -> Int = n\n");
+  accepts("let count = Ref::new(0)\nfn inc() {\n  count.set(1)\n}\n");
+  accepts(
+    "effect Log { fn log(message: String) -> String }\n\
+     fn work() -> String with Log = log('x')\n\
+     fn f() -> String = handle work() {\n  log(m) => {\n    let mut local = [1]\n    local.push(2)\n    m\n  }\n}\n",
+  );
+}
+
+#[test]
+fn top_level_statements_may_write_a_module_mut() {
+  accepts("let mut n = 0\nn = 1\nn += 1\n");
+  accepts("let mut xs = [1]\nxs.push(2)\nxs[0] = 3\n");
+  accepts("let mut n = 0\nif n == 0 {\n  n = 1\n}\n");
+  accepts("let mut xs = [1]\nif xs.length == 1 {\n  xs.push(2)\n}\n");
+  accepts("let mut n = 0\nfor i in 0..3 {\n  n += i\n}\n");
+  accepts("let mut xs = [1]\nfor i in 0..3 {\n  xs.push(i)\n}\n");
+  accepts("let mut n = 0\nwhile n < 3 {\n  n += 1\n}\n");
+  accepts("let mut n = 0\nmatch n {\n  _ => {\n    n = 1\n  }\n}\n");
+  accepts("let mut xs = [1]\nmatch xs.length {\n  _ => {\n    xs.push(2)\n  }\n}\n");
+}
+
+#[test]
 fn reference_types_need_no_mut() {
   accepts(
     "fn f() -> Int {\n  let r = Ref::new(1)\n  let g = () => r.set(2)\n  g()\n  r.get()\n}\n",

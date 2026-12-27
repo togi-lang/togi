@@ -9,10 +9,10 @@ console.log(apply(add(1, _), 41))
 
 // The other arguments evaluate on each call (Gleam's desugaring):
 // `add(bump(), _)` calls `bump` per invocation, not once.
-let mut calls = 0
+let calls = Ref::new(0)
 fn bump() -> Int {
-  calls = calls + 1
-  calls
+  calls.update(c => c + 1)
+  calls.get()
 }
 let plusBump = add(bump(), _)
 console.log(plusBump(0))
