@@ -30,7 +30,7 @@ use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, Expr, ExprId, JsxAttribute, JsxTag};
 use togi_types::TypeData;
 
-use crate::emitter::{Emitter, is_valid_ident, span_of};
+use crate::emitter::{Emitter, span_of};
 
 /// The local name for a JSX runtime helper: the conventional `_jsx` /
 /// `_jsxs` / `_Fragment` spelling, suffixed (`_jsx$1`, …) when a user
@@ -369,11 +369,7 @@ impl<'a> Emitter<'a> {
             key_expr = Some(value);
             continue;
           }
-          let property_key = if is_valid_ident(key) {
-            PropertyKey::new_static_identifier(attr_span, self.ident(key), &self.builder)
-          } else {
-            PropertyKey::new_static_string_literal(attr_span, self.alloc(key), None, &self.builder)
-          };
+          let property_key = self.object_property_key(attr_span, key);
           properties.push(ObjectPropertyKind::ObjectProperty(
             oxc_ast::ast::ObjectProperty::boxed(
               attr_span,

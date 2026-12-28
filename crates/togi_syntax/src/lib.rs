@@ -29,6 +29,7 @@ pub use crate::{
     FixSafety,
     SyntaxDiagnostic,
     TextEdit,
+    WindowedSource,
     error_code_url,
     escape_terminal_controls,
     help_text,
@@ -108,22 +109,31 @@ pub fn parse(source: &str, file_kind: FileKind) -> Parse {
     events,
     diagnostics,
     trivia,
-    mut fixes,
+    fixes,
   } = parser.finish();
   let mut sink = LosslessTreeSink::<TogiLanguage, TogiSyntaxFactory>::new(source, &trivia);
   process(&mut sink, events, diagnostics);
   let (root, diagnostics) = sink.finish();
   let diagnostics = suppress_cascades(source, &root, diagnostics);
+  // Fixes keyed by span (in parser order): a per-diagnostic linear scan
+  // over every fix is quadratic on error-heavy files.
+  let mut fixes_by_span: std::collections::BTreeMap<(u32, u32), std::collections::VecDeque<Fix>> =
+    std::collections::BTreeMap::new();
+  for (range, fix) in fixes {
+    fixes_by_span
+      .entry((u32::from(range.start()), u32::from(range.end())))
+      .or_default()
+      .push_back(fix);
+  }
   let diagnostics = diagnostics
     .into_iter()
     .map(|diagnostic| {
-      let mut diagnostic_fixes = Vec::new();
-      if let Some(position) = fixes
-        .iter()
-        .position(|(range, _)| Some(*range) == diagnostic.span())
-      {
-        diagnostic_fixes.push(fixes.remove(position).1);
-      }
+      let diagnostic_fixes: Vec<Fix> = diagnostic
+        .span()
+        .and_then(|span| fixes_by_span.get_mut(&(u32::from(span.start()), u32::from(span.end()))))
+        .and_then(std::collections::VecDeque::pop_front)
+        .into_iter()
+        .collect();
       SyntaxDiagnostic::new(diagnostic, diagnostic_fixes)
     })
     .collect();
@@ -178,13 +188,59 @@ fn suppress_cascades(
     .filter(|node| CASCADE_BOUNDARIES.contains(&node.kind()))
     .map(|node| node.text_range_with_trivia())
     .collect();
+  // Line starts for O(log n) line lookups (a rescan from offset 0 per
+  // diagnostic is quadratic on error-heavy files).
+  let mut line_starts: Vec<u32> = vec![0];
+  for (index, byte) in source.bytes().enumerate() {
+    if byte == b'\n' {
+      line_starts.push(u32::try_from(index + 1).unwrap_or(u32::MAX));
+    }
+  }
   let line_of = |offset: u32| -> u32 {
-    let end = (offset as usize).min(source.len());
-    u32::try_from(source[.. end].bytes().filter(|&byte| byte == b'\n').count()).unwrap_or(u32::MAX)
+    u32::try_from(
+      line_starts
+        .partition_point(|start| *start <= offset)
+        .saturating_sub(1),
+    )
+    .unwrap_or(u32::MAX)
   };
+  // The smallest boundary containing each diagnostic, by a stack sweep
+  // in start order over the preorder boundary list (a linear scan over
+  // every boundary per diagnostic is likewise quadratic): boundaries
+  // are tree ranges, so the stack top at a diagnostic is its deepest
+  // containing boundary.
+  let mut groups: Vec<(u32, u32)> = vec![(u32::MAX, 0); diagnostics.len()];
+  {
+    let mut order: Vec<(TextSize, usize)> = diagnostics
+      .iter()
+      .enumerate()
+      .filter_map(|(index, diagnostic)| diagnostic.span().map(|span| (span.start(), index)))
+      .collect();
+    order.sort_unstable();
+    let mut stack: Vec<TextRange> = Vec::new();
+    let mut next_boundary = 0_usize;
+    for (start, index) in order {
+      while next_boundary < boundaries.len() && boundaries[next_boundary].start() <= start {
+        stack.push(boundaries[next_boundary]);
+        next_boundary += 1;
+      }
+      while stack
+        .last()
+        .is_some_and(|boundary| boundary.end() < diagnostics[index].span().expect("spanned").end())
+      {
+        stack.pop();
+      }
+      if let Some(boundary) = stack.last() {
+        let span = diagnostics[index].span().expect("spanned");
+        if span.start() >= boundary.start() && span.end() <= boundary.end() {
+          groups[index] = (u32::from(boundary.start()), u32::from(boundary.end()));
+        }
+      }
+    }
+  }
   let mut seen: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
   let mut kept = Vec::new();
-  for diagnostic in diagnostics {
+  for (index, diagnostic) in diagnostics.into_iter().enumerate() {
     let Some(range) = diagnostic.span() else {
       kept.push(diagnostic);
       continue;
@@ -193,14 +249,7 @@ fn suppress_cascades(
     let is_habit = diagnostics::HABIT_CODES
       .iter()
       .any(|(prefix, _)| message.starts_with(prefix));
-    // The smallest boundary containing the diagnostic, if any.
-    let group = boundaries
-      .iter()
-      .filter(|boundary| range.start() >= boundary.start() && range.end() <= boundary.end())
-      .min_by_key(|boundary| u32::from(boundary.end()) - u32::from(boundary.start()))
-      .map_or((u32::MAX, 0), |boundary| {
-        (u32::from(boundary.start()), u32::from(boundary.end()))
-      });
+    let group = groups[index];
     let line = line_of(u32::from(range.start()));
     let key = (group.0, group.1, line);
     if !is_habit && seen.contains(&key) {

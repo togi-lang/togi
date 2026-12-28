@@ -4,7 +4,6 @@ use oxc_ast::ast::{
   ArrowFunctionBody,
   Expression,
   ObjectPropertyKind,
-  PropertyKey,
   SpreadElement,
   Statement,
   TemplateElement,
@@ -117,13 +116,11 @@ impl<'a> Emitter<'a> {
       // `Holder { xs: s_arr }` never aliases `s_arr`.
       let clone_kind = self.collection_clone_kind(body, *value_id);
       let value = self.maybe_clone_collection(body, field_span, *value_id, lowered);
-      let shorthand = clone_kind.is_none()
+      // A computed `['__proto__']` key cannot be shorthand.
+      let shorthand = key != "__proto__"
+        && clone_kind.is_none()
         && matches!(body.exprs.get(value_id.index()), Some(Expr::Name(name)) if *name == *key && self.lookup(name) == *key && self.ctor_of_expr(*value_id).is_none() && self.guard_path_expr(field_span, name).is_none());
-      let key = if is_valid_ident(key) {
-        PropertyKey::new_static_identifier(field_span, self.ident(key), &self.builder)
-      } else {
-        PropertyKey::new_static_string_literal(field_span, self.alloc(key), None, &self.builder)
-      };
+      let key = self.object_property_key(field_span, key);
       let property =
         oxc_ast::ast::ObjectProperty::boxed(field_span, key, value, shorthand, &self.builder);
       properties.push(ObjectPropertyKind::ObjectProperty(property));
@@ -349,11 +346,7 @@ impl<'a> Emitter<'a> {
     key: &str,
     value: Expression<'a>,
   ) -> ObjectPropertyKind<'a> {
-    let property_key = if is_valid_ident(key) {
-      PropertyKey::new_static_identifier(span, self.ident(key), &self.builder)
-    } else {
-      PropertyKey::new_static_string_literal(span, self.alloc(key), None, &self.builder)
-    };
+    let property_key = self.object_property_key(span, key);
     ObjectPropertyKind::ObjectProperty(oxc_ast::ast::ObjectProperty::boxed(
       span,
       property_key,

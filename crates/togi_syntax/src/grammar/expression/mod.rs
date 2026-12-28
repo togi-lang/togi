@@ -72,9 +72,11 @@ pub(super) fn sub_range(range: TextRange, start: usize, end: usize) -> TextRange
     range.start() + TextSize::try_from(end).expect("token offsets fit in TextSize"),
   )
 }
-/// Edits escaping every unescaped `'` in `text`, whose source range is `base`:
-/// a foreign string converted to a togi `'…'` string must not gain a bare
-/// quote from its own contents (`"it's"` would otherwise end early).
+/// Edits escaping every unescaped `'` and `{` in `text`, whose source
+/// range is `base`: a foreign string converted to a togi `'…'` string
+/// must not gain a bare quote from its own contents (`"it's"` would
+/// otherwise end early), nor an interpolation (`"literal {name}"`
+/// converted by swapping only the quotes would interpolate `name`).
 pub(super) fn escape_single_quotes(text: &str, base: TextRange) -> Vec<TextEdit> {
   let mut edits = Vec::new();
   let mut escaped = false;
@@ -83,11 +85,11 @@ pub(super) fn escape_single_quotes(text: &str, base: TextRange) -> Vec<TextEdit>
       escaped = false;
     } else if character == '\\' {
       escaped = true;
-    } else if character == '\'' {
+    } else if character == '\'' || character == '{' {
       let at = sub_range(base, index, index + 1);
       edits.push(TextEdit {
         range: at,
-        replacement: "\\'".to_owned(),
+        replacement: format!("\\{character}"),
       });
     }
   }

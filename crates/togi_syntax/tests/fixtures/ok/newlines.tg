@@ -12,8 +12,9 @@ fn arguments(a, b) = f(
   b,
 )
 
-// A line starting with `-` starts a new statement: this block holds two.
+// A line starting with `-` starts a new statement: this block holds a
+// `let` and the block value `-1`.
 fn twoStatements(x) {
-  x
+  let discarded = x
   -1
 }

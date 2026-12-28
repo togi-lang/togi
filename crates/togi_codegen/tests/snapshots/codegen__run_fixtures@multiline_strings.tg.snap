@@ -1,0 +1,23 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "let escaped = '''\n    first\\n    x\n    '''\nconsole.log(JSON.stringify(escaped))\n"
+input_file: crates/togi_codegen/tests/fixtures/run/multiline_strings.tg
+---
+## JavaScript
+
+const escaped = 'first\n    x';
+console.log(JSON.stringify(escaped));
+//# sourceMappingURL=multiline_strings.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+"first\n    x"
+```
+
+stderr:
+```
+```

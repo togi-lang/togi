@@ -43,7 +43,6 @@ pub(super) fn suppressed_ranges(parsed: &togi_db::ParsedFile) -> Vec<TextRange> 
     TOGI_BOGUS_STATEMENT,
     TOGI_BOGUS_TYPE,
   ];
-  let overlaps = |a: TextRange, b: TextRange| a.start() <= b.end() && b.start() <= a.end();
   let mut ranges: Vec<TextRange> = root
     .descendants()
     .filter(|node| {
@@ -51,20 +50,69 @@ pub(super) fn suppressed_ranges(parsed: &togi_db::ParsedFile) -> Vec<TextRange> 
     })
     .map(|node| node.text_range_with_trivia())
     .collect();
-  let syntax_ranges: Vec<TextRange> = parsed
+  let bogus_max = sorted_range_max_ends(&mut ranges);
+  let bogus_len = ranges.len();
+  let mut syntax_ranges: Vec<TextRange> = parsed
     .diagnostics()
     .iter()
     .filter_map(Diagnostic::range)
     .collect();
+  let syntax_max = sorted_range_max_ends(&mut syntax_ranges);
+  // Item ranges pushed below are in source order, so their prefix
+  // maxima grow incrementally and stay valid for later items.
+  let mut pushed: Vec<TextRange> = Vec::new();
+  let mut pushed_max: Vec<TextSize> = Vec::new();
   for item in collect_items_from_root(&root) {
     let range = item.range();
-    if syntax_ranges.iter().any(|syntax| overlaps(range, *syntax))
-      || ranges.iter().any(|bogus| overlaps(range, *bogus))
+    if overlaps_any(&syntax_ranges, &syntax_max, range)
+      || overlaps_any(&ranges[.. bogus_len], &bogus_max, range)
+      || overlaps_any(&pushed, &pushed_max, range)
     {
       ranges.push(range);
+      let max_end = pushed_max
+        .last()
+        .copied()
+        .unwrap_or_else(|| range.start())
+        .max(range.end());
+      pushed.push(range);
+      pushed_max.push(max_end);
     }
   }
   ranges
+}
+
+/// Sorts `ranges` by start and returns, per range, the largest end at
+/// or before it, so overlap queries binary-search instead of scanning
+/// (a scan per item/diagnostic is quadratic on error-heavy files).
+fn sorted_range_max_ends(ranges: &mut [TextRange]) -> Vec<TextSize> {
+  ranges.sort_by_key(|range| range.start());
+  let mut maxima = Vec::with_capacity(ranges.len());
+  let mut largest: Option<TextSize> = None;
+  for range in ranges.iter() {
+    largest = Some(largest.unwrap_or_else(|| range.end()).max(range.end()));
+    maxima.push(largest.expect("just set"));
+  }
+  maxima
+}
+
+/// Whether any range in the sorted index overlaps `range`.
+fn overlaps_any(sorted: &[TextRange], maxima: &[TextSize], range: TextRange) -> bool {
+  let count = sorted.partition_point(|candidate| candidate.start() <= range.end());
+  count > 0 && maxima[count - 1] >= range.start()
+}
+
+/// Whether the tree sink truncated this file's tree at its depth cap
+/// (the parser's own nesting bail builds a complete tree, but a deep
+/// postfix chain — calls, members — is iterative in the parser and
+/// only the sink's cap stops it, leaving list slots empty that the
+/// generated list accessors panic on). Lowering stops on such a file:
+/// the depth diagnostic already stands and emission is refused.
+pub(super) fn depth_truncated(diagnostics: &[Diagnostic]) -> bool {
+  diagnostics.iter().any(|diagnostic| {
+    diagnostic
+      .message()
+      .contains("Syntax nesting exceeds maximum depth of 3072")
+  })
 }
 
 /// Every diagnostic for a file, from every stage, in source order: syntax
@@ -75,16 +123,27 @@ pub fn module_diagnostics(db: &dyn Db, package: Package, file: SourceFile) -> Ve
   let mut diagnostics = Vec::new();
   let parsed = togi_db::parse(db, file);
   diagnostics.extend(parsed.diagnostics().iter().cloned());
+  if depth_truncated(&diagnostics) {
+    // The tree is truncated at the sink's depth cap (see
+    // `depth_truncated`): report the depth error and stop at that node
+    // instead of lowering, resolving or interpolating a tree whose
+    // list slots are missing.
+    diagnostics.sort_by_key(|diagnostic| {
+      diagnostic
+        .range()
+        .map_or(0, |range| u32::from(range.start()))
+    });
+    return diagnostics;
+  }
   // Cascade reduction (ADR-0008): a semantic diagnostic inside an item
   // whose parse failed, or inside a bogus node, repeats the parse error in
   // other words — suppress it. The parse diagnostic itself stands.
-  let suppress_ranges = suppressed_ranges(&parsed);
+  let mut suppress_ranges = suppressed_ranges(&parsed);
+  let suppress_max = sorted_range_max_ends(&mut suppress_ranges);
   let keep = |diagnostic: &Diagnostic, out: &mut Vec<Diagnostic>| {
-    let suppressed = diagnostic.range().is_some_and(|range| {
-      suppress_ranges
-        .iter()
-        .any(|suppressed| range.start() <= suppressed.end() && suppressed.start() <= range.end())
-    });
+    let suppressed = diagnostic
+      .range()
+      .is_some_and(|range| overlaps_any(&suppress_ranges, &suppress_max, range));
     if !suppressed {
       out.push(diagnostic.clone());
     }
@@ -205,7 +264,14 @@ pub(super) fn failed_interpolations(
     }
     let single_line = head.kind() == TOGI_STRING_HEAD;
     let string_range = template.range();
-    let element_list = template.elements();
+    // Not the infallible `elements()` accessor: a depth-truncated
+    // template has no element-list slot and the accessor panics.
+    let element_list: Vec<togi_syntax::TogiTemplateElement> = template
+      .syntax()
+      .children()
+      .find(|child| child.kind() == togi_syntax::TogiSyntaxKind::TOGI_TEMPLATE_ELEMENT_LIST)
+      .and_then(togi_syntax::TogiTemplateElementList::cast)
+      .map_or_else(Vec::new, |list| (&list).into_iter().collect());
     let mut elements = Vec::new();
     for element in &element_list {
       elements.push(element);

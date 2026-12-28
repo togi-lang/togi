@@ -1,0 +1,6 @@
+let a = 0123n
+let b = 0_0n
+console.log(a)
+console.log(b)
+console.log(0x00FFn)
+console.log(0123n)

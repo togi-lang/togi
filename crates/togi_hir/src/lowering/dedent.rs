@@ -10,37 +10,26 @@
 /// first line is exempt when the opening `'''` is not followed by a line
 /// break (there its text starts on the opening line itself).
 pub(super) fn dedent_quasis(quasis: &[String]) -> (Vec<String>, Vec<(usize, usize)>) {
+  // Line breaks are `\n` in the value: a source CRLF (or lone CR) becomes
+  // one `\n` item. Positions stay those of the source text, so errors
+  // point at the right line.
   let mut items: Vec<DedentItem> = Vec::new();
   for (index, quasi) in quasis.iter().enumerate() {
     if index > 0 {
       items.push(DedentItem::Expr(index));
     }
     for (position, character) in quasi.char_indices() {
-      items.push(DedentItem::Ch(index, position, character));
+      match character {
+        '\r' if quasi[position + 1 ..].starts_with('\n') => {},
+        '\r' => items.push(DedentItem::Ch(index, position, '\n')),
+        _ => items.push(DedentItem::Ch(index, position, character)),
+      }
     }
   }
   let mut removed = vec![false; items.len()];
-  let char_item = |items: &[DedentItem], quasi: usize, position: usize| {
-    items
-      .iter()
-      .position(|item| matches!(item, DedentItem::Ch(q, p, _) if *q == quasi && *p == position))
-  };
-  let mut stripped_opening = false;
-  if let Some(first) = quasis.first() {
-    if first.starts_with("\r\n") {
-      stripped_opening = true;
-      if let Some(at) = char_item(&items, 0, 0) {
-        removed[at] = true;
-      }
-      if let Some(at) = char_item(&items, 0, 1) {
-        removed[at] = true;
-      }
-    } else if first.starts_with('\n') || first.starts_with('\r') {
-      stripped_opening = true;
-      if let Some(at) = char_item(&items, 0, 0) {
-        removed[at] = true;
-      }
-    }
+  let stripped_opening = matches!(items.first(), Some(DedentItem::Ch(0, _, '\n')));
+  if stripped_opening {
+    removed[0] = true;
   }
   let indent = closing_indentation(&items, &mut removed);
   let errors = dedent_lines(&items, &mut removed, &indent, stripped_opening);
@@ -127,14 +116,7 @@ pub(super) fn dedent_lines(
     if line_number == 0 && !stripped_opening {
       continue;
     }
-    let mut content: &[usize] = line;
-    // A `\r` before the line break belongs to the break, not the line.
-    if content
-      .last()
-      .is_some_and(|&at| matches!(items[at], DedentItem::Ch(_, _, '\r')))
-    {
-      content = &content[.. content.len() - 1];
-    }
+    let content: &[usize] = line;
     if content.is_empty() {
       continue;
     }
@@ -178,4 +160,22 @@ pub(super) fn dedent_lines(
     }
   }
   errors
+}
+
+#[cfg(test)]
+mod tests {
+  use super::dedent_quasis;
+
+  #[test]
+  fn errors_point_into_the_source_text_under_crlf() {
+    for source in ["\n  a\nbad\n  ", "\r\n  a\r\nbad\r\n  ", "\r  a\rbad\r  "] {
+      let (values, errors) = dedent_quasis(&[source.to_owned()]);
+      assert_eq!(values, ["a\nbad"]);
+      assert_eq!(
+        errors,
+        [(0, source.find("bad").expect("bad"))],
+        "{source:?}"
+      );
+    }
+  }
 }

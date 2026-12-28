@@ -71,6 +71,7 @@ const UNFIXABLE: &[&str] = &[
   "habit_optional_chain.tg",
   "habit_template_brace.tg",
   "habit_leading_operator.tg",
+  "habit_leading_operator_last.tg",
   "habit_return_newline.tg",
   "habit_nullish.tg",
   "habit_switch.tg",
@@ -148,6 +149,28 @@ fn applying_every_fix_yields_a_clean_parse() {
         .collect::<String>()
     );
   }
+}
+
+/// Q-2: the double-quote fix must escape literal braces, or the
+/// converted single-quoted string would interpolate `{name}`.
+#[test]
+fn double_quote_fix_escapes_braces() {
+  let source = "let a = \"literal {name} here\"\n";
+  let parsed = parse(source, FileKind::Tg);
+  let edits: Vec<(TextRange, String)> = parsed
+    .diagnostics()
+    .iter()
+    .flat_map(|diagnostic| diagnostic.fixes().iter())
+    .flat_map(|fix| fix.edits.iter())
+    .map(|edit| (edit.range, edit.replacement.clone()))
+    .collect();
+  let fixed = apply_all_fixes(source, &edits);
+  assert_eq!(fixed, "let a = 'literal \\{name} here'\n");
+  let reparsed = parse(&fixed, FileKind::Tg);
+  assert!(
+    !reparsed.has_errors(),
+    "fixed text must parse cleanly: {fixed}"
+  );
 }
 
 /// A missing `}` in the first function must not cascade: the items after it

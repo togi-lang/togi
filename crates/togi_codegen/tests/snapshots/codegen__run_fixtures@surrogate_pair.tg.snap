@@ -1,0 +1,25 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "let a = '\\uD83D\\uDE00'\nconsole.log(a)\nconsole.log(a.length)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/surrogate_pair.tg
+---
+## JavaScript
+
+const a = '😀';
+console.log(a);
+console.log(a.length);
+//# sourceMappingURL=surrogate_pair.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+😀
+2
+```
+
+stderr:
+```
+```

@@ -34,8 +34,11 @@ impl BodyBuilder {
     let multiline = head_token
       .as_ref()
       .is_some_and(|token| token.kind() == togi_syntax::TogiSyntaxKind::TOGI_MULTILINE_STRING_HEAD);
+    // Multi-line quasis stay raw (escapes intact) until after dedent:
+    // dedent works on source text, so an escaped `\n` is not a line
+    // break for indentation purposes (ADR-0008).
     let mut quasis = vec![if multiline {
-      decode_multiline_head(&head)
+      strip_multiline_head(&head).to_owned()
     } else {
       decode_template_head(&head)
     }];
@@ -58,9 +61,9 @@ impl BodyBuilder {
       // The tail chunk ends at the closing quote; middles end at `{`.
       quasis.push(if multiline {
         if chunk.ends_with("'''") {
-          decode_multiline_tail(&chunk)
+          strip_multiline_tail(&chunk).to_owned()
         } else {
-          decode_template_middle(&chunk)
+          strip_template_middle(&chunk).to_owned()
         }
       } else if chunk.ends_with('\'') || chunk.ends_with('"') {
         decode_template_tail(&chunk)
@@ -70,7 +73,10 @@ impl BodyBuilder {
     }
     if multiline {
       let (dedented, errors) = dedent_quasis(&quasis);
-      quasis = dedented;
+      quasis = dedented
+        .into_iter()
+        .map(|quasi| decode_escapes(&quasi))
+        .collect();
       for (quasi, position) in errors {
         let range = chunk_ranges
           .get(quasi)
@@ -127,18 +133,23 @@ pub(super) fn decode_template_tail(raw: &str) -> String {
   decode_escapes(inner)
 }
 
-/// Decodes a `'''…{` multi-line template head.
-pub(super) fn decode_multiline_head(raw: &str) -> String {
+/// The raw body of a `'''…{` multi-line template head (delimiters off,
+/// escapes intact; decoding happens after dedent).
+pub(super) fn strip_multiline_head(raw: &str) -> &str {
   let inner = raw.strip_prefix("'''").unwrap_or(raw);
-  let inner = inner.strip_suffix('{').unwrap_or(inner);
-  decode_escapes(inner)
+  inner.strip_suffix('{').unwrap_or(inner)
 }
 
-/// Decodes a `}…'''` multi-line template tail.
-pub(super) fn decode_multiline_tail(raw: &str) -> String {
+/// The raw body of a `}…'''` multi-line template tail.
+pub(super) fn strip_multiline_tail(raw: &str) -> &str {
   let inner = raw.strip_prefix('}').unwrap_or(raw);
-  let inner = inner.strip_suffix("'''").unwrap_or(inner);
-  decode_escapes(inner)
+  inner.strip_suffix("'''").unwrap_or(inner)
+}
+
+/// The raw body of a `}…{` template middle chunk (delimiters off).
+pub(super) fn strip_template_middle(raw: &str) -> &str {
+  let inner = raw.strip_prefix('}').unwrap_or(raw);
+  inner.strip_suffix('{').unwrap_or(inner)
 }
 
 /// Decodes a plain (interpolation-free) string literal token in any form:
@@ -165,11 +176,14 @@ pub(super) fn decode_string_literal_inner(raw: &str, range: TextRange) -> (Strin
   }
   if let Some(inner) = raw.strip_prefix("'''") {
     let body = inner.strip_suffix("'''").unwrap_or(inner);
-    let (quasis, errors) = dedent_quasis(&[decode_escapes(body)]);
-    return (
-      quasis.into_iter().next().unwrap_or_default(),
-      indent_error_ranges(range, 3, errors),
-    );
+    // Dedent on the source text first, then decode escapes: an escaped
+    // `\n` must not be treated as a line break by the dedent.
+    let (quasis, errors) = dedent_quasis(&[body.to_owned()]);
+    let decoded = quasis
+      .into_iter()
+      .next()
+      .map_or_else(String::new, |quasi| decode_escapes(&quasi));
+    return (decoded, indent_error_ranges(range, 3, errors));
   }
   if let Some(rest) = raw.strip_prefix('r') {
     let hashes = rest
@@ -236,25 +250,28 @@ pub(super) fn approximate_range(
 }
 
 pub(super) fn decode_escapes(inner: &str) -> String {
+  let chars: Vec<char> = inner.chars().collect();
   let mut decoded = String::with_capacity(inner.len());
-  let mut chars = inner.chars().peekable();
-  while let Some(character) = chars.next() {
+  let mut at = 0_usize;
+  while at < chars.len() {
+    let character = chars[at];
+    at += 1;
     if character != '\\' {
       decoded.push(character);
       continue;
     }
-    match chars.next() {
-      None => decoded.push('\\'),
-      Some(escaped) => decoded.push(decode_escape(escaped, &mut chars)),
+    if at >= chars.len() {
+      decoded.push('\\');
+      break;
     }
+    let escaped = chars[at];
+    at += 1;
+    decoded.push(decode_escape(escaped, &chars, &mut at));
   }
   decoded
 }
 
-pub(super) fn decode_escape(
-  escaped: char,
-  chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-) -> char {
+fn decode_escape(escaped: char, chars: &[char], at: &mut usize) -> char {
   match escaped {
     'n' => '\n',
     'r' => '\r',
@@ -263,17 +280,32 @@ pub(super) fn decode_escape(
     'b' => '\u{8}',
     'f' => '\u{c}',
     'v' => '\u{b}',
-    'u' => decode_unicode_escape(chars),
-    'x' => decode_hex_escape(chars, 2),
+    'u' => decode_unicode_escape(chars, at),
+    'x' => decode_hex_escape(chars, at, 2),
     other => other,
   }
 }
 
-pub(super) fn decode_unicode_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> char {
-  if chars.peek() == Some(&'{') {
-    chars.next();
+/// The value of the `digits` hex digits at `at`, advancing past them;
+/// `None` (without advancing) when fewer than `digits` hex digits follow.
+fn hex_value(chars: &[char], at: &mut usize, digits: usize) -> Option<u32> {
+  let mut value = 0_u32;
+  let mut read = 0_usize;
+  while read < digits {
+    let digit = chars.get(*at + read).and_then(|c| c.to_digit(16))?;
+    value = value * 16 + digit;
+    read += 1;
+  }
+  *at += digits;
+  Some(value)
+}
+
+fn decode_unicode_escape(chars: &[char], at: &mut usize) -> char {
+  if chars.get(*at) == Some(&'{') {
+    *at += 1;
     let mut hex = String::new();
-    for character in chars.by_ref() {
+    while let Some(&character) = chars.get(*at) {
+      *at += 1;
       if character == '}' {
         break;
       }
@@ -283,26 +315,35 @@ pub(super) fn decode_unicode_escape(chars: &mut std::iter::Peekable<std::str::Ch
       .ok()
       .and_then(char::from_u32)
       .unwrap_or('\u{fffd}')
+  } else if let Some(value) = hex_value(chars, at, 4) {
+    // A `\uNNNN` high surrogate pairs with an immediately following
+    // `\uNNNN` low surrogate, as in JavaScript: the two escapes are the
+    // one astral character. A lone surrogate is a lexer error already;
+    // it decodes to the replacement character here.
+    if (0xd800 .. 0xdc00).contains(&value) {
+      let mut probe = *at;
+      let paired = (chars.get(probe) == Some(&'\\') && chars.get(probe + 1) == Some(&'u'))
+        .then(|| {
+          probe += 2;
+          hex_value(chars, &mut probe, 4)
+        })
+        .flatten()
+        .filter(|low| (0xdc00 .. 0xe000).contains(low))
+        .map(|low| 0x1_0000 + ((value - 0xd800) << 10) + (low - 0xdc00));
+      if let Some(code) = paired {
+        *at = probe;
+        return char::from_u32(code).unwrap_or('\u{fffd}');
+      }
+      return '\u{fffd}';
+    }
+    char::from_u32(value).unwrap_or('\u{fffd}')
   } else {
-    decode_hex_escape(chars, 4)
+    '\u{fffd}'
   }
 }
 
-pub(super) fn decode_hex_escape(
-  chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-  digits: usize,
-) -> char {
-  let mut hex = String::new();
-  while hex.len() < digits {
-    match chars.peek() {
-      Some(character) if character.is_ascii_hexdigit() => {
-        hex.push(chars.next().expect("peeked a character"));
-      },
-      _ => break,
-    }
-  }
-  u32::from_str_radix(&hex, 16)
-    .ok()
+fn decode_hex_escape(chars: &[char], at: &mut usize, digits: usize) -> char {
+  hex_value(chars, at, digits)
     .and_then(char::from_u32)
     .unwrap_or('\u{fffd}')
 }

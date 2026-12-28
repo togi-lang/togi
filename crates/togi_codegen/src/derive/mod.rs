@@ -197,9 +197,13 @@ pub fn js_sq(text: &str) -> String {
 }
 
 /// The object-literal key spelling for `name`: bare when it is a valid
-/// identifier, a string literal otherwise.
+/// identifier, a string literal otherwise. `__proto__` is always a
+/// computed key: as a bare (or plain string) object-literal key it
+/// would set the prototype instead of creating the field.
 pub fn js_key(name: &str) -> String {
-  if is_valid_ident(name) {
+  if name == "__proto__" {
+    "['__proto__']".to_owned()
+  } else if is_valid_ident(name) {
     name.to_owned()
   } else {
     js_sq(name)
@@ -320,7 +324,7 @@ pub fn decl_derives_kind(
 
 #[cfg(test)]
 mod tests {
-  use super::{HelperImports, js_prop};
+  use super::{HelperImports, js_key, js_prop};
 
   #[test]
   fn helper_imports_alias_later_same_named_imports() {
@@ -344,5 +348,11 @@ mod tests {
       js_prop("value.headers", "x-count"),
       "value.headers['x-count']"
     );
+  }
+
+  #[test]
+  fn js_key_computes_proto() {
+    assert_eq!(js_key("name"), "name");
+    assert_eq!(js_key("__proto__"), "['__proto__']");
   }
 }

@@ -231,16 +231,24 @@ pub(super) fn scan_escape(
     },
     'u' => {
       let mut digits = 0_usize;
+      let mut value = 0_u32;
+      let mut end = from + escaped_at + 1;
       while digits < 4
         && chars
           .peek()
           .is_some_and(|(_, next)| next.is_ascii_hexdigit())
       {
-        chars.next();
+        let (at, digit) = chars.next().expect("peeked a hex digit");
+        end = from + at + digit.len_utf8();
+        value = value * 16 + digit.to_digit(16).expect("peeked a hex digit");
         digits += 1;
       }
       if digits != 4 {
         let end = chars.peek().map_or(source.len(), |(at, _)| from + at);
+        invalid_unicode(diagnostics, end);
+        return false;
+      }
+      if is_lone_surrogate(source, end, value, chars) {
         invalid_unicode(diagnostics, end);
       }
       false
@@ -286,4 +294,41 @@ pub(super) fn scan_escape(
     },
     _ => false,
   }
+}
+
+/// Whether a `\uNNNN` escape with this value is a lone surrogate: a
+/// low surrogate alone, or a high surrogate without an immediately
+/// following `\uNNNN` low surrogate (the pair is one astral character,
+/// as in JavaScript), is an error.
+fn is_lone_surrogate(
+  source: &str,
+  end: usize,
+  value: u32,
+  chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+) -> bool {
+  (0xdc00 .. 0xe000).contains(&value)
+    || ((0xd800 .. 0xdc00).contains(&value) && !consume_low_surrogate(source, end, chars))
+}
+
+/// Whether the source at `end` (just past a high-surrogate `\uNNNN`)
+/// continues with a low-surrogate `\uNNNN` escape; when it does, the
+/// six escape characters are consumed from `chars` so the low
+/// surrogate is not validated (or read as lone) on its own.
+fn consume_low_surrogate(
+  source: &str,
+  end: usize,
+  chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+) -> bool {
+  let paired = source[end ..]
+    .strip_prefix("\\u")
+    .and_then(|rest| rest.get(.. 4))
+    .filter(|hex| hex.chars().all(|c| c.is_ascii_hexdigit()))
+    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+    .is_some_and(|low| (0xdc00 .. 0xe000).contains(&low));
+  if paired {
+    for _ in 0 .. 6 {
+      chars.next();
+    }
+  }
+  paired
 }

@@ -105,6 +105,29 @@ fn unknown_escapes_are_errors() {
 }
 
 #[test]
+fn surrogate_escapes_pair_or_error() {
+  // A high+low surrogate pair is one astral character (as in
+  // JavaScript) and is clean; any lone surrogate is an error.
+  let (_, diagnostics) = tokenize(r"'\uD83D\uDE00'");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  for source in [
+    r"'\uD83D'",
+    r"'\uDE00'",
+    r"'\uD83Dx'",
+    r"'\uD83D\u0041'",
+    r"'\uD83D\n'",
+  ] {
+    let (_, diagnostics) = tokenize(source);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert!(
+      format!("{:?}", diagnostics[0].message).contains("invalid unicode escape"),
+      "{source}: {}",
+      diagnostics[0].message
+    );
+  }
+}
+
+#[test]
 fn interpolations_nest() {
   assert_eq!(kinds("'a{ f({ x: 'b{c}d' }) }e'"), [
     TOGI_STRING_HEAD,

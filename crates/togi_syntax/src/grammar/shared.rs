@@ -223,7 +223,9 @@ pub fn parse_block(p: &mut TogiParser) -> CompletedMarker {
   let m = p.start();
   let open_range = p.cur_range();
   p.bump(T!['{']);
+  p.enter_statement_list();
   p.with_newlines(true, |p| StatementList.parse_list(p));
+  p.exit_statement_list();
   expect_closing_brace(p, open_range);
   m.complete(p, TOGI_BLOCK_EXPRESSION)
 }
@@ -277,6 +279,9 @@ impl ParseNodeList for StatementList {
 
   fn parse_element(&mut self, p: &mut Self::Parser<'_>) -> ParsedSyntax {
     let statement = parse_statement(p);
+    p.note_statement_element(
+      statement.kind(p) == Some(TOGI_EXPRESSION_STATEMENT) && p.current_statement_pure(),
+    );
     if statement.is_present() && !eat_semicolons(p, T!['}']) {
       expect_line_break(p, "statement", T!['}']);
     }

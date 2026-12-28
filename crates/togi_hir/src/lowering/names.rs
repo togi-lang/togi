@@ -134,20 +134,14 @@ pub(super) fn decode_jsx_entities(raw: &str) -> String {
 
 pub(super) fn decode_jsx_entity(text: &str) -> Option<(String, usize)> {
   let semi = text.find(';')?;
-  if semi == 0 || semi > 10 {
+  // The longest HTML5 entity name is 31 characters; a semicolon further
+  // away cannot terminate an entity that starts here.
+  if semi == 0 || semi > 32 {
     return None;
   }
   let body = &text[1 .. semi];
-  let named = match body {
-    "amp" => Some('&'),
-    "lt" => Some('<'),
-    "gt" => Some('>'),
-    "quot" => Some('"'),
-    "apos" => Some('\''),
-    _ => None,
-  };
-  if let Some(ch) = named {
-    return Some((ch.to_string(), semi + 1));
+  if let Some(named) = super::entities::named_entity(body) {
+    return Some((named.to_owned(), semi + 1));
   }
   let code = if let Some(hex) = body.strip_prefix("#x").or_else(|| body.strip_prefix("#X")) {
     u32::from_str_radix(hex, 16).ok()?

@@ -524,11 +524,12 @@ impl<'a> Emitter<'a> {
   }
 
   pub fn lower_number(&self, span: Span, raw: &str) -> Expression<'a> {
-    if let Some(digits) = raw.strip_suffix('n') {
+    if raw.ends_with('n') {
+      let text = togi_hir::js_number_text(raw);
       return Expression::new_big_int_literal(
         span,
-        self.alloc(digits),
-        Some(self.alloc(raw).into()),
+        self.alloc(text.trim_end_matches('n')),
+        Some(self.alloc(text).into()),
         &self.builder,
       );
     }

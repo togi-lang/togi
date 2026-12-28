@@ -64,6 +64,16 @@ pub struct TogiParser<'source> {
   /// `biome_parser` diagnostics carry hints but no edits, so fixes travel
   /// alongside and [`crate::SyntaxDiagnostic`] picks them up by span.
   fixes: Vec<(TextRange, Fix)>,
+  /// Per statement-list stack: whether the previous statement in the
+  /// innermost list was a pure expression statement (its value
+  /// discarded, and nothing at its top level that may do something). A final
+  /// statement starting with a unary operator after one is the
+  /// leading-operator habit even at the end of the block (ADR-0008).
+  statement_was_expression: Vec<bool>,
+  /// Whether the expression statement most recently parsed was pure
+  /// (set by `parse_expression_or_assignment_statement`, read by the
+  /// statement-list elements when recording the previous statement).
+  current_statement_pure_expression: bool,
   /// Current recursive-descent nesting depth (see [`MAX_NESTING_DEPTH`]):
   /// entered by `parse_binary`, the `parse_unary` self-recursion,
   /// `parse_type` and `parse_pattern`, the entries every other recursive
@@ -89,9 +99,52 @@ impl<'source> TogiParser<'source> {
       call_argument_depth: 0,
       delimited_depth: 0,
       fixes: Vec::new(),
+      statement_was_expression: vec![false],
+      current_statement_pure_expression: false,
       nesting_depth: 0,
       nesting_exceeded_reported: false,
     }
+  }
+
+  /// Enters a statement list (a block or the module): the new list has
+  /// no previous statement.
+  pub fn enter_statement_list(&mut self) {
+    self.statement_was_expression.push(false);
+  }
+
+  /// Leaves the innermost statement list.
+  pub fn exit_statement_list(&mut self) {
+    self.statement_was_expression.pop();
+  }
+
+  /// Whether the previous statement in the innermost statement list was
+  /// a pure expression statement.
+  pub fn follows_expression_statement(&self) -> bool {
+    self
+      .statement_was_expression
+      .last()
+      .copied()
+      .unwrap_or(false)
+  }
+
+  /// Records whether the just-parsed element of the innermost statement
+  /// list was a pure expression statement.
+  pub fn note_statement_element(&mut self, was_pure_expression: bool) {
+    if let Some(top) = self.statement_was_expression.last_mut() {
+      *top = was_pure_expression;
+    }
+  }
+
+  /// Records whether the expression statement just parsed is pure: a
+  /// value such as `a * 2`, with nothing at its top level that may do
+  /// something.
+  pub const fn note_current_statement_pure(&mut self, pure: bool) {
+    self.current_statement_pure_expression = pure;
+  }
+
+  /// Whether the expression statement most recently parsed was pure.
+  pub const fn current_statement_pure(&self) -> bool {
+    self.current_statement_pure_expression
   }
 
   /// Whether a line break currently ends a statement.
@@ -311,12 +364,16 @@ fn merge_diagnostics(
   lexer: Vec<ParseDiagnostic>,
   parse: Vec<ParseDiagnostic>,
 ) -> Vec<ParseDiagnostic> {
-  let parse_starts: Vec<_> = parse.iter().filter_map(ParseDiagnostic::span).collect();
+  let parse_starts: std::collections::BTreeSet<u32> = parse
+    .iter()
+    .filter_map(ParseDiagnostic::span)
+    .map(|span| u32::from(span.start()))
+    .collect();
   let mut merged: Vec<ParseDiagnostic> = lexer
     .into_iter()
     .filter(|d| {
       d.span()
-        .is_none_or(|span| !parse_starts.iter().any(|s| s.start() == span.start()))
+        .is_none_or(|span| !parse_starts.contains(&u32::from(span.start())))
     })
     .collect();
   merged.extend(parse);

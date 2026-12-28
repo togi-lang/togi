@@ -188,12 +188,12 @@ impl Diagnostic {
     source: &str,
     sources: &BTreeMap<&str, &str>,
   ) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
+    let (diagnostic, text) = self.for_terminal_render(source);
     let report = SourcedDiagnostic::new(&diagnostic, path, source, sources);
     togi_syntax::render_report(
       miette::Report::new(report),
       &togi_syntax::escape_terminal_controls(path),
-      escaped.text(),
+      &text,
     )
   }
 
@@ -206,12 +206,12 @@ impl Diagnostic {
     source: &str,
     sources: &BTreeMap<&str, &str>,
   ) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
+    let (diagnostic, text) = self.for_terminal_render(source);
     let report = SourcedDiagnostic::new(&diagnostic, path, source, sources);
     togi_syntax::render_terminal_report(
       miette::Report::new(report),
       &togi_syntax::escape_terminal_controls(path),
-      escaped.text(),
+      &text,
     )
   }
 
@@ -223,7 +223,7 @@ impl Diagnostic {
   /// [`SourcedDiagnostic`] can remap each one against its own escaped
   /// source. The receiver is unchanged (JSON output reads the original
   /// fields, and JSON encoding already escapes controls).
-  fn for_terminal_render(&self, source: &str) -> (Self, togi_syntax::EscapedSource) {
+  fn for_terminal_render(&self, source: &str) -> (Self, String) {
     let escaped = togi_syntax::EscapedSource::new(source);
     let mut diagnostic = self.clone();
     diagnostic.code = togi_syntax::escape_terminal_controls(&diagnostic.code);
@@ -244,7 +244,27 @@ impl Diagnostic {
         related.range = escaped.remap_range(related.range);
       }
     }
-    (diagnostic, escaped)
+    // Window long lines around the main-frame spans (see
+    // `WindowedSource`): the graphical handler panics padding an
+    // underline to a far-right column on a very long line.
+    let mut spans: Vec<TextRange> = diagnostic.range.into_iter().collect();
+    spans.extend(
+      diagnostic
+        .related
+        .iter()
+        .filter(|related| related.file().is_none())
+        .map(RelatedLocation::range),
+    );
+    let windowed = togi_syntax::WindowedSource::new(escaped.text(), &spans);
+    if let Some(range) = &mut diagnostic.range {
+      *range = windowed.remap_range(*range);
+    }
+    for related in &mut diagnostic.related {
+      if related.file().is_none() {
+        related.range = windowed.remap_range(related.range);
+      }
+    }
+    (diagnostic, windowed.text().to_owned())
   }
 }
 

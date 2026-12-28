@@ -811,6 +811,25 @@ impl<'a> Emitter<'a> {
       .unwrap_or_else(|| name.to_owned())
   }
 
+  /// The key of an object-literal property for `key`: a computed
+  /// `['__proto__']` for that name (a bare or string key would set the
+  /// prototype instead of creating the field), a static identifier
+  /// when valid, a string literal otherwise.
+  pub fn object_property_key(&self, span: Span, key: &str) -> PropertyKey<'a> {
+    if key == "__proto__" {
+      PropertyKey::from(Expression::new_string_literal(
+        span,
+        self.alloc(key),
+        None,
+        &self.builder,
+      ))
+    } else if is_valid_ident(key) {
+      PropertyKey::new_static_identifier(span, self.ident(key), &self.builder)
+    } else {
+      PropertyKey::new_static_string_literal(span, self.alloc(key), None, &self.builder)
+    }
+  }
+
   /// An object literal from key/value pairs (variant tags, struct
   /// fields, `Ok`/`Err` results), each key a static identifier when it
   /// is a valid one and a string literal otherwise.
@@ -821,11 +840,7 @@ impl<'a> Emitter<'a> {
   ) -> Expression<'a> {
     let mut lowered = ArenaVec::new_in(&self.builder);
     for (key, value) in properties {
-      let property_key = if is_valid_ident(&key) {
-        PropertyKey::new_static_identifier(span, self.ident(&key), &self.builder)
-      } else {
-        PropertyKey::new_static_string_literal(span, self.alloc(&key), None, &self.builder)
-      };
+      let property_key = self.object_property_key(span, &key);
       let property =
         oxc_ast::ast::ObjectProperty::boxed(span, property_key, value, false, &self.builder);
       lowered.push(ObjectPropertyKind::ObjectProperty(property));

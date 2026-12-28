@@ -1,0 +1,3 @@
+fn f(p: String) -> Int = match p { r'C:\tmp' => 1, _ => 2 }
+console.log(f(r'C:\tmp'))
+console.log(f('other'))

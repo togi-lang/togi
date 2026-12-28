@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use togi_db::{Package, SourceFile};
 use togi_syntax::FileKind;
 
-use super::{decode_string_literal, function_body, module_exports};
+use super::{decode_jsx_entities, decode_string_literal, function_body, module_exports};
 use crate::ItemId;
 
 /// A database that records salsa events, for the backdating test.
@@ -175,6 +175,10 @@ fn decodes_plain_strings() {
   assert_eq!(decode_string_literal(r"'a\nb\t\\'"), "a\nb\t\\");
   assert_eq!(decode_string_literal(r"'Aé'"), "Aé");
   assert_eq!(decode_string_literal(r#"'\r\0\"\}'"#), "\r\0\"}");
+  // A surrogate pair written as two escapes is the one astral
+  // character (as in JavaScript), not two replacement characters.
+  assert_eq!(decode_string_literal(r"'\uD83D\uDE00'"), "😀");
+  assert_eq!(decode_string_literal(r"'\uD83D'"), "\u{fffd}");
 }
 
 #[test]
@@ -194,4 +198,71 @@ fn decodes_raw_and_multiline_strings() {
   assert_eq!(decode_string_literal("'''\n  '''"), "");
   // Under-indented lines keep their text (and are reported in lowering).
   assert_eq!(decode_string_literal("'''\n  a\nbad\n  '''"), "a\nbad");
+  // CRLF line breaks are `\n` in the value; no `\r` leaks in.
+  assert_eq!(decode_string_literal("'''\r\n  a\r\n  b\r\n  '''"), "a\nb");
+  assert_eq!(decode_string_literal("r'''\r\n  a\r\n  '''"), "a");
+  // Dedent runs on the source text before escapes decode: the
+  // indentation after an escaped `\n` is content, not a line's indent.
+  assert_eq!(
+    decode_string_literal("'''\n    first\\n    x\n    '''"),
+    "first\n    x"
+  );
+}
+
+#[test]
+fn jsx_entities_decode_named_references() {
+  assert_eq!(
+    decode_jsx_entities("&nbsp;&copy;&amp;&lt;&CounterClockwiseContourIntegral;"),
+    "\u{a0}©&<\u{2233}"
+  );
+  assert_eq!(decode_jsx_entities("&#65;&#x42;"), "AB");
+  assert_eq!(decode_jsx_entities("&no-such-entity;"), "&no-such-entity;");
+}
+
+/// F7: a tree truncated at the sink's depth cap (deep postfix chains
+/// are iterative in the parser, so only the sink stops them) must
+/// report the depth error through the whole check instead of
+/// panicking in lowering on the missing list slots.
+#[test]
+fn truncated_trees_report_depth_instead_of_panicking() {
+  let shapes: Vec<String> = vec![
+    format!("let x = f{}()\n", "()".repeat(10_000 - 1)),
+    format!("let x = a{}()\n", ".b()".repeat(5_000)),
+    format!("let x = a{}\n", "[0]".repeat(10_000)),
+    format!("let x = 1{}\n", " + 1".repeat(10_000)),
+    format!("let x = 1{}\n", " |> f".repeat(10_000)),
+    format!("let x = f({})\n", "[".repeat(3_000) + &"]".repeat(3_000)),
+  ];
+  // A big stack: dropping or walking a 3072-deep tree recurses, which
+  // the default test-thread stack cannot hold (the CLI main thread can).
+  let worker = std::thread::Builder::new()
+    .stack_size(64 * 1024 * 1024)
+    .spawn(move || {
+      for (index, source) in shapes.iter().enumerate() {
+        let db = togi_db::Database::default();
+        let file = SourceFile::new(
+          &db,
+          format!("truncated{index}.tg"),
+          source.clone(),
+          FileKind::Tg,
+        );
+        let package = Package::new(&db, String::new(), vec![file]);
+        let diagnostics = crate::module_diagnostics(&db, package, file);
+        assert!(
+          diagnostics.iter().any(|diagnostic| diagnostic
+            .message()
+            .contains("nesting exceeds maximum depth")),
+          "shape {index} must report the depth error, got: {}",
+          diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message().to_owned())
+            .collect::<Vec<_>>()
+            .join(" | ")
+        );
+      }
+    })
+    .expect("spawn the truncated-tree worker");
+  worker
+    .join()
+    .expect("the truncated-tree worker must not panic");
 }

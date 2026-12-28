@@ -113,11 +113,14 @@ impl SourcedDiagnostic {
           |text| {
             let escaped = togi_syntax::EscapedSource::new(text);
             let remapped = escaped.remap_range(related.range());
+            // Window long lines around the span, as in the main frame.
+            let windowed = togi_syntax::WindowedSource::new(escaped.text(), &[remapped]);
+            let remapped = windowed.remap_range(remapped);
             (
               togi_syntax::source_span(remapped),
               Some(miette::NamedSource::new(
                 &escaped_file,
-                escaped.text().to_owned(),
+                windowed.text().to_owned(),
               )),
             )
           },
@@ -578,6 +581,27 @@ mod tests {
       );
       assert!(!rendered.contains("Failed to read contents"), "{rendered}");
     }
+  }
+
+  #[test]
+  fn far_right_column_on_a_long_line_does_not_panic() {
+    // Past column 65535 the graphical handler's underline padding
+    // format width overflows and panics; the line is windowed instead.
+    let filler = "a".repeat(70_000);
+    let source = format!("let x = {filler}price()\n");
+    let start = u32::try_from(source.find("price()").expect("target")).expect("offset");
+    let diagnostic = Diagnostic::new(
+      "togi/missing-effects",
+      "performs Js",
+      range(start, start + 5),
+    );
+    let rendered = diagnostic.render("m.tg", &source);
+    assert!(rendered.contains("performs Js"), "{rendered}");
+    assert!(rendered.contains('…'), "long line is windowed:\n{rendered}");
+    assert!(
+      rendered.lines().all(|line| line.len() < 4096),
+      "no rendered line keeps the full long line:\n{rendered}"
+    );
   }
 
   #[test]

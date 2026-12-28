@@ -1,0 +1,4 @@
+let escaped = '''
+    first\n    x
+    '''
+console.log(JSON.stringify(escaped))

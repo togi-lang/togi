@@ -222,24 +222,16 @@ impl SyntaxDiagnostic {
   /// Renders the diagnostic with a code frame, as `togi parse` prints it.
   #[must_use]
   pub fn render(&self, path: &str, source: &str) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
-    render_report(
-      diagnostic.into(),
-      &escape_terminal_controls(path),
-      escaped.text(),
-    )
+    let (diagnostic, text) = self.for_terminal_render(source);
+    render_report(diagnostic.into(), &escape_terminal_controls(path), &text)
   }
 
   /// Like [`Self::render`], but terminal-aware (colors and clickable
   /// codes on an interactive terminal).
   #[must_use]
   pub fn render_terminal(&self, path: &str, source: &str) -> String {
-    let (diagnostic, escaped) = self.for_terminal_render(source);
-    render_terminal_report(
-      diagnostic.into(),
-      &escape_terminal_controls(path),
-      escaped.text(),
-    )
+    let (diagnostic, text) = self.for_terminal_render(source);
+    render_terminal_report(diagnostic.into(), &escape_terminal_controls(path), &text)
   }
 
   /// A clone ready for text rendering against `source`: visible text
@@ -247,7 +239,7 @@ impl SyntaxDiagnostic {
   /// characters escaped, and spans are remapped into the escaped source
   /// returned alongside. The receiver is unchanged (JSON output reads
   /// the original fields, and JSON encoding already escapes controls).
-  fn for_terminal_render(&self, source: &str) -> (Self, EscapedSource) {
+  fn for_terminal_render(&self, source: &str) -> (Self, String) {
     let escaped = EscapedSource::new(source);
     let mut diagnostic = self.clone();
     diagnostic.message = escape_terminal_controls(&diagnostic.message);
@@ -264,7 +256,21 @@ impl SyntaxDiagnostic {
     if let Some(range) = &mut diagnostic.span {
       *range = escaped.remap_range(*range);
     }
-    (diagnostic, escaped)
+    // Window long lines around this diagnostic's spans so the
+    // graphical handler never pads an underline past its format width.
+    let mut spans: Vec<TextRange> = diagnostic.span.into_iter().collect();
+    spans.extend(diagnostic.details.iter().filter_map(|(_, span)| *span));
+    let windowed = WindowedSource::new(escaped.text(), &spans);
+    if let Some(range) = &mut diagnostic.span {
+      *range = windowed.remap_range(*range);
+    }
+    for (_, span) in &mut diagnostic.details {
+      if let Some(range) = span {
+        *range = windowed.remap_range(*range);
+      }
+    }
+    let text = windowed.text().to_owned();
+    (diagnostic, text)
   }
 }
 
@@ -473,6 +479,141 @@ impl EscapedSource {
       },
     }
   }
+}
+
+/// Lines longer than this many bytes are windowed around the spans
+/// being rendered: miette's graphical handler pads the underline with
+/// a format width derived from the span's visual column, which panics
+/// ("Formatting argument out of range") once that exceeds `u16::MAX`
+/// on a very long line.
+const WINDOW_LINE_BYTES: usize = 4096;
+const ELLIPSIS: &str = "…";
+
+/// Bytes kept on each side of a span's ends on a windowed line.
+const WINDOW_CONTEXT_BYTES: usize = 120;
+
+/// A source text with long lines windowed around spans.
+///
+/// A windowed line keeps both ends of every span on it, with context,
+/// and an ellipsis for each part left out; an offset inside such a part
+/// maps to the end of its ellipsis.
+#[derive(Debug, Clone)]
+pub struct WindowedSource {
+  text: String,
+  pieces: Vec<Piece>,
+}
+
+/// A part of the original text kept verbatim in the windowed text.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+  old_start: usize,
+  old_end: usize,
+  new_start: usize,
+}
+
+impl WindowedSource {
+  /// Windows `source` around `spans` (ranges in `source`).
+  #[must_use]
+  pub fn new(source: &str, spans: &[TextRange]) -> Self {
+    let mut windowed = Self {
+      text: String::with_capacity(source.len()),
+      pieces: Vec::new(),
+    };
+    let mut line_start = 0_usize;
+    for line in source.split_inclusive('\n') {
+      let line_end = line_start + line.len();
+      let kept = if line.len() <= WINDOW_LINE_BYTES {
+        vec![(line_start, line_end)]
+      } else {
+        kept_ranges(source, line_start, line_end, spans)
+      };
+      let mut at = line_start;
+      for (start, end) in kept {
+        if at < start {
+          windowed.text.push_str(ELLIPSIS);
+        }
+        windowed.pieces.push(Piece {
+          old_start: start,
+          old_end: end,
+          new_start: windowed.text.len(),
+        });
+        windowed.text.push_str(&source[start .. end]);
+        at = end;
+      }
+      line_start = line_end;
+    }
+    windowed
+  }
+
+  /// The windowed source text.
+  #[must_use]
+  pub fn text(&self) -> &str {
+    &self.text
+  }
+
+  /// The range in the windowed text corresponding to `range` in the
+  /// original source.
+  #[must_use]
+  pub fn remap_range(&self, range: TextRange) -> TextRange {
+    let remap = |offset: biome_rowan::TextSize| {
+      biome_rowan::TextSize::try_from(self.remap_offset(usize::from(offset)))
+        .unwrap_or_else(|_| biome_rowan::TextSize::from(u32::MAX))
+    };
+    TextRange::new(remap(range.start()), remap(range.end()))
+  }
+
+  fn remap_offset(&self, offset: usize) -> usize {
+    let after = self
+      .pieces
+      .partition_point(|piece| piece.old_start <= offset);
+    let new = match after.checked_sub(1).map(|at| self.pieces[at]) {
+      Some(piece) if offset <= piece.old_end => piece.new_start + (offset - piece.old_start),
+      Some(piece) => piece.new_start + (piece.old_end - piece.old_start) + ELLIPSIS.len(),
+      None => ELLIPSIS.len(),
+    };
+    new.min(self.text.len())
+  }
+}
+
+/// The parts of the long line `line_start .. line_end` to keep: context
+/// around both ends of every span on it and the end of the line, in order
+/// and without overlap. A line no span touches keeps only its two ends.
+fn kept_ranges(
+  source: &str,
+  line_start: usize,
+  line_end: usize,
+  spans: &[TextRange],
+) -> Vec<(usize, usize)> {
+  let mut ends: Vec<usize> = spans
+    .iter()
+    .map(|span| (usize::from(span.start()), usize::from(span.end())))
+    .filter(|(start, end)| *start <= line_end && *end >= line_start)
+    .flat_map(|(start, end)| [start.max(line_start), end.min(line_end)])
+    .collect();
+  if ends.is_empty() {
+    ends.push(line_start);
+  }
+  ends.sort_unstable();
+  let mut kept: Vec<(usize, usize)> = Vec::new();
+  let mut keep = |start: usize, end: usize| match kept.last_mut() {
+    Some(last) if start <= last.1 => last.1 = last.1.max(end),
+    _ => kept.push((start, end)),
+  };
+  for at in ends {
+    let mut start = at.saturating_sub(WINDOW_CONTEXT_BYTES).max(line_start);
+    let mut end = (at + WINDOW_CONTEXT_BYTES).min(line_end);
+    while !source.is_char_boundary(start) {
+      start -= 1;
+    }
+    while !source.is_char_boundary(end) {
+      end += 1;
+    }
+    keep(start, end);
+  }
+  // The line break, so the windowed text has the same lines.
+  let line_break = line_end - usize::from(source[.. line_end].ends_with('\n'));
+  keep(line_break, line_end);
+  kept
 }
 
 /// A byte range as a miette source span (offset, length).
@@ -817,7 +958,9 @@ fn restyle_quotes(head: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-  use super::{EscapedSource, escape_terminal_controls};
+  use biome_rowan::TextRange;
+
+  use super::{EscapedSource, WindowedSource, escape_terminal_controls};
 
   #[test]
   fn escape_terminal_controls_escapes_c0_and_c1_except_tab_newline() {
@@ -847,6 +990,46 @@ mod tests {
     let clean = EscapedSource::new("ab\n");
     assert_eq!(clean.text(), "ab\n");
     assert_eq!(clean.remap_range(range), range);
+  }
+
+  #[test]
+  fn windowed_source_keeps_far_apart_spans_and_the_line_break() {
+    let source = format!("é<div>{}</span>é\nnext\n", "é".repeat(40_000));
+    let find = |needle: &str| {
+      let at = source.find(needle).expect("needle");
+      let size = |offset: usize| biome_rowan::TextSize::try_from(offset).expect("offset");
+      TextRange::new(size(at), size(at + needle.len()))
+    };
+    let whole = TextRange::new(find("<div>").start(), find("</span>").end());
+    let spans = [find("<div>"), find("</span>"), whole];
+    let windowed = WindowedSource::new(&source, &spans);
+    assert!(windowed.text().len() < 1000);
+    assert_eq!(windowed.text().lines().count(), 2);
+    for needle in ["<div>", "</span>", "next"] {
+      let range = windowed.remap_range(find(needle));
+      assert_eq!(
+        &windowed.text()[usize::from(range.start()) .. usize::from(range.end())],
+        needle
+      );
+    }
+  }
+
+  #[test]
+  fn syntax_render_windows_a_far_right_column_on_a_long_line() {
+    // A diagnostic past column 65535 on one line used to panic the
+    // graphical handler when it padded the underline.
+    let source = format!("let x = '{}' + §\n", "a".repeat(70_000));
+    let parsed = crate::parse(&source, crate::FileKind::Tg);
+    assert!(parsed.has_errors());
+    for diagnostic in parsed.diagnostics() {
+      let rendered = diagnostic.render("m.tg", &source);
+      assert!(rendered.contains('§'), "{rendered}");
+      assert!(rendered.contains('…'), "long line is windowed:\n{rendered}");
+      assert!(
+        rendered.lines().all(|line| line.len() < 4096),
+        "no rendered line keeps the full long line:\n{rendered}"
+      );
+    }
   }
 
   #[test]

@@ -231,7 +231,7 @@ impl Builder<'_> {
         true
       },
       Expr::NumberLiteral(text) => {
-        self.text.push_str(text);
+        self.text.push_str(togi_hir::js_number_text(text));
         true
       },
       Expr::BooleanLiteral(value) => {

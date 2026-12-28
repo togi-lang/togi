@@ -91,7 +91,9 @@ const ITEM_START: TokenSet<TogiSyntaxKind> = token_set![
 pub fn parse_module(p: &mut TogiParser) {
   let m = p.start();
   p.eat(UNICODE_BOM);
+  p.enter_statement_list();
   ItemList.parse_list(p);
+  p.exit_statement_list();
   m.complete(p, TOGI_MODULE);
 }
 /// Reports a second statement or item on the same line (ADR-0008).
@@ -166,6 +168,9 @@ impl ParseNodeList for ItemList {
 
   fn parse_element(&mut self, p: &mut Self::Parser<'_>) -> ParsedSyntax {
     let item = parse_item(p);
+    p.note_statement_element(
+      item.kind(p) == Some(TOGI_EXPRESSION_STATEMENT) && p.current_statement_pure(),
+    );
     if item.is_present() && !eat_semicolons(p, EOF) {
       expect_line_break(p, "item", EOF);
     }

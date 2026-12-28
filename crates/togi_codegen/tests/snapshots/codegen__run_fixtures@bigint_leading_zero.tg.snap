@@ -1,0 +1,30 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "let a = 0123n\nlet b = 0_0n\nconsole.log(a)\nconsole.log(b)\nconsole.log(0x00FFn)\nconsole.log(0123n)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/bigint_leading_zero.tg
+---
+## JavaScript
+
+const a = 123n;
+const b = 0n;
+console.log(a);
+console.log(b);
+console.log(0x00FFn);
+console.log(123n);
+//# sourceMappingURL=bigint_leading_zero.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+123n
+0n
+255n
+123n
+```
+
+stderr:
+```
+```

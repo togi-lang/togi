@@ -20,6 +20,25 @@ fn product(a, b, c) {
 }
 
 fn negative(x) {
-  x
+  let discarded = x
+  -1
+}
+
+// After a statement that may do something, a final `-1` is the block's value.
+fn afterControlFlow(x) {
+  if x > 0 { return 1 }
+  -1
+}
+
+fn afterMatch(x) {
+  match x {
+    0 => { return 1 },
+    _ => {},
+  }
+  -1
+}
+
+fn afterPropagate(x) {
+  check(x)?
   -1
 }

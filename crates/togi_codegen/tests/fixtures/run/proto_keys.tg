@@ -1,0 +1,8 @@
+let r = { __proto__: { hacked: true }, a: 1 }
+console.log(Object.keys(r))
+console.log(Object.keys(r.__proto__))
+
+struct K { __proto__: Array<Int>, constructor: Int }
+let k = K { __proto__: [7], constructor: 1 }
+console.log(Object.keys(k))
+console.log(k.__proto__)

@@ -1,0 +1,90 @@
+---
+source: crates/togi_syntax/tests/spec.rs
+description: "fn g(a: Int, b: Int) -> Int {\n  a * 2\n  - b\n}\n"
+input_file: crates/togi_syntax/tests/fixtures/err/habit_leading_operator_last.tg
+---
+0: TOGI_MODULE@0..46
+  0: (empty)
+  1: TOGI_ITEM_LIST@0..45
+    0: TOGI_FN_DECLARATION@0..45
+      0: (empty)
+      1: (empty)
+      2: FN_KW@0..3 "fn" [] [Whitespace(" ")]
+      3: (empty)
+      4: TOGI_NAME@3..4
+        0: IDENT@3..4 "g" [] []
+      5: (empty)
+      6: TOGI_PARAMETERS@4..21
+        0: L_PAREN@4..5 "(" [] []
+        1: TOGI_PARAMETER_LIST@5..19
+          0: TOGI_PARAMETER@5..11
+            0: TOGI_IDENTIFIER_PATTERN@5..6
+              0: (empty)
+              1: TOGI_NAME@5..6
+                0: IDENT@5..6 "a" [] []
+            1: TOGI_TYPE_ANNOTATION@6..11
+              0: COLON@6..8 ":" [] [Whitespace(" ")]
+              1: TOGI_REFERENCE_TYPE@8..11
+                0: TOGI_TYPE_NAME_LIST@8..11
+                  0: TOGI_NAME@8..11
+                    0: IDENT@8..11 "Int" [] []
+                1: (empty)
+          1: COMMA@11..13 "," [] [Whitespace(" ")]
+          2: TOGI_PARAMETER@13..19
+            0: TOGI_IDENTIFIER_PATTERN@13..14
+              0: (empty)
+              1: TOGI_NAME@13..14
+                0: IDENT@13..14 "b" [] []
+            1: TOGI_TYPE_ANNOTATION@14..19
+              0: COLON@14..16 ":" [] [Whitespace(" ")]
+              1: TOGI_REFERENCE_TYPE@16..19
+                0: TOGI_TYPE_NAME_LIST@16..19
+                  0: TOGI_NAME@16..19
+                    0: IDENT@16..19 "Int" [] []
+                1: (empty)
+        2: R_PAREN@19..21 ")" [] [Whitespace(" ")]
+      7: TOGI_RETURN_TYPE@21..28
+        0: THIN_ARROW@21..24 "->" [] [Whitespace(" ")]
+        1: TOGI_REFERENCE_TYPE@24..28
+          0: TOGI_TYPE_NAME_LIST@24..28
+            0: TOGI_NAME@24..28
+              0: IDENT@24..28 "Int" [] [Whitespace(" ")]
+          1: (empty)
+      8: (empty)
+      9: TOGI_BLOCK_EXPRESSION@28..45
+        0: L_CURLY@28..29 "{" [] []
+        1: TOGI_STATEMENT_LIST@29..43
+          0: TOGI_EXPRESSION_STATEMENT@29..37
+            0: TOGI_BINARY_EXPRESSION@29..37
+              0: TOGI_PATH_EXPRESSION@29..34
+                0: TOGI_PATH_SEGMENT_LIST@29..34
+                  0: TOGI_NAME@29..34
+                    0: IDENT@29..34 "a" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
+                1: (empty)
+              1: STAR@34..36 "*" [] [Whitespace(" ")]
+              2: TOGI_NUMBER_LITERAL_EXPRESSION@36..37
+                0: TOGI_NUMBER_LITERAL@36..37 "2" [] []
+          1: TOGI_EXPRESSION_STATEMENT@37..43
+            0: TOGI_UNARY_EXPRESSION@37..43
+              0: MINUS@37..42 "-" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
+              1: TOGI_PATH_EXPRESSION@42..43
+                0: TOGI_PATH_SEGMENT_LIST@42..43
+                  0: TOGI_NAME@42..43
+                    0: IDENT@42..43 "b" [] []
+                1: (empty)
+        2: R_CURLY@43..45 "}" [Newline("\n")] []
+  2: EOF@45..46 "" [Newline("\n")] []
+
+## Diagnostics
+
+togi/habit-leading-operator
+
+  × a line starting with a unary operator is a new statement
+   ╭─[habit_leading_operator_last.tg:3:3]
+ 2 │   a * 2
+ 3 │   - b
+   ·   ─
+ 4 │ }
+   ╰────
+  help: this line does not continue the line above; to continue it, end the
+        previous line with `-` instead

@@ -761,6 +761,47 @@ fn directive_source_map_points_at_the_source_string() {
   );
 }
 
+/// HTML entities in JSX text decode to their characters (standard
+/// JSX): the emitted children string, run under Node against a stub
+/// jsx runtime, is the decoded text — not the literal `&nbsp;…`.
+#[test]
+fn jsx_text_entities_decode_under_node() {
+  let code = emit(
+    "entities.tgx",
+    "fn view() = <p>&nbsp;&copy;&amp;</p>\nconsole.log(view())\n",
+  );
+  let dir = env::temp_dir().join(format!("togi-jsx-entities-{}", std::process::id()));
+  let _ = fs::remove_dir_all(&dir);
+  let react = dir.join("node_modules/react");
+  fs::create_dir_all(&react).unwrap();
+  fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+  fs::write(
+    react.join("package.json"),
+    "{\"type\":\"module\",\"exports\":{\".\":\"./index.js\",\"./jsx-runtime\":\"./jsx-runtime.js\"}}\n",
+  )
+  .unwrap();
+  fs::write(react.join("index.js"), "export {};\n").unwrap();
+  fs::write(
+    react.join("jsx-runtime.js"),
+    "export const jsx = (type, props) => props?.children;\nexport const jsxs = jsx;\nexport const Fragment = 'Fragment';\n",
+  )
+  .unwrap();
+  let js_path = dir.join("entities.js");
+  fs::write(&js_path, &code).unwrap();
+  let output = Command::new("node").arg(&js_path).output().unwrap();
+  let _ = fs::remove_dir_all(&dir);
+  assert_eq!(
+    output.status.code(),
+    Some(0),
+    "node failed: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8(output.stdout).expect("node stdout is UTF-8"),
+    "\u{a0}©&\n"
+  );
+}
+
 /// One source-map segment: base64-VLQ signed fields.
 fn decode_vlq_segment(segment: &str) -> Vec<i64> {
   const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

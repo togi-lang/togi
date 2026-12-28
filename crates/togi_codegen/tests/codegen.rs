@@ -595,6 +595,48 @@ fn source_map_stack_trace_points_at_tg() {
   });
 }
 
+/// Multi-line string values under Node: CRLF source line breaks are
+/// `\n` in the value (no `\r` leaks), and dedent runs on the source
+/// text before escapes decode, so the indentation after an escaped
+/// `\n` stays content.
+#[test]
+fn multiline_string_values_under_node() {
+  let node = node_path();
+  let source = "let crlf = '''\r\n  a\r\n  b\r\n  '''\r\nconsole.log(JSON.stringify(crlf))\r\nlet escaped = '''\n    first\\n    x\n    '''\nconsole.log(JSON.stringify(escaped))\n";
+  let path = Path::new("multiline_values.tg");
+  let (db, package, file) = source_file(path, source);
+  let diagnostics = togi_types::module_diagnostics(&db, package, file);
+  assert!(
+    diagnostics.is_empty(),
+    "must compile cleanly, got:\n{}",
+    rendered(&diagnostics, "multiline_values.tg", source)
+  );
+  let code = togi_codegen::emit_js(&db, package, file)
+    .code
+    .expect("a clean module emits code");
+  let dir = env::temp_dir().join(format!(
+    "togi-codegen-multiline-values-{}",
+    std::process::id()
+  ));
+  let _ = fs::remove_dir_all(&dir);
+  fs::create_dir_all(&dir).unwrap();
+  fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+  let js_path = dir.join("multiline_values.js");
+  fs::write(&js_path, &code).unwrap();
+  let output = Command::new(&node).arg(&js_path).output().unwrap();
+  let _ = fs::remove_dir_all(&dir);
+  assert_eq!(
+    output.status.code(),
+    Some(0),
+    "node failed: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8(output.stdout).expect("node stdout is UTF-8"),
+    "\"a\\nb\"\n\"first\\n    x\"\n"
+  );
+}
+
 /// The ambiguous-variant and tag-clash diagnostics carry
 /// machine-applicable fixes: applying the edit textually yields the
 /// qualified name / the `#[tag(…)]` attribute.

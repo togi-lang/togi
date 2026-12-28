@@ -980,6 +980,32 @@ fn run_node(name: &str, code: &str, script: &str) -> String {
   stdout
 }
 
+/// A struct field named `__proto__` decodes to an own field (computed
+/// key), not a replaced prototype: the decoded value's keys include
+/// `__proto__` and its value is the decoded array.
+#[test]
+fn decode_proto_field_round_trips_on_node() {
+  if !has_node() {
+    eprintln!("skipping node proto-field test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Decode)]
+struct K { __proto__: Array<Int>, constructor: Int }
+
+match K::decode(JSON.parse(r'{\"__proto__\": [2], \"constructor\": 3}')) {
+  Ok(k) => {
+    console.log(Object.keys(k))
+    console.log(k.__proto__)
+  },
+  Err(e) => console.log(e),
+}
+";
+  let code = emit(source, false);
+  let stdout = run_node("derive-proto-field", &code, "import './m.js';\n");
+  assert_eq!(stdout, "[ '__proto__', 'constructor' ]\n[ 2 ]\n");
+}
+
 #[test]
 fn nested_option_map_set_json_round_trip_runs_on_node() {
   if !has_node() {

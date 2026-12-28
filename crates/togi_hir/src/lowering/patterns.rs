@@ -20,6 +20,21 @@ use super::{
   record_key_text,
 };
 
+/// Whether a literal pattern's token text is a string literal in any
+/// spelling: plain (`'…'`, `"…"`), raw (`r'…'`, `r#'…'#`) or multi-line
+/// (`'''…'''`, `r'''…'''`). Raw spellings used to fall through to the
+/// number classification and never match.
+fn is_string_literal_text(text: &str) -> bool {
+  let body = text.strip_prefix('r').map_or(text, |rest| {
+    let hashes = rest
+      .chars()
+      .take_while(|character| *character == '#')
+      .count();
+    &rest[hashes ..]
+  });
+  body.starts_with('\'') || body.starts_with('"')
+}
+
 impl BodyBuilder {
   pub(super) fn lower_pattern(&mut self, pattern: &AnyTogiPattern) -> PatternId {
     let range = pattern.range();
@@ -49,7 +64,7 @@ impl BodyBuilder {
           .value()
           .ok()
           .map_or_else(String::new, |token| token.text_trimmed().to_owned());
-        let lowered = if text.starts_with('\'') || text.starts_with('"') {
+        let lowered = if is_string_literal_text(&text) {
           LiteralPattern::String(decode_string_literal(&text))
         } else if text == "true" || text == "false" {
           LiteralPattern::Bool(text == "true")

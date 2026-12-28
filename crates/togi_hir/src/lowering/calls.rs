@@ -37,11 +37,11 @@ impl BodyBuilder {
     range: TextRange,
   ) -> Vec<ExprId> {
     let mut args = Vec::new();
-    let list = arguments.items();
+    let list = call_argument_items(arguments);
     for argument in &list {
       match argument {
         Ok(AnyTogiArgument::AnyTogiExpression(arg)) => {
-          args.push(self.lower_expr(&arg));
+          args.push(self.lower_expr(arg));
         },
         Ok(AnyTogiArgument::TogiNamedArgument(named)) => {
           let named_range = named.range();
@@ -71,7 +71,7 @@ impl BodyBuilder {
   ) -> (Vec<CallArg>, Vec<(usize, TextRange)>) {
     let mut args = Vec::new();
     let mut holes = Vec::new();
-    let list = arguments.items();
+    let list = call_argument_items(arguments);
     for argument in &list {
       match argument {
         Ok(AnyTogiArgument::AnyTogiExpression(AnyTogiExpression::TogiSpreadExpression(spread))) => {
@@ -82,7 +82,7 @@ impl BodyBuilder {
           args.push(CallArg::Spread(value));
         },
         Ok(AnyTogiArgument::AnyTogiExpression(arg)) => {
-          if let Some(hole_range) = capture_hole_range(&arg) {
+          if let Some(hole_range) = capture_hole_range(arg) {
             holes.push((args.len(), hole_range));
             let value = self.push_expr(Expr::Name("$capture".to_owned()), hole_range);
             args.push(CallArg::Positional(value));
@@ -90,7 +90,7 @@ impl BodyBuilder {
             // Restricted Scala-style capture (ADR-0008): a `_` inside the
             // argument lifts the argument, never this call; the
             // whole-argument hole above is the one that lifts the call.
-            args.push(CallArg::Positional(self.lower_captured(&arg)));
+            args.push(CallArg::Positional(self.lower_captured(arg)));
           }
         },
         Ok(AnyTogiArgument::TogiNamedArgument(named)) => {
@@ -280,6 +280,21 @@ impl BodyBuilder {
   }
 }
 
+/// A call-arguments node's items without the infallible list accessor:
+/// on a tree truncated at the sink's depth cap the argument-list slot
+/// is empty and `items()` panics ("expected a list in slot …"). The
+/// depth diagnostic stands and the node lowers to no arguments.
+fn call_argument_items(
+  arguments: &TogiCallArguments,
+) -> Vec<togi_syntax::SyntaxResult<AnyTogiArgument>> {
+  arguments
+    .syntax()
+    .children()
+    .find(|child| child.kind() == togi_syntax::TogiSyntaxKind::TOGI_ARGUMENT_LIST)
+    .and_then(togi_syntax::TogiArgumentList::cast)
+    .map_or_else(Vec::new, |list| (&list).into_iter().collect())
+}
+
 /// The names of a path's segments, or `None` for a bogus segment. A
 /// `self` segment is the name `self` (a method's first parameter):
 /// `self`, `self.x` and `self::name` lower like any other name path.
@@ -328,12 +343,12 @@ pub(super) fn call_hole_count(call: &togi_syntax::TogiCallExpression) -> usize {
   let Some(arguments) = call.arguments().ok() else {
     return 0;
   };
-  let list = arguments.items();
+  let list = call_argument_items(&arguments);
   let mut holes = 0_usize;
   for argument in &list {
     match argument {
       Ok(AnyTogiArgument::AnyTogiExpression(arg)) =>
-        if capture_hole_range(&arg).is_some() {
+        if capture_hole_range(arg).is_some() {
           holes += 1;
         },
       Ok(AnyTogiArgument::TogiNamedArgument(named)) => {

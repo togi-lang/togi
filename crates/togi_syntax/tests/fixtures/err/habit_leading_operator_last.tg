@@ -1,0 +1,4 @@
+fn g(a: Int, b: Int) -> Int {
+  a * 2
+  - b
+}

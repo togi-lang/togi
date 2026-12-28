@@ -331,9 +331,33 @@ pub(super) fn parse_expression_or_assignment_statement(p: &mut TogiParser) -> Pa
   }
   // A statement starting with unary `+`/`-`/`!` and followed by more
   // statements computes a value nobody uses: the usual cause is a leading
-  // operator meant to continue the line above (ADR-0008). A final
-  // expression in a block is the block's value, so it is left alone.
-  if matches!(first_kind, T![+] | T![-] | T![!]) && !p.at(T!['}']) && !p.at(EOF) {
+  // operator meant to continue the line above (ADR-0008). The same holds
+  // at the end of a block when the previous statement was a pure
+  // expression statement (its value discarded): the habit is not exempt
+  // just because this line became the block's value instead of
+  // continuing the line above. A lone final `-1`, and one after a
+  // statement that may do something (a call, `if`, `match`, `f()?`),
+  // stay the block's value.
+  let pure = matches!(
+    expression.kind(p),
+    Some(
+      TOGI_PATH_EXPRESSION
+        | TOGI_MEMBER_EXPRESSION
+        | TOGI_INDEX_EXPRESSION
+        | TOGI_BINARY_EXPRESSION
+        | TOGI_UNARY_EXPRESSION
+        | TOGI_CAST_EXPRESSION
+        | TOGI_PARENTHESIZED_EXPRESSION
+        | TOGI_NUMBER_LITERAL_EXPRESSION
+        | TOGI_STRING_LITERAL_EXPRESSION
+        | TOGI_TEMPLATE_EXPRESSION
+    )
+  );
+  p.note_current_statement_pure(pure);
+  let at_list_end = p.at(T!['}']) || p.at(EOF);
+  if matches!(first_kind, T![+] | T![-] | T![!])
+    && (!at_list_end || p.follows_expression_statement())
+  {
     p.error(
       p.err_builder(
         "a line starting with a unary operator is a new statement",

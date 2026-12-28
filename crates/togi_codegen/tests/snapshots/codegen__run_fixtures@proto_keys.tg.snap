@@ -1,0 +1,36 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "let r = { __proto__: { hacked: true }, a: 1 }\nconsole.log(Object.keys(r))\nconsole.log(Object.keys(r.__proto__))\n\nstruct K { __proto__: Array<Int>, constructor: Int }\nlet k = K { __proto__: [7], constructor: 1 }\nconsole.log(Object.keys(k))\nconsole.log(k.__proto__)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/proto_keys.tg
+---
+## JavaScript
+
+const r = {
+  ['__proto__']: { hacked: true },
+  a: 1
+};
+console.log(Object.keys(r));
+console.log(Object.keys(r.__proto__));
+const k = {
+  ['__proto__']: [7],
+  constructor: 1
+};
+console.log(Object.keys(k));
+console.log(k.__proto__);
+//# sourceMappingURL=proto_keys.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+[ '__proto__', 'a' ]
+[ 'hacked' ]
+[ '__proto__', 'constructor' ]
+[ 7 ]
+```
+
+stderr:
+```
+```

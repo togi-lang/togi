@@ -1,0 +1,31 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn f(p: String) -> Int = match p { r'C:\\tmp' => 1, _ => 2 }\nconsole.log(f(r'C:\\tmp'))\nconsole.log(f('other'))\n"
+input_file: crates/togi_codegen/tests/fixtures/run/raw_string_pattern.tg
+---
+## JavaScript
+
+function f(p) {
+  if (p === 'C:\\tmp') {
+    return 1;
+  } else {
+    return 2;
+  }
+}
+console.log(f('C:\\tmp'));
+console.log(f('other'));
+//# sourceMappingURL=raw_string_pattern.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+1
+2
+```
+
+stderr:
+```
+```

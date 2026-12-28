@@ -131,6 +131,7 @@ mod calls;
 mod control;
 mod dedent;
 mod diagnostics;
+mod entities;
 mod exports;
 mod exprs;
 mod items;

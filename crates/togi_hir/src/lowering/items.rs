@@ -51,6 +51,23 @@ pub fn module_item_tree_with_source_map(
   file: SourceFile,
 ) -> ModuleItemTreeWithSourceMap {
   let parsed = togi_db::parse(db, file);
+  if super::diagnostics::depth_truncated(parsed.diagnostics()) {
+    // Truncated at the sink's depth cap: lowering would panic on the
+    // missing list slots (see `depth_truncated`). The depth diagnostic
+    // stands in `module_diagnostics`; the empty tree stops every
+    // consumer here.
+    return ModuleItemTreeWithSourceMap {
+      tree: ModuleItemTree {
+        items: Vec::new(),
+        types: Vec::new(),
+      },
+      source_map: ModuleItemTreeSourceMap {
+        diagnostics: Vec::new(),
+        items: Vec::new(),
+        type_ranges: Vec::new(),
+      },
+    };
+  }
   let cst_items = collect_items_from_root(&parsed.syntax());
   let mut types = TypeBuilder::default();
   let mut items = Vec::new();

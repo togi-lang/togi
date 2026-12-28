@@ -10,6 +10,8 @@
 //! dropped. The parser also re-lexes the current token as a dashed JSX name
 //! (`data-id`) or as JSX child text when recovery needs it.
 
+use std::collections::VecDeque;
+
 use biome_parser::{
   diagnostic::ParseDiagnostic,
   prelude::TokenSource,
@@ -24,6 +26,19 @@ use biome_rowan::{TextRange, TriviaPieceKind};
 use crate::TogiSyntaxKind::{self, EOF, ERROR_TOKEN, IDENT, JSX_IDENT, NEWLINE};
 use crate::lexer::{LexContext, Lexer, LexerCheckpoint, Token, dashed_name_end};
 
+/// One buffered lookahead token: its kind and whether a line break
+/// precedes it. Tokens are lexed once into the buffer (in regular
+/// mode, from the state after `current`) and served to every later
+/// lookahead scan from the same position; a regular bump re-lexes its
+/// one token for real (regenerating its diagnostics and trivia) and
+/// pops the buffered entry, so deep scans stay linear instead of
+/// re-lexing the scanned run per lookahead call.
+#[derive(Debug, Clone, Copy)]
+struct Lookahead {
+  kind: TogiSyntaxKind,
+  line_break: bool,
+}
+
 pub struct TogiTokenSource<'source> {
   source: &'source str,
   lexer: Lexer<'source>,
@@ -31,6 +46,11 @@ pub struct TogiTokenSource<'source> {
   current: Token,
   /// Lexer state from before `current` was lexed, for re-lexing it.
   current_checkpoint: LexerCheckpoint,
+  /// Regular-mode tokens already lexed after `current`, in order.
+  lookahead: VecDeque<Lookahead>,
+  /// Lexer state after the last buffered token; `None` when the
+  /// buffer is empty (the lexer then sits right after `current`).
+  lookahead_end: Option<LexerCheckpoint>,
   trivia: Vec<Trivia>,
   preceding_line_break: bool,
   /// End offset of the last token the parser bumped normally, if any:
@@ -51,6 +71,8 @@ impl<'source> TogiTokenSource<'source> {
         range: TextRange::empty(biome_rowan::TextSize::from(0)),
       },
       current_checkpoint,
+      lookahead: VecDeque::new(),
+      lookahead_end: None,
       trivia: Vec::new(),
       preceding_line_break: false,
       last_bumped_end: None,
@@ -71,6 +93,19 @@ impl<'source> TogiTokenSource<'source> {
       let Ok(kind) = TriviaPieceKind::try_from(token.kind) else {
         self.current_checkpoint = checkpoint;
         self.current = token;
+        if context == LexContext::Regular {
+          // The token just lexed for real is the buffer's front entry
+          // (same regular-mode sequence); consume it so later
+          // lookaheads serve the tokens after it.
+          let popped = self.lookahead.pop_front();
+          debug_assert!(
+            popped.is_none_or(|entry| entry.kind == token.kind),
+            "lookahead buffer disagrees with regular lexing"
+          );
+          if self.lookahead.is_empty() {
+            self.lookahead_end = None;
+          }
+        }
         return;
       };
       if kind.is_newline() {
@@ -81,30 +116,66 @@ impl<'source> TogiTokenSource<'source> {
     }
   }
 
+  /// Drops every buffered lookahead token. Required whenever the
+  /// current token or the lexer position changes outside regular
+  /// lexing (a contextual bump, a re-lexed current token): the buffer
+  /// was lexed in regular mode from the old position.
+  fn clear_lookahead(&mut self) {
+    self.lookahead.clear();
+    self.lookahead_end = None;
+  }
+
+  /// Buffers regular-mode tokens after `current` until at least `n`
+  /// are buffered or EOF is. Buffering lexes ahead and rewinds to the
+  /// state right after `current`, so a discarded scan leaves no
+  /// diagnostics behind and a following bump lexes its token for real.
+  fn ensure_lookahead(&mut self, n: usize) {
+    let at_eof = self.lookahead.back().is_some_and(|entry| entry.kind == EOF);
+    if n == 0 || (self.lookahead.len() >= n && !self.lookahead.is_empty()) || at_eof {
+      return;
+    }
+    let start = self.lexer.checkpoint();
+    if let Some(end) = &self.lookahead_end {
+      self.lexer.rewind(end.clone());
+    }
+    let mut grew = false;
+    while self.lookahead.len() < n {
+      let mut line_break = false;
+      let token = loop {
+        let token = self.lexer.next_token(LexContext::Regular);
+        if token.kind == NEWLINE {
+          line_break = true;
+          continue;
+        }
+        if TriviaPieceKind::try_from(token.kind).is_ok() {
+          continue;
+        }
+        break token;
+      };
+      let done = token.kind == EOF;
+      self.lookahead.push_back(Lookahead {
+        kind: token.kind,
+        line_break,
+      });
+      grew = true;
+      if done {
+        break;
+      }
+    }
+    if grew {
+      self.lookahead_end = Some(self.lexer.checkpoint());
+    }
+    self.lexer.rewind(start);
+  }
+
   /// The kind of the `n`th non-trivia token after the current one (`0` is the
-  /// current token). Lexes ahead in regular mode and rewinds, so the cache of
-  /// a following regular bump is never stale and a discarded scan leaves no
-  /// diagnostics behind.
+  /// current token), served from the lookahead buffer.
   pub fn nth(&mut self, n: usize) -> TogiSyntaxKind {
     if n == 0 {
       return self.current.kind;
     }
-    let checkpoint = self.lexer.checkpoint();
-    let mut remaining = n;
-    let kind = loop {
-      let token = self.lexer.next_token(LexContext::Regular);
-      if TriviaPieceKind::try_from(token.kind).is_err() {
-        remaining -= 1;
-        if remaining == 0 {
-          break token.kind;
-        }
-      }
-      if token.kind == EOF {
-        break EOF;
-      }
-    };
-    self.lexer.rewind(checkpoint);
-    kind
+    self.ensure_lookahead(n);
+    self.lookahead.get(n - 1).map_or(EOF, |entry| entry.kind)
   }
 
   /// Like [`Self::nth`], with whether a line break precedes the token: the
@@ -115,27 +186,11 @@ impl<'source> TogiTokenSource<'source> {
     if n == 0 {
       return (self.current.kind, self.preceding_line_break);
     }
-    let checkpoint = self.lexer.checkpoint();
-    let mut remaining = n;
-    let mut line_break = false;
-    let result = loop {
-      let token = self.lexer.next_token(LexContext::Regular);
-      if token.kind == NEWLINE {
-        line_break = true;
-      }
-      if TriviaPieceKind::try_from(token.kind).is_err() {
-        remaining -= 1;
-        if remaining == 0 {
-          break (token.kind, line_break);
-        }
-        line_break = false;
-      }
-      if token.kind == EOF {
-        break (EOF, line_break);
-      }
-    };
-    self.lexer.rewind(checkpoint);
-    result
+    self.ensure_lookahead(n);
+    self
+      .lookahead
+      .get(n - 1)
+      .map_or((EOF, false), |entry| (entry.kind, entry.line_break))
   }
 
   fn usize_range(range: TextRange) -> (usize, usize) {
@@ -154,8 +209,10 @@ impl<'source> TogiTokenSource<'source> {
     let new_end = dashed_name_end(self.source, end);
     if new_end == end {
       self.current.kind = JSX_IDENT;
+      self.clear_lookahead();
       return JSX_IDENT;
     }
+    self.clear_lookahead();
     self.lexer.rewind(self.current_checkpoint.clone());
     self.current = Token {
       kind: JSX_IDENT,
@@ -200,6 +257,7 @@ impl<'source> TogiTokenSource<'source> {
       }
     }
     let closing = closing?;
+    self.clear_lookahead();
     let mut end = start + closing + 1;
     for character in text[closing + 1 ..].chars() {
       if character.is_ascii_alphabetic() {
@@ -225,6 +283,7 @@ impl<'source> TogiTokenSource<'source> {
   /// a regularly-lexed word, during opening-tag recovery). Returns the new
   /// current kind.
   pub fn re_lex_in_context(&mut self, context: LexContext) -> TogiSyntaxKind {
+    self.clear_lookahead();
     let has_line_break = self.preceding_line_break;
     self.lexer.rewind(self.current_checkpoint.clone());
     self.current_checkpoint = self.lexer.checkpoint();
@@ -273,6 +332,9 @@ impl BumpWithContext for TogiTokenSource<'_> {
   type Context = LexContext;
 
   fn bump_with_context(&mut self, context: Self::Context) {
+    if context != LexContext::Regular {
+      self.clear_lookahead();
+    }
     if self.current() != EOF {
       self.last_bumped_end = Some(usize::from(self.current_range().end()));
       self.next_non_trivia(context, false);
@@ -280,6 +342,9 @@ impl BumpWithContext for TogiTokenSource<'_> {
   }
 
   fn skip_as_trivia_with_context(&mut self, context: Self::Context) {
+    if context != LexContext::Regular {
+      self.clear_lookahead();
+    }
     if self.current() != EOF {
       // A skipped token right after a bumped token on the same line is
       // that token's trailing trivia; anywhere else (the start of the

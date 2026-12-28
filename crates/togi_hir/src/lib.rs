@@ -200,6 +200,22 @@ impl TypeId {
   }
 }
 
+/// The JavaScript spelling of a number literal: a decimal with leading
+/// zeros (`0123n`, `0_0`) is a syntax error there, so they are dropped.
+/// Prefixed (`0x1f`) and fractional (`0.5`) forms are unchanged.
+#[must_use]
+pub fn js_number_text(raw: &str) -> &str {
+  let mut rest = raw;
+  while let Some(next) = rest.strip_prefix('0') {
+    let next = next.trim_start_matches('_');
+    if !next.starts_with(|character: char| character.is_ascii_digit()) {
+      break;
+    }
+    rest = next;
+  }
+  rest
+}
+
 /// Whether `specifier` names a togi module inside the package.
 ///
 /// That is a relative path (`./…` or `../…`) ending in `.tg` or `.tgx`
@@ -267,6 +283,25 @@ pub const fn name() -> &'static str {
 #[cfg(test)]
 mod tests {
   use super::name;
+
+  #[test]
+  fn js_number_text_drops_leading_zeros_only() {
+    for (raw, expected) in [
+      ("0123n", "123n"),
+      ("0_0n", "0n"),
+      ("000", "0"),
+      ("0_1_000", "1_000"),
+      ("00.5", "0.5"),
+      ("0", "0"),
+      ("0n", "0n"),
+      ("0.5", "0.5"),
+      ("0x0f", "0x0f"),
+      ("0e5", "0e5"),
+      ("100", "100"),
+    ] {
+      assert_eq!(super::js_number_text(raw), expected, "{raw}");
+    }
+  }
 
   #[test]
   fn name_is_stable() {
