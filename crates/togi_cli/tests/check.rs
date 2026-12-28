@@ -1074,6 +1074,87 @@ fn check_no_std_library_default_and_explicit_overrides() {
 }
 
 #[test]
+fn check_ctl_driver_handles_need_std_or_inline_resume() {
+  // ADR-0016: a `ctl` clause whose paths end in a tail `resume`
+  // (or never resume) is an inline loop and needs no std; any other
+  // `resume` use needs the general driver from `@togi-lang/std`.
+  let dir = root("ctl-driver");
+  let head = "effect Ask { ctl ask() -> Int }\n\
+              fn comp() -> Int with Ask = ask() + 1\n";
+  let tail = format!("{head}console.log(handle comp() {{ ask() => resume(10) }})\n");
+  let abort = format!("{head}console.log(handle comp() {{ ask() => 5 }})\n");
+  let nontail_src = format!(
+    "{head}console.log(handle comp() {{\n  ask() => {{\n    let k = resume(1)\n    k + 1\n  }}\n}})\n"
+  );
+  let return_resume = format!(
+    "{head}fn f() -> Int {{\n  handle comp() {{ ask() => {{ return resume(1) }} }}\n}}\n\
+     console.log(f())\n"
+  );
+
+  // A library defaults to noStd: tail and aborting clauses pass,
+  // a computed-with `resume` is `togi/no-std` at the `resume` use.
+  write(
+    &dir,
+    "lib/package.json",
+    "{\"name\":\"lib\",\"exports\":{\".\":\"./index.js\"}}\n",
+  );
+  write(&dir, "lib/src/main.tg", &tail);
+  let (status, _stdout, stderr) = run(&dir, &["lib"]);
+  assert_eq!(status, 0, "tail resume must pass under noStd: {stderr}");
+  write(&dir, "lib/src/main.tg", &abort);
+  let (status, _stdout, stderr) = run(&dir, &["lib"]);
+  assert_eq!(status, 0, "aborting clause must pass under noStd: {stderr}");
+  write(&dir, "lib/src/main.tg", &nontail_src);
+  let (status, stdout, stderr) = run(&dir, &["lib", "--json"]);
+  assert_eq!(
+    status, 1,
+    "non-tail resume must fail under noStd: {stdout}\n{stderr}"
+  );
+  let at = nontail_src
+    .find("resume(1)")
+    .expect("resume call in source");
+  assert!(
+    stdout.contains("togi/no-std")
+      && stdout.contains("does more than end in `resume`")
+      && stdout.contains(&format!("\"start\":{at}")),
+    "--json must name togi/no-std at the resume use: {stdout}"
+  );
+  write(&dir, "lib/src/main.tg", &return_resume);
+  let (status, _stdout, stderr) = run(&dir, &["lib"]);
+  assert_eq!(
+    status, 0,
+    "`return resume(…)` must pass under noStd: {stderr}"
+  );
+
+  // The same program in a std app without `@togi-lang/std`
+  // installed is an error naming the missing package and the
+  // install command; with it installed it passes.
+  write(&dir, "app/package.json", "{\"name\":\"app\"}\n");
+  write(&dir, "app/src/main.tg", &nontail_src);
+  let (status, _stdout, stderr) = run(&dir, &["app"]);
+  assert_eq!(status, 1, "missing std must fail in a std app: {stderr}");
+  assert!(
+    stderr.contains("togi/missing-std")
+      && stderr.contains("@togi-lang/std")
+      && stderr.contains("npm install @togi-lang/std"),
+    "stderr must name the missing package and how to install it: {stderr}"
+  );
+  write(
+    &dir,
+    "app/node_modules/@togi-lang/std/package.json",
+    "{\"name\":\"@togi-lang/std\",\"exports\":{\".\":\"./dist/index.js\"}}\n",
+  );
+  write(
+    &dir,
+    "app/node_modules/@togi-lang/std/dist/index.d.ts",
+    "export declare const drive: unknown;\n",
+  );
+  write(&dir, "app/node_modules/@togi-lang/std/dist/index.js", "");
+  let (status, _stdout, stderr) = run(&dir, &["app"]);
+  assert_eq!(status, 0, "installed std must pass in a std app: {stderr}");
+}
+
+#[test]
 fn check_escapes_terminal_controls_in_diagnostic_frames() {
   // ESC/OSC/BEL bytes in a string literal on the diagnosed line must
   // never reach the terminal raw (S17 terminal injection): the frame

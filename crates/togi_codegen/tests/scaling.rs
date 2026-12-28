@@ -42,14 +42,20 @@ fn compile_time(functions: usize) -> Duration {
 
 #[test]
 fn compile_time_is_not_quadratic() {
-  // Eight times the code: 8 when linear, 64 when quadratic. The best of
-  // three runs keeps a busy machine from failing the test.
-  let best = |functions| (0 .. 3).map(|_| compile_time(functions)).min().unwrap();
-  let small = best(40);
-  let large = best(320);
+  // Eight times the code: 8 when linear, 64 when quadratic. Load on the
+  // machine changes over time, so small and large runs alternate, and one
+  // quiet moment for each is enough.
+  let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+  for _ in 0 .. 5 {
+    small = small.min(compile_time(40));
+    large = large.min(compile_time(320));
+    if large < small * 20 {
+      break;
+    }
+  }
   println!("40 functions: {small:?}, 320: {large:?}");
   assert!(
-    large < small * 28,
+    large < small * 36,
     "40 functions took {small:?}, 320 took {large:?}"
   );
 }

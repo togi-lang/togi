@@ -9,7 +9,13 @@ use togi_syntax::{
 };
 
 use crate::{
-  json::{DiagSink, report_diagnostics, report_extern_diagnostics, report_no_std_diagnostics},
+  json::{
+    DiagSink,
+    report_ctl_driver_diagnostics,
+    report_diagnostics,
+    report_extern_diagnostics,
+    report_no_std_diagnostics,
+  },
   workspace::{DiskFile, load_package_dir, single_package, strict_contracts_for_path},
 };
 
@@ -53,6 +59,16 @@ fn check_package_dir(dir: &Path, types: bool, json: bool) -> ExitCode {
   );
   if !any {
     any = report_no_std_diagnostics(
+      &loaded.db,
+      loaded.package,
+      &loaded.files,
+      &loaded.file_ids,
+      dir,
+      &mut sink,
+    );
+  }
+  if !any {
+    any = report_ctl_driver_diagnostics(
       &loaded.db,
       loaded.package,
       &loaded.files,
@@ -106,6 +122,16 @@ fn check_single_file(file: &Path, types: bool, json: bool) -> ExitCode {
   );
   if !any {
     any = report_no_std_diagnostics(
+      &loaded.db,
+      loaded.package,
+      &loaded.files,
+      &loaded.file_ids,
+      file,
+      &mut sink,
+    );
+  }
+  if !any {
+    any = report_ctl_driver_diagnostics(
       &loaded.db,
       loaded.package,
       &loaded.files,

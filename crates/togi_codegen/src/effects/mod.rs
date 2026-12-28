@@ -4,6 +4,7 @@ use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, CallArg, ExprId, ResolvedExpr};
 pub mod ctl;
 pub mod ctl_drive;
+pub mod driver_need;
 pub mod exit;
 pub mod handle;
 pub mod inline_ctl;

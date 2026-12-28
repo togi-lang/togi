@@ -792,7 +792,123 @@ pub fn report_no_std_diagnostics(
   any
 }
 
-/// The full build gate: type, effect-codegen, noStd, and extern diagnostics.
+/// Diagnostic code for a general-driver `ctl` handle whose
+/// `@togi-lang/std` package cannot be resolved (ADR-0016).
+const MISSING_STD_CODE: &str = "togi/missing-std";
+
+/// Why a handle needs the general driver, without blaming `resume`
+/// for reasons that are not about it.
+const fn driver_reason_phrase(reason: togi_codegen::DriverReason) -> &'static str {
+  use togi_codegen::DriverReason;
+  match reason {
+    DriverReason::ResumeNotTail => "this `ctl` clause does more than end in `resume`",
+    DriverReason::ResumeBound => "this `ctl` clause binds its own `resume`",
+    DriverReason::ResumeInReturn => "the `return` clause uses `resume`",
+    DriverReason::EvalReadsScope => "this `ctl` clause uses `eval`, which reads its scope as text",
+    DriverReason::AsyncHandleInSyncGenerator =>
+      "this `handle` is async inside a synchronous generator",
+    DriverReason::HandledCallsAsyncGenerator =>
+      "the handled expression calls an async generator and is not a single call",
+    DriverReason::AwaitWithoutAsyncContext =>
+      "this `handle` awaits where the enclosing code cannot await",
+    DriverReason::ClauseCallsGenerator =>
+      "this `ctl` clause calls a generator function or performs a `ctl` operation",
+    DriverReason::ClauseCallsAsyncGenerator =>
+      "this `ctl` clause calls an async generator inside a synchronous generator",
+  }
+}
+
+/// Report `ctl` handles that need the general driver.
+///
+/// Under `noStd` they are `togi/no-std` at the offending `resume`
+/// use; in a `std` package where `@togi-lang/std` does not resolve
+/// from the file they are `togi/missing-std`. A file outside any
+/// package counts as `std`. Returns true when any diagnostic was
+/// emitted.
+pub fn report_ctl_driver_diagnostics(
+  db: &togi_db::Database,
+  package: togi_db::Package,
+  files: &[DiskFile],
+  file_ids: &[togi_db::SourceFile],
+  root: &Path,
+  sink: &mut DiagSink,
+) -> bool {
+  let no_std = crate::workspace::no_std_for_path(root);
+  let std_resolvable =
+    !no_std && togi_types::bare_pkg_resolved_dts(db, package, "@togi-lang/std").is_some();
+  if !no_std && std_resolvable {
+    return false;
+  }
+  let mut any = false;
+  for (disk, file) in files.iter().zip(file_ids) {
+    for need in togi_codegen::ctl_driver_needs(db, package, *file) {
+      let with = togi_hir::function_body_with_source_map(db, *file, need.item);
+      let range = with
+        .source_map
+        .expr_ranges
+        .get(need.at.index())
+        .copied()
+        .unwrap_or_else(|| togi_syntax::TextRange::empty(togi_syntax::TextSize::from(0)));
+      let phrase = driver_reason_phrase(need.reason);
+      if no_std {
+        let hint = match need.reason {
+          togi_codegen::DriverReason::ResumeNotTail =>
+            "make `resume(…)` the last thing on each path through the clause, \
+             or set `togi.noStd: false` in package.json to use the general driver \
+             from `@togi-lang/std`",
+          togi_codegen::DriverReason::ResumeBound =>
+            "rename the binding so `resume` still names the handler continuation \
+             (`resume(…)` as the last thing on each path), or set `togi.noStd: false` \
+             in package.json to use the general driver from `@togi-lang/std`",
+          togi_codegen::DriverReason::ResumeInReturn =>
+            "remove the `resume` use from the `return` clause, or set \
+             `togi.noStd: false` in package.json to use the general driver \
+             from `@togi-lang/std`",
+          _ =>
+            "set `togi.noStd: false` in package.json to use the general driver \
+             from `@togi-lang/std`, or restructure the `handle` as an inline loop \
+             (every path through a `ctl` clause ends in a tail `resume(…)` or never resumes)",
+        };
+        sink.emit(
+          &disk.rel,
+          &disk.text,
+          &togi_db::Diagnostic::new(
+            NO_STD_CODE,
+            format!(
+              "{phrase}, so it needs the general driver from `@togi-lang/std`, \
+               but this package is noStd (libraries default to noStd), \
+               so std features are not available under noStd"
+            ),
+            range,
+          )
+          .with_hint(hint),
+        );
+      } else {
+        sink.emit(
+          &disk.rel,
+          &disk.text,
+          &togi_db::Diagnostic::new(
+            MISSING_STD_CODE,
+            format!(
+              "{phrase}, so it needs the general driver from `@togi-lang/std`, \
+               but `@togi-lang/std` is not installed or cannot be resolved from this file"
+            ),
+            range,
+          )
+          .with_hint(
+            "install `@togi-lang/std` (for example `npm install @togi-lang/std`), \
+             or add it to the package's dependencies in package.json and install again",
+          ),
+        );
+      }
+      any = true;
+    }
+  }
+  any
+}
+
+/// The full build gate: type, effect-codegen, noStd, general-driver
+/// `ctl` handles, and extern diagnostics.
 pub fn report_build_gate(
   db: &togi_db::Database,
   package: togi_db::Package,
@@ -804,6 +920,7 @@ pub fn report_build_gate(
   report_diagnostics(db, package, files, file_ids, sink)
     || report_effect_diagnostics(db, package, files, file_ids, sink)
     || report_no_std_diagnostics(db, package, files, file_ids, root, sink)
+    || report_ctl_driver_diagnostics(db, package, files, file_ids, root, sink)
     || report_extern_diagnostics(db, package, files, file_ids, root, sink)
 }
 

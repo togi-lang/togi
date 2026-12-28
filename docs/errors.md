@@ -858,10 +858,27 @@ Example message: TS2345: Argument of type …
 A std feature is used in a package that sets `togi.noStd: true` in
 `package.json` (ADR-0014): an `@togi-lang/std` import or re-export, a
 `std` prelude effect (`Clock`, `Console`, `Net`, `Random`, `Task`) in
-an effect row, or one of their operations. A user effect of the same
-name shadows the `std` one and is not gated.
+an effect row, one of their operations, or a `ctl` clause that uses
+`resume` in any way other than ending each path in a tail `resume`
+(or never resuming), which needs the general driver from
+`@togi-lang/std` (ADR-0016). The error points at the `resume` use and
+suggests making `resume(…)` the last thing on each path, or setting
+`togi.noStd: false`. A user effect of the same name shadows the `std`
+one and is not gated.
 
 Example message: `Random` is a std effect, but this package sets `togi.noStd: true` in package.json, so std features are not available under noStd
+
+<a id="togi-missing-std"></a>
+
+### `togi/missing-std`
+
+A `ctl` clause needs the general driver from `@togi-lang/std`
+(ADR-0016: it does more than end in `resume`, or the handle otherwise
+cannot be an inline loop), the package is a `std` package, and
+`@togi-lang/std` cannot be resolved from the file. Install it (for
+example `npm install @togi-lang/std`).
+
+Example message: this `ctl` clause does more than end in `resume`, so it needs the general driver from `@togi-lang/std`, but `@togi-lang/std` is not installed or cannot be resolved from this file
 
 ## Lint
 

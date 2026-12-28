@@ -94,6 +94,7 @@ use derive::{
   decode::decode_expr,
   derived::{derived_functions, reserve_local_derived_names},
 };
+pub use effects::driver_need::{DriverNeed, DriverReason, ctl_driver_needs};
 use emitter::{Emitter, PolyTarget, ctl_name_prefix, none_name_prefix, row_needs_evidence};
 use expr::jsx::jsx_helper_name;
 use items::print_program;

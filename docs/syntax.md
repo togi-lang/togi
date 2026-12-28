@@ -1710,9 +1710,16 @@ clause — the `return` clause included — is code of the enclosing
 function: it may perform that function's outer `ctl` effects, and
 `return`, `?`, `break` and `continue` in it, or in the handled
 expression, act on that function or loop. Such
-functions emit as JavaScript generators (`function*`), driven
-step by step by a local trampoline inside the `handle`; a
-function that only handles `ctl` internally stays plain.
+functions emit as JavaScript generators (`function*`). When every
+path through a `ctl` clause either ends in a tail `resume(…)` (the
+last thing on the path) or never resumes, the `handle` is an inline
+loop over the generator in the enclosing function and needs no
+runtime code, so it is allowed under `noStd`. A clause that uses
+`resume` in any other way — computing with its result, calling it in
+a loop or a closure, binding it, passing it on — needs the general
+driver from `@togi-lang/std`, imported once: under `noStd` that is
+the `togi/no-std` error at the `resume` use, and in a `std` package
+where `@togi-lang/std` is not installed it is `togi/missing-std`.
 
 ```togi build
 effect Log {
