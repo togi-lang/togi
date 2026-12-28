@@ -342,6 +342,13 @@ impl Checker<'_> {
       }
     }
     let storing = self.storing_member_call(call_id);
+    // ADR-0007: the nine non-mutating `Array` higher-order methods are
+    // effect-polymorphic built-ins, not JavaScript escapes: codegen
+    // lowers an effectful callback to an inline loop in the enclosing
+    // convention, so its closure is never handed to JavaScript. The
+    // escape gate below therefore exempts their callback argument
+    // (an opaque spread still fails closed, below).
+    let array_hom = self.array_hom_call(call_id);
     let expanded = self.expand_builtin_args(arg_refs);
     self.check_builtin_arity(call_id, &params, &ret, &expanded);
     // `push`, `unshift`, `splice` and `concat` repeat their last parameter.
@@ -357,8 +364,14 @@ impl Checker<'_> {
           .map(|param| Type::array(param.clone()));
         let arg_ty = self.infer(expr, elements.as_ref());
         // Fail closed: the whole spread container escapes, so any
-        // function element (ctl at least) is diagnosed.
-        self.check_function_escapes_to_js(expr, &arg_ty, None);
+        // function element (ctl at least) is diagnosed. An `Array`
+        // higher-order method cannot loop over a spread callback
+        // either, so there `Async` is diagnosed as well.
+        self.check_function_escapes_to_js(
+          expr,
+          &arg_ty,
+          if array_hom { Some(false) } else { None },
+        );
       } else if let Some(expected) = param_index.and_then(|index| params.get(index).or(rest)) {
         let expected = expected.clone();
         let arg_ty = self.infer(expr, Some(&expected));
@@ -376,7 +389,7 @@ impl Checker<'_> {
         // retrieve and call: nothing is handed to JavaScript as
         // a callback, so the escape gate does not apply (the
         // element type already constrains the row).
-        if !storing {
+        if !(storing || array_hom && *param_index == Some(0)) {
           self.check_function_escapes_to_js(expr, &arg_ty, promise_ok);
         }
       } else {
@@ -387,6 +400,32 @@ impl Checker<'_> {
     let union = self.perform_builtin_callback_rows(call_id, &params, &expanded);
     self.call_rows.insert(call_id, union);
     (*ret).clone()
+  }
+
+  /// Whether `call_id` calls one of the nine effect-polymorphic
+  /// `Array` higher-order methods (`map`, `filter`, `forEach`, `find`,
+  /// `findIndex`, `some`, `every`, `flatMap`, `reduce`) on an `Array`
+  /// receiver (ADR-0007).
+  fn array_hom_call(&self, call_id: ExprId) -> bool {
+    let Some(name) = self.builtin_member_name(call_id) else {
+      return false;
+    };
+    if !matches!(
+      name.as_str(),
+      "map" | "filter" | "forEach" | "find" | "findIndex" | "some" | "every" | "flatMap" | "reduce"
+    ) {
+      return false;
+    }
+    let Some(togi_hir::Expr::Call { callee, .. }) = self.body.exprs.get(call_id.index()) else {
+      return false;
+    };
+    let Some(togi_hir::Expr::Member { object, .. }) = self.body.exprs.get(callee.index()) else {
+      return false;
+    };
+    self
+      .expr_types
+      .get(object)
+      .is_some_and(|ty| matches!(self.resolve(ty).data(), TypeData::Array(_)))
   }
 
   /// Whether `call_id` is a built-in member call that stores its

@@ -1575,8 +1575,37 @@ Such a function is emitted once per calling convention (ADR-0007):
 `twice$asyncGen` serve the other closures. A call names its variant
 at compile time. A private function gets only the variants its
 module uses; an exported one gets all four, and a bundler drops the
-ones nobody imports. The built-in `Array` methods do not take
-`Async` or `ctl` closures yet: use a `for` loop.
+ones nobody imports.
+
+The nine non-mutating `Array` methods — `map`, `filter`, `forEach`,
+`find`, `findIndex`, `some`, `every`, `flatMap` and `reduce` — are
+effect-polymorphic in the same way. With a plain closure they are
+the JavaScript method, unchanged. With an `Async` or `ctl` closure
+they are an inline loop in the enclosing convention, one element at
+a time, in order:
+
+```togi build
+fn load(id: Int) -> Int with Async + Js = Promise.resolve(id * 10).await
+console.log([1, 2].map(load).await)
+```
+
+An `Async` closure makes the call itself need `.await`, like any
+`Async` call; a `ctl` closure performs its effect in place, inside
+the enclosing `handle`. The loop follows JavaScript: the receiver
+expression and the callback evaluate once, the length is read once
+before the loop, elements are read at their turn, and the callback
+receives `(element, index, array)` — `(accumulator, element, index,
+array)` for `reduce` — as far as it declares parameters.
+Short-circuiting methods (`find`, `findIndex`, `some`, `every`) stop
+early. `reduce` without a seed starts from element 0, and on an
+empty array throws the `TypeError` the native method throws. Inside
+an effect-polymorphic function each variant gets its own form: the
+plain variant calls the native method, the others loop. An
+effectful closure handed to `sort`, to `Map`/`Set` `forEach`, or to
+an `Option`/`Result` combinator is still `togi/effect-mismatch` —
+those are not among the nine — and `xs.map` taken as a value and
+called later with an effectful closure stays an error: there is no
+loop to lower the detached call to.
 
 An operation may declare the native effects its handler can
 perform, after its return type. Only `Async` and `Js` may be

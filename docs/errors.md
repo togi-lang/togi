@@ -723,7 +723,14 @@ An effect row does not match the handled/declared row. Also on operation
 rows: an operation declaring anything but the native effects `Async` and
 `Js`; an `fn` handler clause performing `Async` its operation does not
 declare (add `with Async` to the operation); an `fn` clause performing an
-outer `ctl` effect (make the operation `ctl`).
+outer `ctl` effect (make the operation `ctl`). Also when an `Async` or
+`ctl` closure is handed to a call that would pass it to JavaScript or
+store its promise/generator as a value: a `sort` comparator, a
+`Map`/`Set` `forEach` callback, or an `Option`/`Result` combinator
+callback. The nine `Array` higher-order methods (`map`, `filter`,
+`forEach`, `find`, `findIndex`, `some`, `every`, `flatMap`, `reduce`)
+are exempt: codegen loops over them in the enclosing convention
+instead of handing the closure to JavaScript.
 
 <a id="togi-return-effect-var"></a>
 

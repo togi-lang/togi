@@ -98,6 +98,10 @@ impl Checker<'_> {
   /// The full spec-table function type, mutating rows included:
   /// `member_result` reads it so a mutating call still types its
   /// arguments and result after the gate in `apply_function`.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per receiver kind of the spec table"
+  )]
   pub(super) fn builtin_member_function_type(
     &mut self,
     receiver: &Type,
@@ -160,6 +164,21 @@ impl Checker<'_> {
           // ADR-0024: `m.toJs()` copies a `Map` into a live `JsMap`.
           "toJs" => function(Vec::new(), Type::js_map(key, value)),
           "set" => function(vec![key.clone(), value.clone()], Type::map(key, value)),
+          // `forEach` is a typed built-in (not the `Extern` hole) so
+          // its callback's effects are performed and the ADR-0016
+          // escape gate applies: an `Async`/`ctl` callback is
+          // rejected there, never handed to JavaScript's `forEach`.
+          "forEach" => {
+            let out = self.fresh();
+            function(
+              vec![Type::function_with_effects(
+                vec![value.clone(), key.clone(), Type::map(key, value)],
+                out,
+                self.fresh_callback_row(),
+              )],
+              Type::unit(),
+            )
+          },
           "has" | "delete" => function(vec![key], Type::bool_()),
           "clear" => function(Vec::new(), Type::unit()),
           // JavaScript iterators have no togi type: honestly `Extern`.
@@ -181,6 +200,17 @@ impl Checker<'_> {
         match name {
           "get" => function(vec![key], Type::option(value)),
           "set" => function(vec![key, value], js_map),
+          "forEach" => {
+            let out = self.fresh();
+            function(
+              vec![Type::function_with_effects(
+                vec![value, key, js_map],
+                out,
+                self.fresh_callback_row(),
+              )],
+              Type::unit(),
+            )
+          },
           "has" | "delete" => function(vec![key], Type::bool_()),
           "clear" => function(Vec::new(), Type::unit()),
           "keys" | "values" | "entries" => function(Vec::new(), Type::extern_()),
@@ -191,6 +221,19 @@ impl Checker<'_> {
         let elem = (*elem).clone();
         match name {
           "add" => function(vec![elem.clone()], Type::set(elem)),
+          // As for `Map::forEach` above: a typed row so an `Async`/
+          // `ctl` callback meets the escape gate, never JavaScript.
+          "forEach" => {
+            let out = self.fresh();
+            function(
+              vec![Type::function_with_effects(
+                vec![elem.clone(), elem.clone(), Type::set(elem)],
+                out,
+                self.fresh_callback_row(),
+              )],
+              Type::unit(),
+            )
+          },
           "clear" => function(Vec::new(), Type::unit()),
           "has" | "delete" => function(vec![elem], Type::bool_()),
           // JavaScript iterators have no togi type: honestly `Extern`

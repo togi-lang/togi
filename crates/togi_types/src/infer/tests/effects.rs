@@ -448,17 +448,15 @@ fn spread_args_to_builtin_hofs_are_escape_and_effect_checked() {
   // expands element-wise, so the callback is escape-checked and
   // its row performed exactly like a positional argument. A
   // non-literal spread fails closed on the whole container type.
-  // (a) ctl callback via literal spread: rejected (escape).
+  // (a) ctl callback via literal spread: the spread expands
+  // exactly like the positional argument, and an `Array` method
+  // loops over it in codegen (ADR-0007, ticket 04), so the f's
+  // declared `Abort` row makes it clean.
   let diagnostics = check(
     "effect Abort { ctl abort() -> Never }\n\
      fn f(xs: Array<Int>) -> Array<Int> with Abort = xs.map(...[x => Abort::abort()])\n",
   );
-  assert!(
-    diagnostics
-      .iter()
-      .any(|d| d.contains("togi/effect-mismatch") && d.contains("ctl effect Abort")),
-    "{diagnostics:?}"
-  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
   // (b) effectful callback via literal spread in a pure function:
   // its row is performed by the call (the exported `f` declares
   // no effects, so performing `Boom` is diagnosed).

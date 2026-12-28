@@ -1010,6 +1010,15 @@ impl Builder<'_> {
     if self.ctx.resolved.contains_key(&callee) {
       return false;
     }
+    // ADR-0007: an `Array` higher-order call whose callback
+    // concretely performs `Async` lowers to an inline loop in
+    // codegen, never to the native method, so the lib overloads must
+    // not judge it (a callback returning a promise cannot satisfy
+    // `reduce`'s accumulator, and the awaited result is the loop's
+    // array, not an array of promises).
+    if self.emit_array_hom_async_call(id, callee, args) {
+      return true;
+    }
     let cp = self.checkpoint();
     if !self.emit_expr(callee) {
       self.rollback(cp);
@@ -1018,6 +1027,170 @@ impl Builder<'_> {
     self.text.push('(');
     self.emit_positional_args(args);
     self.text.push(')');
+    true
+  }
+
+  /// Emits an `Async`-callback `Array` higher-order call (ADR-0007)
+  /// through `any`, with the callback's own parameter types and the
+  /// call's togi result type, so its arguments still shadow-check
+  /// without the lib overloads judging the native-method shape
+  /// codegen never emits. `false` (nothing emitted) for any other
+  /// call, or when the shape cannot be spelled.
+  pub(super) fn emit_array_hom_async_call(
+    &mut self,
+    id: ExprId,
+    callee: ExprId,
+    args: &[CallArg],
+  ) -> bool {
+    let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
+    else {
+      return false;
+    };
+    if !matches!(
+      name.as_str(),
+      "map" | "filter" | "forEach" | "find" | "findIndex" | "some" | "every" | "flatMap" | "reduce"
+    ) {
+      return false;
+    }
+    let Some(receiver_ty) = self.ctx.expr_type(object) else {
+      return false;
+    };
+    if !matches!(receiver_ty.data(), togi_types::TypeData::Array(_)) && !receiver_ty.is_js_array() {
+      return false;
+    }
+    let convention = self
+      .ctx
+      .types
+      .call_conventions
+      .iter()
+      .find(|(call, _)| *call == id)
+      .map(|(_, convention)| *convention);
+    if !convention.is_some_and(|convention| convention.is_async) {
+      return false;
+    }
+    let cp = self.checkpoint();
+    let emitted = (|| {
+      self.text.push('(');
+      if !self.emit_expr(object) {
+        return false;
+      }
+      self.text.push_str(" as any).");
+      self.text.push_str(&name);
+      self.text.push('(');
+      for (index, arg) in args.iter().enumerate() {
+        if index > 0 {
+          self.text.push_str(", ");
+        }
+        let value = call_arg_value(arg);
+        if matches!(arg, CallArg::Spread(_)) {
+          self.text.push_str("...");
+        }
+        // A literal spread of one closure (`...[cb]`) spells the
+        // callback typed, like the positional form.
+        let spread_elem = if matches!(arg, CallArg::Spread(_)) {
+          match self.ctx.body.exprs.get(value.index()) {
+            Some(Expr::Array(elems)) if elems.len() == 1 => Some(elems[0]),
+            _ => None,
+          }
+        } else {
+          None
+        };
+        let spelled = index == 0
+          && spread_elem.is_some_and(|elem| {
+            let inner_cp = self.checkpoint();
+            self.text.push('[');
+            let typed = self.emit_closure_typed(elem);
+            if typed {
+              self.text.push(']');
+            } else {
+              self.rollback(inner_cp);
+            }
+            typed
+          });
+        if !spelled && (index > 0 || !self.emit_closure_typed(value)) {
+          self.emit_arg(value);
+        }
+      }
+      self.text.push(')');
+      let ret_text = self.ctx.expr_type(id).filter(is_concrete).map_or_else(
+        || "any".to_owned(),
+        |ty| self.checker.ts_type(&ty, &[], false),
+      );
+      self.text.push_str(" as unknown as ");
+      self.text.push_str(&ret_text);
+      true
+    })();
+    if !emitted {
+      self.rollback(cp);
+    }
+    emitted
+  }
+
+  /// A closure spelled with its togi parameter types (`(x: number)
+  /// => …`), for contexts with no contextual type to infer bare
+  /// parameters from. `false` for non-closures and unspellable
+  /// parameter shapes (the caller then emits it ordinarily).
+  pub(super) fn emit_closure_typed(&mut self, id: ExprId) -> bool {
+    let Some(Expr::Closure { params, body, .. }) = self.ctx.body.exprs.get(id.index()).cloned()
+    else {
+      return false;
+    };
+    let Some(togi_types::TypeData::Function { params: tys, .. }) =
+      self.ctx.expr_type(id).map(|ty| ty.data().clone())
+    else {
+      return false;
+    };
+    let cp = self.checkpoint();
+    let mut names: Vec<&str> = Vec::new();
+    for param in &params {
+      if param.pattern.is_some()
+        || !is_ident(&param.name)
+        || param.name.starts_with('$')
+        || names.contains(&param.name.as_str())
+      {
+        return false;
+      }
+      names.push(&param.name);
+    }
+    let scope = names
+      .iter()
+      .map(|name| ((*name).to_owned(), (*name).to_owned()))
+      .collect();
+    let outer_return_ty = self.return_ty.take();
+    self.scopes.push(scope);
+    if super::await_::expr_contains_await(self.ctx, body, 0) {
+      self.text.push_str("async ");
+    }
+    self.text.push('(');
+    let param_texts: Vec<String> = params
+      .iter()
+      .zip(&names)
+      .enumerate()
+      .map(|(index, (_param, name))| {
+        tys.get(index).map_or_else(
+          || format!("{name}: any"),
+          |ty| format!("{name}: {}", self.checker.ts_type(ty, &[], false)),
+        )
+      })
+      .collect();
+    self.text.push_str(&param_texts.join(", "));
+    self.text.push_str(") => ");
+    let ok = match self.ctx.body.exprs.get(body.index()).cloned() {
+      Some(Expr::Block { statements, tail }) => self.emit_arrow_block(&statements, tail),
+      Some(_) => {
+        self.text.push('(');
+        self.emit_arg(body);
+        self.text.push(')');
+        true
+      },
+      None => false,
+    };
+    self.scopes.pop();
+    self.return_ty = outer_return_ty;
+    if !ok {
+      self.rollback(cp);
+      return false;
+    }
     true
   }
 

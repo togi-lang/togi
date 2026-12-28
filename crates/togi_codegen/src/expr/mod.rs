@@ -2,6 +2,7 @@ use oxc_allocator::ArenaVec;
 use oxc_ast::ast::{ArrowFunctionBody, Expression, IdentifierName, Statement};
 use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, CallArg, Expr, ExprId, ResolvedExpr};
+pub mod array_hom;
 pub mod calls;
 pub mod collections;
 pub mod control;
@@ -192,7 +193,7 @@ impl<'a> Emitter<'a> {
       {
         return self.ctl_request_expr(span, &target, args, body, map, sink);
       }
-      if let Some(expr) = self.try_lower_array_hom_loop(id, callee, args, body, map, sink) {
+      if let Some(expr) = self.try_lower_array_hom(id, callee, args, body, map, sink) {
         return expr;
       }
       let saved_callee = self.callee.replace(callee);
