@@ -444,16 +444,17 @@ fn both_async_and_ctl() {
 
 #[test]
 fn poly_variants_static() {
-  // One effect-polymorphic caller, four instantiations: native in
-  // the plain variant, a loop in each effectful one.
+  // One effect-polymorphic caller, four instantiations: a loop in
+  // every variant (the callback row's effect variable may stand
+  // for an `fn` effect, whose evidence the native method cannot pass).
   let source = format!(
     "{DELAYED}{ASK}fn each<e>(xs: Array<Int>, f: fn(Int) -> Int with e) -> Array<Int> with e = xs.map(f)\nfn plusAsk(n: Int) -> Int with Ask = n + ask()\nconsole.log(JSON.stringify(each([1, 2], x => x + 1)))\nconsole.log(JSON.stringify(each([1, 2], x => delayed(x * 10).await).await))\nconsole.log(JSON.stringify(handle each([1, 2], plusAsk) {{ ask() => resume(10) }}))\nconsole.log(JSON.stringify(handle each([1, 2], x => delayed(x).await + ask()).await {{ ask() => resume(10) }}))\n"
   );
   let (code, stdout) = compile_and_run("poly-variants", &source);
   assert_eq!(stdout, "[2,3]\n[10,20]\n[11,12]\n[11,12]\n");
   assert!(
-    code.contains("function each(xs, f, $h) {\n  return xs.map("),
-    "the plain variant keeps the native method, got:\n{code}"
+    code.contains("function each(xs, f, $h) {"),
+    "the plain variant is a plain function, got:\n{code}"
   );
   for variant in ["each$async", "each$gen", "each$asyncGen"] {
     assert!(
@@ -463,14 +464,17 @@ fn poly_variants_static() {
       "variant {variant} must be emitted, got:\n{code}"
     );
   }
-  // The effectful variants loop instead of calling the native method.
+  // Every variant loops instead of calling the native method: the
+  // callback's row has an effect variable, which may instantiate
+  // to an `fn` effect, and the native method cannot pass `$h`.
   let plain_only = code
     .split("async function each$async")
     .next()
     .unwrap_or(&code);
+  let plain_variant = &plain_only[plain_only.rfind("function each").unwrap_or(0) ..];
   assert!(
-    !plain_only[plain_only.rfind("function each").unwrap_or(0) ..].contains("for ("),
-    "plain variant must not loop"
+    plain_variant.contains("for (") && !plain_variant.contains(".map("),
+    "plain variant must loop, passing $h:\n{plain_variant}"
   );
 }
 

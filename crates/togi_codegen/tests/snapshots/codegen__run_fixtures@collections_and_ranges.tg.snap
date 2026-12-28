@@ -157,7 +157,7 @@ const _t39 = ($capture) => {
 };
 for (let _t42 = 0; _t42 < _t37.length; _t42++) {
   const _t43 = _t37[_t42];
-  if (_t39(_t43, _t42, _t37)) {
+  if (_t39(_t43)) {
     _t38 = _t43 === undefined ? _togi_none_1 : _t43;
     break;
   }
@@ -177,7 +177,7 @@ const _t50 = ($capture) => {
 };
 for (let _t53 = _t48.length - 1; _t53 >= 0; _t53--) {
   const _t54 = _t48[_t53];
-  if (_t50(_t54, _t53, _t48)) {
+  if (_t50(_t54)) {
     _t49 = _t54 === undefined ? _togi_none_1 : _t54;
     break;
   }
@@ -200,7 +200,7 @@ const _t62 = ($capture) => {
 };
 for (let _t65 = _t60.length - 1; _t65 >= 0; _t65--) {
   const _t66 = _t60[_t65];
-  if (_t62(_t66, _t65, _t60)) {
+  if (_t62(_t66)) {
     _t61 = _t66 === undefined ? _togi_none_1 : _t66;
     break;
   }

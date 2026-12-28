@@ -199,9 +199,18 @@ impl<'a> Emitter<'a> {
               )
             }
           } else {
+            // An attribute callback is JavaScript's to call: bind
+            // an evidence-needing value to the evidence here
+            // (ADR-0016).
+            let lowered = self.lower_expr(body, map, *value_id, sink);
+            let lowered = if self.arg_needs_unbound_evidence(*value_id) {
+              self.evidence_bound_value(attr_span, *value_id, lowered)
+            } else {
+              lowered
+            };
             JSXAttributeValue::new_expression_container(
               attr_span,
-              JSXExpression::from(self.lower_expr(body, map, *value_id, sink)),
+              JSXExpression::from(lowered),
               &self.builder,
             )
           };
@@ -365,6 +374,13 @@ impl<'a> Emitter<'a> {
         } => {
           let attr_span = span_of(map.expr_range(*value_id));
           let value = self.lower_expr(body, map, *value_id, sink);
+          // An attribute callback is JavaScript's to call: bind an
+          // evidence-needing value to the evidence here (ADR-0016).
+          let value = if self.arg_needs_unbound_evidence(*value_id) {
+            self.evidence_bound_value(attr_span, *value_id, value)
+          } else {
+            value
+          };
           if key == "key" {
             key_expr = Some(value);
             continue;

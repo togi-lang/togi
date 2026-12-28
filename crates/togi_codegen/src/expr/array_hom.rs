@@ -46,6 +46,28 @@ const ARRAY_HOM_METHODS: &[&str] = &[
 ];
 
 impl<'a> Emitter<'a> {
+  /// The callback of a call that stays a native `Array` method.
+  pub fn native_array_callback(
+    &self,
+    body: &Body,
+    callee: ExprId,
+    args: &[CallArg],
+  ) -> Option<ExprId> {
+    let Some(Expr::Member { object, name }) = body.exprs.get(callee.index()) else {
+      return None;
+    };
+    let is_array = self
+      .expr_types
+      .get(&object.0)
+      .is_some_and(|ty| matches!(ty.data(), TypeData::Array(_)));
+    let calls_back = ARRAY_HOM_METHODS.contains(&name.as_str())
+      || matches!(name.as_str(), "reduceRight" | "sort" | "toSorted");
+    match args.first() {
+      Some(CallArg::Positional(callback)) if is_array && calls_back => Some(*callback),
+      _ => None,
+    }
+  }
+
   /// Lowers an effectful `Array` higher-order call to an inline loop
   /// (see the module docs), or returns `None` to keep the native
   /// JavaScript method: a plain callback, a non-`Array` receiver, or
@@ -104,7 +126,16 @@ impl<'a> Emitter<'a> {
     }
     let cb = positional[0];
     let mode = self.array_callback_mode(id, cb)?;
-    if mode == ConcreteMode::Direct {
+    // A callback whose row needs evidence lowers to a loop even at
+    // the plain convention: the native method cannot pass `$h`
+    // (and would land its index argument in the evidence slot).
+    // The loop passes the evidence in scope at this call (ADR-0007).
+    let cb_needs_evidence = self
+      .value_conventions
+      .get(&cb.0)
+      .is_some_and(|vc| vc.own_needs_evidence)
+      || self.expr_needs_evidence(cb);
+    if mode == ConcreteMode::Direct && !cb_needs_evidence {
       return None;
     }
     let receiver_ty = self.expr_types.get(&object.0)?;
@@ -152,11 +183,7 @@ impl<'a> Emitter<'a> {
       Some(self.length_of(span, self.ident_expr(span, &recv))),
     ));
 
-    let needs_evidence = self
-      .value_conventions
-      .get(&cb.0)
-      .is_some_and(|vc| vc.own_needs_evidence)
-      || self.expr_needs_evidence(cb);
+    let needs_evidence = cb_needs_evidence;
     let leading = self.array_callback_leading(body, cb);
     let apply = |emitter: &Self, leading_args: Vec<Expression<'a>>| {
       let mut call_args: Vec<Expression<'a>> = leading_args.into_iter().take(leading).collect();
@@ -488,7 +515,7 @@ impl<'a> Emitter<'a> {
   /// type's parameter count. JavaScript ignores extra arguments, but
   /// a trailing evidence parameter must land in its own slot, so the
   /// call is truncated to this many before evidence is appended.
-  fn array_callback_leading(&self, body: &Body, cb: ExprId) -> usize {
+  pub fn array_callback_leading(&self, body: &Body, cb: ExprId) -> usize {
     if let Some(Expr::Closure { params, .. }) = body.exprs.get(cb.index()) {
       return params.len();
     }

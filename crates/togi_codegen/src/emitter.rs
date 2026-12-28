@@ -429,6 +429,18 @@ pub struct Emitter<'a> {
   /// the clause is driven by a generator helper, like
   /// `async_resume` for plain async helpers.
   pub gen_resume: Option<(String, usize)>,
+  /// Force-bind depth while lowering `Task` operation arguments:
+  /// their handlers are JavaScript (std), which calls function
+  /// arguments — and the elements of array arguments — with no
+  /// evidence, so every evidence-needing value in the argument
+  /// subtree is bound to the evidence in scope here (ADR-0016).
+  /// Cleared at every nested call's arguments and function
+  /// boundary, where togi code takes over calling again.
+  pub force_bind_evidence: u32,
+  /// The callback argument of the native array method being emitted:
+  /// only JavaScript calls it, so a JavaScript function stays bare
+  /// there (`xs.map(Math.floor)`).
+  pub native_callback: Option<togi_hir::ExprId>,
 }
 
 /// One `ctl` exit region (see [`Emitter::exit_region`]).

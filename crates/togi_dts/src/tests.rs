@@ -521,3 +521,30 @@ fn waiting_std_operations_return_promises() {
     assert!(text.contains(needle), "missing {needle} in:\n{text}");
   }
 }
+
+#[test]
+fn effect_polymorphic_handlers_parameter_is_optional() {
+  // ADR-0007: the unsuffixed variant of an effect-polymorphic
+  // function is the plain calling convention, so its `handlers`
+  // parameter is optional; a function-typed parameter with a
+  // handled row carries the handlers argument.
+  let dts = emit(
+    "export effect Log { fn log(message: String) -> () }\n\
+     export fn apply<e>(f: fn(Int) -> String with Log + e) -> String with Log + e = f(1)\n\
+     export fn greet(name: String) -> String with Log {\n  log('hi {name}')\n  'hi {name}'\n}\n",
+    &[],
+  )
+  .expect("module emits a .d.ts");
+  assert!(
+    dts.contains("handlers?: {"),
+    "polymorphic handlers must be optional:\n{dts}"
+  );
+  assert!(
+    dts.contains("f: (arg0: number, handlers: { Log: Log"),
+    "handled-row parameter must carry handlers:\n{dts}"
+  );
+  assert!(
+    dts.contains("export function greet(name: string, handlers: { Log: Log }): string;"),
+    "concrete handlers stay required:\n{dts}"
+  );
+}

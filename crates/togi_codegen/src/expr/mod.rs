@@ -131,7 +131,8 @@ impl<'a> Emitter<'a> {
       return expr;
     }
     if let Some(target) = self.ctor_of_expr(callee).cloned() {
-      self.lower_construct(
+      let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
+      let constructed = self.lower_construct(
         ConstructParts {
           target: &target,
           args,
@@ -141,7 +142,9 @@ impl<'a> Emitter<'a> {
         body,
         map,
         sink,
-      )
+      );
+      self.force_bind_evidence = saved_force;
+      constructed
     } else if let Some(call) = self.method_calls.get(&id.0).cloned() {
       self.lower_method_call(
         MethodCallParts {
@@ -211,13 +214,35 @@ impl<'a> Emitter<'a> {
           .filter(|index| !summary.is_kept(*index))
           .collect();
       }
+      // `Task` operations are always served by the JavaScript
+      // handlers in the evidence object (they cannot be handled
+      // in togi), so their function arguments are a JavaScript
+      // sink like any extern call's: force-bind evidence while
+      // they lower (`adapt_evidence_value`). Every other call
+      // clears the force depth for its own arguments, where togi
+      // code takes over calling again.
+      let is_task_op = matches!(
+        self.expr_resolved.get(&callee.0),
+        Some(ResolvedExpr::Operation(target))
+          if target.module == "core" && target.effect == "Task"
+      );
+      let saved_force = self.force_bind_evidence;
+      self.force_bind_evidence = if is_task_op { saved_force + 1 } else { 0 };
+      let native_callback = self.native_array_callback(body, callee, args);
+      let saved_native = std::mem::replace(&mut self.native_callback, native_callback);
       let mut arguments = self.lower_call_args(body, map, args, sink, None);
+      self.native_callback = saved_native;
+      self.force_bind_evidence = saved_force;
       self.copies.call_prune = saved_prune;
       self.copies.call_entry = saved_entry;
       if self.poly_targets.contains_key(&callee.0)
         && let Some(mode) = named_mode
       {
         self.adapt_call_args_to_mode(span, args, &mut arguments, false, mode, sink);
+      }
+      if !is_task_op && self.callee_is_js_sink(body, callee) {
+        let arg_ids: Vec<ExprId> = args.iter().map(crate::copies::call_arg_value).collect();
+        self.bind_js_sink_args(span, &arg_ids, &mut arguments, false);
       }
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
@@ -246,6 +271,7 @@ impl<'a> Emitter<'a> {
   ) -> Expression<'a> {
     let span = span_of(map.expr_range(id));
     let value = self.lower_expr_inner(body, map, id, sink);
+    let value = self.adapt_evidence_value(span, id, value, body);
     self.adapt_function_value(span, id, value, sink)
   }
 
@@ -330,7 +356,7 @@ impl<'a> Emitter<'a> {
       },
       Expr::Path(_) if self.poly_targets.contains_key(&id.0) =>
         match self.named_value_expr(span, id) {
-          Some(value) => self.evidence_bound_value(span, id, value),
+          Some(value) => value,
           None => Expression::new_null_literal(span, &self.builder),
         },
       Expr::Path(_) => match self.expr_resolved.get(&id.0).cloned() {
@@ -413,7 +439,7 @@ impl<'a> Emitter<'a> {
           let mode = self.slot_mode(id).unwrap_or(concrete);
           let member = crate::emitter::variant_name(&name, mode, concrete);
           let value = self.member_expr(span, object_expr, &member);
-          return self.evidence_bound_value(span, id, value);
+          return value;
         }
         let object_expr = self.lower_expr(body, map, object, sink);
         let property = IdentifierName::new(span, self.ident(&name), &self.builder);
@@ -471,8 +497,14 @@ impl<'a> Emitter<'a> {
       Expr::Propagate(argument) => self.lower_propagate(id, argument, span, body, map, sink),
       Expr::Await(argument) => self.lower_await(argument, span, body, map, sink),
       Expr::New { callee, args } => {
+        let callee_id = callee;
         let callee = self.lower_expr(body, map, callee, sink);
-        let arguments = self.lower_args(body, map, &args, sink, None);
+        let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
+        let mut arguments = self.lower_args(body, map, &args, sink, None);
+        self.force_bind_evidence = saved_force;
+        if self.callee_is_js_sink(body, callee_id) {
+          self.bind_js_sink_args(span, &args, &mut arguments, false);
+        }
         Expression::new_new_expression(span, callee, None, arguments, &self.builder)
       },
       Expr::Pipe { left, right } => self.lower_pipe_expr(left, right, span, body, map, sink),

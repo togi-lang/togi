@@ -1386,21 +1386,40 @@ impl<'a> Checker<'a> {
     let value_conventions: Vec<(ExprId, super::ValueConvention)> = expr_types
       .iter()
       .filter_map(|(id, ty)| {
-        let own_row = ty.effect_row()?;
+        let own_row = ty.effect_row();
         let slot = self.expected_types.get(id).and_then(|expected| {
           let pruned = self.prune(expected);
+          let param_count = match pruned.data() {
+            crate::TypeData::Function { params, .. } => Some(params.len()),
+            _ => None,
+          };
           pruned.effect_row().map(|row| {
             (
               self.convention_of_row(&row),
               self.row_needs_evidence_of(&row),
+              param_count,
             )
           })
         });
+        // A value with no function row of its own (a JavaScript
+        // function like `Math.max`, typed `Extern`) still records
+        // a convention when its slot is a function type, so
+        // codegen can adapt it to the slot's evidence (ADR-0007).
+        if own_row.is_none() && slot.is_none() {
+          return None;
+        }
         Some((*id, super::ValueConvention {
-          own: self.convention_of_row(&own_row),
-          slot: slot.map(|(convention, _)| convention),
-          own_needs_evidence: self.row_needs_evidence_of(&own_row),
-          slot_needs_evidence: slot.is_some_and(|(_, needs)| needs),
+          own: own_row
+            .as_ref()
+            .map_or_else(super::FnConvention::default, |row| {
+              self.convention_of_row(row)
+            }),
+          slot: slot.map(|(convention, _, _)| convention),
+          own_needs_evidence: own_row
+            .as_ref()
+            .is_some_and(|row| self.row_needs_evidence_of(row)),
+          slot_needs_evidence: slot.is_some_and(|(_, needs, _)| needs),
+          slot_param_count: slot.and_then(|(_, _, count)| count),
         }))
       })
       .collect();

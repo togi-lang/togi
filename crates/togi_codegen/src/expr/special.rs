@@ -288,11 +288,21 @@ impl<'a> Emitter<'a> {
           &elem,
           Some(element),
         ));
-        let matched = self.call_expr(span, self.ident_expr(span, &func), vec![
+        // The callback receives `(element, index, array)` up to the
+        // parameters it declares, plus the evidence argument when
+        // its row needs one (as the array-hole loops do).
+        let mut matched_args = vec![
           self.ident_expr(span, &elem),
           self.ident_expr(span, &index),
           self.ident_expr(span, &recv),
-        ]);
+        ];
+        let cb_id = Self::call_arg_expr(args, 0);
+        let leading = cb_id.map_or(usize::MAX, |cb| self.array_callback_leading(body, cb));
+        matched_args.truncate(leading);
+        if cb_id.is_some_and(|cb| self.expr_needs_evidence(cb)) {
+          matched_args.push(self.evidence_argument(span));
+        }
+        let matched = self.call_expr(span, self.ident_expr(span, &func), matched_args);
         let encoded = self.encode_some_expr(span, &payload_ty, || self.ident_expr(span, &elem));
         let mut then_sink = vec![assign(self, encoded)];
         then_sink.push(Statement::new_break_statement(span, None, &self.builder));
@@ -341,7 +351,9 @@ impl<'a> Emitter<'a> {
       .receiver
       .map(|object| self.lower_expr(body, map, object, sink));
     let skip_first = receiver.is_some();
+    let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
     let mut arguments = self.lower_call_args(body, map, args, sink, receiver);
+    self.force_bind_evidence = saved_force;
     if self.poly_targets.contains_key(&callee_id.0) {
       self.adapt_call_args_to_mode(span, args, &mut arguments, skip_first, mode, sink);
     }
@@ -355,10 +367,9 @@ impl<'a> Emitter<'a> {
   /// `(...theirs) => Type$name(shape, …)`; a qualified path
   /// (`Shape::area`) is the plain module-level function. When the
   /// method's row needs evidence (ADR-0007), the forwarding arrow
-  /// also forwards the evidence in scope at this value — captured
-  /// lexically where there is some, or taken as a trailing `$h`
-  /// parameter where there is none — so a method value handed to
-  /// JavaScript keeps its handlers (ADR-0016).
+  /// takes and forwards a trailing `$h` parameter, so the handler
+  /// nearest the call supplies it; handing the value to JavaScript
+  /// binds it there instead (ADR-0016).
   pub fn bound_method_value(
     &mut self,
     span: Span,
@@ -376,9 +387,8 @@ impl<'a> Emitter<'a> {
       .or_else(|| self.slot_mode(id))
       .unwrap_or(value.concrete);
     let variant_js = crate::emitter::variant_name(&value.js_name, mode, value.concrete);
-    if value.receiver.is_none() && !(needs_evidence && self.evidence.is_some()) {
-      let callee = self.method_fn_expr(span, &variant_js, &value.module);
-      return self.evidence_bound_value(span, id, callee);
+    if value.receiver.is_none() {
+      return self.method_fn_expr(span, &variant_js, &value.module);
     }
     let receiver = value
       .receiver
@@ -395,10 +405,8 @@ impl<'a> Emitter<'a> {
       value.arity
     };
     let mut names: Vec<String> = (0 .. param_count).map(|_| self.fresh_temp()).collect();
-    let evidence_param =
-      (needs_evidence && self.evidence.is_none()).then(|| self.evidence_name_after(None));
-    if let Some(evidence) = &evidence_param {
-      names.push(evidence.clone());
+    if needs_evidence {
+      names.push(self.evidence_name_after(None));
     }
     let formal = self.formal_params(&names, &[], span);
     let callee = self.method_fn_expr(span, &variant_js, &value.module);
@@ -408,10 +416,6 @@ impl<'a> Emitter<'a> {
     }
     for name in &names {
       arguments.push(Argument::from(self.ident_expr(span, name)));
-    }
-    if needs_evidence && evidence_param.is_none() {
-      let evidence = self.evidence_argument(span);
-      arguments.push(Argument::from(evidence));
     }
     let call = Expression::new_call_expression(span, callee, None, arguments, false, &self.builder);
     match mode {

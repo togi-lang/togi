@@ -50,11 +50,12 @@
 //!   functions — performing `log(x)` emits `$h.Log.log(x)`, a call to
 //!   an effectful callee passes the current `$h`, and `handle` builds
 //!   `{ ...$h, Log: { log: (message) => … } }` in a block (clause
-//!   bodies run with the outer evidence). Closures defined where
-//!   evidence is in scope capture that variable lexically instead of
-//!   taking a parameter, so a closure handed to JavaScript keeps its
-//!   handlers (ADR-0016); closures defined with no evidence in scope
-//!   take the parameter. No runtime helpers (ADR-0014). The intended
+//!   bodies run with the outer evidence). Every function value —
+//!   declared, local, closure, method, partial application — whose
+//!   row needs evidence takes the parameter, so the handler nearest
+//!   the call wins; only a value handed to JavaScript is bound to
+//!   the evidence in scope at that sink (ADR-0016). No runtime
+//!   helpers (ADR-0014). The intended
 //!   `.d.ts` shape (emission is out of scope here): the trailing
 //!   parameter declared as
 //!   `handlers: { Log: { log(message: string): void } }`.
@@ -301,6 +302,8 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     match_break_traps: Vec::new(),
     tail_resume_calls: BTreeSet::new(),
     gen_resume: None,
+    force_bind_evidence: 0,
+    native_callback: None,
   };
   // This module's own derived helpers (`Type$eq`, …) claim their
   // names before any body lowers, so a same-named helper imported

@@ -289,7 +289,11 @@ impl Ctx<'_> {
       } else {
         "handlers"
       };
-      param_text.push(format!("{handlers_name}: {handlers}"));
+      // An effect-polymorphic function's unsuffixed variant is
+      // the plain calling convention: a JavaScript caller that
+      // instantiates no effects passes no handlers (ADR-0007).
+      let optional = if row.vars.is_empty() { "" } else { "?" };
+      param_text.push(format!("{handlers_name}{optional}: {handlers}"));
     }
     let ret = signature
       .return_type

@@ -1,0 +1,77 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "effect F { fn f() -> Int }\nfn app<e>(g: fn(Int) -> Int with e, x: Int) -> Int with e = g(x)\nlet k: fn(Int) -> Int = Math.max\nlet ks: Array<fn(Int) -> Int> = [Math.max]\nstruct H { g: fn(Int) -> Int }\nlet h = H { g: Math.max }\nfn mk() -> fn(Int) -> Int = Math.max\nfn pick(b: Bool) -> Int with Js + F = app(if b { Math.max } else { x => f() }, 4)\nlet o: Option<fn(Int) -> Int> = Some(Math.max)\nconsole.log(app(k, 7), app(ks[0], 7), app(h.g, 7), app(mk(), 7), handle pick(true) { f() => 1 }, match o { Some(g) => app(g, 7), None => 0 }, 'want 7 7 7 7 4 7')\nfn eff() -> Array<Int> with Js + F = [1, 2].map(x => app(Math.max, x) + f())\nlet mut st: Array<fn(Int) -> Int> = []\nst.push(Math.max)\nconsole.log([1.5].map(Math.floor), app(st[0], 7), handle eff() { f() => 1 }, 'want [1] 7 [2,3]')\n"
+input_file: crates/togi_codegen/tests/fixtures/run/js_functions_as_values.tg
+---
+## JavaScript
+
+const _togi_none_1 = Symbol.for('togi.none:1');
+function app(g, x, $h) {
+  return g(x, $h);
+}
+const k = (_t0, $h) => Math.max(_t0);
+const ks = [(_t1, $h) => Math.max(_t1)];
+const h = { g: (_t2, $h) => Math.max(_t2) };
+function mk() {
+  return (_t3, $h) => Math.max(_t3);
+}
+function pick(b, $h) {
+  return app(b ? (_t4, $h1) => Math.max(_t4) : (x, $h1) => $h1.F.f(), 4, $h);
+}
+let _t5;
+const _t7 = (_t6, $h) => Math.max(_t6);
+_t5 = _t7 == null ? _togi_none_1 : typeof _t7 === 'symbol' && Symbol.keyFor(_t7) !== undefined && Symbol.keyFor(_t7).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t7).slice(10), 10) + 1)) : _t7;
+const o = _t5;
+const _t10 = app(k, 7);
+const _t11 = app(ks[0], 7);
+const _t12 = app(h.g, 7);
+const _t13 = app(mk(), 7);
+let _t8;
+{
+  const $h = { F: { f: () => 1 } };
+  _t8 = pick(true, $h);
+}
+let _t9;
+if (o !== undefined) {
+  const g = o;
+  _t9 = app(g, 7);
+} else {
+  _t9 = 0;
+}
+console.log(_t10, _t11, _t12, _t13, _t8, _t9, 'want 7 7 7 7 4 7');
+function eff($h) {
+  const _t14 = [1, 2];
+  const _t15 = (x, $h1) => app((_t16, $h2) => Math.max(_t16), x) + $h1.F.f();
+  const _t17 = _t14.length;
+  let _t20 = [];
+  for (let _t18 = 0; _t18 < _t17; _t18++) {
+    const _t19 = _t14[_t18];
+    _t20.push(_t15(_t19, $h));
+  }
+  return _t20;
+}
+let st = [];
+st.push((_t21, $h) => Math.max(_t21));
+const _t23 = [1.5].map(Math.floor);
+const _t24 = app(st[0], 7);
+let _t22;
+{
+  const $h = { F: { f: () => 1 } };
+  _t22 = eff($h);
+}
+console.log(_t23, _t24, _t22, 'want [1] 7 [2,3]');
+//# sourceMappingURL=js_functions_as_values.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+7 7 7 7 4 7 want 7 7 7 7 4 7
+[ 1 ] 7 [ 2, 3 ] want [1] 7 [2,3]
+```
+
+stderr:
+```
+```

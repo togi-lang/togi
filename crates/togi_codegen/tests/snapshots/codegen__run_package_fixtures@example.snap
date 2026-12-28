@@ -91,7 +91,7 @@ function firstMatching(items, keep) {
   const _t8 = keep;
   for (let _t9 = 0; _t9 < _t6.length; _t9++) {
     const _t10 = _t6[_t9];
-    if (_t8(_t10, _t9, _t6)) {
+    if (_t8(_t10)) {
       _t7 = _t10 == null ? _togi_none_1 : typeof _t10 === 'symbol' && Symbol.keyFor(_t10) !== undefined && Symbol.keyFor(_t10).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t10).slice(10), 10) + 1)) : _t10;
       break;
     }

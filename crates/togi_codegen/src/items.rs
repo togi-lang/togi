@@ -1010,6 +1010,7 @@ impl<'a> Emitter<'a> {
     };
     let jsx_evidence = evidence_param.clone().unwrap_or_default();
     let saved_evidence = self.evidence.clone();
+    let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
     self.evidence = evidence_param;
     let has_contracts =
       !body.requires.is_empty() || !body.ensures.is_empty() || !body.refinements.is_empty();
@@ -1077,6 +1078,7 @@ impl<'a> Emitter<'a> {
     self.variant = saved_variant;
     self.in_async_gen = saved_async_gen;
     self.evidence = saved_evidence;
+    self.force_bind_evidence = saved_force;
     self.tco = saved_tco;
     self.ensures = saved_ensures;
     self.refinement_returns = saved_refinements;

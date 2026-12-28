@@ -1,0 +1,57 @@
+// Issue 09: an `fn` operation performed by a closure reaches the
+// handler nearest the closure's call, not its creation.
+
+effect Clock2 { fn now2() -> Int }
+
+fn withFixedClock(body: fn() -> Int with Clock2) -> Int = handle body() { now2() => 0 }
+fn report() -> Int with Clock2 = withFixedClock(() => now2())
+
+console.log(withFixedClock(() => now2()))
+console.log(handle report() { now2() => 999 })
+
+let stored = { f: () => now2() }
+console.log(handle stored.f() { now2() => 7 })
+console.log(handle stored.f() { now2() => 8 })
+
+let inArray = [() => now2()]
+let fromArray = match inArray.at(0) { Some(g) => g, None => () => -1 }
+console.log(handle fromArray() { now2() => 7 })
+
+fn mk() -> fn() -> Int with Clock2 = () => now2()
+console.log(handle mk()() { now2() => 7 })
+console.log(handle mk()() { now2() => 8 })
+
+fn twice<e>(f: fn() -> Int with e) -> fn() -> Int with e = () => f() + f()
+fn logger() -> Int with Clock2 = now2()
+let madeOutside = twice(logger)
+console.log(handle madeOutside() { now2() => 5 })
+console.log(handle madeOutside() { now2() => 6 })
+
+effect Log2 { fn tag() -> Int }
+fn withLog<e>(body: fn() -> Int with Log2 + e) -> Int with e = handle body() { tag() => 40 }
+console.log(handle withLog(() => tag() + now2()) { now2() => 2 })
+console.log(handle withLog(() => tag() + now2()) { tag() => 100, now2() => 3 })
+
+effect Other { fn other() -> Int }
+let both = () => now2() * 10 + other()
+console.log(handle handle both() { now2() => 1 } { other() => 2 })
+
+let plusNow = (x: Int) => now2() + x
+console.log(JSON.stringify(handle [1, 2].map(plusNow) { now2() => 7 }))
+console.log(JSON.stringify(handle [1, 2].map((x: Int) => now2() + x) { now2() => 8 }))
+
+handle setTimeout(() => { console.log(now2()) }, 5) { now2() => 999 }
+
+fn pureFive() -> Int = 5
+console.log(handle withFixedClock(() => pureFive()) { now2() => 7 })
+
+struct Counter { base: Int }
+fn Counter::read(self) -> Int with Clock2 = self.base + now2()
+let counter = Counter { base: 10 }
+let bound = counter.read
+console.log(handle bound() { now2() => 2 })
+console.log(handle counter.read() { now2() => 3 })
+
+fn add(a: Int, b: Int) -> Int with Clock2 = a + b + now2()
+let partial = add(_, 1)
+console.log(handle partial(10) { now2() => 7 })

@@ -45,14 +45,22 @@ function apply(action, value, $h) {
   return action(value, $h);
 }
 function shoutAll(names, $h) {
-  return names.map((name) => {
-    $h.Log.log(`shout ${name}`);
+  const _t1 = names;
+  const _t2 = (name, $h1) => {
+    $h1.Log.log(`shout ${name}`);
     return name;
-  });
+  };
+  const _t3 = _t1.length;
+  let _t6 = [];
+  for (let _t4 = 0; _t4 < _t3; _t4++) {
+    const _t5 = _t1[_t4];
+    _t6.push(_t2(_t5, $h));
+  }
+  return _t6;
 }
 function withLocal($h) {
-  function localLog(message) {
-    return $h.Log.log(message);
+  function localLog(message, $h1) {
+    return $h1.Log.log(message);
   }
   localLog('inside', $h);
   return 'local done';
@@ -77,84 +85,84 @@ async function fetchAndLog(id, $h) {
   $h.Log.log(`fetched ${value}`);
   return value;
 }
-let _t1;
+let _t7;
 {
   const $h = { Log: { log: (message) => {
     return console.log(`LOG: ${message}`);
   } } };
-  _t1 = greet('Ada', $h);
+  _t7 = greet('Ada', $h);
 }
-console.log(_t1);
-let _t2;
+console.log(_t7);
+let _t8;
 {
   const $h = { Log: { log: (message) => {
     return console.log(`fake: ${message}`);
   } } };
-  _t2 = greet('Bo', $h);
-}
-console.log(_t2);
-let _t3;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`Q: ${message}`);
-  } } };
-  _t3 = qualified($h);
-}
-console.log(_t3);
-let _t4;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`outer ${message}`);
-  } } };
-  _t4 = nested($h);
-}
-console.log(_t4);
-console.log(JSON.stringify(runTransformed()));
-let _t5;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`apply: ${message}`);
-  } } };
-  _t5 = apply((text) => {
-    $h.Log.log(text);
-    return text;
-  }, 'via-apply', $h);
-}
-console.log(_t5);
-let _t6;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`M ${message}`);
-  } } };
-  _t6 = shoutAll(['Di', 'Ed'], $h);
-}
-console.log(JSON.stringify(_t6));
-let _t7;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`local: ${message}`);
-  } } };
-  _t7 = withLocal($h);
-}
-console.log(_t7);
-const counter = { start: 7 };
-let _t8;
-{
-  const $h = { Log: { log: (message) => {
-    return console.log(`method: ${message}`);
-  } } };
-  _t8 = Counter$announce(counter, $h);
+  _t8 = greet('Bo', $h);
 }
 console.log(_t8);
 let _t9;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`A ${message}`);
+    return console.log(`Q: ${message}`);
   } } };
-  _t9 = await fetchAndLog('Fi', $h);
+  _t9 = qualified($h);
 }
 console.log(_t9);
 let _t10;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`outer ${message}`);
+  } } };
+  _t10 = nested($h);
+}
+console.log(_t10);
+console.log(JSON.stringify(runTransformed()));
+let _t11;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`apply: ${message}`);
+  } } };
+  _t11 = apply((text, $h1) => {
+    $h1.Log.log(text);
+    return text;
+  }, 'via-apply', $h);
+}
+console.log(_t11);
+let _t12;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`M ${message}`);
+  } } };
+  _t12 = shoutAll(['Di', 'Ed'], $h);
+}
+console.log(JSON.stringify(_t12));
+let _t13;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`local: ${message}`);
+  } } };
+  _t13 = withLocal($h);
+}
+console.log(_t13);
+const counter = { start: 7 };
+let _t14;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`method: ${message}`);
+  } } };
+  _t14 = Counter$announce(counter, $h);
+}
+console.log(_t14);
+let _t15;
+{
+  const $h = { Log: { log: (message) => {
+    return console.log(`A ${message}`);
+  } } };
+  _t15 = await fetchAndLog('Fi', $h);
+}
+console.log(_t15);
+let _t16;
 {
   const $h = { State: {
     get: () => 41,
@@ -162,9 +170,9 @@ let _t10;
       return console.log(`state set to ${s}`);
     }
   } };
-  _t10 = bump($h);
+  _t16 = bump($h);
 }
-console.log(_t10);
+console.log(_t16);
 //# sourceMappingURL=effects.js.map
 
 ## Node

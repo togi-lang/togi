@@ -126,8 +126,7 @@ impl<'a> Emitter<'a> {
       .get(id.index())
       .map_or(&[][..], Vec::as_slice);
     let needs_evidence = self.expr_needs_evidence(id);
-    let evidence_param =
-      (needs_evidence && self.evidence.is_none()).then(|| self.evidence_name_after(None));
+    let evidence_param = needs_evidence.then(|| self.evidence_name_after(None));
     let ret_id = match body.expr(closure_body) {
       Expr::Block { tail, .. } => *tail,
       _ => Some(closure_body),
@@ -154,6 +153,7 @@ impl<'a> Emitter<'a> {
     };
     let jsx_evidence = evidence_param.clone().unwrap_or_default();
     let saved_evidence = self.evidence.clone();
+    let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
     if let Some(evidence) = &evidence_param {
       self.evidence = Some(evidence.clone());
     }
@@ -217,6 +217,7 @@ impl<'a> Emitter<'a> {
     self.variant = saved_variant;
     self.in_async_gen = saved_async_gen;
     self.evidence = saved_evidence;
+    self.force_bind_evidence = saved_force;
     self.tco = saved_tco;
     self.ensures = saved_ensures;
     self.async_resume = saved_async_resume;
@@ -327,6 +328,7 @@ impl<'a> Emitter<'a> {
       self.push_real_exit_region()
     };
     let saved_evidence = self.evidence.clone();
+    let saved_force = std::mem::replace(&mut self.force_bind_evidence, 0);
     if let Some(evidence) = evidence_param {
       self.evidence = Some(evidence.to_owned());
     }
@@ -391,6 +393,7 @@ impl<'a> Emitter<'a> {
       }
     };
     self.evidence = saved_evidence;
+    self.force_bind_evidence = saved_force;
     self.in_gen = saved_gen;
     self.variant = saved_variant;
     self.in_async_gen = saved_async_gen;
@@ -440,13 +443,11 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// An arrow closure (ADR-0008): where its row needs evidence and
-  /// an evidence variable is in scope at the definition, it captures
-  /// that variable lexically — so a closure handed to JavaScript
-  /// (`.map`, a callback) keeps the handlers in scope when it was
-  /// created (ADR-0016), and JavaScript's own call arguments never
-  /// land in a `$h` parameter. With no evidence in scope it takes
-  /// the trailing `$h` parameter instead (ADR-0007).
+  /// An arrow closure (ADR-0008): where its row needs evidence it
+  /// takes the trailing `$h` parameter (ADR-0007), so an operation
+  /// reaches the handler nearest its call, never the one in scope
+  /// at its creation. Handing the closure to JavaScript wraps it
+  /// then, at that sink (ADR-0016).
   pub fn lower_closure(
     &mut self,
     body: &Body,
@@ -460,7 +461,8 @@ impl<'a> Emitter<'a> {
       .closure_param_ranges
       .get(id.index())
       .map_or(&[][..], Vec::as_slice);
-    let evidence_param = (self.expr_needs_evidence(id) && self.evidence.is_none())
+    let evidence_param = self
+      .expr_needs_evidence(id)
       .then(|| self.evidence_name_after(None));
     let mode = self.value_conventions.get(&id.0).map_or_else(
       || {

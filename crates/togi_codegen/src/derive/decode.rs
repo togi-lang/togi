@@ -505,6 +505,8 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     match_break_traps: Vec::new(),
     tail_resume_calls: BTreeSet::new(),
     gen_resume: None,
+    force_bind_evidence: 0,
+    native_callback: None,
   };
   let span = Span::new(0, 0);
   emitter.push_inline_scope();

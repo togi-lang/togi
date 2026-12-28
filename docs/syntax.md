@@ -1747,9 +1747,14 @@ Methods and local `fn`s follow the same rule. The emitted `.d.ts`
 declares this parameter as `handlers: { Log: Log }`, where the
 effect itself is declared as an interface (`interface Log { log(message: string): void }`).
 
-A closure captures the handlers in scope where it is created,
-so a closure handed to JavaScript keeps them when JavaScript
-calls it later:
+A closure is a function like any other: when its row has handled
+effects (or an effect variable) it takes the trailing handlers
+parameter, so an operation reaches the handler nearest to the
+*call* of the closure, not the one in scope where it was created.
+Only a function value handed to JavaScript — an extern argument,
+a native array method's callback, a JSX attribute — is bound
+there to the handlers in scope at that moment, so it keeps them
+when JavaScript calls it later:
 
 ```togi build
 effect Log {
@@ -2049,7 +2054,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Relative imports with `.tg` / `.tgx` / `.js` (in a package), package imports (`'react'`, `'node:fs/promises'`), namespace/default/side-effect imports, `export` declarations, `export default`, re-exports in a package | Compiles |
 | `#[tag('kind')]` on an enum; `#[derive(Eq, Inspect, Decode, Encode)]` on a `struct`/`enum` (derived `Type::encode`/`Type::decode`/`Type::inspect` emitted as `Type$encode` etc. and declared in the `.d.ts` for an exported type; `Eq` gives structural `==`/`!=`); `#[test]` on a `fn` plus the `inspect(value, expected)` built-in and the `sumu test <path>` runner (prints `ok <name>` / `FAIL <name>: <error>` and `<passed> passed, <failed> failed`, exits 1 on any failure; `togi build` omits test functions); `unsafe { ... }` and `as` inside it; `//`, `/* ... */`, `/** ... */` comments | Compiles |
 | Methods (`fn Type::name(self)`) and associated functions (`fn Type::new(…)`) on `struct`/`enum` types, dot calls, qualified calls and method values | Compiles — a method is emitted as a module-level `Type$name` function (the methods of an exported type are exported under that name); a method must be declared in the module that declares its type, and only on a `struct`/`enum` (see Methods) |
-| Effect declarations, effect aliases, effect rows (`with Async + Log`), effect rows in function types, inference (private functions; exported functions must declare), native `Async`/`Js`, the `.await` rules, `handle` | Compiles — `fn` operations and `handle` emit by evidence passing (a trailing `$h` handlers object keyed by effect name; a closure handed to JavaScript keeps the handlers in scope where it was created); `ctl` operations compile to generators with a one-shot `resume` (a `ctl` operation used as a value still reports `togi/unsupported`) |
+| Effect declarations, effect aliases, effect rows (`with Async + Log`), effect rows in function types, inference (private functions; exported functions must declare), native `Async`/`Js`, the `.await` rules, `handle` | Compiles — `fn` operations and `handle` emit by evidence passing (a trailing `$h` handlers object keyed by effect name; a closure takes it as a parameter, so the handler nearest its call wins, except a function value handed to JavaScript, which keeps the handlers in scope there); `ctl` operations compile to generators with a one-shot `resume` (a `ctl` operation used as a value still reports `togi/unsupported`) |
 | JSX in `.tgx` files (in `.tg` files it does not parse): elements, self-closing elements, fragments (`<>…</>`), attributes (string, `{expr}`, shorthand boolean, `{...spread}`), `{expr}` and text children (standard JSX whitespace collapsing), intrinsic tags (`div`) and component tags (`Badge`, `UI.Card`); `key` is passed as the third argument; components return the built-in `Jsx` type | Compiles — each element emits a standard automatic-runtime call (`_jsx` / `_jsxs` / `_Fragment` imported from `'<jsxImportSource>/jsx-runtime'` — the `compilerOptions.jsxImportSource` of the nearest `tsconfig.json`, defaulting to `react` — only the helpers used; no custom runtime), and `.d.ts` renders `Jsx` as `unknown` so declarations stay valid without React types |
 | `#[allow(rule, reason: '…')]` suppressions on any item (consumed by `sumu lint`; compilation ignores them) | Compiles — a suppression never stops a build |
 | Other attributes (`#[extern(...)]`, `#[total]`) | Parses only |

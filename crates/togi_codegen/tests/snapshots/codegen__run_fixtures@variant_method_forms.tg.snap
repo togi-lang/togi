@@ -6,151 +6,151 @@ input_file: crates/togi_codegen/tests/fixtures/run/variant_method_forms.tg
 ## JavaScript
 
 function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
-  const _t22 = (_t30) => {
-    let _t25 = $gen.next(_t30);
-    while (!_t25.done) {
-      const _t26 = _t25.value;
-      if (!$handled.includes(_t26.effect)) {
-        throw { [Symbol.for('togi.ctl.forward')]: _t26 };
+  const _t18 = (_t26) => {
+    let _t21 = $gen.next(_t26);
+    while (!_t21.done) {
+      const _t22 = _t21.value;
+      if (!$handled.includes(_t22.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t22 };
       }
-      const _t27 = $handlers[_t26.effect][_t26.op];
-      let _t28 = false;
-      let _t29 = true;
-      const _t31 = (_t32) => {
-        if (_t28 || !_t29) {
+      const _t23 = $handlers[_t22.effect][_t22.op];
+      let _t24 = false;
+      let _t25 = true;
+      const _t27 = (_t28) => {
+        if (_t24 || !_t25) {
           throw new Error('togi: resume called more than once');
         }
-        _t28 = true;
-        const _t34 = _t22(_t32);
+        _t24 = true;
+        const _t30 = _t18(_t28);
+        if (_t30 && _t30[Symbol.for('togi.ctl.exit')]) {
+          throw _t30;
+        }
+        return _t30;
+      };
+      let _t29;
+      try {
+        const _t31 = _t23(..._t22.args, _t27);
+        let _t32 = _t31.next();
+        while (!_t32.done) {
+          const _t33 = _t32.value;
+          throw new Error('unhandled effect ' + _t33.effect + ('::' + _t33.op));
+        }
+        _t29 = _t32.value;
+      } catch (_t34) {
         if (_t34 && _t34[Symbol.for('togi.ctl.exit')]) {
+          _t29 = _t34;
+        } else {
+          if (_t34 && _t34[Symbol.for('togi.ctl.forward')]) {
+            const _t35 = _t34[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t35.effect + ('::' + _t35.op));
+          }
           throw _t34;
         }
-        return _t34;
-      };
-      let _t33;
-      try {
-        const _t35 = _t27(..._t26.args, _t31);
-        let _t36 = _t35.next();
-        while (!_t36.done) {
-          const _t37 = _t36.value;
-          throw new Error('unhandled effect ' + _t37.effect + ('::' + _t37.op));
-        }
-        _t33 = _t36.value;
-      } catch (_t38) {
-        if (_t38 && _t38[Symbol.for('togi.ctl.exit')]) {
-          _t33 = _t38;
-        } else {
-          if (_t38 && _t38[Symbol.for('togi.ctl.forward')]) {
-            const _t39 = _t38[Symbol.for('togi.ctl.forward')];
-            throw new Error('unhandled effect ' + _t39.effect + ('::' + _t39.op));
-          }
-          throw _t38;
-        }
       } finally {
-        _t29 = false;
+        _t25 = false;
       }
-      if (_t33 && _t33[Symbol.for('togi.ctl.exit')]) {
-        return _t33;
+      if (_t29 && _t29[Symbol.for('togi.ctl.exit')]) {
+        return _t29;
       }
-      if (_t33 && _t33[Symbol.for('togi.ctl.resume')]) {
-        _t25 = $gen.next(_t33[Symbol.for('togi.ctl.resume')].value);
+      if (_t29 && _t29[Symbol.for('togi.ctl.resume')]) {
+        _t21 = $gen.next(_t29[Symbol.for('togi.ctl.resume')].value);
         continue;
       }
-      return _t33;
+      return _t29;
     }
-    const _t40 = _t25.value;
-    if (_t40 && _t40[Symbol.for('togi.ctl.exit')]) {
-      return _t40;
+    const _t36 = _t21.value;
+    if (_t36 && _t36[Symbol.for('togi.ctl.exit')]) {
+      return _t36;
     }
-    let _t41;
+    let _t37;
     if ($onReturn) {
-      const _t42 = $onReturn(_t40);
-      let _t43 = _t42.next();
-      while (!_t43.done) {
-        const _t44 = _t43.value;
-        throw new Error('unhandled effect ' + _t44.effect + ('::' + _t44.op));
+      const _t38 = $onReturn(_t36);
+      let _t39 = _t38.next();
+      while (!_t39.done) {
+        const _t40 = _t39.value;
+        throw new Error('unhandled effect ' + _t40.effect + ('::' + _t40.op));
       }
-      _t41 = _t43.value;
+      _t37 = _t39.value;
     } else {
-      _t41 = _t40;
+      _t37 = _t36;
     }
-    return _t41;
+    return _t37;
   };
-  let _t23;
-  let _t24 = $gen.next();
+  let _t19;
+  let _t20 = $gen.next();
   while (true) {
-    if (_t24.done) {
-      const _t52 = _t24.value;
-      if (_t52 && _t52[Symbol.for('togi.ctl.exit')]) {
-        _t23 = _t52;
+    if (_t20.done) {
+      const _t48 = _t20.value;
+      if (_t48 && _t48[Symbol.for('togi.ctl.exit')]) {
+        _t19 = _t48;
         break;
       }
       if ($onReturn) {
-        const _t60 = $onReturn(_t52);
-        let _t61 = _t60.next();
-        while (!_t61.done) {
-          const _t62 = _t61.value;
-          throw new Error('unhandled effect ' + _t62.effect + ('::' + _t62.op));
+        const _t56 = $onReturn(_t48);
+        let _t57 = _t56.next();
+        while (!_t57.done) {
+          const _t58 = _t57.value;
+          throw new Error('unhandled effect ' + _t58.effect + ('::' + _t58.op));
         }
-        _t23 = _t61.value;
+        _t19 = _t57.value;
       } else {
-        _t23 = _t52;
+        _t19 = _t48;
       }
       break;
     }
-    const _t45 = _t24.value;
-    if (!$handled.includes(_t45.effect)) {
-      throw new Error('unhandled effect ' + _t45.effect + ('::' + _t45.op));
+    const _t41 = _t20.value;
+    if (!$handled.includes(_t41.effect)) {
+      throw new Error('unhandled effect ' + _t41.effect + ('::' + _t41.op));
     } else {
-      const _t46 = $handlers[_t45.effect][_t45.op];
-      let _t47 = false;
-      let _t48 = true;
-      const _t49 = (_t50) => {
-        if (_t47 || !_t48) {
+      const _t42 = $handlers[_t41.effect][_t41.op];
+      let _t43 = false;
+      let _t44 = true;
+      const _t45 = (_t46) => {
+        if (_t43 || !_t44) {
           throw new Error('togi: resume called more than once');
         }
-        _t47 = true;
-        const _t57 = _t22(_t50);
-        if (_t57 && _t57[Symbol.for('togi.ctl.exit')]) {
-          throw _t57;
+        _t43 = true;
+        const _t53 = _t18(_t46);
+        if (_t53 && _t53[Symbol.for('togi.ctl.exit')]) {
+          throw _t53;
         }
-        return _t57;
+        return _t53;
       };
-      let _t53;
+      let _t49;
       try {
-        const _t54 = _t46(..._t45.args, _t49);
-        let _t55 = _t54.next();
-        while (!_t55.done) {
-          const _t56 = _t55.value;
-          throw new Error('unhandled effect ' + _t56.effect + ('::' + _t56.op));
+        const _t50 = _t42(..._t41.args, _t45);
+        let _t51 = _t50.next();
+        while (!_t51.done) {
+          const _t52 = _t51.value;
+          throw new Error('unhandled effect ' + _t52.effect + ('::' + _t52.op));
         }
-        _t53 = _t55.value;
-      } catch (_t58) {
-        if (_t58 && _t58[Symbol.for('togi.ctl.exit')]) {
-          _t53 = _t58;
+        _t49 = _t51.value;
+      } catch (_t54) {
+        if (_t54 && _t54[Symbol.for('togi.ctl.exit')]) {
+          _t49 = _t54;
         } else {
-          if (_t58 && _t58[Symbol.for('togi.ctl.forward')]) {
-            const _t59 = _t58[Symbol.for('togi.ctl.forward')];
-            throw new Error('unhandled effect ' + _t59.effect + ('::' + _t59.op));
+          if (_t54 && _t54[Symbol.for('togi.ctl.forward')]) {
+            const _t55 = _t54[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t55.effect + ('::' + _t55.op));
           }
-          throw _t58;
+          throw _t54;
         }
       } finally {
-        _t48 = false;
+        _t44 = false;
       }
-      if (_t53 && _t53[Symbol.for('togi.ctl.exit')]) {
-        _t23 = _t53;
+      if (_t49 && _t49[Symbol.for('togi.ctl.exit')]) {
+        _t19 = _t49;
         break;
       }
-      if (_t53 && _t53[Symbol.for('togi.ctl.resume')]) {
-        _t24 = $gen.next(_t53[Symbol.for('togi.ctl.resume')].value);
+      if (_t49 && _t49[Symbol.for('togi.ctl.resume')]) {
+        _t20 = $gen.next(_t49[Symbol.for('togi.ctl.resume')].value);
         continue;
       }
-      _t23 = _t53;
+      _t19 = _t49;
       break;
     }
   }
-  return _t23;
+  return _t19;
 }
 function delayed(v) {
   return new Promise((resolve) => {
@@ -183,79 +183,71 @@ let _t0;
   const $h = { Ask: { ask: function* (resume) {
     return { [Symbol.for('togi.ctl.resume')]: { value: 1 } };
   } } };
-  let _t3;
-  _t3 = _togi_ctl_handle(function* () {
+  let _t2;
+  _t2 = _togi_ctl_handle(function* () {
     let _t1;
-    _t1 = yield* Bx$app$gen(bx, function* (_t2) {
-      return yield* incAsk(_t2, $h);
-    }, $h);
+    _t1 = yield* Bx$app$gen(bx, incAsk, $h);
     return _t1;
   }(), $h, ['Ask'], null);
-  let _t4;
-  _t4 = _t3 && _t3[Symbol.for('togi.ctl.exit')];
-  _t0 = _t3;
+  let _t3;
+  _t3 = _t2 && _t2[Symbol.for('togi.ctl.exit')];
+  _t0 = _t2;
 }
 console.log(_t0);
 console.log(await Bx$app$async(bx, load));
-let _t5;
+let _t4;
 {
   const $h = { Ask: { ask: function* (resume) {
     return { [Symbol.for('togi.ctl.resume')]: { value: 1 } };
   } } };
-  let _t8;
-  _t8 = _togi_ctl_handle(function* () {
-    let _t6;
-    _t6 = yield* Bx$app$gen(bx, function* (_t7) {
-      return yield* incAsk(_t7, $h);
-    }, $h);
-    return _t6;
+  let _t6;
+  _t6 = _togi_ctl_handle(function* () {
+    let _t5;
+    _t5 = yield* Bx$app$gen(bx, incAsk, $h);
+    return _t5;
   }(), $h, ['Ask'], null);
-  let _t9;
-  _t9 = _t8 && _t8[Symbol.for('togi.ctl.exit')];
-  _t5 = _t8;
+  let _t7;
+  _t7 = _t6 && _t6[Symbol.for('togi.ctl.exit')];
+  _t4 = _t6;
 }
-console.log(_t5);
-let _t10;
+console.log(_t4);
+let _t8;
 {
   const $h = { Ask: { ask: function* (resume) {
     return { [Symbol.for('togi.ctl.resume')]: { value: 1 } };
   } } };
-  let _t13;
-  _t13 = _togi_ctl_handle(function* () {
-    let _t11;
-    _t11 = yield* Bx$app$gen(bx, function* (_t12) {
-      return yield* incAsk(_t12, $h);
-    }, $h);
-    return _t11;
+  let _t10;
+  _t10 = _togi_ctl_handle(function* () {
+    let _t9;
+    _t9 = yield* Bx$app$gen(bx, incAsk, $h);
+    return _t9;
   }(), $h, ['Ask'], null);
-  let _t14;
-  _t14 = _t13 && _t13[Symbol.for('togi.ctl.exit')];
-  _t10 = _t13;
+  let _t11;
+  _t11 = _t10 && _t10[Symbol.for('togi.ctl.exit')];
+  _t8 = _t10;
 }
-console.log(_t10);
-const boundAsync = (_t15) => Bx$app$async(bx, _t15);
+console.log(_t8);
+const boundAsync = (_t12) => Bx$app$async(bx, _t12);
 console.log(await boundAsync(load));
-const boundCtl = function* (_t16) {
-  return yield* Bx$app$gen(bx, _t16);
+const boundCtl = function* (_t13) {
+  return yield* Bx$app$gen(bx, _t13);
 };
-let _t17;
+let _t14;
 {
   const $h = { Ask: { ask: function* (resume) {
     return { [Symbol.for('togi.ctl.resume')]: { value: 1 } };
   } } };
-  let _t20;
-  _t20 = _togi_ctl_handle(function* () {
-    let _t18;
-    _t18 = yield* boundCtl(function* (_t19) {
-      return yield* incAsk(_t19, $h);
-    }, $h);
-    return _t18;
+  let _t16;
+  _t16 = _togi_ctl_handle(function* () {
+    let _t15;
+    _t15 = yield* boundCtl(incAsk, $h);
+    return _t15;
   }(), $h, ['Ask'], null);
-  let _t21;
-  _t21 = _t20 && _t20[Symbol.for('togi.ctl.exit')];
-  _t17 = _t20;
+  let _t17;
+  _t17 = _t16 && _t16[Symbol.for('togi.ctl.exit')];
+  _t14 = _t16;
 }
-console.log(_t17);
+console.log(_t14);
 //# sourceMappingURL=variant_method_forms.js.map
 
 ## Node

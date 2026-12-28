@@ -1,0 +1,225 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "// Issue 09: an `fn` operation performed by a closure reaches the\n// handler nearest the closure's call, not its creation.\n\neffect Clock2 { fn now2() -> Int }\n\nfn withFixedClock(body: fn() -> Int with Clock2) -> Int = handle body() { now2() => 0 }\nfn report() -> Int with Clock2 = withFixedClock(() => now2())\n\nconsole.log(withFixedClock(() => now2()))\nconsole.log(handle report() { now2() => 999 })\n\nlet stored = { f: () => now2() }\nconsole.log(handle stored.f() { now2() => 7 })\nconsole.log(handle stored.f() { now2() => 8 })\n\nlet inArray = [() => now2()]\nlet fromArray = match inArray.at(0) { Some(g) => g, None => () => -1 }\nconsole.log(handle fromArray() { now2() => 7 })\n\nfn mk() -> fn() -> Int with Clock2 = () => now2()\nconsole.log(handle mk()() { now2() => 7 })\nconsole.log(handle mk()() { now2() => 8 })\n\nfn twice<e>(f: fn() -> Int with e) -> fn() -> Int with e = () => f() + f()\nfn logger() -> Int with Clock2 = now2()\nlet madeOutside = twice(logger)\nconsole.log(handle madeOutside() { now2() => 5 })\nconsole.log(handle madeOutside() { now2() => 6 })\n\neffect Log2 { fn tag() -> Int }\nfn withLog<e>(body: fn() -> Int with Log2 + e) -> Int with e = handle body() { tag() => 40 }\nconsole.log(handle withLog(() => tag() + now2()) { now2() => 2 })\nconsole.log(handle withLog(() => tag() + now2()) { tag() => 100, now2() => 3 })\n\neffect Other { fn other() -> Int }\nlet both = () => now2() * 10 + other()\nconsole.log(handle handle both() { now2() => 1 } { other() => 2 })\n\nlet plusNow = (x: Int) => now2() + x\nconsole.log(JSON.stringify(handle [1, 2].map(plusNow) { now2() => 7 }))\nconsole.log(JSON.stringify(handle [1, 2].map((x: Int) => now2() + x) { now2() => 8 }))\n\nhandle setTimeout(() => { console.log(now2()) }, 5) { now2() => 999 }\n\nfn pureFive() -> Int = 5\nconsole.log(handle withFixedClock(() => pureFive()) { now2() => 7 })\n\nstruct Counter { base: Int }\nfn Counter::read(self) -> Int with Clock2 = self.base + now2()\nlet counter = Counter { base: 10 }\nlet bound = counter.read\nconsole.log(handle bound() { now2() => 2 })\nconsole.log(handle counter.read() { now2() => 3 })\n\nfn add(a: Int, b: Int) -> Int with Clock2 = a + b + now2()\nlet partial = add(_, 1)\nconsole.log(handle partial(10) { now2() => 7 })\n"
+input_file: crates/togi_codegen/tests/fixtures/run/closure_evidence.tg
+---
+## JavaScript
+
+function withFixedClock(body) {
+  {
+    const $h = { Clock2: { now2: () => 0 } };
+    return body($h);
+  }
+}
+function report($h) {
+  return withFixedClock(($h1) => $h1.Clock2.now2());
+}
+console.log(withFixedClock(($h) => $h.Clock2.now2()));
+let _t0;
+{
+  const $h = { Clock2: { now2: () => 999 } };
+  _t0 = report($h);
+}
+console.log(_t0);
+const stored = { f: ($h) => $h.Clock2.now2() };
+let _t1;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  _t1 = stored.f($h);
+}
+console.log(_t1);
+let _t2;
+{
+  const $h = { Clock2: { now2: () => 8 } };
+  _t2 = stored.f($h);
+}
+console.log(_t2);
+const inArray = [($h) => $h.Clock2.now2()];
+let fromArray;
+const _t3 = inArray.at(0);
+if (_t3 !== undefined) {
+  const g = _t3;
+  fromArray = g;
+} else {
+  fromArray = ($h) => (() => -1)();
+}
+let _t4;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  _t4 = fromArray($h);
+}
+console.log(_t4);
+function mk() {
+  return ($h) => $h.Clock2.now2();
+}
+let _t5;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  _t5 = mk()($h);
+}
+console.log(_t5);
+let _t6;
+{
+  const $h = { Clock2: { now2: () => 8 } };
+  _t6 = mk()($h);
+}
+console.log(_t6);
+function twice(f) {
+  return ($h) => f($h) + f($h);
+}
+function logger($h) {
+  return $h.Clock2.now2();
+}
+const madeOutside = twice(logger);
+let _t7;
+{
+  const $h = { Clock2: { now2: () => 5 } };
+  _t7 = madeOutside($h);
+}
+console.log(_t7);
+let _t8;
+{
+  const $h = { Clock2: { now2: () => 6 } };
+  _t8 = madeOutside($h);
+}
+console.log(_t8);
+function withLog(body, $h) {
+  {
+    const $h1 = {
+      ...$h,
+      Log2: { tag: () => 40 }
+    };
+    return body($h1);
+  }
+}
+let _t9;
+{
+  const $h = { Clock2: { now2: () => 2 } };
+  _t9 = withLog(($h1) => $h1.Log2.tag() + $h1.Clock2.now2(), $h);
+}
+console.log(_t9);
+let _t10;
+{
+  const $h = {
+    Log2: { tag: () => 100 },
+    Clock2: { now2: () => 3 }
+  };
+  _t10 = withLog(($h1) => $h1.Log2.tag() + $h1.Clock2.now2(), $h);
+}
+console.log(_t10);
+const both = ($h) => $h.Clock2.now2() * 10 + $h.Other.other();
+let _t11;
+{
+  const $h = { Other: { other: () => 2 } };
+  {
+    const $h1 = {
+      ...$h,
+      Clock2: { now2: () => 1 }
+    };
+    _t11 = both($h1);
+  }
+}
+console.log(_t11);
+const plusNow = (x, $h) => $h.Clock2.now2() + x;
+let _t12;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  const _t13 = [1, 2];
+  const _t14 = plusNow;
+  const _t15 = _t13.length;
+  let _t18 = [];
+  for (let _t16 = 0; _t16 < _t15; _t16++) {
+    const _t17 = _t13[_t16];
+    _t18.push(_t14(_t17, $h));
+  }
+  _t12 = _t18;
+}
+console.log(JSON.stringify(_t12));
+let _t19;
+{
+  const $h = { Clock2: { now2: () => 8 } };
+  const _t20 = [1, 2];
+  const _t21 = (x, $h1) => $h1.Clock2.now2() + x;
+  const _t22 = _t20.length;
+  let _t25 = [];
+  for (let _t23 = 0; _t23 < _t22; _t23++) {
+    const _t24 = _t20[_t23];
+    _t25.push(_t21(_t24, $h));
+  }
+  _t19 = _t25;
+}
+console.log(JSON.stringify(_t19));
+{
+  const $h = { Clock2: { now2: () => 999 } };
+  setTimeout(() => (($h1) => {
+    return console.log($h1.Clock2.now2());
+  })($h), 5);
+}
+function pureFive() {
+  return 5;
+}
+let _t26;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  _t26 = withFixedClock(($h1) => (() => pureFive())());
+}
+console.log(_t26);
+function Counter$read(self, $h) {
+  return self.base + $h.Clock2.now2();
+}
+const counter = { base: 10 };
+const bound = ($h) => Counter$read(counter, $h);
+let _t27;
+{
+  const $h = { Clock2: { now2: () => 2 } };
+  _t27 = bound($h);
+}
+console.log(_t27);
+let _t28;
+{
+  const $h = { Clock2: { now2: () => 3 } };
+  _t28 = Counter$read(counter, $h);
+}
+console.log(_t28);
+function add(a, b, $h) {
+  return a + b + $h.Clock2.now2();
+}
+const partial = ($capture, $h) => add($capture, 1, $h);
+let _t29;
+{
+  const $h = { Clock2: { now2: () => 7 } };
+  _t29 = partial(10, $h);
+}
+console.log(_t29);
+//# sourceMappingURL=closure_evidence.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+0
+0
+7
+8
+7
+7
+8
+10
+12
+42
+43
+12
+[8,9]
+[9,10]
+5
+12
+13
+18
+999
+```
+
+stderr:
+```
+```

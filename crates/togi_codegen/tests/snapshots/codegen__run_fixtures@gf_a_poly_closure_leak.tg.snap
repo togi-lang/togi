@@ -6,7 +6,17 @@ input_file: crates/togi_codegen/tests/fixtures/run/gf_a_poly_closure_leak.tg
 ## JavaScript
 
 function filterEff(xs, p, $h) {
-  return xs.filter((x) => p(x, $h));
+  const _t0 = xs;
+  const _t1 = (x, $h1) => p(x, $h1);
+  const _t2 = _t0.length;
+  let _t5 = [];
+  for (let _t3 = 0; _t3 < _t2; _t3++) {
+    const _t4 = _t0[_t3];
+    if (_t1(_t4, $h)) {
+      _t5.push(_t4);
+    }
+  }
+  return _t5;
 }
 console.log(filterEff([
   1,
@@ -14,7 +24,15 @@ console.log(filterEff([
   3
 ], (x) => x > 1));
 function mapEff(xs, f, $h) {
-  return xs.map((x) => f(x, $h));
+  const _t6 = xs;
+  const _t7 = (x, $h1) => f(x, $h1);
+  const _t8 = _t6.length;
+  let _t11 = [];
+  for (let _t9 = 0; _t9 < _t8; _t9++) {
+    const _t10 = _t6[_t9];
+    _t11.push(_t7(_t10, $h));
+  }
+  return _t11;
 }
 console.log(mapEff([
   1,

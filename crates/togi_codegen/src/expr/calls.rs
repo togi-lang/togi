@@ -464,6 +464,31 @@ impl<'a> Emitter<'a> {
   /// declared in `sink` (before any branch the method emits, so
   /// eager arguments stay eager and closures are created once),
   /// and returns the temporary's name.
+  /// The argument list of an intrinsic combinator's callback call:
+  /// `leading` (the decoded payload, when the-shaped callback
+  /// takes one) plus the evidence argument when the callback at
+  /// argument 0 needs it (ADR-0007) — the combinator runs at this
+  /// call site, so the evidence nearest it applies. A callback
+  /// already bound at its slot ignores the extra argument.
+  pub fn combinator_call_args(
+    &self,
+    span: Span,
+    args: &[CallArg],
+    mut leading: Vec<Expression<'a>>,
+  ) -> Vec<Expression<'a>> {
+    let needs_evidence = Self::call_arg_expr(args, 0).is_some_and(|arg| {
+      self.expr_needs_evidence(arg)
+        || self
+          .value_conventions
+          .get(&arg.0)
+          .is_some_and(|vc| vc.own_needs_evidence)
+    });
+    if needs_evidence {
+      leading.push(self.evidence_argument(span));
+    }
+    leading
+  }
+
   pub fn arg_temp(
     &mut self,
     args: &[CallArg],
@@ -1546,11 +1571,10 @@ impl<'a> Emitter<'a> {
       return self.ctor_value(span, &target, Some(id));
     }
     if let Some(value) = self.named_value_expr(span, id) {
-      return self.evidence_bound_value(span, id, value);
+      return value;
     }
     let js = self.lookup(name);
-    let value = self.ident_expr(span, &js);
-    self.evidence_bound_value(span, id, value)
+    self.ident_expr(span, &js)
   }
 
   /// A `Never` expression in value position: emit its statement into the

@@ -191,6 +191,18 @@ impl<'a> Emitter<'a> {
         // sides keep the existing single-statement emission.
         let mut value_sink: Vec<Statement<'a>> = Vec::new();
         let rhs = self.lower_expr(body, map, value, &mut value_sink);
+        // A function stored into a JavaScript-side object is that
+        // object's to call, with no evidence it can pass: bind it
+        // to the evidence in scope here (ADR-0016). The copies
+        // below still see the written value expression.
+        let rhs = if operator.is_none()
+          && self.arg_needs_unbound_evidence(value)
+          && self.target_object_is_js(body, target)
+        {
+          self.evidence_bound_value(span, value, rhs)
+        } else {
+          rhs
+        };
         // Value semantics (ADR-0006): a plain `b = a` of a
         // collection read from an existing binding/member copies.
         let rhs = if operator.is_none() {

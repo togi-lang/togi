@@ -320,7 +320,7 @@ function findLabel(xs) {
   const _t77 = (x) => true;
   for (let _t78 = 0; _t78 < _t75.length; _t78++) {
     const _t79 = _t75[_t78];
-    if (_t77(_t79, _t78, _t75)) {
+    if (_t77(_t79)) {
       _t76 = _t79 === undefined ? _togi_none_1 : _t79;
       break;
     }

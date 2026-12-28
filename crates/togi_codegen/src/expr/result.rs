@@ -162,9 +162,11 @@ impl<'a> Emitter<'a> {
             vec![assign(self, self.result_field(span, recv, "value"))],
             vec![assign(
               self,
-              self.call_expr(span, self.ident_expr(span, &func), vec![
-                self.result_field(span, recv, "error"),
-              ]),
+              self.call_expr(
+                span,
+                self.ident_expr(span, &func),
+                self.combinator_call_args(span, args, vec![self.result_field(span, recv, "error")]),
+              ),
             )],
             sink,
           );
@@ -220,9 +222,12 @@ impl<'a> Emitter<'a> {
               self,
               ok_object(
                 self,
-                self.call_expr(span, self.ident_expr(span, &func), vec![
-                  self.result_field(span, recv, "value"),
-                ]),
+                self.call_expr(
+                  span,
+                  self.ident_expr(span, &func),
+                  self
+                    .combinator_call_args(span, args, vec![self.result_field(span, recv, "value")]),
+                ),
               ),
             )],
             vec![assign(self, self.ident_expr(span, recv))],
@@ -281,9 +286,12 @@ impl<'a> Emitter<'a> {
               self,
               err_object(
                 self,
-                self.call_expr(span, self.ident_expr(span, &func), vec![
-                  self.result_field(span, recv, "error"),
-                ]),
+                self.call_expr(
+                  span,
+                  self.ident_expr(span, &func),
+                  self
+                    .combinator_call_args(span, args, vec![self.result_field(span, recv, "error")]),
+                ),
               ),
             )],
             sink,
@@ -332,9 +340,11 @@ impl<'a> Emitter<'a> {
             self.result_ok_test(span, recv, true),
             vec![assign(
               self,
-              self.call_expr(span, self.ident_expr(span, &func), vec![
-                self.result_field(span, recv, "value"),
-              ]),
+              self.call_expr(
+                span,
+                self.ident_expr(span, &func),
+                self.combinator_call_args(span, args, vec![self.result_field(span, recv, "value")]),
+              ),
             )],
             vec![assign(self, self.ident_expr(span, recv))],
             sink,
@@ -384,9 +394,11 @@ impl<'a> Emitter<'a> {
             vec![assign(self, self.ident_expr(span, recv))],
             vec![assign(
               self,
-              self.call_expr(span, self.ident_expr(span, &func), vec![
-                self.result_field(span, recv, "error"),
-              ]),
+              self.call_expr(
+                span,
+                self.ident_expr(span, &func),
+                self.combinator_call_args(span, args, vec![self.result_field(span, recv, "error")]),
+              ),
             )],
             sink,
           );

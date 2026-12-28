@@ -12,22 +12,38 @@ function shout(m, $h) {
 function run() {
   {
     const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
-    return ['a', 'b'].map((_t0) => shout(_t0, $h));
+    const _t0 = ['a', 'b'];
+    const _t1 = shout;
+    const _t2 = _t0.length;
+    let _t5 = [];
+    for (let _t3 = 0; _t3 < _t2; _t3++) {
+      const _t4 = _t0[_t3];
+      _t5.push(_t1(_t4, $h));
+    }
+    return _t5;
   }
 }
 function run2() {
   {
     const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
-    return ['c'].map((m) => shout(m, $h));
+    const _t6 = ['c'];
+    const _t7 = (m, $h1) => shout(m, $h1);
+    const _t8 = _t6.length;
+    let _t11 = [];
+    for (let _t9 = 0; _t9 < _t8; _t9++) {
+      const _t10 = _t6[_t9];
+      _t11.push(_t7(_t10, $h));
+    }
+    return _t11;
   }
 }
 function run3() {
-  let _t1;
+  let _t12;
   {
     const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
-    _t1 = shout('d', $h);
+    _t12 = shout('d', $h);
   }
-  return ((x) => `${x}!`)(_t1);
+  return ((x) => `${x}!`)(_t12);
 }
 console.log(run(), run2(), run3());
 function run4() {
@@ -42,7 +58,7 @@ function apply(f, x, $h) {
 function run5() {
   {
     const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
-    return apply((_t2) => shout(_t2, $h), 'f', $h);
+    return apply(shout, 'f', $h);
   }
 }
 console.log(run4(), run5());

@@ -1,0 +1,37 @@
+// Issue 09, async and `ctl` variants: a closure performing
+// `Async` and/or a `ctl` operation with an `fn` operation reaches
+// the handlers nearest its call.
+
+effect Clock2 { fn now2() -> Int }
+effect Ask { ctl ask() -> Int }
+
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+
+let asyncFn = () => {
+  let v = delayed(2).await
+  v + now2()
+}
+console.log(handle asyncFn().await { now2() => 5 })
+console.log(handle asyncFn().await { now2() => 6 })
+
+let asyncCtl = () => {
+  let v = delayed(2).await
+  v + ask() + now2()
+}
+console.log(handle handle asyncCtl().await { ask() => { resume(10) } } { now2() => 1 })
+console.log(handle handle asyncCtl().await { ask() => { resume(20) } } { now2() => 2 })
+
+let ctlOnly = () => ask() + now2()
+console.log(handle handle ctlOnly() { ask() => { resume(10) } } { now2() => 1 })
+console.log(handle handle ctlOnly() { ask() => { resume(20) } } { now2() => 2 })
+
+fn twiceAsync<e>(f: fn(Int) -> Int with e) -> fn(Int) -> Int with e = (x: Int) => f(x) + f(x + 1)
+let madeAsync = twiceAsync((x: Int) => {
+  let v = delayed(x).await
+  v + now2()
+})
+console.log(handle madeAsync(10).await { now2() => 1 })
+console.log(handle madeAsync(10).await { now2() => 2 })
+
+let p = handle new Promise(resolve => { setTimeout(() => resolve(now2()), 1) }) { now2() => 999 }
+console.log(p.await)

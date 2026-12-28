@@ -184,8 +184,8 @@ let _t1;
 }
 console.log(_t1);
 function* viaMethodValue($h) {
-  const h = function* () {
-    return yield* Box$get(b, $h);
+  const h = function* ($h1) {
+    return yield* Box$get(b, $h1);
   };
   return yield* h($h);
 }

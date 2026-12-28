@@ -302,9 +302,17 @@ fn matches(expected: &Ty, actual: &Ty) -> bool {
       },
     ) => {
       let have_params = if row.handled {
-        let Some((Ty::Object(_), rest)) = have_params.split_last() else {
+        let Some((last, rest)) = have_params.split_last() else {
           return false;
         };
+        // An effect-polymorphic function's trailing `handlers`
+        // parameter is optional (ADR-0007): `handlers?: {...}`
+        // reads back as a union with `void`.
+        let is_handlers = matches!(last, Ty::Object(_))
+          || matches!(last, Ty::Union(members) if members.iter().any(|m| matches!(m, Ty::Object(_))));
+        if !is_handlers {
+          return false;
+        }
         rest
       } else {
         have_params.as_slice()
@@ -972,6 +980,12 @@ mod tests {
       (
         "fn greet(name: String) -> String with Log",
         "export function greet(name: string, handlers: { Log: Log }): string;",
+      ),
+      (
+        // An effect-polymorphic function's trailing handlers
+        // parameter is optional (ADR-0007).
+        "fn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e",
+        "export function apply<e>(f: (arg0: number, handlers: { [effect: string]: unknown }) => number, x: number, handlers?: { [effect: string]: unknown }): number;",
       ),
       (
         "fn run(x: Int) -> Int with Abort",

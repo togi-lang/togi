@@ -130,6 +130,12 @@ pub struct ValueConvention {
   pub own_needs_evidence: bool,
   /// Whether the slot's row needs the evidence argument.
   pub slot_needs_evidence: bool,
+  /// The slot function type's parameter count, when the expected
+  /// type is a function type: a wrapped JavaScript function
+  /// (`Math.max` flowing into an effectful slot) declares no
+  /// usable parameter list of its own, so the slot's count is the
+  /// arity its callers pass.
+  pub slot_param_count: Option<usize>,
 }
 
 /// A call resolved to a user method (ADR-0005), for codegen.

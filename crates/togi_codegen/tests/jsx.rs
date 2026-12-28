@@ -827,3 +827,79 @@ fn decode_vlq_segment(segment: &str) -> Vec<i64> {
   }
   values
 }
+
+#[test]
+fn jsx_attribute_callback_binds_evidence_on_node() {
+  // Issue 09 / ADR-0016: a closure in a JSX attribute is handed
+  // to JavaScript, so it is bound to the handlers in scope where
+  // the element is created — the runtime's event argument must
+  // never land in its evidence slot.
+  if env::var_os("PATH").is_none() {
+    eprintln!("skipping jsx attribute-evidence node test: no PATH");
+    return;
+  }
+  let node = env::var_os("PATH")
+    .and_then(|paths| {
+      env::split_paths(&paths)
+        .map(|dir| dir.join("node"))
+        .find(|candidate| candidate.is_file())
+    })
+    .expect("node must be on PATH (the codegen fixture harness needs it too)");
+  let source = "\
+export effect Clock2 { fn now2() -> Int }\n\
+export fn App() -> Jsx with Js {\n\
+  handle <button onClick={() => { console.log(now2()) }}>x</button> {\n\
+    now2() => 999\n\
+  }\n\
+}\n";
+  let code = emit("attr-evidence.tgx", source);
+  let dir = env::temp_dir().join(format!("togi-jsx-attr-{}", std::process::id()));
+  let _ = fs::remove_dir_all(&dir);
+  let react = dir.join("node_modules/react");
+  fs::create_dir_all(&react).unwrap();
+  fs::write(
+    react.join("package.json"),
+    "{\"name\":\"react\",\"version\":\"0.0.0\",\"private\":true,\"type\":\"module\",\
+     \"exports\":{\".\":\"./index.js\",\"./jsx-runtime\":\"./jsx-runtime.js\"}}\n",
+  )
+  .unwrap();
+  fs::write(
+    react.join("index.js"),
+    "export const Fragment = 'fragment'\n",
+  )
+  .unwrap();
+  fs::write(
+    react.join("jsx-runtime.js"),
+    "export function jsx(type, props, key) { return { type, props: props ?? {}, key: key ?? null } }\n\
+     export function jsxs(type, props, key) { return jsx(type, props, key) }\n\
+     export const Fragment = 'fragment'\n",
+  )
+  .unwrap();
+  fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+  fs::write(dir.join("main.js"), &code).unwrap();
+  fs::write(
+    dir.join("driver.mjs"),
+    "\
+import { App } from './main.js'\n\
+const el = App()\n\
+el.props.onClick({ type: 'click' })\n",
+  )
+  .unwrap();
+  let output = Command::new(node)
+    .arg("driver.mjs")
+    .current_dir(&dir)
+    .output()
+    .unwrap();
+  let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+  assert_eq!(
+    output.status.code(),
+    Some(0),
+    "attribute callback must run cleanly on node:\n{}\n{code}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    stdout, "999\n",
+    "callback keeps its handle's handler:\n{code}"
+  );
+  let _ = fs::remove_dir_all(&dir);
+}

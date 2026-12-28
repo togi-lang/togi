@@ -1,0 +1,14 @@
+effect F { fn f() -> Int }
+fn app<e>(g: fn(Int) -> Int with e, x: Int) -> Int with e = g(x)
+let k: fn(Int) -> Int = Math.max
+let ks: Array<fn(Int) -> Int> = [Math.max]
+struct H { g: fn(Int) -> Int }
+let h = H { g: Math.max }
+fn mk() -> fn(Int) -> Int = Math.max
+fn pick(b: Bool) -> Int with Js + F = app(if b { Math.max } else { x => f() }, 4)
+let o: Option<fn(Int) -> Int> = Some(Math.max)
+console.log(app(k, 7), app(ks[0], 7), app(h.g, 7), app(mk(), 7), handle pick(true) { f() => 1 }, match o { Some(g) => app(g, 7), None => 0 }, 'want 7 7 7 7 4 7')
+fn eff() -> Array<Int> with Js + F = [1, 2].map(x => app(Math.max, x) + f())
+let mut st: Array<fn(Int) -> Int> = []
+st.push(Math.max)
+console.log([1.5].map(Math.floor), app(st[0], 7), handle eff() { f() => 1 }, 'want [1] 7 [2,3]')
