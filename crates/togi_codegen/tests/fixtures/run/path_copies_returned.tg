@@ -22,6 +22,16 @@ fn resumed() -> Int { let mut rows = fresh()
  let t = handle mk() { ask() => resume(rows) }
  rows[0].xs.push(9)
  t[0].xs.length }
+fn resumedLoop() -> Int { let mut rows = fresh()
+ let seen: Ref<Array<Array<P>>> = Ref::new([])
+ for i in 0..2 { let t = handle mk() { ask() => resume(rows) }
+  seen.update(s => [...s, t])
+  rows[0].xs.push(i) }
+ seen.get()[0][0].xs.length * 10 + seen.get()[1][0].xs.length }
+fn resumedField() -> Int { let mut o = { rows: fresh() }
+ let t = handle mk() { ask() => { return resume(o.rows)[0].xs.length } }
+ o.rows[0].xs.push(1)
+ t[0].xs.length }
 fn clauseFn() -> Int { let mut rows = fresh()
  let t = handle mg() { give() => rows }
  rows[0].xs.push(9)
@@ -64,5 +74,6 @@ let c = getTop3(true)
 let d = getTop3(false)
 let e = { t: top }
 top[0].xs.push(9)
-console.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want ten 1')
+console.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want 1 1 1 1 1 1 1 1 1 1')
 console.log(a[0].xs.length, b[0].xs.length, c.xs.length, d.xs.length, e.t[0].xs.length, top[0].xs.length, 'want 1 1 1 1 1 2')
+console.log(resumedLoop(), resumedField(), 'want 12 1')

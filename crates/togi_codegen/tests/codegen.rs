@@ -123,6 +123,31 @@ fn rendered(diagnostics: &[togi_db::Diagnostic], name: &str, source: &str) -> St
     .collect()
 }
 
+/// What a fixture says about its own output. A line `X want Y` fails when
+/// the two differ, and in a `path_copies` or `nested_writes` fixture so does
+/// a printed `false`. A changed snapshot can be accepted by mistake; this
+/// cannot.
+fn assert_expected_output(path: &Path, stdout: &str) {
+  let stem = path.file_stem().unwrap().to_string_lossy();
+  let checks_only = stem.starts_with("path_copies") || stem.starts_with("nested_writes");
+  for line in stdout.lines() {
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    if let Some((found, wanted)) = line.split_once(" want ") {
+      assert_eq!(
+        compact(found),
+        compact(wanted),
+        "{}: `{line}`",
+        path.display()
+      );
+    }
+    assert!(
+      !(checks_only && line.split_whitespace().any(|word| word == "false")),
+      "{}: `{line}`",
+      path.display()
+    );
+  }
+}
+
 #[test]
 fn run_fixtures() {
   let node = node_path();
@@ -191,6 +216,8 @@ fn run_fixtures() {
       "{} exited with {status}:\n{stderr}",
       path.display()
     );
+
+    assert_expected_output(path, &stdout);
 
     let mut snapshot = String::from("## JavaScript\n\n");
     snapshot.push_str(&code);

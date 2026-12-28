@@ -106,7 +106,8 @@ impl<'a> Emitter<'a> {
       && let Some(CallArg::Positional(arg)) = args.first()
     {
       let arg = *arg;
-      return self.lower_expr(body, map, arg, sink);
+      let value = self.lower_expr(body, map, arg, sink);
+      return self.transfer_copy(body, span, arg, value);
     }
     self.undefined_expr(span)
   }
