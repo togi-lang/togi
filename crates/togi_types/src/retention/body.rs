@@ -114,9 +114,9 @@ struct Walk<'a> {
   db: &'a dyn Db,
   package: Package,
   file: SourceFile,
-  tree: ModuleItemTree,
+  tree: &'a ModuleItemTree,
   body: &'a Body,
-  types: BodyTypes,
+  types: &'a BodyTypes,
   expr_types: Vec<Option<Type>>,
   exprs: BTreeMap<ExprId, ResolvedExpr>,
   patterns: BTreeMap<PatternId, ResolvedPattern>,
@@ -147,11 +147,12 @@ pub(super) fn summarize(
   let resolved = togi_hir::resolve_body(db, package, file, item);
   let signature = crate::signatures::item_signature(db, package, file, item);
   let count = body.params.len();
-  let mut exprs: BTreeMap<ExprId, ResolvedExpr> = resolved.exprs.into_iter().collect();
+  let mut exprs: BTreeMap<ExprId, ResolvedExpr> = resolved.exprs.iter().cloned().collect();
   for (id, target) in &types.expr_ctors {
     exprs.insert(*id, ResolvedExpr::Constructor(target.clone()));
   }
-  let mut patterns: BTreeMap<PatternId, ResolvedPattern> = resolved.patterns.into_iter().collect();
+  let mut patterns: BTreeMap<PatternId, ResolvedPattern> =
+    resolved.patterns.iter().cloned().collect();
   for (id, info) in &types.pattern_ctors {
     patterns.insert(*id, ResolvedPattern::Constructor(info.clone()));
   }
@@ -179,6 +180,7 @@ pub(super) fn summarize(
     .collect();
   let return_type = signature
     .return_type
+    .clone()
     .or_else(|| types.return_type.clone())
     .unwrap_or_else(Type::unknown);
   let mut walk = Walk {
@@ -186,7 +188,7 @@ pub(super) fn summarize(
     package,
     file,
     tree: togi_hir::module_item_tree(db, file),
-    body: &body,
+    body,
     types,
     expr_types,
     exprs,
@@ -1527,7 +1529,7 @@ impl Walk<'_> {
     let tree = togi_hir::module_item_tree(self.db, file);
     tree.items.iter().find_map(|item| match item {
       Item::Function(item) if item.js_name() == js_name =>
-        Some(fn_retention(self.db, self.package, file, item.id)),
+        Some(fn_retention(self.db, self.package, file, item.id).clone()),
       _ => None,
     })
   }
@@ -1559,7 +1561,7 @@ impl Walk<'_> {
   }
 
   fn namespaced(&self, namespace: &str, name: &str) -> Option<RetentionSummary> {
-    let module = namespace_module(self.db, self.package, &self.tree, self.file, namespace)?;
+    let module = namespace_module(self.db, self.package, self.tree, self.file, namespace)?;
     self.exported(module, name)
   }
 
@@ -1578,7 +1580,7 @@ impl Walk<'_> {
     let tree = togi_hir::module_item_tree(self.db, file);
     tree.items.iter().find_map(|item| match item {
       Item::Function(item) if item.name == name && !item.is_method() =>
-        Some(fn_retention(self.db, self.package, file, item.id)),
+        Some(fn_retention(self.db, self.package, file, item.id).clone()),
       _ => None,
     })
   }

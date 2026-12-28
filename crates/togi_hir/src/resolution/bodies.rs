@@ -40,7 +40,7 @@ use super::{
 /// the importing module's own item tree, the position-free item trees
 /// and export tables of the modules it imports constructors from, and
 /// this body's lowering — never on those modules' bodies.
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn resolve_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemId) -> ResolvedBody {
   resolve_with_root_ranges(db, package, file, item).0
 }
@@ -243,7 +243,8 @@ pub(super) fn top_level_lets(
     let with = function_body_with_source_map(db, file, item.id());
     let body = &with.body;
     let resolved = resolve_body(db, package, file, item.id());
-    let classified: BTreeMap<PatternId, ResolvedPattern> = resolved.patterns.into_iter().collect();
+    let classified: BTreeMap<PatternId, ResolvedPattern> =
+      resolved.patterns.iter().cloned().collect();
     for statement in &body.statements {
       if let Statement::Let { pattern, .. } = statement {
         lets.extend(pattern_binds(

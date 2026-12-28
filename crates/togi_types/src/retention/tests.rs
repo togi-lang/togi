@@ -50,7 +50,7 @@ fn summary(source: &str) -> RetentionSummary {
     .filter(|text| !text.contains("assign-to-immutable"))
     .collect();
   assert!(errors.is_empty(), "{source}\n{errors:?}");
-  fn_retention(&db, package, file, item(&db, file, "f"))
+  fn_retention(&db, package, file, item(&db, file, "f")).clone()
 }
 
 /// Asserts the summary of `f`, in the spelling of the interface tag.
@@ -545,7 +545,7 @@ fn imported(attribute: &str) -> String {
     FileKind::Tg,
   );
   let package = Package::new(&db, root.to_string_lossy().into_owned(), vec![file]);
-  let written = tag::write(&fn_retention(&db, package, file, item(&db, file, "f")));
+  let written = tag::write(fn_retention(&db, package, file, item(&db, file, "f")));
   let _ = std::fs::remove_dir_all(&root);
   written
 }
@@ -648,7 +648,7 @@ fn nested_expressions_past_the_limit_give_the_conservative_summary() {
   let db = Database::default();
   let (package, file) = module(&db, &deep);
   assert_eq!(
-    fn_retention(&db, package, file, item(&db, file, "f")),
+    *fn_retention(&db, package, file, item(&db, file, "f")),
     RetentionSummary::conservative(1)
   );
 }

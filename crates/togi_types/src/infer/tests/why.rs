@@ -92,6 +92,7 @@ impl Module {
     // Every performed effect has an explanation with a non-empty chain.
     let row = infer_body(&self.db, self.package, self.file, item)
       .effect_row
+      .clone()
       .unwrap_or_default();
     let mut performed: Vec<String> = row
       .sorted_effects()
@@ -598,11 +599,11 @@ fn explain_mode_does_not_change_inference() {
   let item = module.item("f");
   let before = infer_body(&module.db, module.package, module.file, item);
   let body = togi_hir::function_body(&module.db, module.file, item);
-  let mut checker = Checker::new(&module.db, module.package, module.file, item, &body);
+  let mut checker = Checker::new(&module.db, module.package, module.file, item, body);
   checker.explain = true;
-  assert_eq!(checker.run(), before);
+  assert_eq!(&checker.run(), before);
   assert!(!checker.edges.is_empty());
-  let mut plain = Checker::new(&module.db, module.package, module.file, item, &body);
+  let mut plain = Checker::new(&module.db, module.package, module.file, item, body);
   let _ = plain.run();
   assert!(plain.edges.is_empty());
   let _ = module.explain("f", true);
@@ -1129,7 +1130,7 @@ fn closures_in_contract_predicates_contribute_nothing() {
   ]);
   let item = module.item("f");
   let body = togi_hir::function_body(&module.db, module.file, item);
-  let mut checker = Checker::new(&module.db, module.package, module.file, item, &body);
+  let mut checker = Checker::new(&module.db, module.package, module.file, item, body);
   checker.explain = true;
   let _ = checker.run();
   assert_eq!(checker.edges.keys().collect::<Vec<_>>(), [&None]);

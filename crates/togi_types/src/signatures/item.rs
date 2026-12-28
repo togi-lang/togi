@@ -35,7 +35,7 @@ use super::{
   clippy::too_many_lines,
   reason = "signature lowering: receiver analysis, the parameter loop (with `self`), and the return type"
 )]
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn item_signature(
   db: &dyn Db,
   package: Package,
@@ -43,7 +43,7 @@ pub fn item_signature(
   item: ItemId,
 ) -> FnSignature {
   let tree = togi_hir::module_item_tree(db, file);
-  let Some(Item::Function(fn_item)) = item.get(&tree) else {
+  let Some(Item::Function(fn_item)) = item.get(tree) else {
     return FnSignature::default();
   };
   let fn_item = fn_item.clone();
@@ -62,7 +62,7 @@ pub fn item_signature(
         db,
         package,
         file,
-        &tree,
+        tree,
         receiver,
         &fn_item.name,
         &mut issues,
@@ -76,7 +76,7 @@ pub fn item_signature(
       .is_some_and(|param| param.name == "self");
   let mut generics = generic_map(&type_owner, &type_generic_params);
   generics.extend(generic_map(&owner, &fn_item.generic_params));
-  let mut ctx = LowerCtx::new(db, package, file, &tree, generics);
+  let mut ctx = LowerCtx::new(db, package, file, tree, generics);
   let mut params = Vec::new();
   for (index, param) in fn_item.params.iter().enumerate() {
     let at_param = IssueAt::Param(u16::try_from(index).unwrap_or(u16::MAX));
@@ -87,7 +87,7 @@ pub fn item_signature(
         at_param,
       ));
     }
-    let mut ty = param.ty.map(|id| ctx.lower(&tree, file, id, true));
+    let mut ty = param.ty.map(|id| ctx.lower(tree, file, id, true));
     if has_self && index == 0 {
       // `self` needs no annotation: unannotated, its type is the
       // receiver type; annotated, it must name the receiver type
@@ -96,7 +96,7 @@ pub fn item_signature(
       let pattern = self_pattern(
         db,
         &mut ctx,
-        &tree,
+        tree,
         file,
         receiver.as_ref(),
         &type_generic_params,
@@ -145,11 +145,11 @@ pub fn item_signature(
   }
   let return_type = fn_item
     .return_type
-    .map(|id| ctx.lower(&tree, file, id, false));
+    .map(|id| ctx.lower(tree, file, id, false));
   let effects = fn_item
     .effects
     .as_ref()
-    .map(|terms| ctx.lower_effect_row(&tree, file, terms));
+    .map(|terms| ctx.lower_effect_row(tree, file, terms));
   issues.extend(ctx.issues.iter().cloned());
   issues.extend(super::return_effects::check_return_effect_vars(
     &display_name,

@@ -41,7 +41,7 @@ pub struct DeclOrigin {
 #[must_use]
 pub fn decl_key_of(db: &dyn Db, origin: DeclOrigin) -> DeclKey {
   let tree = togi_hir::module_item_tree(db, origin.file);
-  let name = match origin.item.get(&tree) {
+  let name = match origin.item.get(tree) {
     Some(Item::Struct(item)) => item.name.clone(),
     Some(Item::Enum(item)) => item.name.clone(),
     Some(Item::TypeAlias(item)) => item.name.clone(),
@@ -155,7 +155,7 @@ pub fn export_origin(
           }
           return match &item.source {
             None =>
-              if let Some((import_item, binding)) = import_binding(&tree, &specifier.name) {
+              if let Some((import_item, binding)) = import_binding(tree, &specifier.name) {
                 if binding.kind == ImportBindingKind::Namespace {
                   Some((module, specifier.name.clone()))
                 } else {
@@ -219,7 +219,7 @@ pub fn namespace_export_target(
           }
           return match &item.source {
             None => {
-              let (import_item, binding) = import_binding(&tree, &specifier.name)?;
+              let (import_item, binding) = import_binding(tree, &specifier.name)?;
               let source = import_item.source.as_deref()?;
               let target = target_module(db, package, &path, source)?;
               if binding.kind == ImportBindingKind::Namespace {
@@ -278,7 +278,7 @@ pub fn resolve_exported_decl(
   let (origin_file, origin_name) =
     export_origin(db, package, module, exported, &mut BTreeSet::new())?;
   let tree = togi_hir::module_item_tree(db, origin_file);
-  local_decl(&tree, origin_file, &origin_name)
+  local_decl(tree, origin_file, &origin_name)
 }
 
 /// The module namespace import `local` in `tree` (in `file`) stands for.

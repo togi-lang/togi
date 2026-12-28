@@ -151,7 +151,7 @@ fn fetch_classifications_in(
         .iter()
         .map(|diagnostic| diagnostic.code().to_owned()),
     );
-    let by_id: std::collections::BTreeMap<_, _> = resolved.exprs.into_iter().collect();
+    let by_id: std::collections::BTreeMap<_, _> = resolved.exprs.iter().cloned().collect();
     for (index, expr) in body.body.exprs.iter().enumerate() {
       if let Expr::Name(name) = expr
         && name == "fetch"

@@ -437,14 +437,14 @@ impl Checker<'_> {
         locals.insert(param.name.clone(), None);
         bound.insert(param.name.clone());
         if let Some(pattern) = param.pattern {
-          for bound_name in pattern_names(&body, pattern) {
+          for bound_name in pattern_names(body, pattern) {
             locals.insert(bound_name.clone(), None);
             bound.insert(bound_name);
           }
         }
       }
       self.collect_module_writes_stmts(
-        &body,
+        body,
         &body.statements,
         name,
         module_top,
@@ -457,7 +457,7 @@ impl Checker<'_> {
         && let Some(tail) = body.tail
       {
         self.collect_module_writes_expr(
-          &body,
+          body,
           tail,
           name,
           &mut locals,
@@ -1054,7 +1054,7 @@ impl Checker<'_> {
     for param in &body.params {
       locals.insert(param.name.clone(), None);
       if let Some(pattern) = param.pattern {
-        for bound in pattern_names(&body, pattern) {
+        for bound in pattern_names(body, pattern) {
           locals.insert(bound, None);
         }
       }
@@ -1062,7 +1062,7 @@ impl Checker<'_> {
     let mut escaped = None;
     for statement in &body.statements {
       if escaped.is_none() {
-        escaped = self.scan_stmt_taint(&body, statement, &mut locals, hop + 1);
+        escaped = self.scan_stmt_taint(body, statement, &mut locals, hop + 1);
       }
     }
     if let Some(kind) = escaped {
@@ -1070,7 +1070,7 @@ impl Checker<'_> {
     }
     body
       .tail
-      .and_then(|tail| self.scan_expr_taint(&body, tail, false, &mut locals, 0, hop + 1))
+      .and_then(|tail| self.scan_expr_taint(body, tail, false, &mut locals, 0, hop + 1))
   }
 
   /// The same-module function declaration a scanned-body

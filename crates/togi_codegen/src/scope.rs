@@ -199,11 +199,12 @@ pub fn final_module_scope(
     }
     let body = togi_hir::function_body(db, file, item.id());
     let resolved = togi_hir::resolve_body(db, package, file, item.id());
-    let classified: BTreeMap<PatternId, ResolvedPattern> = resolved.patterns.into_iter().collect();
+    let classified: BTreeMap<PatternId, ResolvedPattern> =
+      resolved.patterns.iter().cloned().collect();
     for statement in &body.statements {
       if let HirStatement::Let { pattern, .. } = statement {
         let mut binds = Vec::new();
-        pattern_binds(&body, *pattern, &classified, &mut binds, 0);
+        pattern_binds(body, *pattern, &classified, &mut binds, 0);
         for (name, _) in binds {
           scope.bind(&name, all_user_names);
         }

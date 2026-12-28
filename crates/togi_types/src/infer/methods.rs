@@ -234,7 +234,7 @@ impl Checker<'_> {
     Some(MethodDecl {
       file,
       item,
-      signature: item_signature(self.db, self.package, file, item),
+      signature: item_signature(self.db, self.package, file, item).clone(),
       exported: target.exported,
     })
   }
@@ -249,7 +249,7 @@ impl Checker<'_> {
       return false;
     };
     let tree = togi_hir::module_item_tree(self.db, origin.file);
-    let derives = match origin.item.get(&tree) {
+    let derives = match origin.item.get(tree) {
       Some(togi_hir::Item::Struct(item)) => item.derives,
       Some(togi_hir::Item::Enum(item)) => item.derives,
       _ => return false,

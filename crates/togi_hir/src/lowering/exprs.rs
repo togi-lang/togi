@@ -62,14 +62,14 @@ pub fn lower_expr_snippet(expr_text: &str) -> Option<BodyWithSourceMap> {
 /// Lowers one item's body with its source map: a function body for `fn`
 /// items, a single statement for top-level items, and an empty body for
 /// unsupported items.
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn function_body_with_source_map(
   db: &dyn Db,
   file: SourceFile,
   item: ItemId,
 ) -> BodyWithSourceMap {
   let tree = module_item_tree(db, file);
-  let Some(item) = item.get(&tree) else {
+  let Some(item) = item.get(tree) else {
     return BodyWithSourceMap {
       body: Body::empty(Vec::new()),
       source_map: BodySourceMap::default(),
@@ -143,9 +143,9 @@ pub fn function_body_with_source_map(
 }
 
 /// The position-free projection of [`function_body_with_source_map`].
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn function_body(db: &dyn Db, file: SourceFile, item: ItemId) -> Body {
-  function_body_with_source_map(db, file, item).body
+  function_body_with_source_map(db, file, item).body.clone()
 }
 
 pub(super) fn lower_fn_body(

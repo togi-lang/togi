@@ -64,7 +64,7 @@ pub(super) fn explicit_names_of(tree: &ModuleItemTree) -> BTreeSet<String> {
 pub(super) fn ordered_export_names(
   db: &dyn Db,
   modules: &[SourceFile],
-  trees: &[ModuleItemTree],
+  trees: &[&ModuleItemTree],
   position: usize,
   visiting: &mut BTreeSet<usize>,
   out: &mut Vec<String>,
@@ -133,7 +133,7 @@ pub(super) fn ordered_export_names(
 pub(super) fn order_root_exports(
   db: &dyn Db,
   modules: &[SourceFile],
-  trees: &[ModuleItemTree],
+  trees: &[&ModuleItemTree],
   root: &mut ModuleExports,
 ) {
   let mut want = Vec::new();

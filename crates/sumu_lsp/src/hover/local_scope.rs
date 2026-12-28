@@ -60,8 +60,8 @@ impl Server {
       .map(|binding| binding.pattern)
       .collect();
     let walk = run_local_walk(
-      &body_with,
-      &inferred,
+      body_with,
+      inferred,
       &bound_patterns,
       &tokens,
       "",
@@ -183,8 +183,8 @@ impl Server {
       .map(|binding| binding.pattern)
       .collect();
     let walk = run_local_walk(
-      &body_with,
-      &inferred,
+      body_with,
+      inferred,
       &bound_patterns,
       &tokens,
       word,
@@ -267,8 +267,8 @@ impl Server {
     let collision = new_name.is_some_and(|rename_to| {
       rename_to != word
         && run_local_walk(
-          &body_with,
-          &inferred,
+          body_with,
+          inferred,
           &bound_patterns,
           &tokens,
           word,
@@ -279,7 +279,7 @@ impl Server {
         )
         .collision
     });
-    let hover = local_hover(key, &name, &inferred, walk.cursor_use_ty.as_deref());
+    let hover = local_hover(key, &name, inferred, walk.cursor_use_ty.as_deref());
     LocalOutcome::Resolved(ResolvedLocal {
       decl_range: decl.and_then(|decl| decl.range),
       uses,

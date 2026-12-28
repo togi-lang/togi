@@ -197,7 +197,7 @@ fn check_type_alias_item(
 /// Resolves a whole module: duplicate items (per namespace), unresolved
 /// type names in signatures and type declarations, and the module links
 /// (missing exports, `export *` clashes, import cycles, ADR-0031/0018).
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn resolve_module(db: &dyn Db, package: Package, file: SourceFile) -> ModuleResolution {
   let with = module_item_tree_with_source_map(db, file);
   let tree = &with.tree;
@@ -288,7 +288,7 @@ pub(super) fn link_diagnostics(
                 let message = if binding.imported == "default" {
                   format!("module `{source}` does not export a default value")
                 } else {
-                  missing_export(source, &binding.imported, &exports, *range)
+                  missing_export(source, &binding.imported, exports, *range)
                     .message()
                     .to_owned()
                 };
@@ -308,7 +308,7 @@ pub(super) fn link_diagnostics(
           LinkTarget::Found(exports) => {
             for (specifier, range) in item.specifiers.iter().zip(&item_map.specifiers) {
               if !exports.exports(&specifier.name) {
-                diagnostics.push(missing_export(source, &specifier.name, &exports, *range));
+                diagnostics.push(missing_export(source, &specifier.name, exports, *range));
               }
             }
           },

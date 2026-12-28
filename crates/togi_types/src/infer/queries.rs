@@ -30,13 +30,13 @@ use super::{
 /// degrade to an empty body instead of panicking — the robustness
 /// property test feeds exactly such inputs through emission.
 #[salsa::tracked(
-  returns(clone),
+  returns(ref),
   cycle_fn = infer_body_cycle_fn,
   cycle_initial = infer_body_cycle_initial
 )]
 pub fn infer_body(db: &dyn Db, package: Package, file: SourceFile, item: ItemId) -> BodyTypes {
   let body = togi_hir::function_body(db, file, item);
-  let mut checker = Checker::new(db, package, file, item, &body);
+  let mut checker = Checker::new(db, package, file, item, body);
   checker.run()
 }
 
@@ -101,7 +101,7 @@ pub fn fn_return_type(
   if cyclic {
     return None;
   }
-  infer_body(db, package, file, item).return_type
+  infer_body(db, package, file, item).return_type.clone()
 }
 
 /// While a query cycle through this function is being resolved, no
@@ -174,6 +174,7 @@ pub fn fn_effect_row(db: &dyn Db, package: Package, file: SourceFile, item: Item
   }
   infer_body(db, package, file, item)
     .effect_row
+    .clone()
     .unwrap_or_default()
 }
 
@@ -219,7 +220,7 @@ pub fn module_let_bindings(db: &dyn Db, file: SourceFile) -> Arc<FxHashSet<Strin
     let body = togi_hir::function_body(db, file, top.id);
     for statement in &body.statements {
       if let Statement::Let { pattern, .. } = statement {
-        names.extend(pattern_names(&body, *pattern));
+        names.extend(pattern_names(body, *pattern));
       }
     }
   }

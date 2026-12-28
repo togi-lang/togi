@@ -115,6 +115,7 @@ pub(super) fn compute_scc_rows(
         *member,
         item_signature(db, package, file, *member)
           .effects
+          .clone()
           .unwrap_or_default(),
       )
     })
@@ -123,7 +124,7 @@ pub(super) fn compute_scc_rows(
     let mut next = rows.clone();
     for member in members {
       let body = togi_hir::function_body(db, file, *member);
-      let mut checker = Checker::new(db, package, file, *member, &body);
+      let mut checker = Checker::new(db, package, file, *member, body);
       checker.scc_overrides = Some(rows.clone());
       let types = checker.run();
       let mut row = types.effect_row.unwrap_or_default();
@@ -166,14 +167,14 @@ pub fn call_graph_sccs(db: &dyn Db, _package: Package, file: SourceFile) -> Vec<
     .enumerate()
     .map(|(index, item)| (item.index(), index))
     .collect();
-  let targets = name_targets(db, file, &tree);
+  let targets = name_targets(db, file, tree);
   let mut edges: Vec<BTreeSet<usize>> = Vec::new();
   for item_id in &nodes {
     let body = togi_hir::function_body(db, file, *item_id);
     let mut bound: BTreeSet<String> = body.params.iter().map(|param| param.name.clone()).collect();
     let mut item_edges: BTreeSet<usize> = BTreeSet::new();
     walk_statements(
-      &body,
+      body,
       &body.statements,
       &mut bound,
       &targets,
@@ -181,7 +182,7 @@ pub fn call_graph_sccs(db: &dyn Db, _package: Package, file: SourceFile) -> Vec<
       0,
     );
     if let Some(tail) = body.tail {
-      walk_expr(&body, tail, &bound, &targets, &mut item_edges, 0);
+      walk_expr(body, tail, &bound, &targets, &mut item_edges, 0);
     }
     let mapped: BTreeSet<usize> = item_edges
       .iter()
@@ -234,7 +235,7 @@ pub(super) fn name_targets(
         let body = togi_hir::function_body(db, file, item.id());
         for statement in &body.statements {
           if let Statement::Let { pattern, .. } = statement {
-            for name in pattern_names(&body, *pattern) {
+            for name in pattern_names(body, *pattern) {
               targets.entry(name).or_insert_with(|| item.id().index());
             }
           }

@@ -295,14 +295,9 @@ impl Checker<'_> {
       .iter()
       .enumerate()
       .find(|(_, (_, operations))| operations.contains(&operation))?;
-    let shadowed = crate::signatures::resolve_effect_origin(
-      self.db,
-      self.package,
-      &self.tree,
-      self.file,
-      effect,
-    )
-    .is_some();
+    let shadowed =
+      crate::signatures::resolve_effect_origin(self.db, self.package, self.tree, self.file, effect)
+        .is_some();
     (!shadowed).then(|| {
       (
         ItemId(u32::try_from(index).unwrap_or(u32::MAX)),
@@ -412,7 +407,7 @@ impl Checker<'_> {
     }
     let file = togi_db::package_file(self.db, self.package, decl.module)?;
     let tree = togi_hir::module_item_tree(self.db, file);
-    let origin = local_decl(&tree, file, &decl.name)?;
+    let origin = local_decl(tree, file, &decl.name)?;
     (origin.kind != crate::signatures::DeclKind::Alias).then_some(origin)
   }
 

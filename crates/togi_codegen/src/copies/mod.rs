@@ -7,7 +7,7 @@
 //! index counts as "all elements"), plus the writes themselves with
 //! their execution positions, so liveness can drop a copy no later
 //! write can observe. Module-level bindings union the writes of every
-//! body in the module ([`module_shapes`]), because a top-level
+//! body in the module ([`module_copies`]), because a top-level
 //! `let mut` is written by later top-level statements.
 //!
 //! Emission ([`mod@emit`]) consults the plan at the places a value
@@ -18,7 +18,10 @@
 mod emit;
 mod leaving;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+  collections::{BTreeMap, BTreeSet},
+  rc::Rc,
+};
 
 pub use emit::CopyKind;
 use togi_hir::{Body, Expr, ExprId, IfCondition, Statement};
@@ -198,12 +201,74 @@ pub struct BodyPlan {
   /// This body's position among the module's items, when it is a
   /// top-level body (module writes in later items are "later").
   pub item_index: Option<usize>,
-  /// Every write of the module by item position, for liveness
-  /// across top-level statements and into functions.
-  pub module_writes: Vec<(usize, WriteRec)>,
+  /// What the whole module writes, for liveness across top-level
+  /// statements and into functions.
+  pub module: Rc<ModuleCopies>,
   /// The expressions whose value a function, closure or `handle`
   /// returns, by arena index (see [`result_leaves`]).
   pub results: BTreeSet<u32>,
+}
+
+/// The writes to a module's top-level `mut` names, from every body.
+#[derive(Debug, Default)]
+pub struct ModuleCopies {
+  /// Written shapes by name, unioned over the bodies.
+  pub shapes: BTreeMap<String, WrittenShape>,
+  /// Each write, with the position of its item in the module.
+  pub writes: Vec<(usize, WriteRec)>,
+}
+
+/// Collects [`ModuleCopies`]. Only module-level `mut` names count: a local
+/// of a function must not inherit writes to a same-named local elsewhere.
+#[must_use]
+pub fn module_copies(db: &dyn togi_db::Db, file: togi_db::SourceFile) -> ModuleCopies {
+  let tree = togi_hir::module_item_tree(db, file);
+  let mut mut_names = BTreeSet::new();
+  for item in &tree.items {
+    let togi_hir::Item::TopLevel(top) = item else {
+      continue;
+    };
+    for pattern in &togi_hir::function_body(db, file, top.id).patterns {
+      if let togi_hir::Pattern::Bind {
+        name,
+        mutable: true,
+      }
+      | togi_hir::Pattern::Identifier {
+        name,
+        mutable: true,
+      } = pattern
+      {
+        mut_names.insert(name);
+      }
+    }
+  }
+  let mut module = ModuleCopies::default();
+  if mut_names.is_empty() {
+    return module;
+  }
+  for (index, item) in tree.items.iter().enumerate() {
+    if !matches!(
+      item,
+      togi_hir::Item::Function(_) | togi_hir::Item::TopLevel(_) | togi_hir::Item::ExportDefault(_)
+    ) {
+      continue;
+    }
+    let body = togi_hir::function_body(db, file, item.id());
+    let plan = compute_plan(body, &BTreeSet::new(), &BTreeSet::new());
+    for (name, shape) in plan.shapes {
+      if mut_names.contains(&name) {
+        module.shapes.entry(name).or_default().union(&shape);
+      }
+    }
+    module.writes.extend(
+      plan
+        .writes
+        .into_iter()
+        .filter(|write| mut_names.contains(&write.root))
+        .map(|write| (index, write)),
+    );
+  }
+  module
 }
 
 /// The per-body copy state the emitter carries.
@@ -211,8 +276,8 @@ pub struct BodyPlan {
 pub struct CopiesState {
   /// The current body's plan.
   pub plan: Option<BodyPlan>,
-  /// Written shapes by name unioned over every body of the module.
-  pub module_shapes: BTreeMap<String, WrittenShape>,
+  /// The module's own facts, computed once per module.
+  pub module: Option<Rc<ModuleCopies>>,
   /// Retention summaries of the current body's calls resolvable to a
   /// togi function or method, by call arena index.
   pub retentions: BTreeMap<u32, RetentionSummary>,
@@ -536,12 +601,11 @@ impl Walker<'_> {
 /// Computes the written shapes of one body (its own writes only).
 #[must_use]
 pub fn body_shapes(body: &Body) -> BTreeMap<String, WrittenShape> {
-  compute_plan(body, &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new()).shapes
+  compute_plan(body, &BTreeSet::new(), &BTreeSet::new()).shapes
 }
 
-/// Computes the full plan of one body: its own written shapes unioned
-/// with `module_shapes` (the module-wide union), plus the writes with
-/// positions and loop/closure nesting for liveness.
+/// Computes the plan of one body: its own written shapes, and the writes
+/// with positions and loop nesting for liveness.
 ///
 /// `mut_self_calls` are call arena indices whose callee is a method
 /// with a `mut self` receiver; `js_receivers` are receiver arena
@@ -550,7 +614,6 @@ pub fn body_shapes(body: &Body) -> BTreeMap<String, WrittenShape> {
 #[must_use]
 pub fn compute_plan(
   body: &Body,
-  module_shapes: &BTreeMap<String, WrittenShape>,
   mut_self_calls: &BTreeSet<u32>,
   js_receivers: &BTreeSet<u32>,
 ) -> BodyPlan {
@@ -573,17 +636,13 @@ pub fn compute_plan(
   if let Some(tail) = body.tail {
     walker.expr(tail);
   }
-  let mut shapes = module_shapes.clone();
-  for (name, shape) in walker.shapes {
-    shapes.entry(name).or_default().union(&shape);
-  }
   BodyPlan {
-    shapes,
+    shapes: walker.shapes,
     writes: walker.writes,
     order: walker.order,
     loops_of: walker.loops_of,
     item_index: None,
-    module_writes: Vec::new(),
+    module: Rc::default(),
     results: BTreeSet::new(),
   }
 }
@@ -656,23 +715,6 @@ pub fn result_leaves(body: &Body, is_function: bool) -> BTreeSet<u32> {
     }
   }
   leaves
-}
-
-/// Unions the written shapes of every body of a module, by name: a
-/// module-level `let mut` is written by whichever top-level body
-/// writes it, and the same name in a function body only ever widens
-/// the union (an over-copy, never an under-copy).
-#[must_use]
-pub fn module_shapes_union(
-  bodies: impl IntoIterator<Item = BTreeMap<String, WrittenShape>>,
-) -> BTreeMap<String, WrittenShape> {
-  let mut out: BTreeMap<String, WrittenShape> = BTreeMap::new();
-  for shapes in bodies {
-    for (name, shape) in shapes {
-      out.entry(name).or_default().union(&shape);
-    }
-  }
-  out
 }
 
 #[cfg(test)]

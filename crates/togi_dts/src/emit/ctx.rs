@@ -38,7 +38,6 @@ impl<'a> Ctx<'a> {
       imports: BTreeMap::new(),
       listed,
       emitted: BTreeSet::new(),
-      bodies: BTreeMap::new(),
       jsx_import_source,
       jsx_alias: "_TogiJsx".to_owned(),
       jsx_used: std::cell::Cell::new(false),
@@ -104,11 +103,8 @@ impl<'a> Ctx<'a> {
   }
 
   /// The inferred body types of `item`, memoized.
-  pub(super) fn body_types(&mut self, item: ItemId) -> &BodyTypes {
-    self
-      .bodies
-      .entry(item)
-      .or_insert_with(|| togi_types::infer_body(self.db, self.package, self.file, item))
+  pub(super) fn body_types(&self, item: ItemId) -> &'a BodyTypes {
+    togi_types::infer_body(self.db, self.package, self.file, item)
   }
 
   /// Whether `name` is exported by a local `export { … }` list.
@@ -256,10 +252,10 @@ impl<'a> Ctx<'a> {
   }
 
   /// The type of an `export default` item's expression.
-  pub(super) fn default_type(&mut self, item: ItemId) -> Type {
+  pub(super) fn default_type(&self, item: ItemId) -> Type {
     let body_hir = togi_hir::function_body(self.db, self.file, item);
     let tail = body_hir.tail;
-    let types = self.body_types(item).clone();
+    let types = self.body_types(item);
     tail
       .and_then(|tail| types.expr_type(tail).cloned())
       .unwrap_or_else(|| types.return_type.clone().unwrap_or_else(Type::unknown))

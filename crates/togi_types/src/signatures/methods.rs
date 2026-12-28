@@ -62,14 +62,14 @@ pub fn methods_of_decl(db: &dyn Db, package: Package, origin: DeclOrigin) -> Vec
       continue;
     }
     // The receiver must name this very declaration in its module.
-    if local_decl(&tree, origin.file, &declared).is_none_or(|local| local.item != origin.item) {
+    if local_decl(tree, origin.file, &declared).is_none_or(|local| local.item != origin.item) {
       continue;
     }
     out.push(MethodDecl {
       file: origin.file,
       item: fn_item.id,
-      signature: item_signature(db, package, origin.file, fn_item.id),
-      exported: fn_item.is_exported_value(&tree),
+      signature: item_signature(db, package, origin.file, fn_item.id).clone(),
+      exported: fn_item.is_exported_value(tree),
     });
   }
   out
@@ -102,5 +102,5 @@ pub fn resolve_decl_for_path(
   segments: &[String],
 ) -> Option<DeclOrigin> {
   let tree = togi_hir::module_item_tree(db, file);
-  resolve_type_path(db, package, &tree, file, segments)
+  resolve_type_path(db, package, tree, file, segments)
 }

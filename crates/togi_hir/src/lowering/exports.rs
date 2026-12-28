@@ -107,10 +107,10 @@ pub(super) fn reexport_reachable(
 /// module resolution instead). It reads only position-free item trees, so
 /// editing a function body in an exporter — or in this module — leaves
 /// the result equal and salsa backdates every importer.
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn module_exports(db: &dyn Db, package: Package, file: SourceFile) -> ModuleExports {
   let modules = reexport_reachable(db, package, file);
-  let trees: Vec<ModuleItemTree> = modules.iter().map(|m| module_item_tree(db, *m)).collect();
+  let trees: Vec<&ModuleItemTree> = modules.iter().map(|m| module_item_tree(db, *m)).collect();
   let tables = expansion_tables(db, package, &modules, &trees);
   let mut root = tables.into_iter().next().unwrap_or_default();
   order_root_exports(db, &modules, &trees, &mut root);
@@ -128,7 +128,7 @@ pub(super) fn expansion_tables(
   db: &dyn Db,
   package: Package,
   modules: &[SourceFile],
-  trees: &[ModuleItemTree],
+  trees: &[&ModuleItemTree],
 ) -> Vec<ModuleExports> {
   let mut tables: Vec<ModuleExports> = modules.iter().map(|_| ModuleExports::default()).collect();
   let mut changed = true;

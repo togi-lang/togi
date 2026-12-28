@@ -304,7 +304,7 @@ impl<'a> LowerCtx<'a> {
   /// The type parameter names of a `struct`, `enum` or alias.
   fn declared_type_params(&self, origin: DeclOrigin) -> Option<Vec<String>> {
     let tree = togi_hir::module_item_tree(self.db, origin.file);
-    match origin.item.get(&tree)? {
+    match origin.item.get(tree)? {
       Item::Struct(item) => Some(item.generic_params.clone()),
       Item::Enum(item) => Some(item.generic_params.clone()),
       Item::TypeAlias(item) => Some(item.generic_params.clone()),
@@ -446,7 +446,7 @@ impl<'a> LowerCtx<'a> {
       return EffectRow::empty();
     }
     let tree = togi_hir::module_item_tree(self.db, origin.file);
-    let Some(Item::EffectAlias(alias_item)) = origin.item.get(&tree) else {
+    let Some(Item::EffectAlias(alias_item)) = origin.item.get(tree) else {
       return EffectRow::empty();
     };
     let alias_item = alias_item.clone();
@@ -461,7 +461,7 @@ impl<'a> LowerCtx<'a> {
     let saved_file = self.file;
     self.file = origin.file;
     self.visited.push(key);
-    let lowered = self.lower_effect_row(&tree, origin.file, &alias_item.effects);
+    let lowered = self.lower_effect_row(tree, origin.file, &alias_item.effects);
     self.visited.pop();
     self.file = saved_file;
     self.generics = saved;
@@ -479,7 +479,7 @@ impl<'a> LowerCtx<'a> {
       return Type::unknown();
     }
     let tree = togi_hir::module_item_tree(self.db, origin.file);
-    let Some(Item::TypeAlias(alias_item)) = origin.item.get(&tree) else {
+    let Some(Item::TypeAlias(alias_item)) = origin.item.get(tree) else {
       return Type::unknown();
     };
     let alias_item: &TypeAliasItem = alias_item;
@@ -495,7 +495,7 @@ impl<'a> LowerCtx<'a> {
     self.file = origin.file;
     self.visited.push(key);
     self.expanding += 1;
-    let lowered = self.lower(&tree, origin.file, alias_item.ty, false);
+    let lowered = self.lower(tree, origin.file, alias_item.ty, false);
     self.expanding -= 1;
     self.visited.pop();
     self.file = saved_file;

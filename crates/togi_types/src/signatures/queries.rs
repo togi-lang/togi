@@ -33,11 +33,11 @@ pub fn struct_fields(
   item: ItemId,
 ) -> StructFields {
   let tree = togi_hir::module_item_tree(db, file);
-  let Some(Item::Struct(struct_item)) = item.get(&tree) else {
+  let Some(Item::Struct(struct_item)) = item.get(tree) else {
     return StructFields::default();
   };
   let struct_item = struct_item.clone();
-  let mut result = lower_decl_fields(db, package, file, &tree, &struct_item);
+  let mut result = lower_decl_fields(db, package, file, tree, &struct_item);
   if struct_item.derives.default {
     let decl = DeclKey::new(file.path(db).to_owned(), struct_item.name.clone());
     let field_tys: Vec<Type> = result.fields.iter().map(|field| field.ty.clone()).collect();
@@ -62,7 +62,7 @@ pub fn enum_variants(
   item: ItemId,
 ) -> EnumVariants {
   let tree = togi_hir::module_item_tree(db, file);
-  let Some(Item::Enum(enum_item)) = item.get(&tree) else {
+  let Some(Item::Enum(enum_item)) = item.get(tree) else {
     return EnumVariants::default();
   };
   let enum_item = enum_item.clone();
@@ -72,7 +72,7 @@ pub fn enum_variants(
     db,
     package,
     file,
-    &tree,
+    tree,
     generic_map(&owner, &enum_item.generic_params),
   );
   let mut variants = Vec::new();
@@ -81,7 +81,7 @@ pub fn enum_variants(
     for field in &variant.fields {
       fields.push(FieldSig {
         name: field.name.clone(),
-        ty: ctx.lower(&tree, file, field.ty, false),
+        ty: ctx.lower(tree, file, field.ty, false),
       });
     }
     variants.push(VariantSig {
@@ -131,7 +131,7 @@ pub fn type_alias_target(
   item: ItemId,
 ) -> AliasTarget {
   let tree = togi_hir::module_item_tree(db, file);
-  let Some(Item::TypeAlias(alias_item)) = item.get(&tree) else {
+  let Some(Item::TypeAlias(alias_item)) = item.get(tree) else {
     return AliasTarget::default();
   };
   let alias_item = alias_item.clone();
@@ -141,7 +141,7 @@ pub fn type_alias_target(
     db,
     package,
     file,
-    &tree,
+    tree,
     generic_map(&owner, &alias_item.generic_params),
   );
   // The alias itself is on the visited stack, so `type A = A` (and
@@ -149,7 +149,7 @@ pub fn type_alias_target(
   ctx
     .visited
     .push(DeclKey::new(path, alias_item.name.clone()));
-  let ty = ctx.lower(&tree, file, alias_item.ty, false);
+  let ty = ctx.lower(tree, file, alias_item.ty, false);
   let mut issues = ctx.issues.clone();
   dedup_issues(&mut issues);
   AliasTarget {
@@ -312,7 +312,7 @@ fn default_field_types_of(
   for item in &tree.items {
     match item {
       Item::Struct(item) if item.name == decl.name => {
-        let fields = lower_decl_fields(db, package, file, &tree, item);
+        let fields = lower_decl_fields(db, package, file, tree, item);
         return Some(
           fields
             .fields
@@ -328,7 +328,7 @@ fn default_field_types_of(
           db,
           package,
           file,
-          &tree,
+          tree,
           generic_map(&owner, &item.generic_params),
         );
         return Some(
@@ -336,7 +336,7 @@ fn default_field_types_of(
             .fields
             .iter()
             .map(|field| {
-              let ty = ctx.lower(&tree, file, field.ty, false);
+              let ty = ctx.lower(tree, file, field.ty, false);
               substitute_type_params(&ty, &item.generic_params, args, 0)
             })
             .collect(),

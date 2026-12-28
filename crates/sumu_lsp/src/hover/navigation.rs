@@ -522,16 +522,15 @@ impl Server {
         Item::ExportNamed(forward) =>
           for (index, spec) in forward.specifiers.iter().enumerate() {
             if item_map.specifiers.get(index).copied() == Some(cursor_range) && word == spec.name {
-              let canon = if let Some(source) = forward.source.as_deref() {
-                togi_hir::resolve_togi_specifier(&doc.path, source)
-                  .and_then(|target| self.chase_export(&target, &spec.name, 0))
-              } else if self.top_level_item_named(doc, &spec.name).is_some() {
-                Some(CanonicalSymbol {
-                  path: doc.path.clone(),
-                  name: spec.name.clone(),
-                })
-              } else {
-                with.tree.items.iter().find_map(|other| {
+              let canon = match forward.source.as_deref() {
+                Some(source) => togi_hir::resolve_togi_specifier(&doc.path, source)
+                  .and_then(|target| self.chase_export(&target, &spec.name, 0)),
+                None if self.top_level_item_named(doc, &spec.name).is_some() =>
+                  Some(CanonicalSymbol {
+                    path: doc.path.clone(),
+                    name: spec.name.clone(),
+                  }),
+                None => with.tree.items.iter().find_map(|other| {
                   let Item::Import(other_import) = other else {
                     return None;
                   };
@@ -540,7 +539,7 @@ impl Server {
                     .iter()
                     .find(|binding| binding.local == spec.name)
                     .and_then(|binding| self.import_canonical(doc, other_import, binding))
-                })
+                }),
               };
               return canon.map_or(Ok(None), |canon| {
                 self.canonical_rename_locations(&canon, new_name).map(Some)

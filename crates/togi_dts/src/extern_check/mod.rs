@@ -162,7 +162,7 @@ struct ModuleChecker<'a> {
   package: Package,
   file: SourceFile,
   file_path: String,
-  tree: ModuleItemTree,
+  tree: &'a ModuleItemTree,
   effective_root: PathBuf,
   /// Absolute path of the source file being checked: the containing
   /// file for package-specifier resolution.

@@ -236,6 +236,7 @@ impl Server {
       |receiver| format!("{receiver}::{}", fn_item.name),
     );
     let row = sig
+      .clone()
       .effects
       .or_else(|| inferred.effect_row.clone())
       .unwrap_or_default();

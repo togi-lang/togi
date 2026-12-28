@@ -1155,7 +1155,7 @@ impl<'a> Emitter<'a> {
   pub fn target_exports(&self, db: &dyn Db, source: &str) -> Option<togi_hir::ModuleExports> {
     let target_path = togi_hir::resolve_togi_specifier(&self.from_path, source)?;
     let target = togi_db::package_file(db, self.package, target_path)?;
-    Some(togi_hir::module_exports(db, self.package, target))
+    Some(togi_hir::module_exports(db, self.package, target).clone())
   }
 
   pub fn module_export_name(&self, span: Span, name: &str) -> ModuleExportName<'a> {

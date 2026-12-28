@@ -46,6 +46,7 @@ impl Ctx<'_> {
           .collect();
         let ret = signature
           .return_type
+          .clone()
           .or_else(|| togi_types::fn_return_type(self.db, self.package, self.file, item.id))
           .or_else(|| inferred.return_type.clone())
           .unwrap_or_else(Type::unknown);

@@ -95,7 +95,13 @@ impl Emitter<'_> {
       .plan
       .as_ref()
       .and_then(|plan| plan.shapes.get(name).cloned())
-      .or_else(|| self.copies.module_shapes.get(name).cloned())
+      .or_else(|| {
+        self
+          .copies
+          .module
+          .as_ref()
+          .and_then(|module| module.shapes.get(name).cloned())
+      })
       .unwrap_or_default()
   }
 
@@ -141,10 +147,11 @@ impl Emitter<'_> {
     // later; inside a function, any module write may still happen
     // after this point when the function is called.
     plan.item_index.map_or_else(
-      || plan.module_writes.iter().any(|(_, write)| affects(write)),
+      || plan.module.writes.iter().any(|(_, write)| affects(write)),
       |mine| {
         plan
-          .module_writes
+          .module
+          .writes
           .iter()
           .any(|(index, write)| *index > mine && affects(write))
       },

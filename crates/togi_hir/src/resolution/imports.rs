@@ -25,21 +25,21 @@ use super::{
 };
 
 /// The exports a relative `.tg` specifier in another module resolves to.
-pub(super) enum LinkTarget {
+pub(super) enum LinkTarget<'db> {
   /// Not a relative togi path: passes through unchecked (ADR-0031).
   External,
   /// No file with the resolved package-relative path.
   Missing,
   /// The target module's expanded exports.
-  Found(crate::ModuleExports),
+  Found(&'db crate::ModuleExports),
 }
 
-pub(super) fn link_target(
-  db: &dyn Db,
+pub(super) fn link_target<'db>(
+  db: &'db dyn Db,
   package: Package,
   from_path: &str,
   source: &str,
-) -> LinkTarget {
+) -> LinkTarget<'db> {
   let Some(target_path) = crate::resolve_togi_specifier(from_path, source) else {
     return LinkTarget::External;
   };

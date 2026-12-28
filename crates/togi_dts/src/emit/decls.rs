@@ -320,7 +320,7 @@ impl Ctx<'_> {
 
   /// The inferred type of a top-level binding named `name` (the last
   /// binding wins, as in togi shadowing).
-  pub(super) fn let_binding_type(&mut self, name: &str) -> Option<Type> {
+  pub(super) fn let_binding_type(&self, name: &str) -> Option<Type> {
     let top_level_ids: Vec<ItemId> = self
       .tree
       .items

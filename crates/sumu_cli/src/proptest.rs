@@ -156,7 +156,7 @@ const MAX_PROP_DEPTH: usize = 8;
 struct PropCtx<'a> {
   db: &'a togi_db::Database,
   package: togi_db::Package,
-  trees: &'a [togi_hir::ModuleItemTree],
+  trees: &'a [&'a togi_hir::ModuleItemTree],
   file_ids: &'a [togi_db::SourceFile],
 }
 
@@ -932,7 +932,7 @@ pub fn collect_property_tests(
   case_count: usize,
   seed: Option<u64>,
 ) -> Vec<PropTestMeta> {
-  let trees: Vec<togi_hir::ModuleItemTree> = file_ids
+  let trees: Vec<&togi_hir::ModuleItemTree> = file_ids
     .iter()
     .map(|file_id| togi_hir::module_item_tree(db, *file_id))
     .collect();
@@ -1156,7 +1156,7 @@ pub fn collect_contract_tests(
   filter: Option<&str>,
   seed: Option<u64>,
 ) -> Vec<ContractTestMeta> {
-  let trees: Vec<togi_hir::ModuleItemTree> = file_ids
+  let trees: Vec<&togi_hir::ModuleItemTree> = file_ids
     .iter()
     .map(|file_id| togi_hir::module_item_tree(db, *file_id))
     .collect();
@@ -1182,7 +1182,7 @@ pub fn collect_contract_tests(
       if filter.is_some_and(|pattern| !item.name.contains(pattern)) {
         continue;
       }
-      let body = togi_hir::function_body_with_source_map(db, file_ids[tree_index], item.id).body;
+      let body = &togi_hir::function_body_with_source_map(db, file_ids[tree_index], item.id).body;
       if body.requires.is_empty() && body.ensures.is_empty() {
         continue;
       }

@@ -809,7 +809,7 @@ fn body_types_named(
       && f.name == name
     {
       let id = f.id;
-      return super::super::infer_body(db, package, file, id);
+      return super::super::infer_body(db, package, file, id).clone();
     }
   }
   panic!("no function named {name}");

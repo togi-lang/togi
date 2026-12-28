@@ -887,7 +887,7 @@ impl Emitter<'_> {
           togi_hir::Item::Function(f) if f.name == name && !f.is_method() => Some(f.id),
           _ => None,
         })?;
-        Some(togi_types::fn_retention(db, self.package, origin, item))
+        Some(togi_types::fn_retention(db, self.package, origin, item).clone())
       };
     for (index, expr) in body.exprs.iter().enumerate() {
       let Expr::Call { callee, .. } = expr else {
@@ -902,7 +902,7 @@ impl Emitter<'_> {
             togi_hir::Item::Function(f) if f.js_name() == call.js_name => Some(f.id),
             _ => None,
           })?;
-          Some(togi_types::fn_retention(db, self.package, origin, item))
+          Some(togi_types::fn_retention(db, self.package, origin, item).clone())
         })
       });
       let summary = by_js_name.or_else(|| {
@@ -911,12 +911,8 @@ impl Emitter<'_> {
             let origin_tree = togi_hir::module_item_tree(db, origin);
             let item = origin_tree.items.get(target.item as usize)?;
             match item {
-              togi_hir::Item::Function(_) => Some(togi_types::fn_retention(
-                db,
-                self.package,
-                origin,
-                item.id(),
-              )),
+              togi_hir::Item::Function(_) =>
+                Some(togi_types::fn_retention(db, self.package, origin, item.id()).clone()),
               _ => None,
             }
           })

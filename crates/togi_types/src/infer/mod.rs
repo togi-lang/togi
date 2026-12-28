@@ -346,7 +346,7 @@ struct Checker<'a> {
   file: SourceFile,
   item_id: ItemId,
   body: Body,
-  tree: ModuleItemTree,
+  tree: &'a ModuleItemTree,
   signature: crate::signatures::FnSignature,
   resolved_exprs: BTreeMap<ExprId, ResolvedExpr>,
   resolved_patterns: BTreeMap<PatternId, ResolvedPattern>,

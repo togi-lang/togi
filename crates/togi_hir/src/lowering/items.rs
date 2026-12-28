@@ -45,7 +45,7 @@ use super::{
 /// Lowers a module's item tree with its source map: names and kinds of
 /// items, imports and exports are recorded, bodies are not (see
 /// `function_body_with_source_map`).
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn module_item_tree_with_source_map(
   db: &dyn Db,
   file: SourceFile,
@@ -134,9 +134,9 @@ pub fn module_item_tree_with_source_map(
 /// The position-free projecton of [`module_item_tree_with_source_map`]:
 /// this query re-executes when the source map moves, but its result is
 /// unchanged by a text-only edit, so salsa backdates its consumers.
-#[salsa::tracked(returns(clone))]
+#[salsa::tracked(returns(ref))]
 pub fn module_item_tree(db: &dyn Db, file: SourceFile) -> ModuleItemTree {
-  module_item_tree_with_source_map(db, file).tree
+  module_item_tree_with_source_map(db, file).tree.clone()
 }
 
 pub(super) fn collect_items(module: &TogiModule) -> Vec<AnyTogiItem> {

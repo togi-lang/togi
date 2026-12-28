@@ -50,9 +50,9 @@ pub fn module_type_diagnostics(db: &dyn Db, package: Package, file: SourceFile) 
     diagnostics.extend(signature_diagnostics(db, package, file, item.id()));
     diagnostics.extend(infer_body_diagnostics(db, package, file, item.id()));
   }
-  diagnostics.extend(derive_codec_diagnostics(db, package, file, &tree));
+  diagnostics.extend(derive_codec_diagnostics(db, package, file, tree));
   diagnostics.extend(declared_reference_keys(db, package, file));
-  diagnostics.extend(entry_boundary_diagnostics(db, package, file, &tree));
+  diagnostics.extend(entry_boundary_diagnostics(db, package, file, tree));
   // Cascade reduction, as in `togi_hir::module_diagnostics`: a type
   // diagnostic inside an item whose parse failed repeats the syntax
   // error in other words — suppress it (the syntax diagnostic stands).
@@ -246,7 +246,7 @@ fn namespace_alias_diagnostics(
   // plain-name assignments anywhere in top-level bodies (writes to
   // module bindings), resolved to a fixed point over the module.
   let module_aliases: BTreeMap<String, NsOrigin> = {
-    let bodies: Vec<Body> = tree
+    let bodies: Vec<&Body> = tree
       .items
       .iter()
       .filter_map(|item| match item {
@@ -722,11 +722,11 @@ pub(super) fn ns_resolve_closure_value(
           continue;
         };
         let def_body = togi_hir::function_body(ctx.db, ctx.file, top.id);
-        for init in ns_closure_binding_inits(&def_body, &name) {
+        for init in ns_closure_binding_inits(def_body, &name) {
           seen = true;
           let mut branch = visited.clone();
           let mut resolved = ns_resolve_closure_value(
-            &def_body,
+            def_body,
             init,
             &seeds_resolve,
             Some(ctx),
@@ -986,14 +986,14 @@ pub(super) fn ns_fn_return_origin(
   }
   let item = *ctx.fns.get(name)?;
   let body = togi_hir::function_body(ctx.db, ctx.file, item);
-  let writes = collect_ns_writes(&body);
-  let bound_all = body_bound_names(&body);
+  let writes = collect_ns_writes(body);
+  let bound_all = body_bound_names(body);
   let pattern_bound: BTreeSet<String> = writes
     .iter()
     .filter_map(|write| write.pattern)
-    .flat_map(|pattern| pattern_names(&body, pattern))
+    .flat_map(|pattern| pattern_names(body, pattern))
     .collect();
-  let shadow_excluded: BTreeSet<String> = param_bound_names(&body)
+  let shadow_excluded: BTreeSet<String> = param_bound_names(body)
     .into_iter()
     .chain(
       bound_all
@@ -1007,12 +1007,12 @@ pub(super) fn ns_fn_return_origin(
     .cloned()
     .chain(writes.iter().filter_map(|write| write.assign.clone()))
     .collect();
-  let fp_writes: Vec<(&Body, &NsWrite)> = writes.iter().map(|write| (&body, write)).collect();
+  let fp_writes: Vec<(&Body, &NsWrite)> = writes.iter().map(|write| (body, write)).collect();
   let seeds = ctx.seeds;
   // The caller's argument origins, by parameter position/name: a
   // seeded parameter resolves to its argument origin unless a
   // write in this body rebinds the name (`local_written` wins).
-  let seeded = ns_seed_params(&body, &body.params, args);
+  let seeded = ns_seed_params(body, &body.params, args);
   let candidate = ns_fixed_point(
     &fp_writes,
     &|candidate_name: &str, cand: &BTreeMap<String, NsOrigin>| {
@@ -1041,9 +1041,9 @@ pub(super) fn ns_fn_return_origin(
     }
   };
   let mut result: Option<NsOrigin> = None;
-  for (index, returned) in ns_return_sites(&body).iter().enumerate() {
+  for (index, returned) in ns_return_sites(body).iter().enumerate() {
     let origin = returned
-      .and_then(|returned| ns_origin_of_value(&body, returned, &resolve_final, depth, Some(ctx)))?;
+      .and_then(|returned| ns_origin_of_value(body, returned, &resolve_final, depth, Some(ctx)))?;
     if index == 0 {
       result = Some(origin);
     } else if result.as_ref() != Some(&origin) {
@@ -1437,7 +1437,7 @@ fn module_bound_names(
         let body = togi_hir::function_body(db, file, top.id);
         for statement in &body.statements {
           if let Statement::Let { pattern, .. } = statement {
-            out.extend(pattern_names(&body, *pattern));
+            out.extend(pattern_names(body, *pattern));
           }
         }
       },

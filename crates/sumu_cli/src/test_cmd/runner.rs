@@ -523,8 +523,7 @@ fn executable_module_indices(
       match item {
         togi_hir::Item::Function(item) => {
           let matches = filter.is_none_or(|pattern| item.name.contains(pattern));
-          if matches && (item.is_test || has_testable_contract(db, package, *file_id, &tree, item))
-          {
+          if matches && (item.is_test || has_testable_contract(db, package, *file_id, tree, item)) {
             kept.insert(index);
           }
         },
@@ -584,7 +583,7 @@ fn has_testable_contract(
   {
     return false;
   }
-  let body = togi_hir::function_body_with_source_map(db, file_id, item.id).body;
+  let body = &togi_hir::function_body_with_source_map(db, file_id, item.id).body;
   !(body.requires.is_empty() && body.ensures.is_empty())
     && togi_types::fn_effect_row(db, package, file_id, item.id).is_empty()
 }

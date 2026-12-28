@@ -59,7 +59,7 @@ impl<'a> ModuleChecker<'a> {
       condition_names: vec!["import".to_owned(), "default".to_owned()],
       ..oxc_resolver::ResolveOptions::default()
     });
-    let fn_params = togi_fn_params(db, package, file, &tree, &file_path);
+    let fn_params = togi_fn_params(db, package, file, tree, &file_path);
     Self {
       db,
       package,
@@ -304,11 +304,11 @@ impl<'a> ModuleChecker<'a> {
       }
       self.contexts.push(BodyCtx {
         item: item_id,
-        body: with.body,
-        source_map: with.source_map,
-        types,
-        resolved: resolved.exprs.into_iter().collect(),
-        write_roots: resolved.write_roots,
+        body: with.body.clone(),
+        source_map: with.source_map.clone(),
+        types: types.clone(),
+        resolved: resolved.exprs.iter().cloned().collect(),
+        write_roots: resolved.write_roots.clone(),
         declared_names,
         top_level: matches!(
           self.tree.items.get(item_id.index()),

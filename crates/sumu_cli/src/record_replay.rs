@@ -149,6 +149,7 @@ fn top_level_effects(
 ) -> Result<(), ExitCode> {
   let row = togi_types::infer_body(db, package, file_id, item)
     .effect_row
+    .clone()
     .unwrap_or_default();
   for var in &row.vars {
     if let Some(name) = var.param_name() {

@@ -4,8 +4,8 @@ use std::{
 };
 
 use togi_db::{Db, Package, SourceFile};
-use togi_hir::{ItemId, ModuleItemTree};
-use togi_types::{BodyTypes, DeclKey};
+use togi_hir::ModuleItemTree;
+use togi_types::DeclKey;
 
 mod ctx;
 mod decls;
@@ -27,7 +27,7 @@ pub fn emit_dts(db: &dyn Db, package: Package, file: SourceFile) -> Option<Strin
     return None;
   }
   let tree = togi_hir::module_item_tree(db, file);
-  let mut ctx = Ctx::new(db, package, file, &tree);
+  let mut ctx = Ctx::new(db, package, file, tree);
   Some(ctx.render())
 }
 
@@ -45,8 +45,6 @@ struct Ctx<'a> {
   listed: BTreeMap<String, String>,
   /// Exported names a declaration item already covers.
   emitted: BTreeSet<String>,
-  /// Inferred bodies, computed on demand.
-  bodies: BTreeMap<ItemId, BodyTypes>,
   /// `jsxImportSource` from the nearest `tsconfig.json`, when the
   /// project configures one (ADR-0018); `None` renders `Jsx` as
   /// self-contained `unknown`.

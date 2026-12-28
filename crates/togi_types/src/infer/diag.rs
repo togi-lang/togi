@@ -58,7 +58,7 @@ pub fn signature_diagnostics(
     return Vec::new();
   };
   let issues = match with.tree.items.get(item.index()) {
-    Some(Item::Function(_)) => item_signature(db, package, file, item).issues,
+    Some(Item::Function(_)) => item_signature(db, package, file, item).issues.clone(),
     Some(Item::Struct(_)) => struct_fields(db, package, file, item).issues,
     Some(Item::Enum(_)) => enum_variants(db, package, file, item).issues,
     Some(Item::TypeAlias(_)) =>
@@ -106,6 +106,7 @@ pub fn signature_diagnostics(
       if issue.code == MISSING_RETURN_TYPE_CODE
         && let Some(return_ty) = infer_body(db, package, file, item)
           .return_type
+          .clone()
           .filter(|ty| !contains_unknown(ty))
         && let Some(at) = return_type_insert_position(&text, item_map)
       {
@@ -163,7 +164,7 @@ pub fn infer_body_diagnostics(
     _ => None,
   };
   let empty = TextRange::empty(TextSize::from(0));
-  let origins = issue_origins(db, package, file, item, &types);
+  let origins = issue_origins(db, package, file, item, types);
   let mut root_ranges = None;
   let mut diagnostics: Vec<Diagnostic> = types
     .issues
@@ -242,7 +243,7 @@ pub fn infer_body_diagnostics(
         // suggestion: the other way to resolve the diagnostic is to
         // remove the code that performs the effect, so a tool must not
         // widen the signature without a reason (ADR-0038).
-        let declared = item_signature(db, package, file, item).effects;
+        let declared = item_signature(db, package, file, item).effects.clone();
         let merged = declared.as_ref().map_or_else(
           || performed.clone(),
           |declared| union_rows(declared, performed),
@@ -358,6 +359,7 @@ fn issue_origins(
   if let Some(index) = issues_with(MISSING_EFFECTS_CODE).next() {
     let declared = item_signature(db, package, file, item)
       .effects
+      .clone()
       .unwrap_or_default();
     let missing: Vec<EdgeEffect> = performed
       .effects

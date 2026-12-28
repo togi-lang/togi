@@ -224,7 +224,7 @@ impl Checker<'_> {
   ) -> Option<DeclOrigin> {
     let file = togi_db::package_file(self.db, self.package, decl.module.clone())?;
     let tree = togi_hir::module_item_tree(self.db, file);
-    let origin = local_decl(&tree, file, &decl.name)?;
+    let origin = local_decl(tree, file, &decl.name)?;
     (origin.kind == kind).then_some(origin)
   }
 

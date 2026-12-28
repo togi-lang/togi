@@ -359,7 +359,7 @@ fn collect_mutants(
       let togi_hir::Item::Function(item) = item else {
         continue;
       };
-      if item.is_test || !item.is_exported_value(&tree) {
+      if item.is_test || !item.is_exported_value(tree) {
         continue;
       }
       let with_map = togi_hir::function_body_with_source_map(db, *file_id, item.id);

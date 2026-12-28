@@ -236,8 +236,8 @@ fn collect(
     }
     error_ranges_by_file.push(error_ranges);
     let tree = togi_hir::module_item_tree(db, file);
-    let package_tags = package_tags_of(db, package, &tree);
-    let imports = callee_imports_of(&file_path, &tree);
+    let package_tags = package_tags_of(db, package, tree);
+    let imports = callee_imports_of(&file_path, tree);
     for item in &tree.items {
       // Struct invariants (ADR-0029) are runtime-guarded at
       // construction; list each one explicitly so `sumu verify`
@@ -287,7 +287,7 @@ fn collect(
         package_tags: package_tags.clone(),
         imports: imports.clone(),
       });
-      bodies.push(togi_hir::function_body_with_source_map(db, file, item.id));
+      bodies.push(togi_hir::function_body_with_source_map(db, file, item.id).clone());
     }
   }
   Collected {

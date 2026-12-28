@@ -185,7 +185,7 @@ impl RetentionSummary {
 /// The summary of the function or method `item`, inferred from its body.
 /// Empty for an item that is not a function.
 #[salsa::tracked(
-  returns(clone),
+  returns(ref),
   cycle_fn = fn_retention_cycle_fn,
   cycle_initial = fn_retention_cycle_initial
 )]
@@ -203,7 +203,7 @@ pub fn fn_retention(
 
 fn param_count(db: &dyn Db, file: SourceFile, item: ItemId) -> Option<usize> {
   let tree = togi_hir::module_item_tree(db, file);
-  match item.get(&tree)? {
+  match item.get(tree)? {
     Item::Function(item) => Some(item.params.len()),
     _ => None,
   }
@@ -297,5 +297,5 @@ pub fn interface_attribute(
           path: ValuePath::everything(),
         }))
   }) && (!result || everything.contains(&ShareSource::Outside));
-  (!is_default).then(|| tag::write(&summary))
+  (!is_default).then(|| tag::write(summary))
 }

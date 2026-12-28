@@ -124,7 +124,7 @@ impl Checker<'_> {
             && !fn_item.is_method()
           {
             let sig = item_signature(self.db, self.package, self.file, fn_item.id);
-            return Some((sig, Some((self.file, fn_item.id))));
+            return Some((sig.clone(), Some((self.file, fn_item.id))));
           }
         }
         self.imported_signature(name)
@@ -133,7 +133,7 @@ impl Checker<'_> {
         let module = crate::signatures::namespace_module(
           self.db,
           self.package,
-          &self.tree,
+          self.tree,
           self.file,
           namespace,
         )?;
@@ -151,7 +151,7 @@ impl Checker<'_> {
             && !fn_item.is_method()
           {
             let sig = item_signature(self.db, self.package, origin_file, fn_item.id);
-            return Some((sig, Some((origin_file, fn_item.id))));
+            return Some((sig.clone(), Some((origin_file, fn_item.id))));
           }
         }
         None

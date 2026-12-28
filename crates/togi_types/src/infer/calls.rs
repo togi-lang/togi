@@ -254,7 +254,7 @@ impl Checker<'_> {
         let top_body = togi_hir::function_body(self.db, self.file, top.id);
         top_body.statements.iter().any(|statement| {
           matches!(statement, Statement::Let { pattern, .. }
-            if pattern_names(&top_body, *pattern).iter().any(|bound| bound == name.as_str()))
+            if pattern_names(top_body, *pattern).iter().any(|bound| bound == name.as_str()))
         })
       });
     if shadowed {

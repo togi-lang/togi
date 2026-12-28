@@ -574,7 +574,7 @@ impl Checker<'_> {
           let top_body = togi_hir::function_body(self.db, self.file, top.id);
           let binds_name = top_body.statements.iter().any(|statement| {
             matches!(statement, Statement::Let { pattern, .. }
-              if pattern_names(&top_body, *pattern).iter().any(|bound| bound == name))
+              if pattern_names(top_body, *pattern).iter().any(|bound| bound == name))
           });
           if !binds_name {
             continue;
@@ -886,14 +886,14 @@ impl Checker<'_> {
   /// as before SCC propagation existed.
   pub(super) fn module_fn_type(&mut self, item: ItemId) -> Type {
     let sig = item_signature(self.db, self.package, self.file, item);
-    let row = self.callee_row(&sig, item);
+    let row = self.callee_row(sig, item);
     if sig.return_type.is_some() || self.in_same_cyclic_scc(item) {
-      return self.instantiate_signature(&sig, None, row.as_ref(), None);
+      return self.instantiate_signature(sig, None, row.as_ref(), None);
     }
     match fn_return_type(self.db, self.package, self.file, item) {
       Some(ret) if !contains_unknown(&ret) =>
-        self.instantiate_signature(&sig, Some(&ret), row.as_ref(), None),
-      _ => self.instantiate_signature(&sig, None, row.as_ref(), None),
+        self.instantiate_signature(sig, Some(&ret), row.as_ref(), None),
+      _ => self.instantiate_signature(sig, None, row.as_ref(), None),
     }
   }
 
@@ -935,7 +935,7 @@ impl Checker<'_> {
             && !fn_item.is_method()
           {
             return Some((
-              item_signature(self.db, self.package, origin_file, fn_item.id),
+              item_signature(self.db, self.package, origin_file, fn_item.id).clone(),
               Some((origin_file, fn_item.id)),
             ));
           }
@@ -1071,7 +1071,7 @@ impl Checker<'_> {
           let body = togi_hir::function_body(self.db, self.file, top.id);
           let binds = body.statements.iter().any(|statement| {
             matches!(statement, Statement::Let { pattern, .. }
-              if pattern_names(&body, *pattern).iter().any(|bound| bound == name))
+              if pattern_names(body, *pattern).iter().any(|bound| bound == name))
           });
           if binds {
             return true;
@@ -2611,10 +2611,10 @@ impl Checker<'_> {
             continue;
           };
           let def_body = togi_hir::function_body(self.db, self.file, top.id);
-          for init in closure_binding_inits(&def_body, &name) {
+          for init in closure_binding_inits(def_body, &name) {
             seen = true;
             let mut branch = visited.clone();
-            let mut def_ctx = ProvCtx::foreign(&def_body);
+            let mut def_ctx = ProvCtx::foreign(def_body);
             def_ctx.memo = ctx.memo.clone();
             let mut resolved =
               self.resolve_closure_value(&def_ctx, init, depth + 1, &mut branch)?;
@@ -3588,11 +3588,11 @@ impl Checker<'_> {
         continue;
       };
       let body = togi_hir::function_body(self.db, self.file, top.id);
-      for init in closure_binding_inits(&body, name) {
+      for init in closure_binding_inits(body, name) {
         seen = true;
         let mut visited: BTreeSet<String> = BTreeSet::new();
         visited.insert(name.to_owned());
-        let mut ctx = ProvCtx::foreign(&body);
+        let mut ctx = ProvCtx::foreign(body);
         ctx.memo = memo.clone();
         let Some(mut resolved) = self.resolve_closure_value(&ctx, init, depth + 1, &mut visited)
         else {
@@ -3659,13 +3659,13 @@ impl Checker<'_> {
         _ => continue,
       };
       let body = togi_hir::function_body(self.db, self.file, id);
-      let mut ctx = ProvCtx::foreign(&body);
+      let mut ctx = ProvCtx::foreign(body);
       let mut bound: BTreeSet<String> = BTreeSet::new();
       for param in &body.params {
         ctx.locals.insert(param.name.clone(), None);
         bound.insert(param.name.clone());
         if let Some(pattern) = param.pattern {
-          for bound_name in pattern_names(&body, pattern) {
+          for bound_name in pattern_names(body, pattern) {
             ctx.locals.insert(bound_name.clone(), None);
             bound.insert(bound_name);
           }
@@ -4104,7 +4104,7 @@ impl Checker<'_> {
       return None;
     }
     let body = togi_hir::function_body(self.db, self.file, item);
-    let mut base = ProvCtx::foreign(&body);
+    let mut base = ProvCtx::foreign(body);
     base.memo = memo.clone();
     let seeded = self.seed_params(&base, &body.params, args);
     let (mut exits, final_ctx) = self.block_exits(&seeded, &body.statements, depth);

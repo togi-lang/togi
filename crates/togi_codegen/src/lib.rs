@@ -132,7 +132,7 @@ pub fn effect_codegen_diagnostics(
   file: SourceFile,
 ) -> Vec<Diagnostic> {
   let tree = togi_hir::module_item_tree(db, file);
-  let mut diagnostics = variant_plan(db, package, file, &tree).diagnostics;
+  let mut diagnostics = variant_plan(db, package, file, tree).diagnostics;
   for item in &tree.items {
     if !matches!(
       item,
@@ -173,6 +173,7 @@ pub fn module_has_effectful_top_level(db: &dyn Db, package: Package, file: Sourc
     matches!(item, Item::TopLevel(_) | Item::ExportDefault(_))
       && togi_types::infer_body(db, package, file, item.id())
         .effect_row
+        .as_ref()
         .is_some_and(|row| !row.is_empty())
   })
 }
@@ -421,8 +422,10 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
             bodies: tree.tree.items[item_index + 1 ..]
               .iter()
               .filter_map(|next| match next {
-                Item::TopLevel(next_top) => Some(togi_hir::function_body(db, file, next_top.id)),
-                Item::Function(next_fn) => Some(togi_hir::function_body(db, file, next_fn.id)),
+                Item::TopLevel(next_top) =>
+                  Some(togi_hir::function_body(db, file, next_top.id).clone()),
+                Item::Function(next_fn) =>
+                  Some(togi_hir::function_body(db, file, next_fn.id).clone()),
                 _ => None,
               })
               .collect(),
@@ -885,11 +888,11 @@ fn variant_plan(
       .map(|(id, r)| (id.0, r.clone()))
       .collect();
     let classified: BTreeMap<togi_hir::PatternId, togi_hir::ResolvedPattern> =
-      resolved.patterns.into_iter().collect();
+      resolved.patterns.iter().cloned().collect();
     let analysis = analyze_body_poly_refs(&BodyAnalysisInput {
       db,
       package,
-      body: &body,
+      body,
       expr_resolved: &expr_resolved,
       classified: &classified,
       value_conventions: &types

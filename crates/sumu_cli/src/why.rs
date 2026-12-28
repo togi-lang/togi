@@ -142,7 +142,7 @@ fn why(args: &WhyArgs) -> Result<(), ExitCode> {
     eprintln!("error: unknown effect `{}`", escape(effect));
     return Err(ExitCode::from(2));
   }
-  let declared = signature.and_then(|signature| signature.effects);
+  let declared = signature.and_then(|signature| signature.effects.clone());
   for module in with_imports(&loaded, function.file) {
     if has_errors(&loaded, module) {
       note_errors(module.path(&loaded.db));
@@ -387,10 +387,10 @@ fn location(loaded: &LoadedPackage, rel: &str, offset: u32) -> String {
 fn declared_name(loaded: &LoadedPackage, module: SourceFile, name: &str) -> Option<String> {
   let tree = togi_hir::module_item_tree(&loaded.db, module);
   if let Some(origin) =
-    togi_types::resolve_effect_origin(&loaded.db, loaded.package, &tree, module, name)
+    togi_types::resolve_effect_origin(&loaded.db, loaded.package, tree, module, name)
   {
     let tree = togi_hir::module_item_tree(&loaded.db, origin.file);
-    return match origin.item.get(&tree) {
+    return match origin.item.get(tree) {
       Some(Item::Effect(effect)) => Some(effect.name.clone()),
       _ => None,
     };

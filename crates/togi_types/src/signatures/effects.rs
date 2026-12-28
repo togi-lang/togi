@@ -61,7 +61,7 @@ pub struct EffectDecl {
 #[salsa::tracked(returns(clone))]
 pub fn effect_decl(db: &dyn Db, package: Package, file: SourceFile, item: ItemId) -> EffectDecl {
   let tree = togi_hir::module_item_tree(db, file);
-  let Some(Item::Effect(effect_item)) = item.get(&tree) else {
+  let Some(Item::Effect(effect_item)) = item.get(tree) else {
     return EffectDecl {
       name: String::new(),
       decl: DeclKey::core(""),
@@ -78,7 +78,7 @@ pub fn effect_decl(db: &dyn Db, package: Package, file: SourceFile, item: ItemId
     db,
     package,
     file,
-    &tree,
+    tree,
     generic_map(&owner, &effect_item.generic_params),
   );
   let mut operations = Vec::new();
@@ -89,12 +89,12 @@ pub fn effect_decl(db: &dyn Db, package: Package, file: SourceFile, item: ItemId
       .map(|param| {
         param
           .ty
-          .map_or_else(Type::unknown, |ty| ctx.lower(&tree, file, ty, true))
+          .map_or_else(Type::unknown, |ty| ctx.lower(tree, file, ty, true))
       })
       .collect();
     let ret = operation
       .return_type
-      .map_or_else(Type::unit, |ty| ctx.lower(&tree, file, ty, false));
+      .map_or_else(Type::unit, |ty| ctx.lower(tree, file, ty, false));
     // ADR-0016: only the natives may be declared (HIR lowering already
     // errors on any other term); keep just those here.
     let mut effects = EffectRow::empty();

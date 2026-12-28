@@ -116,7 +116,11 @@ pub(super) fn dump_fn(
     || fn_item.name.clone(),
     |type_name| format!("{type_name}::{}", fn_item.name),
   );
-  let row = sig.effects.or(inferred.effect_row).unwrap_or_default();
+  let row = sig
+    .effects
+    .clone()
+    .or_else(|| inferred.effect_row.clone())
+    .unwrap_or_default();
   let row_text = if row.is_empty() {
     String::new()
   } else {

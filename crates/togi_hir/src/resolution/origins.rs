@@ -132,7 +132,7 @@ pub(super) fn export_origin(
           }
           return match &item.source {
             None =>
-              if let Some((import_item, binding)) = import_binding(&tree, &specifier.name) {
+              if let Some((import_item, binding)) = import_binding(tree, &specifier.name) {
                 if binding.kind == ImportBindingKind::Namespace {
                   Some((module, specifier.name.clone()))
                 } else {
@@ -198,7 +198,7 @@ pub(super) fn namespace_export_target(
           }
           return match &item.source {
             None => {
-              let (import_item, binding) = import_binding(&tree, &specifier.name)?;
+              let (import_item, binding) = import_binding(tree, &specifier.name)?;
               let source = import_item.source.as_deref()?;
               let target = target_module(db, package, &path, source)?;
               if binding.kind == ImportBindingKind::Namespace {

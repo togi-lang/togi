@@ -25,7 +25,7 @@ struct Decl {
 fn declaration(db: &dyn Db, package: Package, key: &DeclKey, args: &[Type]) -> Option<Decl> {
   let file = togi_db::package_file(db, package, key.module.clone())?;
   let tree = togi_hir::module_item_tree(db, file);
-  let origin = local_decl(&tree, file, &key.name)?;
+  let origin = local_decl(tree, file, &key.name)?;
   let keyed = |fields: &[crate::signatures::FieldSig], generics: &[String], single: &str| {
     let bare = fields.len() == 1 && fields[0].name.is_none();
     fields

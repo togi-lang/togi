@@ -52,7 +52,7 @@ impl<'a> Checker<'a> {
     body: &Body,
   ) -> Self {
     let tree = togi_hir::module_item_tree(db, file);
-    let signature = item_signature(db, package, file, item);
+    let signature = item_signature(db, package, file, item).clone();
     let resolved = togi_hir::resolve_body(db, package, file, item);
     Self {
       db,
@@ -62,11 +62,11 @@ impl<'a> Checker<'a> {
       body: body.clone(),
       tree,
       signature,
-      resolved_exprs: resolved.exprs.into_iter().collect(),
-      resolved_patterns: resolved.patterns.into_iter().collect(),
-      expr_candidates: resolved.expr_candidates.into_iter().collect(),
-      pattern_candidates: resolved.pattern_candidates.into_iter().collect(),
-      write_roots: resolved.write_roots.into_iter().collect(),
+      resolved_exprs: resolved.exprs.iter().cloned().collect(),
+      resolved_patterns: resolved.patterns.iter().cloned().collect(),
+      expr_candidates: resolved.expr_candidates.iter().cloned().collect(),
+      pattern_candidates: resolved.pattern_candidates.iter().cloned().collect(),
+      write_roots: resolved.write_roots.iter().cloned().collect(),
       expr_choices: BTreeMap::new(),
       pattern_choices: BTreeMap::new(),
       exhaustive_matches: BTreeSet::new(),
