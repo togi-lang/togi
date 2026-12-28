@@ -8,6 +8,7 @@
 
 pub mod diagnostic;
 pub mod dts_surface;
+pub mod dts_tags;
 pub mod external;
 pub mod manifest;
 

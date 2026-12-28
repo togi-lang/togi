@@ -715,7 +715,9 @@ fn build_boundary_soundness_dts_and_runtime() {
      \n\
      export fn ident(v: Option<Int>) -> Option<Int> = v\n\
      \n\
-     export fn jsonNull() -> Option<Int> with Js = JSON.parse('null')\n\
+     export fn jsonNull() -> Option<Int> with Js {\n\
+     \x20 match decode::<Option<Int>>(JSON.parse('null')) { Ok(v) => v, Err(_) => None }\n\
+     }\n\
      \n\
      export fn nested() -> Option<Option<Int>> = Some(None)\n",
   );

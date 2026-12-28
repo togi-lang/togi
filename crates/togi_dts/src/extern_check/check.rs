@@ -6,13 +6,31 @@ use togi_hir::{Item, ItemId};
 use togi_syntax::TextRange;
 
 use super::{
+  Block,
   BodyCtx,
   InteractionKind,
   ModuleChecker,
+  inflow::InflowSite,
   map::{map_diagnostics, togi_fn_params},
   paths::{absolutize, nearest_node_modules_root},
 };
-use crate::shadow::{CollectionOrigin, ShadowCheckRequest, check_shadow_ts};
+use crate::shadow::{
+  CollectionOrigin,
+  Inflow,
+  ShadowCheckRequest,
+  ShadowDiagnostic,
+  check_shadow_inflows,
+};
+
+/// One built shadow text with its block ranges, probe names and
+/// diagnostic spans (see `emit_shadow`).
+type ShadowBuild = (
+  String,
+  Vec<(std::ops::Range<usize>, Block)>,
+  Vec<String>,
+  Vec<CollectionOrigin>,
+  Vec<(usize, usize, TextRange)>,
+);
 
 impl<'a> ModuleChecker<'a> {
   pub(super) fn new(
@@ -48,7 +66,6 @@ impl<'a> ModuleChecker<'a> {
       file,
       file_path,
       tree,
-      project_root: absolute,
       effective_root,
       containing_file,
       resolver,
@@ -65,6 +82,8 @@ impl<'a> ModuleChecker<'a> {
       projection_candidates: Vec::new(),
       projection_seen: FxHashSet::default(),
       fn_params,
+      branded: false,
+      suppress_brand: std::cell::Cell::new(false),
       closure_depth: 0,
     }
   }
@@ -80,53 +99,7 @@ impl<'a> ModuleChecker<'a> {
     self.process_imports();
     self.process_foreign_siblings();
     self.assign_local_type_names();
-    let local_decls = self.local_type_declarations();
-
-    let mut shadow = String::new();
-    let mut spans: Vec<(usize, usize, TextRange)> = Vec::new();
-    for (line, range) in self.import_lines.iter().zip(self.import_line_ranges.iter()) {
-      if let Some(range) = range {
-        spans.push((shadow.len(), shadow.len() + line.len(), *range));
-      }
-      shadow.push_str(line);
-      shadow.push('\n');
-    }
-    for name in &self.any_locals {
-      let _ = writeln!(shadow, "declare const {name}: any;");
-    }
-    for line in &local_decls {
-      shadow.push_str(line);
-      shadow.push('\n');
-    }
-    for (index, interaction) in self.interactions.iter().enumerate() {
-      let (block, block_spans) = self.emit_interaction(interaction, index);
-      let offset = shadow.len();
-      for (start, end, range) in block_spans {
-        spans.push((offset + start, offset + end, range));
-      }
-      shadow.push_str(&block);
-    }
-    // ADR-0024 projection probes: one top-level const per
-    // candidate, types read back after the shadow run. Spans are
-    // not recorded (see `emit_probe`).
-    let mut probe_names: Vec<String> = Vec::new();
-    let mut probe_origins: Vec<CollectionOrigin> = Vec::new();
-    // Audit #54: detached-boundary probes (see `emit_boundary`),
-    // read back to spot return-only generics left uninferred.
-    for (index, interaction) in self.interactions.iter().enumerate() {
-      if matches!(interaction.kind, InteractionKind::Boundary { .. }) {
-        probe_names.push(format!("__togi_bprobe_{index}"));
-        probe_origins.push(CollectionOrigin::Fresh);
-      }
-    }
-    for (index, candidate) in self.projection_candidates.iter().enumerate() {
-      let probe_name = format!("__togi_probe_{index}");
-      shadow.push_str(&self.emit_probe(candidate, &probe_name));
-      probe_names.push(probe_name);
-      probe_origins.push(self.effective_origin(candidate));
-    }
-    shadow.push_str("export {};\n");
-
+    let (shadow, blocks, probe_names, probe_origins, spans) = self.emit_shadow();
     let sibling_refs: Vec<(&str, &str)> = self
       .siblings
       .iter()
@@ -145,17 +118,62 @@ impl<'a> ModuleChecker<'a> {
     } else {
       "__togi_shadow__.ts"
     };
-    let result = check_shadow_ts(&ShadowCheckRequest {
-      project_root: &self.effective_root,
-      virtual_file_name,
-      source: &shadow,
-      probes: &probe_names,
-      probe_origins: &probe_origins,
-      sibling_files: &sibling_refs,
-    });
+    let boundaries = self.boundary_inflows(&blocks);
+    let (sites, inflows): (Vec<InflowSite<'_>>, Vec<Inflow>) = boundaries.into_iter().unzip();
+    let (result, mut faults) = check_shadow_inflows(
+      &ShadowCheckRequest {
+        project_root: &self.effective_root,
+        virtual_file_name,
+        source: &shadow,
+        probes: &probe_names,
+        probe_origins: &probe_origins,
+        sibling_files: &sibling_refs,
+      },
+      &inflows,
+      &|ty| self.declared_members(ty),
+      false,
+    );
+    // C3 second opinion: only a boundary the first pass would
+    // reject as a plain `number` pays for a second TypeScript
+    // check, over the branded shadow where togi `Int` is the
+    // branded alias. Clean modules run exactly one check.
+    let retry: Vec<usize> = faults
+      .iter()
+      .enumerate()
+      .filter(|(_, fault)| matches!(fault, Some((crate::shadow::InflowFault::NotInt, _))))
+      .map(|(index, _)| index)
+      .collect();
+    if !retry.is_empty() {
+      self.branded = true;
+      let (shadow2, blocks2, probe_names2, probe_origins2, _) = self.emit_shadow();
+      self.branded = false;
+      let boundaries2 = self.boundary_inflows(&blocks2);
+      let inflows2: Vec<Inflow> = boundaries2.into_iter().map(|(_, inflow)| inflow).collect();
+      let owned: Vec<Inflow> = retry.iter().map(|&index| inflows2[index].clone()).collect();
+      let (_, branded_faults) = check_shadow_inflows(
+        &ShadowCheckRequest {
+          project_root: &self.effective_root,
+          virtual_file_name,
+          source: &shadow2,
+          probes: &probe_names2,
+          probe_origins: &probe_origins2,
+          sibling_files: &sibling_refs,
+        },
+        &owned,
+        &|ty| self.declared_members(ty),
+        true,
+      );
+      for (&index, fault) in retry.iter().zip(branded_faults.iter()) {
+        if fault.is_none() {
+          faults[index] = None;
+        }
+      }
+    }
     let mut diagnostics = map_diagnostics(&result.diagnostics, &spans);
     diagnostics.extend(self.projection_diagnostics(&result.probe_types));
     diagnostics.extend(self.boundary_probe_diagnostics(&result.probe_types));
+    let untyped = self.untyped_imports(&result.diagnostics);
+    diagnostics.extend(self.inflow_diagnostics(&sites, &faults, &result.diagnostics, &untyped));
     // The same finding can be produced by two interactions over
     // one value (a detached boundary and the enclosing sequence's
     // annotated binding): collapse identical span+message
@@ -168,6 +186,81 @@ impl<'a> ModuleChecker<'a> {
       seen.insert((start, end, diagnostic.message().to_owned()))
     });
     diagnostics
+  }
+
+  /// Builds the shadow source for the current `branded` mode:
+  /// the branded pass writes `Int` as `__TogiInt` (declared here)
+  /// and casts untainted `Int` sub-expressions to it, so the
+  /// checker's own inference carries integrality through
+  /// generics, callbacks and collections.
+  fn emit_shadow(&self) -> ShadowBuild {
+    let local_decls = self.local_type_declarations();
+    let mut shadow = String::new();
+    let mut spans: Vec<(usize, usize, TextRange)> = Vec::new();
+    for (line, range) in self.import_lines.iter().zip(self.import_line_ranges.iter()) {
+      if let Some(range) = range {
+        spans.push((shadow.len(), shadow.len() + line.len(), *range));
+      }
+      shadow.push_str(line);
+      shadow.push('\n');
+    }
+    if self.branded {
+      shadow.push_str("type __TogiInt = number & { readonly __togi_int_brand: true };\n");
+    }
+    for name in &self.any_locals {
+      let _ = writeln!(shadow, "declare const {name}: any;");
+    }
+    for line in &local_decls {
+      shadow.push_str(line);
+      shadow.push('\n');
+    }
+    let mut blocks: Vec<(std::ops::Range<usize>, Block)> = Vec::new();
+    for (index, interaction) in self.interactions.iter().enumerate() {
+      let block = self.emit_interaction(interaction, index);
+      let offset = shadow.len();
+      for &(start, end, range) in &block.spans {
+        spans.push((offset + start, offset + end, range));
+      }
+      shadow.push_str(&block.text);
+      blocks.push((offset .. shadow.len(), block));
+    }
+    let mut probe_names: Vec<String> = Vec::new();
+    let mut probe_origins: Vec<CollectionOrigin> = Vec::new();
+    for (index, interaction) in self.interactions.iter().enumerate() {
+      if matches!(interaction.kind, InteractionKind::Boundary {
+        compound: false,
+        ..
+      }) {
+        probe_names.push(format!("__togi_bprobe_{index}"));
+        probe_origins.push(CollectionOrigin::Fresh);
+      }
+    }
+    for (index, candidate) in self.projection_candidates.iter().enumerate() {
+      let probe_name = format!("__togi_probe_{index}");
+      shadow.push_str(&self.emit_probe(candidate, &probe_name));
+      probe_names.push(probe_name);
+      probe_origins.push(self.effective_origin(candidate));
+    }
+    shadow.push_str("export {};\n");
+    (shadow, blocks, probe_names, probe_origins, spans)
+  }
+
+  /// The local names of imports whose line in the shadow file has an
+  /// error, so that their type is unknown and shows up as `any`.
+  fn untyped_imports(&self, diagnostics: &[ShadowDiagnostic]) -> FxHashSet<String> {
+    let mut untyped: FxHashSet<String> = self.any_locals.iter().cloned().collect();
+    let mut start = 0_usize;
+    for (line, range) in self.import_lines.iter().zip(&self.import_line_ranges) {
+      let end = start + line.len();
+      let failed = diagnostics
+        .iter()
+        .any(|diagnostic| (start .. end).contains(&diagnostic.start));
+      if failed && let Some(range) = range {
+        untyped.extend(self.locals_imported_at(*range));
+      }
+      start = end + 1;
+    }
+    untyped
   }
 
   /// Lowers and infers every body item of the module, once.

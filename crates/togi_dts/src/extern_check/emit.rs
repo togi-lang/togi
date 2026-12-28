@@ -1,47 +1,141 @@
 use std::fmt::Write as _;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use togi_hir::{BinaryOp, Expr, ExprId, ForIterable, IfCondition, PatternId, Statement};
 use togi_syntax::TextRange;
 use togi_types::Type;
 
 use super::{
+  Block,
+  BodyCtx,
   Builder,
   Checkpoint,
   Decl,
   Interaction,
   InteractionKind,
   ModuleChecker,
-  packages::is_concrete,
+  StaleVar,
+  collect::{pattern_contains, pattern_origin_expr},
+  packages::{is_checkable, is_spellable},
   paths::is_ident,
 };
 
+/// Text taken out of a [`Builder`], with spans relative to its start.
+type CapturedText = (String, Vec<(usize, usize, TextRange)>);
+
+/// Separates a shadowing binding's name from its number in the shadow
+/// file; [`source_names`] removes both from messages.
+const RENAME_MARK: &str = "__togi";
+
+/// Whether `pattern` destructures (is not a plain name binding).
+fn is_composite_pattern(body: &togi_hir::Body, pattern: PatternId) -> bool {
+  !matches!(
+    body.patterns.get(pattern.index()),
+    Some(togi_hir::Pattern::Bind { .. } | togi_hir::Pattern::Identifier { .. })
+  )
+}
+
+/// Whether `pattern` binds `name` anywhere inside it.
+fn pattern_binds_name(
+  body: &togi_hir::Body,
+  pattern: togi_hir::PatternId,
+  name: &str,
+  depth: usize,
+) -> bool {
+  if depth > 32 {
+    return false;
+  }
+  let inside = |pattern| pattern_binds_name(body, pattern, name, depth + 1);
+  match body.patterns.get(pattern.index()) {
+    Some(
+      togi_hir::Pattern::Bind { name: bound, .. }
+      | togi_hir::Pattern::Identifier { name: bound, .. },
+    ) => bound == name,
+    Some(togi_hir::Pattern::Tuple(elems) | togi_hir::Pattern::Or(elems)) =>
+      elems.iter().any(|elem| inside(*elem)),
+    Some(togi_hir::Pattern::Array(elems)) => elems.iter().any(|elem| match elem {
+      togi_hir::ArrayPatternElement::Pattern(pattern)
+      | togi_hir::ArrayPatternElement::Rest(Some(pattern)) => inside(*pattern),
+      togi_hir::ArrayPatternElement::Rest(None) => false,
+    }),
+    Some(togi_hir::Pattern::Record { fields, .. }) =>
+      fields.iter().any(|field| inside(field.pattern)),
+    Some(togi_hir::Pattern::PathVariant { fields, .. }) =>
+      fields.iter().any(|field| inside(field.pattern)),
+    _ => false,
+  }
+}
+
+/// `message` with the names the source has.
+pub(super) fn source_names(message: &str) -> String {
+  let mut out = String::new();
+  let mut rest = message;
+  while let Some(at) = rest.find(RENAME_MARK) {
+    let after = &rest[at + RENAME_MARK.len() ..];
+    let digits = after.len()
+      - after
+        .trim_start_matches(|ch: char| ch.is_ascii_digit())
+        .len();
+    let kept = if digits == 0 {
+      at + RENAME_MARK.len()
+    } else {
+      at
+    };
+    out.push_str(&rest[.. kept]);
+    rest = &after[digits ..];
+  }
+  out.push_str(rest);
+  out
+}
+
+/// Whether `id` is an integer literal (`7`, `-7`, `1_000`).
+fn integer_literal_text(id: ExprId, ctx: &BodyCtx) -> bool {
+  match ctx.body.exprs.get(id.index()) {
+    Some(Expr::NumberLiteral(text)) => {
+      let cleaned: String = text.chars().filter(|ch| *ch != '_').collect();
+      let cleaned = cleaned.strip_suffix('n').unwrap_or(&cleaned);
+      if let Some(hex) = cleaned
+        .strip_prefix("0x")
+        .or_else(|| cleaned.strip_prefix("0X"))
+      {
+        return i64::from_str_radix(hex, 16).is_ok();
+      }
+      cleaned
+        .parse::<f64>()
+        .is_ok_and(|number| number.is_finite() && number.fract() == 0.0)
+    },
+    Some(Expr::Unary {
+      op: togi_hir::UnaryOp::Negate | togi_hir::UnaryOp::Plus,
+      arg,
+    }) => integer_literal_text(*arg, ctx),
+    _ => false,
+  }
+}
+
+/// The variable at the root of an assignment target (`v`, `v.x`,
+/// `v[0]`), as the expression that names it and its name.
+fn assigned_variable(ctx: &BodyCtx, mut target: ExprId) -> Option<(ExprId, &str)> {
+  loop {
+    match ctx.body.exprs.get(target.index())? {
+      Expr::Member { object, .. } | Expr::Index { object, .. } => target = *object,
+      Expr::Name(name) => return Some((target, name)),
+      Expr::Path(segments) if segments.len() == 1 => return Some((target, &segments[0])),
+      _ => return None,
+    }
+  }
+}
+
 impl ModuleChecker<'_> {
   /// Emits one interaction as an async immediately-invoked block
-  /// (async so `.await` translates), returning the block text and
-  /// spans relative to the expression inside it.
-  pub(super) fn emit_interaction(
-    &self,
-    interaction: &Interaction,
-    index: usize,
-  ) -> (String, Vec<(usize, usize, TextRange)>) {
+  /// (async so `.await` translates), with spans relative to its start.
+  pub(super) fn emit_interaction(&self, interaction: &Interaction, index: usize) -> Block {
     let ctx = &self.contexts[interaction.ctx];
     let mut builder = Builder {
-      checker: self,
-      ctx,
-      ctx_index: interaction.ctx,
-      text: String::new(),
-      spans: Vec::new(),
-      decls: Vec::new(),
-      decl_names: FxHashSet::default(),
-      depth: 0,
-      scopes: Vec::new(),
       // Explicit `return`s in a compound Seq/If check against the
       // enclosing function's declared return type (only reachable
       // through statement emission; closures clear it).
-      return_ty: ctx.types.return_type.clone().filter(is_concrete),
-      bound_counter: 0,
-      promise_tys: rustc_hash::FxHashMap::default(),
+      return_ty: ctx.types.return_type.clone().filter(is_checkable),
+      ..Builder::new(self, interaction.ctx)
     };
     let ok = match &interaction.kind {
       InteractionKind::Expr(id) => builder.emit_expr(*id),
@@ -59,7 +153,9 @@ impl ModuleChecker<'_> {
         }
         target_ok
       },
-      InteractionKind::Boundary { value, ty } => {
+      // Its value is in the compound statement's block.
+      InteractionKind::Boundary { compound: true, .. } => false,
+      InteractionKind::Boundary { value, ty, .. } => {
         builder.emit_boundary(*value, ty, index);
         true
       },
@@ -72,7 +168,7 @@ impl ModuleChecker<'_> {
       },
       InteractionKind::If { id, return_ty } => {
         let cp = builder.checkpoint();
-        if builder.emit_if_statement_ret(*id, return_ty.clone().filter(is_concrete)) {
+        if builder.emit_if_statement_ret(*id, return_ty.clone().filter(is_checkable)) {
           true
         } else {
           // The condition could not be spelled after all: fall back
@@ -87,7 +183,12 @@ impl ModuleChecker<'_> {
         return_ty,
       } => {
         let cp = builder.checkpoint();
-        if !builder.emit_statements_ret(statements, *tail, return_ty.clone().filter(is_concrete)) {
+        // The braces keep the sequence's own `let`s apart from the
+        // declarations hoisted above it.
+        builder.text.push_str("{\n");
+        if builder.emit_statements_ret(statements, *tail, return_ty.clone().filter(is_checkable)) {
+          builder.text.push('}');
+        } else {
           builder.rollback(cp);
           for statement in statements {
             builder.emit_statement_fallback(statement);
@@ -99,8 +200,13 @@ impl ModuleChecker<'_> {
         true
       },
     };
+    let imports_used = builder.imports_used;
     if !ok {
-      return (String::new(), Vec::new());
+      return Block {
+        text: String::new(),
+        spans: Vec::new(),
+        imports_used,
+      };
     }
     let mut block = String::from("(async () => {\n");
     let mut spans: Vec<(usize, usize, TextRange)> = Vec::new();
@@ -118,7 +224,34 @@ impl ModuleChecker<'_> {
     for (start, end, range) in builder.spans {
       spans.push((body_offset + start, body_offset + end, range));
     }
-    (block, spans)
+    Block {
+      text: block,
+      spans,
+      imports_used,
+    }
+  }
+}
+
+impl<'m> Builder<'m> {
+  pub(super) fn new(checker: &'m ModuleChecker<'m>, ctx_index: usize) -> Self {
+    Self {
+      checker,
+      ctx: &checker.contexts[ctx_index],
+      ctx_index,
+      text: String::new(),
+      spans: Vec::new(),
+      decls: Vec::new(),
+      decl_names: FxHashSet::default(),
+      depth: 0,
+      scopes: Vec::new(),
+      renamed: 0,
+      stale: Vec::new(),
+      imports_used: FxHashSet::default(),
+      return_ty: None,
+      bound_counter: 0,
+      promise_tys: FxHashMap::default(),
+      branded: checker.branded,
+    }
   }
 }
 
@@ -140,13 +273,288 @@ impl Builder<'_> {
     self.spans.push((start, end, range));
   }
 
-  /// Whether `name` is bound by an enclosing shadow arrow/block.
-  pub(super) fn in_scope(&self, name: &str) -> bool {
-    self.scopes.iter().any(|scope| scope.contains(name))
+  /// The shadow name of the innermost arrow parameter or block local
+  /// that binds `name`.
+  pub(super) fn scoped_name(&self, name: &str) -> Option<&str> {
+    self
+      .scopes
+      .iter()
+      .rev()
+      .find_map(|scope| scope.get(name))
+      .map(String::as_str)
+  }
+
+  /// Binds `name` in the innermost scope and returns its shadow name.
+  /// A binding that shadows another gets a name of its own, so it has
+  /// neither the other's type nor its narrowing. Call it after the
+  /// initializer is emitted: that still sees the shadowed binding.
+  pub(super) fn bind(&mut self, name: &str) -> String {
+    let taken = self.decl_names.contains(name)
+      || self.scoped_name(name).is_some()
+      || self.checker.imported_locals.contains(name);
+    let shadow_name = if taken {
+      self.renamed += 1;
+      format!("{name}{RENAME_MARK}{}", self.renamed)
+    } else {
+      name.to_owned()
+    };
+    if let Some(scope) = self.scopes.last_mut() {
+      scope.insert(name.to_owned(), shadow_name.clone());
+    }
+    shadow_name
+  }
+
+  /// Runs `emit` and takes back what it appended, with spans relative
+  /// to the start of the text.
+  pub(super) fn capture(&mut self, emit: impl FnOnce(&mut Self)) -> CapturedText {
+    let (text_start, span_start, _) = self.checkpoint();
+    emit(self);
+    let text = self.text.split_off(text_start);
+    let spans = self
+      .spans
+      .drain(span_start ..)
+      .map(|(start, end, range)| (start - text_start, end - text_start, range))
+      .collect();
+    (text, spans)
+  }
+
+  /// Appends captured text.
+  pub(super) fn append(&mut self, text: &str, spans: Vec<(usize, usize, TextRange)>) {
+    let offset = self.text.len();
+    self.text.push_str(text);
+    self.spans.extend(
+      spans
+        .into_iter()
+        .map(|(start, end, range)| (start + offset, end + offset, range)),
+    );
+  }
+
+  /// Ends the narrowing of every variable assigned inside an
+  /// expression the last statement replaced with a placeholder. A
+  /// closure sees a variable that is assigned later at its declared
+  /// type, so reading it through one forgets what was narrowed.
+  pub(super) fn end_stale_narrowing(&mut self) {
+    for var in std::mem::take(&mut self.stale) {
+      let StaleVar {
+        name,
+        values,
+        compound,
+      } = &var;
+      if *compound || values.is_empty() {
+        let _ = writeln!(
+          self.text,
+          "{{ const __togi_widen = () => {name}; {name} = __togi_widen(); }}"
+        );
+        continue;
+      }
+      // Replay each hidden assignment through a generic join: the
+      // inferred `T` is the union of the narrowed type and every
+      // assigned value's type, so a nullable assignment re-widens
+      // while a `string` assignment keeps the narrowing.
+      for value in values {
+        let (text, spans) = self.capture(|this| {
+          this.emit_arg(*value);
+        });
+        // A `const` keeps the narrowed type a closure would lose.
+        let _ = write!(
+          self.text,
+          "{{ const __togi_narrowed = {name}; {name} = (<T>(__f: () => T, __g: () => T) => __g())(() => __togi_narrowed, () => "
+        );
+        self.append(&text, spans);
+        self.text.push_str("); }\n");
+      }
+    }
+  }
+
+  /// Notes the variables assigned inside `id`, which the shadow file
+  /// does not contain.
+  fn note_hidden_assignments(&mut self, id: ExprId) {
+    let hidden = self.ctx.range(id);
+    for expr in &self.ctx.body.exprs {
+      let Expr::Block { statements, .. } = expr else {
+        continue;
+      };
+      for statement in statements {
+        let Statement::Assign {
+          target,
+          value,
+          operator,
+        } = statement
+        else {
+          continue;
+        };
+        if !hidden.contains_range(self.ctx.range(*target)) {
+          continue;
+        }
+        let Some((root, name)) = assigned_variable(self.ctx, *target) else {
+          continue;
+        };
+        let declared_inside = self
+          .checker
+          .find_binding(self.ctx_index, name, root)
+          .is_some_and(|(ctx, pattern, _)| {
+            ctx == self.ctx_index
+              && hidden.contains_range(self.ctx.source_map.pattern_range(pattern))
+          });
+        if declared_inside {
+          continue;
+        }
+        let shadow_name = match self.scoped_name(name) {
+          Some(shadow_name) => shadow_name.to_owned(),
+          None if self.decl_names.contains(name) => name.to_owned(),
+          None => continue,
+        };
+        let entry = self
+          .stale
+          .iter_mut()
+          .find(|entry| entry.name == shadow_name);
+        if let Some(entry) = entry {
+          entry.note(*value, operator.is_some());
+        } else {
+          let mut entry = StaleVar {
+            name: shadow_name,
+            values: Vec::new(),
+            compound: false,
+          };
+          entry.note(*value, operator.is_some());
+          self.stale.push(entry);
+        }
+      }
+    }
+  }
+
+  /// Whether `name`'s `Unknown` binding is a genuine togi
+  /// `Unknown` (an annotation, or a pattern/subject chain over a
+  /// known togi type: a match arm, an `if let`, a `for` element, a
+  /// destructuring, a closure parameter), as opposed to an
+  /// `Unknown` inference arrived at from an extern value. Genuine
+  /// `Unknown` declares `unknown` in the shadow file, so it cannot
+  /// flow into a typed JavaScript parameter; an inferred one keeps
+  /// the `any` placeholder ordinary interop reads members off.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one scan per binding construct (let/param/match/if-let/for/closure)"
+  )]
+  fn annotated_binding(&self, name: &str, use_id: ExprId) -> bool {
+    // A known subject type: spellable (no `Extern`/variable hole)
+    // and not itself extern.
+    let subject_known =
+      |ty: Option<Type>| ty.is_some_and(|ty| is_spellable(&ty) && !ty.is_extern());
+    let any_known_pattern = |checker: &ModuleChecker<'_>| {
+      checker.contexts.iter().any(|ctx| {
+        let body = &ctx.body;
+        if body
+          .params
+          .iter()
+          .any(|param| param.name == name && param.ty.is_some())
+        {
+          return true;
+        }
+        let statements: Vec<&Statement> = body
+          .statements
+          .iter()
+          .chain(body.exprs.iter().flat_map(|expr| match expr {
+            Expr::Block { statements, .. } => statements.iter(),
+            _ => [].iter(),
+          }))
+          .collect();
+        let let_known = statements.iter().any(|statement| {
+          let Statement::Let {
+            pattern: let_pattern,
+            init,
+            ty,
+            ..
+          } = statement
+          else {
+            return false;
+          };
+          pattern_binds_name(body, *let_pattern, name, 0)
+            && (ty.is_some()
+              || (is_composite_pattern(body, *let_pattern) && subject_known(ctx.expr_type(*init))))
+        });
+        if let_known {
+          return true;
+        }
+        let pattern_known = |pattern: PatternId, subject: Option<Type>| {
+          pattern_binds_name(body, pattern, name, 0) && subject_known(subject)
+        };
+        statements.iter().any(|statement| match statement {
+          Statement::For {
+            pattern,
+            iterable: ForIterable::Expr(subject),
+            ..
+          } => pattern_known(*pattern, ctx.expr_type(*subject)),
+          Statement::While {
+            condition: IfCondition::Let { pattern, value },
+            ..
+          } => pattern_known(*pattern, ctx.expr_type(*value)),
+          _ => false,
+        }) || body.exprs.iter().any(|expr| match expr {
+          Expr::Match { subject, arms } => {
+            let subject_ty = ctx.expr_type(*subject);
+            arms
+              .iter()
+              .any(|arm| pattern_known(arm.pattern, subject_ty.clone()))
+          },
+          Expr::If {
+            condition: IfCondition::Let { pattern, value },
+            ..
+          } => pattern_known(*pattern, ctx.expr_type(*value)),
+          Expr::Closure { params, .. } => params.iter().any(|param| {
+            param.name == name
+              && (param.ty.is_some()
+                || ctx.types.bindings.iter().any(|binding| {
+                  binding.name == name && matches!(binding.ty.data(), togi_types::TypeData::Unknown)
+                }))
+          }),
+          _ => false,
+        })
+      })
+    };
+    if let Some((binding_ctx, pattern, _)) = self.checker.find_binding(self.ctx_index, name, use_id)
+    {
+      let body = &self.checker.contexts[binding_ctx].body;
+      if body
+        .params
+        .iter()
+        .any(|param| param.name == name && param.ty.is_some())
+      {
+        return true;
+      }
+      // The visible `let` (in the body statements or a block): an
+      // annotation or a known subject type makes its `Unknown`
+      // genuine; an extern initializer does not.
+      let ctx = &self.checker.contexts[binding_ctx];
+      let statements: Vec<&Statement> = body
+        .statements
+        .iter()
+        .chain(body.exprs.iter().flat_map(|expr| match expr {
+          Expr::Block { statements, .. } => statements.iter(),
+          _ => [].iter(),
+        }))
+        .collect();
+      for statement in statements {
+        let Statement::Let {
+          pattern: let_pattern,
+          init,
+          ty,
+          ..
+        } = statement
+        else {
+          continue;
+        };
+        if pattern_contains(body, *let_pattern, pattern, 0) {
+          return ty.is_some()
+            || (is_composite_pattern(body, *let_pattern) && subject_known(ctx.expr_type(*init)));
+        }
+      }
+      return any_known_pattern(self.checker);
+    }
+    any_known_pattern(self.checker)
   }
 
   pub(super) fn declare(&mut self, name: &str, ty: &Type, use_id: ExprId) {
-    if self.decl_names.contains(name) || !is_ident(name) || self.in_scope(name) {
+    if self.decl_names.contains(name) || !is_ident(name) || self.scoped_name(name).is_some() {
       return;
     }
     self.decl_names.insert(name.to_owned());
@@ -155,7 +563,7 @@ impl Builder<'_> {
     // `let s = z.string()`, `let u = new URL(…)`) is declared from
     // its defining shadow expression, so it keeps the real
     // TypeScript type instead of degrading to `any`.
-    if !is_concrete(ty)
+    if (!is_spellable(ty) || matches!(ty.data(), togi_types::TypeData::Unknown))
       && let Some((init_ctx, init)) = self.checker.find_init(self.ctx_index, name, use_id)
       && self.checker.contexts[init_ctx]
         .expr_type(init)
@@ -163,7 +571,12 @@ impl Builder<'_> {
     {
       if init_ctx == self.ctx_index {
         let cp = self.checkpoint();
-        if self.emit_expr(init) {
+        // The declaration stands above the block, where the block's
+        // own names do not exist.
+        let scopes = std::mem::take(&mut self.scopes);
+        let ok = self.emit_expr(init);
+        self.scopes = scopes;
+        if ok {
           let prefix_len = format!("let {name} = ").len();
           let init_text = self.text[cp.0 ..].to_owned();
           let init_spans: Vec<(usize, usize, TextRange)> = self.spans[cp.1 ..]
@@ -188,14 +601,48 @@ impl Builder<'_> {
         return;
       }
     }
-    let ty_text = if is_concrete(ty) {
-      self.checker.ts_type(ty, &[], false)
+    // A genuine `Unknown` (annotation or known-subject pattern,
+    // see `annotated_binding`) declares `unknown`, so the value
+    // cannot flow into a typed JavaScript parameter (M-C); an
+    // inferred `Unknown` keeps the `any` placeholder, since
+    // ordinary interop reads members off it freely.
+    let annotated_unknown =
+      matches!(ty.data(), togi_types::TypeData::Unknown) && self.annotated_binding(name, use_id);
+    let line = if is_spellable(ty)
+      && (!matches!(ty.data(), togi_types::TypeData::Unknown) || annotated_unknown)
+    {
+      // An asserted placeholder for a value an extern reaches
+      // (the initializer, or a local closure body over one) must
+      // not carry the brand in the branded pass: that would
+      // launder the boundary it is later judged at. Parameters
+      // and togi-proved bindings keep it.
+      let tainted = self.branded
+        && (self
+          .checker
+          .find_init(self.ctx_index, name, use_id)
+          .is_some_and(|(init_ctx, init)| {
+            self.checker.extern_tainted(init_ctx, init)
+              || matches!(
+                self.checker.contexts[init_ctx].body.exprs.get(init.index()),
+                Some(Expr::Closure { body, .. })
+                  if self.checker.closure_body_reaches_extern(init_ctx, *body)
+              )
+          })
+          || self
+            .checker
+            .local_definition_reaches_extern(self.ctx_index, name, use_id));
+      let ty_text = if tainted {
+        self.checker.ts_type_plain(ty, &[], false)
+      } else {
+        self.checker.ts_type(ty, &[], false)
+      };
+      format!("let {name}: {ty_text} = undefined as unknown as {ty_text};")
     } else {
-      "any".to_owned()
+      format!("let {name}: any = undefined as any;")
     };
     self.decls.push(Decl {
       name: name.to_owned(),
-      line: format!("let {name}: {ty_text} = undefined as any;"),
+      line,
       spans: Vec::new(),
     });
   }
@@ -211,22 +658,15 @@ impl Builder<'_> {
     init: ExprId,
   ) -> bool {
     let mut sub = Builder {
-      checker: self.checker,
-      ctx: &self.checker.contexts[init_ctx],
-      ctx_index: init_ctx,
-      text: String::new(),
-      spans: Vec::new(),
-      decls: Vec::new(),
       decl_names: self.decl_names.clone(),
       depth: self.depth,
-      scopes: self.scopes.clone(),
-      return_ty: None,
       bound_counter: self.bound_counter,
-      promise_tys: rustc_hash::FxHashMap::default(),
+      ..Builder::new(self.checker, init_ctx)
     };
     if !sub.emit_expr(init) {
       return false;
     }
+    self.imports_used.extend(sub.imports_used);
     let prefix_len = format!("let {name} = ").len();
     let init_spans: Vec<(usize, usize, TextRange)> = sub
       .spans
@@ -272,7 +712,7 @@ impl Builder<'_> {
       togi_types::TypeData::Promise(inner) => (**inner).clone(),
       _ => ty.clone(),
     };
-    if is_concrete(&inner_ty) {
+    if is_checkable(&inner_ty) {
       let text = self.checker.ts_type(&inner_ty, &[], false);
       self.promise_tys.insert(new_id, text);
     }
@@ -280,7 +720,18 @@ impl Builder<'_> {
 
   pub(super) fn emit_boundary(&mut self, value: ExprId, ty: &Type, index: usize) {
     self.specialize_promise(value, ty);
-    let (emit_id, target_ty) = (value, ty.clone());
+    // A boundary on a spread element (`[...operand]` at element
+    // type `ty`) cannot spell `...operand` standalone (TS1109):
+    // check the operand as an iterable by spelling the array
+    // literal the source implies, against `Array<ty>`.
+    let spread_inner = match self.ctx.body.exprs.get(value.index()) {
+      Some(Expr::Spread(inner)) => Some(*inner),
+      _ => None,
+    };
+    let (emit_id, target_ty) = spread_inner.map_or_else(
+      || (value, ty.clone()),
+      |inner| (inner, Type::array(ty.clone())),
+    );
     let target_text = self.checker.ts_type(&target_ty, &[], false);
     // Audit #54: `const bound: T = <expr>` alone lets tsrs infer
     // a return-only type parameter (`genNoInfer<T>(): T`) from
@@ -292,20 +743,25 @@ impl Builder<'_> {
     // probe types (e.g. `Promise<unknown>` from `new Promise`)
     // keep the contextual check, which still propagates `T` into
     // callback inference sites.
+    let spell = |this: &mut Self| {
+      if spread_inner.is_some() {
+        this.text.push_str("[...(");
+      }
+      let cp = this.checkpoint();
+      if !this.emit_expr(emit_id) {
+        this.rollback(cp);
+        this.emit_arg(emit_id);
+      }
+      if spread_inner.is_some() {
+        this.text.push_str(")]");
+      }
+    };
     let _ = write!(self.text, "const __togi_bprobe_{index} = ");
-    let cp = self.checkpoint();
-    if !self.emit_expr(emit_id) {
-      self.rollback(cp);
-      self.emit_arg(emit_id);
-    }
+    spell(self);
     self.text.push_str("; ");
     let bound_start = self.text.len();
     let _ = write!(self.text, "const __togi_bound_{index}: {target_text} = ");
-    let cp = self.checkpoint();
-    if !self.emit_expr(emit_id) {
-      self.rollback(cp);
-      self.emit_arg(emit_id);
-    }
+    spell(self);
     self.record(bound_start, self.ctx.range(value));
   }
 
@@ -314,7 +770,7 @@ impl Builder<'_> {
   /// same gate as detached boundary interactions).
   fn boundary_return_ty(&self, value: ExprId) -> Option<Type> {
     let ty = self.return_ty.clone()?;
-    if is_concrete(&ty) && self.checker.externish(self.ctx_index, value) {
+    if is_checkable(&ty) && self.checker.extern_tainted(self.ctx_index, value) {
       Some(ty)
     } else {
       None
@@ -361,17 +817,22 @@ impl Builder<'_> {
   }
 
   pub(super) fn placeholder(&mut self, id: ExprId) {
+    self.note_hidden_assignments(id);
     let start = self.text.len();
     let is_closure = matches!(
       self.ctx.body.exprs.get(id.index()),
       Some(Expr::Closure { .. })
     );
     let text = match self.ctx.expr_type(id) {
-      Some(ty) if !is_closure && is_concrete(&ty) => {
-        format!(
-          "(undefined as unknown as {})",
+      Some(ty) if !is_closure && is_spellable(&ty) => {
+        // As in `declare`: no brand on an asserted type for a
+        // value an extern reaches.
+        let ty_text = if self.branded && self.checker.extern_tainted(self.ctx_index, id) {
+          self.checker.ts_type_plain(&ty, &[], false)
+        } else {
           self.checker.ts_type(&ty, &[], false)
-        )
+        };
+        format!("(undefined as unknown as {ty_text})")
       },
       _ => "(undefined as any)".to_owned(),
     };
@@ -379,17 +840,38 @@ impl Builder<'_> {
     self.record(start, self.ctx.range(id));
   }
 
+  /// Whether the branded pass casts this expression to
+  /// `__TogiInt`: its togi type is `Int` (or it is an integer
+  /// literal) and no extern value reaches it, so togi itself
+  /// already proved the value integral. Extern-tainted values
+  /// are never cast: that would launder the very boundary the
+  /// branded pass exists to judge.
+  fn brand_wrap(&self, id: ExprId) -> bool {
+    if !self.branded {
+      return false;
+    }
+    let is_int = matches!(
+      self.ctx.expr_type(id).as_ref().map(togi_types::Type::data),
+      Some(togi_types::TypeData::Int)
+    ) || integer_literal_text(id, self.ctx);
+    is_int && !self.checker.extern_tainted(self.ctx_index, id)
+  }
+
   pub(super) fn emit_expr(&mut self, id: ExprId) -> bool {
     if self.depth > 256 {
       return false;
     }
     self.depth += 1;
+    let wrap_start = self.text.len();
+    let wrap_spans = self.spans.len();
+    let wrap = self.brand_wrap(id);
     // An `as` cast lowers to its argument (ADR-0004), so the cast
     // is forwarded here instead of in the expression match: the
     // shadow program sees `(argument as unknown as T)` with the
     // cast's asserted type (G3(a)). The `unknown` hop keeps a
     // user-asserted cast from tripping TS2352's overlap test,
     // while a wrong asserted type still fails assignability.
+    let casted = self.cast_type_text(id).is_some();
     let result = if let Some((ty_text, range)) = self.cast_type_text(id) {
       let cp = self.checkpoint();
       let start = self.text.len();
@@ -405,6 +887,20 @@ impl Builder<'_> {
     } else {
       self.emit_expr_inner(id)
     };
+    if result && wrap && !casted {
+      let inner = self.text.split_off(wrap_start);
+      self.text.push('(');
+      self.text.push_str(&inner);
+      self.text.push_str(" as __TogiInt)");
+      let suffix = " as __TogiInt)".len();
+      for span in &mut self.spans[wrap_spans ..] {
+        span.0 += 1;
+        span.1 += 1;
+        if span.0 == wrap_start + 1 {
+          span.1 += suffix;
+        }
+      }
+    }
     self.depth -= 1;
     result
   }
@@ -486,9 +982,9 @@ impl Builder<'_> {
       Some(Expr::If { .. }) => self.emit_if_statement_ret(id, ret),
       Some(_) => {
         self.text.push_str("{ ");
-        let ok = match ret.filter(is_concrete) {
+        let ok = match ret.filter(is_checkable) {
           Some(ty)
-            if self.checker.externish(self.ctx_index, id)
+            if self.checker.extern_tainted(self.ctx_index, id)
               && !matches!(self.ctx.body.exprs.get(id.index()), Some(Expr::Return(_))) =>
           {
             self.emit_typed_const(id, &ty);
@@ -508,15 +1004,14 @@ impl Builder<'_> {
   /// `emit_statements` with a return-position tail: the tail is
   /// emitted through a typed boundary const when it is extern-typed
   /// and `ret` is concrete (control-flow tails keep their shape and
-  /// inherit `ret` instead). Block-local names leave `decl_names`
-  /// on exit, so sibling branches may redeclare the same `let`.
+  /// inherit `ret` instead).
   pub(super) fn emit_statements_ret(
     &mut self,
     statements: &[Statement],
     tail: Option<ExprId>,
     ret: Option<Type>,
   ) -> bool {
-    self.scopes.push(FxHashSet::default());
+    self.scopes.push(FxHashMap::default());
     let mut ok = true;
     for statement in statements {
       if !self.emit_statement(statement) {
@@ -529,17 +1024,14 @@ impl Builder<'_> {
         self.ctx.body.exprs.get(tail.index()),
         Some(Expr::If { .. } | Expr::Block { .. } | Expr::Return(_))
       );
-      match ret.clone().filter(is_concrete) {
-        Some(ty) if !control_flow && self.checker.externish(self.ctx_index, tail) => {
+      match ret.clone().filter(is_checkable) {
+        Some(ty) if !control_flow && self.checker.extern_tainted(self.ctx_index, tail) => {
           self.emit_typed_const(tail, &ty);
         },
         _ => ok = self.emit_expr_statement_ret(tail, ret),
       }
     }
-    let scope = self.scopes.pop().unwrap_or_default();
-    for name in &scope {
-      self.decl_names.remove(name);
-    }
+    self.scopes.pop();
     ok
   }
 
@@ -591,6 +1083,7 @@ impl Builder<'_> {
         let range = self.ctx.range(*value);
         self.spans.push((target_start, target_end, range));
         self.text.push_str(";\n");
+        self.end_stale_narrowing();
         true
       },
       Statement::Expr(expr) => self.emit_expr_statement(*expr),
@@ -611,14 +1104,13 @@ impl Builder<'_> {
         true
       },
       Statement::LocalFn { name, definition } if is_ident(name) => {
-        if let Some(scope) = self.scopes.last_mut() {
-          scope.insert(name.clone());
-        }
+        let shadow_name = self.bind(name);
         self.text.push_str("const ");
-        self.text.push_str(name);
+        self.text.push_str(&shadow_name);
         self.text.push_str(" = ");
         self.emit_arg(*definition);
         self.text.push_str(";\n");
+        self.end_stale_narrowing();
         true
       },
       Statement::For {
@@ -654,22 +1146,13 @@ impl Builder<'_> {
         if is_ident(name) && !name.starts_with('$') =>
         name.clone(),
       _ => {
-        // Destructuring: check the initializer only; field uses
-        // declare themselves from their binding types.
         self.emit_arg(init);
         self.text.push_str(";\n");
+        self.emit_pattern_names(pattern, Some(init));
+        self.end_stale_narrowing();
         return true;
       },
     };
-    if self.decl_names.contains(&name) {
-      self.emit_arg(init);
-      self.text.push_str(";\n");
-      return true;
-    }
-    self.decl_names.insert(name.clone());
-    if let Some(scope) = self.scopes.last_mut() {
-      scope.insert(name.clone());
-    }
     // Typed boundary for `let name: T = <extern init>`: annotate
     // with the binding's concrete type so tsrs checks the binding
     // (`let`, not `const`, so `let mut` assignments stay legal).
@@ -679,7 +1162,9 @@ impl Builder<'_> {
       .bindings
       .iter()
       .find(|binding| binding.pattern == pattern)
-      .filter(|binding| is_concrete(&binding.ty) && self.checker.externish(self.ctx_index, init))
+      .filter(|binding| {
+        is_checkable(&binding.ty) && self.checker.extern_tainted(self.ctx_index, init)
+      })
       .map(|binding| binding.ty.clone());
     let annotation = binding_ty
       .as_ref()
@@ -687,20 +1172,64 @@ impl Builder<'_> {
     if let Some(ty) = &binding_ty {
       self.specialize_promise(init, ty);
     }
+    let (init_text, init_spans) = self.capture(|this| this.emit_arg(init));
+    let shadow_name = self.bind(&name);
     let start = self.text.len();
     self.text.push_str("let ");
-    self.text.push_str(&name);
+    self.text.push_str(&shadow_name);
     if let Some(annotation) = &annotation {
       self.text.push_str(": ");
       self.text.push_str(annotation);
     }
     self.text.push_str(" = ");
-    self.emit_arg(init);
+    self.append(&init_text, init_spans);
     if annotation.is_some() {
       self.record(start, self.ctx.range(init));
     }
     self.text.push_str(";\n");
+    self.end_stale_narrowing();
     true
+  }
+
+  /// Declares every name a composite `pattern` binds: from the part of
+  /// `init` it takes when that is written out, else by its type.
+  fn emit_pattern_names(&mut self, pattern: PatternId, init: Option<ExprId>) {
+    let names: Vec<(String, Type)> = self
+      .ctx
+      .types
+      .bindings
+      .iter()
+      .filter(|binding| {
+        is_ident(&binding.name) && pattern_contains(&self.ctx.body, pattern, binding.pattern, 0)
+      })
+      .map(|binding| (binding.name.clone(), binding.ty.clone()))
+      .collect();
+    let subject_tainted =
+      self.branded && init.is_some_and(|init| self.checker.extern_tainted(self.ctx_index, init));
+    let mut declared: Vec<(String, CapturedText)> = Vec::new();
+    for (name, ty) in names {
+      let origin =
+        init.and_then(|init| pattern_origin_expr(&self.ctx.body, pattern, init, &name, 0));
+      let value = self.capture(|this| match origin {
+        Some(origin) if !is_spellable(&ty) => this.emit_arg(origin),
+        _ if is_spellable(&ty) => {
+          let ty_text = if subject_tainted {
+            this.checker.ts_type_plain(&ty, &[], true)
+          } else {
+            this.checker.ts_type(&ty, &[], true)
+          };
+          let _ = write!(this.text, "(undefined as unknown as {ty_text})");
+        },
+        _ => this.text.push_str("(undefined as any)"),
+      });
+      declared.push((name, value));
+    }
+    for (name, (text, spans)) in declared {
+      let shadow_name = self.bind(&name);
+      let _ = write!(self.text, "let {shadow_name} = ");
+      self.append(&text, spans);
+      self.text.push_str(";\n");
+    }
   }
 
   fn emit_for_statement(
@@ -712,21 +1241,29 @@ impl Builder<'_> {
     let name = match self.ctx.body.patterns.get(pattern.index()) {
       Some(togi_hir::Pattern::Bind { name, .. } | togi_hir::Pattern::Identifier { name, .. })
         if is_ident(name) =>
-        name.clone(),
-      _ => return self.emit_branch(body),
+        Some(name.clone()),
+      _ => None,
     };
-    self.text.push_str("for (const ");
-    self.text.push_str(&name);
-    self.text.push_str(" of ");
-    match iterable {
-      ForIterable::Expr(expr) => self.emit_arg(*expr),
-      ForIterable::Range { .. } => self.text.push_str("(undefined as any)"),
+    let (iterable_text, iterable_spans) = self.capture(|this| match iterable {
+      ForIterable::Expr(expr) => this.emit_arg(*expr),
+      ForIterable::Range { .. } => this.text.push_str(if this.branded {
+        "(undefined as unknown as __TogiInt[])"
+      } else {
+        "(undefined as unknown as number[])"
+      }),
+    });
+    self.scopes.push(FxHashMap::default());
+    let shadow_name = name
+      .as_ref()
+      .map_or_else(|| "__togi_item".to_owned(), |name| self.bind(name));
+    let _ = write!(self.text, "for (let {shadow_name} of ");
+    self.append(&iterable_text, iterable_spans);
+    self.text.push_str(") { ");
+    if name.is_none() {
+      self.emit_pattern_names(pattern, None);
     }
-    self.text.push_str(") ");
-    let mut scope = FxHashSet::default();
-    scope.insert(name);
-    self.scopes.push(scope);
     let ok = self.emit_branch(body);
+    self.text.push_str(" }\n");
     self.scopes.pop();
     ok
   }
@@ -768,6 +1305,7 @@ impl Builder<'_> {
       _ => {
         self.emit_arg(id);
         self.text.push_str(";\n");
+        self.end_stale_narrowing();
         true
       },
     }

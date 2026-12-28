@@ -1,4 +1,4 @@
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use togi_hir::{CallArg, ConstructorKind, Expr, ExprId, Param, Statement};
 
 use super::{
@@ -144,11 +144,15 @@ impl Builder<'_> {
       names.push(&param.name);
     }
     let is_async = expr_contains_await(self.ctx, body, 0);
-    let scope: FxHashSet<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    let scope: FxHashMap<String, String> = names
+      .iter()
+      .map(|name| ((*name).to_owned(), (*name).to_owned()))
+      .collect();
     // A closure body returns from the closure, not the enclosing
     // function: its `return`s must not be checked against the
     // outer declared return type.
     let outer_return_ty = self.return_ty.take();
+    let outer_stale = std::mem::take(&mut self.stale);
     self.scopes.push(scope);
     if is_async {
       self.text.push_str("async ");
@@ -182,6 +186,7 @@ impl Builder<'_> {
     };
     self.scopes.pop();
     self.return_ty = outer_return_ty;
+    self.stale.extend(outer_stale);
     if !ok {
       self.rollback(cp);
     }
@@ -195,7 +200,7 @@ impl Builder<'_> {
     statements: &[Statement],
     tail: Option<ExprId>,
   ) -> bool {
-    self.scopes.push(FxHashSet::default());
+    self.scopes.push(FxHashMap::default());
     self.text.push_str("{ ");
     let mut ok = true;
     for statement in statements {
@@ -213,14 +218,14 @@ impl Builder<'_> {
               break;
             },
           };
+          let (init_text, init_spans) = self.capture(|this| this.emit_arg(*init));
+          let shadow_name = self.bind(&name);
           self.text.push_str("let ");
-          self.text.push_str(&name);
+          self.text.push_str(&shadow_name);
           self.text.push_str(" = ");
-          self.emit_arg(*init);
+          self.append(&init_text, init_spans);
           self.text.push_str("; ");
-          if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name);
-          }
+          self.end_stale_narrowing();
         },
         Statement::Assign { target, value, .. } => {
           let cp = self.checkpoint();
@@ -228,6 +233,7 @@ impl Builder<'_> {
             self.text.push_str(" = ");
             self.emit_arg(*value);
             self.text.push_str("; ");
+            self.end_stale_narrowing();
           } else {
             self.rollback(cp);
             ok = false;
@@ -236,6 +242,7 @@ impl Builder<'_> {
         Statement::Expr(expr) => {
           self.emit_arg(*expr);
           self.text.push_str("; ");
+          self.end_stale_narrowing();
         },
         Statement::Return(Some(expr)) => {
           self.text.push_str("return ");
@@ -244,11 +251,9 @@ impl Builder<'_> {
         },
         Statement::Return(None) => self.text.push_str("return; "),
         Statement::LocalFn { name, definition } if is_ident(name) => {
-          if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.clone());
-          }
+          let shadow_name = self.bind(name);
           self.text.push_str("const ");
-          self.text.push_str(name);
+          self.text.push_str(&shadow_name);
           self.text.push_str(" = ");
           self.emit_arg(*definition);
           self.text.push_str("; ");

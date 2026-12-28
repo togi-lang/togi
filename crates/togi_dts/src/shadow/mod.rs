@@ -12,6 +12,7 @@
 use std::{path::Path, sync::Arc};
 
 use rustc_hash::FxHashMap;
+use togi_types::Type;
 use tsrs_ast::Node;
 use tsrs_compiler::{Context, Program, ProgramOptions, new_compiler_host, new_program};
 use tsrs_core::{
@@ -29,12 +30,15 @@ use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::{FS, bundled};
 
 mod host;
+mod inflow;
 mod jsdoc;
 mod json;
 mod project;
 mod tsconfig;
 
 use host::OverlayFs;
+use inflow::Walk;
+pub(crate) use inflow::{Inflow, InflowAt, InflowFault, Member, Members};
 pub use jsdoc::{JsdocLookup, export_jsdoc, export_jsdoc_lookup};
 use project::{collect_probes, join_virtual, normalized_root, project_type, shadow_diagnostic};
 use tsconfig::{TsconfigOptions, load_tsconfig};
@@ -167,6 +171,38 @@ pub struct ShadowCheckResult {
 /// between calls in this slice.
 #[must_use]
 pub fn check_shadow_ts(req: &ShadowCheckRequest<'_>) -> ShadowCheckResult {
+  check_shadow_inflows(req, &[], &|_| Vec::new(), false).0
+}
+
+// How many shadow TypeScript programs this thread has built
+// (tests only): proves a clean module runs one check, not two.
+#[cfg(test)]
+thread_local! {
+  static SHADOW_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn shadow_runs_reset() {
+  SHADOW_RUNS.with(|runs| runs.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn shadow_runs() -> usize {
+  SHADOW_RUNS.with(std::cell::Cell::get)
+}
+
+/// [`check_shadow_ts`], and the fault of each of `inflows`.
+/// `branded` selects the branded second pass: a `NotInt` fault is
+/// reported only where the value's type does not carry the brand
+/// (see `inflow::Walk::node_fault`).
+pub(crate) fn check_shadow_inflows(
+  req: &ShadowCheckRequest<'_>,
+  inflows: &[Inflow],
+  members: &Members<'_>,
+  branded: bool,
+) -> (ShadowCheckResult, Vec<Option<(InflowFault, Type)>>) {
+  #[cfg(test)]
+  SHADOW_RUNS.with(|runs| runs.set(runs.get() + 1));
   let root = normalized_root(req.project_root);
   let shadow_path = join_virtual(&root, req.virtual_file_name);
 
@@ -174,7 +210,7 @@ pub fn check_shadow_ts(req: &ShadowCheckRequest<'_>) -> ShadowCheckResult {
   let (program, file) =
     match build_shadow_program(&ctx, &root, &shadow_path, req.source, req.sibling_files) {
       Ok(pair) => pair,
-      Err(message) => return failed(&message),
+      Err(message) => return (failed(&message), Vec::new()),
     };
 
   // Syntactic diagnostics first (#53): a shadow source tsrs
@@ -211,12 +247,29 @@ pub fn check_shadow_ts(req: &ShadowCheckRequest<'_>) -> ShadowCheckResult {
       });
     probe_types.push((probe.clone(), projected));
   }
+  let faults = inflows
+    .iter()
+    .map(|inflow| {
+      let node = match &inflow.at {
+        InflowAt::Probe(name) => *probe_nodes.get(name.as_str())?,
+        InflowAt::Expression(ranges) => ranges.iter().find_map(|&(start, end)| {
+          file
+            .statements()
+            .nodes()
+            .iter()
+            .find_map(|&statement| inflow::expression_at(file, statement, start, end))
+        })?,
+      };
+      Walk::new(&mut checker, program, members, branded).node_fault(node, &inflow.into)
+    })
+    .collect();
   drop(checker);
 
-  ShadowCheckResult {
+  let result = ShadowCheckResult {
     diagnostics,
     probe_types,
-  }
+  };
+  (result, faults)
 }
 
 /// The default shadow libraries when no tsconfig sets `lib` (the

@@ -226,6 +226,60 @@ fn the_retention_summary_is_an_attribute_other_readers_skip() {
 }
 
 #[test]
+fn doc_text_cannot_forge_a_togi_tag() {
+  // M-J: a forged tag quoted in the doc comment is escaped on
+  // emit; only the compiler's own tag (last line) is a real one.
+  let dts = emit(
+    "/**\n\
+     \x20* Adds numbers. In older togi this was written as:\n\
+     \x20* @togi fn add(a: String, b: String) -> String\n\
+     \x20*/\n\
+     export fn add(a: Int, b: Int) -> Int = a + b\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("\\@togi fn add(a: String, b: String) -> String"),
+    "forged tag must be escaped: {dts}"
+  );
+  assert!(
+    dts.contains("/** @togi fn add(a: Int, b: Int) -> Int */")
+      || dts.contains("* @togi fn add(a: Int, b: Int) -> Int"),
+    "the real tag must be present: {dts}"
+  );
+  // Exactly one unescaped `@togi fn add` (the compiler's own).
+  assert_eq!(
+    dts.matches("fn add(a: Int, b: Int) -> Int").count(),
+    1,
+    "{dts}"
+  );
+  assert!(
+    !dts.contains("\n * @togi fn add(a: String"),
+    "forged tag must not appear unescaped: {dts}"
+  );
+}
+
+#[test]
+fn aliased_export_is_tagged_with_its_exported_name() {
+  // m-f: `export { add as plus }` tags `plus`, the name a
+  // consumer imports.
+  let dts = emit(
+    "fn add(a: Int, b: Int) -> Int = a + b\n\
+     export { add as plus }\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("/** @togi fn plus(a: Int, b: Int) -> Int */"),
+    "expected the tag under the exported name: {dts}"
+  );
+  assert!(
+    !dts.contains("@togi fn add("),
+    "no tag under the local name: {dts}"
+  );
+}
+
+#[test]
 fn emits_nothing_on_errors() {
   assert!(
     emit("export fn bad(x: Nope) -> Int = 1\n", &[]).is_none(),

@@ -1,7 +1,7 @@
 use togi_hir::{ArrayPatternElement, Body, Expr, ExprId, Pattern, PatternId, Statement};
 use togi_types::TypeData;
 
-use super::{Interaction, InteractionKind, ModuleChecker};
+use super::{Interaction, InteractionKind, ModuleChecker, await_::name_extern_init};
 
 impl ModuleChecker<'_> {
   pub(super) fn collect_interactions(&mut self) {
@@ -20,7 +20,7 @@ impl ModuleChecker<'_> {
     for (position, statement) in statements.iter().enumerate() {
       // Early-exit guard at body level: emit the rest of the body
       // as one sequence so shadow tsrs narrows after the guard.
-      if let Some(interaction) = self.guard_sequence(
+      if let Some(interactions) = self.guard_sequence(
         index,
         statement,
         &statements[position ..],
@@ -28,7 +28,7 @@ impl ModuleChecker<'_> {
         0,
         body_ret.clone(),
       ) {
-        found.push(interaction);
+        found.extend(interactions);
         seq_emitted = true;
         break;
       }
@@ -293,6 +293,318 @@ impl ModuleChecker<'_> {
     candidates
   }
 
+  /// Whether `id`'s value reaches an extern value through local
+  /// bindings: a call to a local closure/`fn` whose body touches
+  /// extern values, a pipe through one, an argument carried
+  /// through a call, and the plain `Extern` cases of
+  /// [`Self::externish`]. The boundary this creates is what keeps
+  /// an unannotated local wrapper from laundering a `number`/`any`
+  /// into an `Int` (its result type is unified at the call site,
+  /// so the call itself looks concrete to togi).
+  pub(super) fn extern_tainted(&self, index: usize, id: ExprId) -> bool {
+    let mut visited = rustc_hash::FxHashSet::default();
+    self.tainted_go(index, id, &mut visited, 0)
+  }
+
+  fn tainted_go(
+    &self,
+    index: usize,
+    id: ExprId,
+    visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    depth: usize,
+  ) -> bool {
+    if depth > 32 || !visited.insert((index, id.index())) {
+      return false;
+    }
+    let ctx = &self.contexts[index];
+    if ctx.expr_type(id).is_some_and(|ty| ty.is_extern()) {
+      return true;
+    }
+    match ctx.body.exprs.get(id.index()).cloned() {
+      Some(Expr::Await(inner)) =>
+        ctx
+          .expr_type(inner)
+          .is_some_and(|ty| matches!(ty.data(), TypeData::Promise(elem) if elem.is_extern()))
+          || self.tainted_go(index, inner, visited, depth + 1),
+      Some(
+        Expr::Try(inner) | Expr::Propagate(inner) | Expr::Unsafe(inner) | Expr::Spread(inner),
+      ) => self.tainted_go(index, inner, visited, depth + 1),
+      // A call launders extern values only through a local
+      // definition: its own body reaching them, or an argument
+      // carried through it. Constructor and extern calls are
+      // already bounded at their payloads/whole by `externish`.
+      Some(Expr::Call { callee, args, .. }) =>
+        self.callee_definition_tainted(index, callee, id, visited, depth)
+          || (self.has_local_definition(index, callee, id)
+            && args.iter().any(|arg| {
+              self.tainted_go(
+                index,
+                super::await_::call_arg_value(arg),
+                visited,
+                depth + 1,
+              )
+            })),
+      Some(Expr::New { callee, args }) =>
+        self.callee_definition_tainted(index, callee, id, visited, depth)
+          || (self.has_local_definition(index, callee, id)
+            && args
+              .iter()
+              .any(|&arg| self.tainted_go(index, arg, visited, depth + 1))),
+      // A member/index of a call result (`make().field`): the
+      // call's taint, not a plain name's.
+      Some(Expr::Member { object, .. } | Expr::Index { object, .. }) =>
+        matches!(
+          ctx.body.exprs.get(object.index()),
+          Some(Expr::Call { .. } | Expr::New { .. } | Expr::Pipe { .. })
+        ) && self.tainted_go(index, object, visited, depth + 1),
+      Some(Expr::Pipe { left, right }) =>
+        self.tainted_go(index, left, visited, depth + 1)
+          || self.pipe_target_tainted(index, right, id, visited, depth),
+      _ => false,
+    }
+  }
+
+  /// Whether `right` of a pipe is (or calls) a local definition
+  /// whose body reaches extern values.
+  fn pipe_target_tainted(
+    &self,
+    index: usize,
+    right: ExprId,
+    use_id: ExprId,
+    visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    depth: usize,
+  ) -> bool {
+    let ctx = &self.contexts[index];
+    match ctx.body.exprs.get(right.index()).cloned() {
+      Some(Expr::Call { callee, .. }) =>
+        self.callee_definition_tainted(index, callee, use_id, visited, depth),
+      Some(Expr::Name(name)) => self.definition_tainted(index, &name, use_id, visited, depth),
+      Some(Expr::Path(segments)) if segments.len() == 1 =>
+        self.definition_tainted(index, &segments[0], use_id, visited, depth),
+      _ => false,
+    }
+  }
+
+  /// Whether `callee` is a locally defined closure/`fn` (a name
+  /// bound to one, a local `fn` statement, a same-module `fn`, or
+  /// a closure literal), as opposed to an extern/constructor.
+  fn has_local_definition(&self, index: usize, callee: ExprId, use_id: ExprId) -> bool {
+    let ctx = &self.contexts[index];
+    match ctx.body.exprs.get(callee.index()).cloned() {
+      Some(Expr::Closure { .. }) => true,
+      Some(Expr::Name(name)) => self.local_definition(index, &name, use_id).is_some(),
+      Some(Expr::Path(segments)) if segments.len() == 1 =>
+        self.local_definition(index, &segments[0], use_id).is_some(),
+      _ => false,
+    }
+  }
+
+  /// Whether calling `callee` reaches extern values through its
+  /// local definition's body.
+  fn callee_definition_tainted(
+    &self,
+    index: usize,
+    callee: ExprId,
+    use_id: ExprId,
+    visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    depth: usize,
+  ) -> bool {
+    let ctx = &self.contexts[index];
+    match ctx.body.exprs.get(callee.index()).cloned() {
+      Some(Expr::Closure { body, .. }) => self.tainted_go(index, body, visited, depth + 1),
+      Some(Expr::Name(name)) => self.definition_tainted(index, &name, use_id, visited, depth),
+      Some(Expr::Path(segments)) if segments.len() == 1 =>
+        self.definition_tainted(index, &segments[0], use_id, visited, depth),
+      // An extern callee's own type already taints via the
+      // `Extern` check on the call; a member callee on an extern
+      // object likewise.
+      Some(Expr::Member { .. } | Expr::Index { .. }) =>
+        ctx.expr_type(callee).is_some_and(|ty| ty.is_extern()),
+      _ => false,
+    }
+  }
+
+  /// The `(context, expression)` a name's local definition body
+  /// lives at: a `let`-bound closure (chains followed), a local
+  /// `fn` statement, or a same-module `fn`'s result expression.
+  fn local_definition(&self, index: usize, name: &str, use_id: ExprId) -> Option<(usize, ExprId)> {
+    if let Some((init_ctx, init)) = self.find_init(index, name, use_id) {
+      let init_ctx_ref = &self.contexts[init_ctx];
+      return match init_ctx_ref.body.exprs.get(init.index()).cloned() {
+        Some(Expr::Closure { .. } | Expr::Name(_) | Expr::Path(_)) => Some((init_ctx, init)),
+        _ => None,
+      };
+    }
+    let ctx = &self.contexts[index];
+    let mut statements: Vec<&Statement> = ctx.body.statements.iter().collect();
+    for expr in &ctx.body.exprs {
+      if let Expr::Block {
+        statements: block, ..
+      } = expr
+      {
+        statements.extend(block.iter());
+      }
+    }
+    for statement in statements {
+      if let Statement::LocalFn {
+        name: fn_name,
+        definition,
+      } = statement
+        && fn_name == name
+      {
+        return Some((index, *definition));
+      }
+    }
+    for item in &self.tree.items {
+      let togi_hir::Item::Function(item) = item else {
+        continue;
+      };
+      if item.name != name && item.js_name() != name {
+        continue;
+      }
+      let other = self.contexts.iter().position(|ctx| ctx.item == item.id)?;
+      let other_ctx = &self.contexts[other];
+      if let Some(tail) = other_ctx.body.tail {
+        return Some((other, tail));
+      }
+      for statement in &other_ctx.body.statements {
+        if let Statement::Return(Some(expr)) = statement {
+          return Some((other, *expr));
+        }
+      }
+      return None;
+    }
+    None
+  }
+
+  /// Whether the local definition `name`'s body reaches extern
+  /// values (see [`Self::local_definition`]).
+  fn definition_tainted(
+    &self,
+    index: usize,
+    name: &str,
+    use_id: ExprId,
+    visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    depth: usize,
+  ) -> bool {
+    let Some((def_ctx, def_expr)) = self.local_definition(index, name, use_id) else {
+      return false;
+    };
+    // A definition in another context (a same-module `fn`) whose
+    // result type at this call is already concrete is
+    // interface-backed: its own context vouched for the result
+    // (a `new Promise` tail is merely `Extern` there before its
+    // executor unifies), so following its body would only
+    // re-prove a placeholder. Local definitions share this
+    // context's unification, so they are always followed.
+    if def_ctx != index
+      && self.contexts[index]
+        .expr_type(use_id)
+        .is_some_and(|ty| super::packages::is_concrete(&ty))
+    {
+      return false;
+    }
+    let def_body = &self.contexts[def_ctx].body;
+    match def_body.exprs.get(def_expr.index()).cloned() {
+      Some(Expr::Closure { body, .. }) => self.tainted_go(def_ctx, body, visited, depth + 1),
+      // The chain continues at `def_expr` itself: a `use_id` from
+      // the caller's context is not a valid expression there.
+      Some(Expr::Name(next)) =>
+        self.definition_tainted(def_ctx, &next, def_expr, visited, depth + 1),
+      Some(Expr::Path(segments)) if segments.len() == 1 =>
+        self.definition_tainted(def_ctx, &segments[0], def_expr, visited, depth + 1),
+      // A same-module `fn`'s result expression.
+      _ => self.tainted_go(def_ctx, def_expr, visited, depth + 1),
+    }
+  }
+
+  /// Whether a closure body reaches a value from outside togi:
+  /// a call/`new` on an extern callee, a name bound to an extern
+  /// initializer, or a member/index rooted at an imported or
+  /// global name. A member of a closure parameter (whose type
+  /// inference may still read `Extern` at the use site) is not a
+  /// source: the parameter's type is fixed by the call site.
+  /// Whether `name`'s local definition (a `let` closure or a
+  /// local `fn` in this context) reaches an extern source in its
+  /// body. Same-context only: a definition in another context is
+  /// interface-backed and vouched for there.
+  pub(super) fn local_definition_reaches_extern(
+    &self,
+    index: usize,
+    name: &str,
+    use_id: ExprId,
+  ) -> bool {
+    let Some((def_ctx, def_expr)) = self.local_definition(index, name, use_id) else {
+      return false;
+    };
+    if def_ctx != index {
+      return false;
+    }
+    match self.contexts[def_ctx].body.exprs.get(def_expr.index()) {
+      Some(Expr::Closure { body, .. }) => self.closure_body_reaches_extern(def_ctx, *body),
+      _ => self.extern_tainted(def_ctx, def_expr),
+    }
+  }
+
+  pub(super) fn closure_body_reaches_extern(&self, index: usize, body: ExprId) -> bool {
+    let mut visited = rustc_hash::FxHashSet::default();
+    self.extern_source_scan(index, body, &mut visited, 0)
+  }
+
+  fn extern_source_scan(
+    &self,
+    index: usize,
+    id: ExprId,
+    visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    depth: usize,
+  ) -> bool {
+    if depth > 32 || !visited.insert((index, id.index())) {
+      return false;
+    }
+    let ctx = &self.contexts[index];
+    // The root name/shape of a member or index chain.
+    let root_is_extern = |mut root: ExprId| loop {
+      match ctx.body.exprs.get(root.index()) {
+        Some(Expr::Member { object, .. } | Expr::Index { object, .. }) => root = *object,
+        Some(Expr::Name(name)) => {
+          return self.imported_locals.contains(name)
+            || (togi_hir::JS_GLOBALS.contains(&name.as_str())
+              && !ctx.declared_names.contains(name))
+            || name_extern_init(self, index, root, id);
+        },
+        Some(Expr::Path(segments)) if segments.len() == 1 => {
+          let name = &segments[0];
+          return self.imported_locals.contains(name)
+            || (togi_hir::JS_GLOBALS.contains(&name.as_str())
+              && !ctx.declared_names.contains(name))
+            || name_extern_init(self, index, root, id);
+        },
+        _ => return false,
+      }
+    };
+    match ctx.body.exprs.get(id.index()).cloned() {
+      Some(Expr::Call { callee, .. } | Expr::New { callee, .. }) => {
+        if !self.has_local_definition(index, callee, id)
+          && (ctx.expr_type(callee).is_some_and(|ty| ty.is_extern())
+            || name_extern_init(self, index, callee, id))
+        {
+          return true;
+        }
+      },
+      Some(Expr::Member { .. } | Expr::Index { .. }) =>
+        if root_is_extern(id) {
+          return true;
+        },
+      Some(Expr::Name(_) | Expr::Path(_)) if name_extern_init(self, index, id, id) => {
+        return true;
+      },
+      _ => {},
+    }
+    super::walk::expr_children(ctx, id)
+      .iter()
+      .any(|&child| self.extern_source_scan(index, child, visited, depth + 1))
+  }
+
   /// Whether `id`'s togi type is `Extern` (possibly under one
   /// `.await`): the values a boundary probe can say something about.
   pub(super) fn externish(&self, index: usize, id: ExprId) -> bool {
@@ -365,6 +677,33 @@ pub(super) fn pattern_binding_mutable(
     Pattern::Range { start, end, .. } => pattern_binding_mutable(body, *start, name, depth + 1)
       .or_else(|| pattern_binding_mutable(body, *end, name, depth + 1)),
     _ => None,
+  }
+}
+
+/// Whether `inner` is `pattern` or a pattern inside it.
+pub(super) fn pattern_contains(
+  body: &Body,
+  pattern: PatternId,
+  inner: PatternId,
+  depth: usize,
+) -> bool {
+  if pattern == inner {
+    return true;
+  }
+  if depth > 32 {
+    return false;
+  }
+  let inside = |pattern: PatternId| pattern_contains(body, pattern, inner, depth + 1);
+  match body.patterns.get(pattern.index()) {
+    Some(Pattern::Tuple(elems) | Pattern::Or(elems)) => elems.iter().any(|elem| inside(*elem)),
+    Some(Pattern::Array(elems)) => elems.iter().any(|elem| match elem {
+      ArrayPatternElement::Pattern(pattern) | ArrayPatternElement::Rest(Some(pattern)) =>
+        inside(*pattern),
+      ArrayPatternElement::Rest(None) => false,
+    }),
+    Some(Pattern::Record { fields, .. }) => fields.iter().any(|field| inside(field.pattern)),
+    Some(Pattern::PathVariant { fields, .. }) => fields.iter().any(|field| inside(field.pattern)),
+    _ => false,
   }
 }
 

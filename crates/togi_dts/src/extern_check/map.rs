@@ -8,6 +8,7 @@ use togi_types::Type;
 
 use super::{
   EXTERN_TYPE_ERROR_CODE,
+  emit::source_names,
   paths::{normalize_path, quoted_name},
 };
 
@@ -64,8 +65,7 @@ pub(super) fn togi_fn_params(
 }
 
 /// Maps shadow diagnostics to togi diagnostics, dropping
-/// uninstalled-package noise (`TS2307`), JS-only packages
-/// (`TS7016`), unknown JS globals the bundled libs do not declare
+/// uninstalled-package noise (`TS2307`), unknown JS globals the bundled libs do not declare
 /// (`process` without `@types/node`, `TS2304`/`TS2580`), and any
 /// diagnostic not overlapping a recorded interaction span.
 pub(super) fn map_diagnostics(
@@ -76,7 +76,7 @@ pub(super) fn map_diagnostics(
   let mut out: Vec<Diagnostic> = Vec::new();
   let mut fallback_used = false;
   for diagnostic in diagnostics {
-    if matches!(diagnostic.code, 2307 | 7016) {
+    if diagnostic.code == 2307 {
       continue;
     }
     // No JSX type definitions installed at all: tsrs cannot check
@@ -117,13 +117,32 @@ pub(super) fn map_diagnostics(
     }
     // De-duplicate identical findings at the same range that only
     // differ by the code a nested/outer emission produced twice.
-    out.push(Diagnostic::new(
-      EXTERN_TYPE_ERROR_CODE,
-      format!("TS{}: {}", diagnostic.code, diagnostic.message),
-      range,
-    ));
+    let message = if diagnostic.code == 7016 {
+      untyped_package(quoted_name(&diagnostic.message).unwrap_or_default())
+    } else {
+      format!(
+        "TS{}: {}",
+        diagnostic.code,
+        source_names(&diagnostic.message)
+      )
+    };
+    out.push(Diagnostic::new(EXTERN_TYPE_ERROR_CODE, message, range));
   }
   out
+}
+
+/// The error for an installed package that declares no types: its
+/// values would be `any`, which togi does not have (ADR-0004).
+fn untyped_package(specifier: &str) -> String {
+  let package = togi_types::split_bare(specifier).map_or_else(|| specifier.to_owned(), |it| it.0);
+  let types = package
+    .strip_prefix('@')
+    .map_or_else(|| package.clone(), |scoped| scoped.replacen('/', "__", 1));
+  format!(
+    "package `{package}` has no TypeScript types, so togi cannot check what it returns. \
+     Install `@types/{types}` if it exists. Otherwise write a `.d.ts` file and map `{specifier}` \
+     to it in `compilerOptions.paths` of `tsconfig.json`"
+  )
 }
 
 pub(super) fn mapped_range(

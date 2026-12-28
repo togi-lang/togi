@@ -43,9 +43,8 @@ pub trait TsTypeSink {
   /// spelling does not.
   fn option_symbol_on_unit(&self) -> bool;
 
-  /// (5) `Ref<T>` shape, given the rendered inner type: emission is
-  /// the runtime cell `{ value: T }`; the shadow spelling declares
-  /// the public `value` field plus `get`/`set`/`update`.
+  /// (5) `Ref<T>` shape, given the rendered inner type: the runtime
+  /// cell `{ value: T }` in both spellings.
   fn ref_text(&self, inner: &str) -> String;
 
   /// (6) `Jsx` spelling: emission is `unknown`, or
@@ -76,6 +75,13 @@ pub trait TsTypeSink {
   /// (9) Record key rendering: both spellings share
   /// [`ts_record_key`] (bare identifier or quoted string).
   fn record_key(&self, name: &str) -> String;
+
+  /// (10) `Int` spelling: `number` everywhere except the branded
+  /// second shadow pass (see `extern_check`), which writes the
+  /// branded alias so the checker itself tracks integrality.
+  fn int_text(&self) -> String {
+    "number".to_owned()
+  }
 }
 
 /// Renders `ty` under `sink` at depth 0.
@@ -101,7 +107,8 @@ pub fn render_ts_type_depth(
     TypeData::Unknown | TypeData::Extern | TypeData::Var(_) => "unknown".to_owned(),
     TypeData::Unit => "void".to_owned(),
     TypeData::Bool => "boolean".to_owned(),
-    TypeData::Number | TypeData::Int => "number".to_owned(),
+    TypeData::Number => "number".to_owned(),
+    TypeData::Int => sink.int_text(),
     TypeData::BigInt => "bigint".to_owned(),
     TypeData::Str => "string".to_owned(),
     TypeData::Array(elem) => format!("Array<{}>", render_inner(sink, elem, depth)),

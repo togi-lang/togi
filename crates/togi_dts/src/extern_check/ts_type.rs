@@ -37,13 +37,9 @@ impl TsTypeSink for ShadowSink<'_> {
   }
 
   fn ref_text(&self, inner: &str) -> String {
-    // Shadow users read `r.value` and call `r.get()`/`r.set(v)`/
-    // `r.update(f)` in togi source, so the shadow type must declare
-    // the public `value` field alongside exactly those methods
-    // (not the runtime cell shape).
-    format!(
-      "{{ value: {inner}; get(): {inner}; set(value: {inner}): void; update(f: (value: {inner}) => {inner}): void }}"
-    )
+    // The runtime cell. togi's `get`/`set`/`update` are compiled
+    // away (`emit_ref_method`), so JavaScript never sees them.
+    format!("{{ value: {inner} }}")
   }
 
   fn jsx_text(&self) -> String {
@@ -86,6 +82,14 @@ impl TsTypeSink for ShadowSink<'_> {
   fn record_key(&self, name: &str) -> String {
     ts_record_key(name)
   }
+
+  fn int_text(&self) -> String {
+    if self.checker.branded && !self.checker.suppress_brand.get() {
+      "__TogiInt".to_owned()
+    } else {
+      "number".to_owned()
+    }
+  }
 }
 
 impl ModuleChecker<'_> {
@@ -94,6 +98,17 @@ impl ModuleChecker<'_> {
   /// declaration, where parameters become `unknown`).
   pub(super) fn ts_type(&self, ty: &Type, generics: &[String], nested: bool) -> String {
     self.ts_type_depth(ty, generics, nested, 0)
+  }
+
+  /// Renders `ty` with `Int` as plain `number` even in the
+  /// branded pass, for asserted placeholder types of
+  /// extern-tainted values (see `suppress_brand`).
+  pub(super) fn ts_type_plain(&self, ty: &Type, generics: &[String], nested: bool) -> String {
+    let was = self.suppress_brand.get();
+    self.suppress_brand.set(true);
+    let text = self.ts_type(ty, generics, nested);
+    self.suppress_brand.set(was);
+    text
   }
 
   pub(super) fn ts_type_depth(

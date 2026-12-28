@@ -11,8 +11,10 @@
 //! reference and literal arguments preserved verbatim (so
 //! TypeScript overload selection works). Complex togi
 //! sub-expressions become casts through their known togi type.
-//! Packages with no installed types are declared `any` instead of
-//! imported, so an uninstalled `zod` never produces `TS2307`.
+//! Packages that are not installed are declared `any` instead of
+//! imported, so an uninstalled `zod` never produces `TS2307`. An
+//! installed package without types is an error, and so is an `any`
+//! that reaches a togi type (ADR-0004).
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +41,7 @@ mod emit;
 mod emit_ctor;
 mod emit_expr;
 mod imports;
+mod inflow;
 mod map;
 mod packages;
 mod paths;
@@ -107,9 +110,15 @@ enum InteractionKind {
   /// `let`, a declared return type, or a togi function parameter):
   /// emitted as `const __togi_bound_N: <T> = <value>;` so a mismatch
   /// between the real TypeScript type and `T` is a TS2322.
+  ///
+  /// `compound` marks a boundary inside the [`Self::If`] or
+  /// [`Self::Seq`] recorded before it. That block contains the value
+  /// and checks its assignability, so nothing is emitted for it: it
+  /// only says which togi type the value flows into.
   Boundary {
     value: ExprId,
     ty: Type,
+    compound: bool,
   },
   /// A JSX element whose tag needs shadow checking: an intrinsic
   /// element (checked against `JSX.IntrinsicElements`) or a
@@ -154,7 +163,6 @@ struct ModuleChecker<'a> {
   file: SourceFile,
   file_path: String,
   tree: ModuleItemTree,
-  project_root: PathBuf,
   effective_root: PathBuf,
   /// Absolute path of the source file being checked: the containing
   /// file for package-specifier resolution.
@@ -185,6 +193,14 @@ struct ModuleChecker<'a> {
   /// parameter types in order (`None` for unannotated): the boundary
   /// types for call arguments (ADR-0019 slice C).
   fn_params: FxHashMap<String, Vec<(String, Option<Type>)>>,
+  /// Branded second shadow pass: `Int` renders as the branded
+  /// alias and `Int`-typed sub-expressions are cast to it, so the
+  /// checker itself tracks which numbers are integers.
+  branded: bool,
+  /// Suppresses the brand while rendering an asserted (placeholder)
+  /// type for an extern-tainted value: casting it to the brand
+  /// would launder the boundary the branded pass judges.
+  suppress_brand: std::cell::Cell<bool>,
   /// Closure nesting depth during interaction collection: a
   /// `return` inside a closure is checked against the closure's
   /// own return type, never the enclosing function's.
@@ -215,9 +231,16 @@ struct Builder<'m> {
   decl_names: FxHashSet<String>,
   depth: usize,
   /// Names bound by enclosing shadow arrow parameters / block
-  /// locals: uses refer to those bindings, never to a hoisted
-  /// `const … = undefined as any` declaration.
-  scopes: Vec<FxHashSet<String>>,
+  /// locals, with the name each has in the shadow file: uses refer
+  /// to those bindings, never to a hoisted declaration.
+  scopes: Vec<FxHashMap<String, String>>,
+  /// Counter for the shadow names of shadowing bindings.
+  renamed: usize,
+  /// Variables assigned inside an expression that became a
+  /// placeholder. Their narrowing ends after the current statement.
+  stale: Vec<StaleVar>,
+  /// Imported names this block mentions.
+  imports_used: FxHashSet<String>,
   /// Declared return type of the enclosing togi function for the
   /// interaction being emitted, when it is a compound `Seq`/`If`:
   /// explicit `return <extern>` statements inside it are emitted
@@ -230,6 +253,36 @@ struct Builder<'m> {
   /// `new Promise` expression -> shadow type-argument text, seeded
   /// from typed boundaries (see `specialize_promise`).
   promise_tys: FxHashMap<ExprId, String>,
+  /// Branded second-pass emission (see `ModuleChecker::branded`):
+  /// `Int`-typed, untainted sub-expressions are cast to the brand.
+  branded: bool,
+}
+
+/// One emitted interaction block.
+struct Block {
+  text: String,
+  /// `(start, end, togi range)` relative to the block start.
+  spans: Vec<(usize, usize, TextRange)>,
+  imports_used: FxHashSet<String>,
 }
 
 type Checkpoint = (usize, usize, usize);
+
+/// A variable assigned inside a hidden (placeholder) expression:
+/// its shadow name, the assigned values, and whether any
+/// assignment was compound (`+=` and friends).
+struct StaleVar {
+  name: String,
+  values: Vec<ExprId>,
+  compound: bool,
+}
+
+impl StaleVar {
+  fn note(&mut self, value: ExprId, compound: bool) {
+    if compound {
+      self.compound = true;
+    } else if !self.values.contains(&value) {
+      self.values.push(value);
+    }
+  }
+}

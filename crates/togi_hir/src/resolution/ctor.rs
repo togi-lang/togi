@@ -330,38 +330,28 @@ fn bare_pkg_decl(
     return None;
   }
   let origin = format!("node_modules/{pkg}");
-  for sig in togi_db::dts_surface::tag_signatures(&text, "struct") {
-    if let Some((name, rest)) = tag_decl_head(&sig, "struct")
-      && name == imported
-    {
-      let fields = tag_field_names(rest);
-      return Some(ExportedDecl::Struct(ConstructorTarget {
-        kind: ConstructorKind::Struct,
-        enum_name: String::new(),
-        name: imported.to_owned(),
-        tag: String::new(),
-        fields,
-        invariants: Vec::new(),
-      }));
-    }
+  if let Some(sig) = togi_db::dts_tags::declared_tag(&text, "struct", imported)
+    && let Some((_, rest)) = tag_decl_head(&sig, "struct")
+  {
+    return Some(ExportedDecl::Struct(ConstructorTarget {
+      kind: ConstructorKind::Struct,
+      enum_name: String::new(),
+      name: imported.to_owned(),
+      tag: String::new(),
+      fields: tag_field_names(rest),
+      invariants: Vec::new(),
+    }));
   }
-  for sig in togi_db::dts_surface::tag_signatures(&text, "enum") {
-    if let Some((name, rest)) = tag_decl_head(&sig, "enum")
-      && name == imported
-    {
-      let variants = tag_variants(rest);
-      // `EnumDecl::from_item` cannot be used (no item tree); these
-      // fields are exactly what resolution reads.
-      let decl = EnumDecl {
-        origin: (origin, imported.to_owned()),
-        name: local.to_owned(),
-        tag: tag_attr_value(&sig),
-        variants,
-      };
-      return Some(ExportedDecl::Enum(decl));
-    }
-  }
-  None
+  let sig = togi_db::dts_tags::declared_tag(&text, "enum", imported)?;
+  let (_, rest) = tag_decl_head(&sig, "enum")?;
+  // `EnumDecl::from_item` cannot be used (no item tree); these
+  // fields are exactly what resolution reads.
+  Some(ExportedDecl::Enum(EnumDecl {
+    origin: (origin, imported.to_owned()),
+    name: local.to_owned(),
+    tag: tag_attr_value(&sig),
+    variants: tag_variants(rest),
+  }))
 }
 
 /// Whether `text` carries a readable supported `@togi-interface`
@@ -504,6 +494,8 @@ fn bare_pkg_dts(
   }
   cands
     .into_iter()
+    // A manifest path that leaves the package is ignored.
+    .filter(|path| togi_db::dts_tags::stays_inside(pkg_dir, path))
     .find(|path| togi_db::external_is_file(db, package, togi_db::external::path_key(path)))
 }
 

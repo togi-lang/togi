@@ -125,6 +125,12 @@ pub(super) fn togi_doc_block(doc: &str, tag: &str) -> String {
   out
 }
 
+/// `doc` with every `@togi` escaped (`\@togi`, the `TSDoc` escape), so
+/// that only the compiler writes interface tags (ADR-0028).
+pub(super) fn escape_togi_tags(doc: &str) -> String {
+  doc.replace("@togi", "\\@togi")
+}
+
 /// `<T, U>` for generic parameter names, empty when there are none.
 pub(super) fn generics_str(names: &[String]) -> String {
   if names.is_empty() {

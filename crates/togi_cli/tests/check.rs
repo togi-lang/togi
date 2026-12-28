@@ -794,8 +794,8 @@ fn check_pure_extern_annotation_and_config_need_no_js() {
     "import { pureAdd } from 'puredep'\n\
      import { cfgPure } from 'cfgdep'\n\
      import { rawAdd } from 'rawdep'\n\
-     export fn goodAnnotated() -> Int = pureAdd(1, 2)\n\
-     export fn goodConfigured() -> Int = cfgPure(1, 2)\n\
+     export fn goodAnnotated() -> Number = pureAdd(1, 2)\n\
+     export fn goodConfigured() -> Number = cfgPure(1, 2)\n\
      export fn badRaw() -> Int = rawAdd(1, 2)\n",
   );
   let (status, _stdout, stderr) = run(&dir, &["app"]);
@@ -816,8 +816,8 @@ fn check_pure_extern_annotation_and_config_need_no_js() {
     "app/src/m.tg",
     "import { pureAdd } from 'puredep'\n\
      import { cfgPure } from 'cfgdep'\n\
-     export fn goodAnnotated() -> Int = pureAdd(1, 2)\n\
-     export fn goodConfigured() -> Int = cfgPure(1, 2)\n",
+     export fn goodAnnotated() -> Number = pureAdd(1, 2)\n\
+     export fn goodConfigured() -> Number = cfgPure(1, 2)\n",
   );
   let (status, _stdout, stderr) = run(&dir, &["app"]);
   assert_eq!(status, 0, "pure twins must check effect-free: {stderr}");
@@ -940,7 +940,7 @@ fn check_pure_extern_annotations_are_lexical_exported_and_selected() {
     &dir,
     "app/src/m.tg",
     "import { okQualified } from 'lowdep'\n\
-     export fn goodQualified() -> Int = okQualified(1)\n",
+     export fn goodQualified() -> Number = okQualified(1)\n",
   );
   let (status, _stdout, stderr) = run(&dir, &["app"]);
   assert_eq!(
@@ -1006,7 +1006,7 @@ fn check_pure_extern_module_shadow_and_default_local_name_demand_js() {
     &dir,
     "app/src/m.tg",
     "import { pureAdd } from 'puredep'\n\
-     export fn goodAnnotated() -> Int = pureAdd(1, 2)\n",
+     export fn goodAnnotated() -> Number = pureAdd(1, 2)\n",
   );
   let (status, _stdout, stderr) = run(&dir, &["app"]);
   assert_eq!(status, 0, "unshadowed pure twin checks cleanly: {stderr}");

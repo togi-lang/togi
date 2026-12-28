@@ -6,13 +6,13 @@ use super::{
   InteractionKind,
   ModuleChecker,
   await_::name_extern_init,
-  packages::is_concrete,
+  packages::{is_checkable, is_concrete},
 };
 
 impl ModuleChecker<'_> {
   /// Records a boundary interaction when `value` is extern-typed
-  /// and `ty` is a concrete togi type (never for `Unknown`/`Extern`
-  /// targets, which accept anything).
+  /// and `ty` can be checked (never for `Unknown`/`Extern` targets,
+  /// which accept anything).
   pub(super) fn maybe_boundary(
     &self,
     index: usize,
@@ -20,10 +20,14 @@ impl ModuleChecker<'_> {
     ty: Type,
     found: &mut Vec<Interaction>,
   ) {
-    if is_concrete(&ty) && self.externish(index, value) {
+    if is_checkable(&ty) && self.extern_tainted(index, value) {
       found.push(Interaction {
         ctx: index,
-        kind: InteractionKind::Boundary { value, ty },
+        kind: InteractionKind::Boundary {
+          value,
+          ty,
+          compound: false,
+        },
       });
     }
   }
@@ -508,7 +512,12 @@ impl ModuleChecker<'_> {
     let mut out = Vec::new();
     let mut seen: Vec<(u32, u32, String)> = Vec::new();
     for (index, interaction) in self.interactions.iter().enumerate() {
-      let InteractionKind::Boundary { value, ty } = &interaction.kind else {
+      let InteractionKind::Boundary {
+        value,
+        ty,
+        compound: false,
+      } = &interaction.kind
+      else {
         continue;
       };
       let probe_name = format!("__togi_bprobe_{index}");

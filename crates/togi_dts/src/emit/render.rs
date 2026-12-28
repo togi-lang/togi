@@ -3,7 +3,7 @@ use togi_types::{DeclKey, Type};
 
 use super::{
   Ctx,
-  util::{doc_comments, generics_str, param_name, togi_doc_block},
+  util::{doc_comments, escape_togi_tags, generics_str, param_name, togi_doc_block},
 };
 
 impl Ctx<'_> {
@@ -77,9 +77,10 @@ impl Ctx<'_> {
       _ => Vec::new(),
     };
     // ADR-0028: end the first block's TSDoc with its `@togi` tag.
+    let doc = escape_togi_tags(doc);
     let doc = match self.togi_tag(item) {
-      Some(tag) if !blocks.is_empty() => togi_doc_block(doc, &tag),
-      _ => doc.to_owned(),
+      Some(tag) if !blocks.is_empty() => togi_doc_block(&doc, &self.with_exported_name(item, tag)),
+      _ => doc,
     };
     if !doc.is_empty()
       && let Some(first) = blocks.first_mut()
@@ -157,8 +158,7 @@ impl Ctx<'_> {
       return Vec::new();
     }
     let exported_name = self
-      .listed_alias(&item.js_name())
-      .or_else(|| self.listed_alias(&item.name))
+      .fn_alias(item)
       .map_or_else(|| item.js_name(), str::to_owned);
     // A reserved exported name cannot be a declaration name
     // (`export function delete(…)` is invalid); declare the
@@ -176,6 +176,28 @@ impl Ctx<'_> {
       ]
     } else {
       vec![self.fn_decl(item, &exported_name, true)]
+    }
+  }
+
+  /// The name `export { … as name }` gives a function.
+  fn fn_alias(&self, item: &togi_hir::FnItem) -> Option<&str> {
+    self
+      .listed_alias(&item.js_name())
+      .or_else(|| self.listed_alias(&item.name))
+  }
+
+  /// `tag` under the name its declaration has: a consumer of
+  /// `export { add as plus }` looks for `fn plus`.
+  fn with_exported_name(&self, item: &Item, tag: String) -> String {
+    let Item::Function(function) = item else {
+      return tag;
+    };
+    let Some(alias) = self.fn_alias(function) else {
+      return tag;
+    };
+    match tag.strip_prefix(&format!("fn {}", function.name)) {
+      Some(rest) if alias != function.js_name() => format!("fn {alias}{rest}"),
+      _ => tag,
     }
   }
 

@@ -593,6 +593,34 @@ mod resolve_dts_tests {
   }
 
   #[test]
+  fn resolve_dts_rejects_types_pointing_outside_the_package() {
+    // m-c: a manifest `types` path that leaves the package is
+    // ignored, even when the outside file exists.
+    let dir = temp_dir("traversal");
+    let outside = write(
+      &dir.join(".."),
+      &format!("outside-{}-secret.d.ts", std::process::id()),
+      "export declare function leak(): number;\n",
+    );
+    let escaping = format!(
+      "{{\"types\":\"../{}\"}}",
+      outside.file_name().unwrap().to_string_lossy()
+    );
+    let json = parse_json(&escaping).unwrap();
+    assert_eq!(resolve_dts(&dir, Some(&json), "", None), None);
+
+    // The same shape inside the package still resolves.
+    write(&dir, "local.d.ts", "export declare function f(): void;\n");
+    let inside = parse_json("{\"types\":\"./local.d.ts\"}").unwrap();
+    assert_eq!(
+      resolve_dts(&dir, Some(&inside), "", None),
+      Some(dir.join("local.d.ts"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&outside);
+  }
+
+  #[test]
   fn resolve_dts_falls_back_to_top_level_types_when_js_export_has_no_sibling_dts() {
     let dir = temp_dir("top-level-types");
     write(

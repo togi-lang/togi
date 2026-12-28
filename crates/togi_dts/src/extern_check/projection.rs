@@ -669,20 +669,7 @@ impl ModuleChecker<'_> {
   /// the probe only observes types, and any diagnostic it raises
   /// duplicates the interaction emission for the same expression.
   pub(super) fn emit_probe(&self, candidate: &ProjectionCandidate, probe_name: &str) -> String {
-    let mut builder = Builder {
-      checker: self,
-      ctx: &self.contexts[candidate.probe_ctx],
-      ctx_index: candidate.probe_ctx,
-      text: String::new(),
-      spans: Vec::new(),
-      decls: Vec::new(),
-      decl_names: FxHashSet::default(),
-      depth: 0,
-      scopes: Vec::new(),
-      return_ty: None,
-      bound_counter: 0,
-      promise_tys: rustc_hash::FxHashMap::default(),
-    };
+    let mut builder = Builder::new(self, candidate.probe_ctx);
     if !builder.emit_expr(candidate.probe_expr) {
       return String::new();
     }

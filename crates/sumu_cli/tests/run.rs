@@ -159,12 +159,17 @@ fn run_resolves_bare_imports_from_project_node_modules() {
   write(
     &dir,
     "node_modules/fake-pkg/package.json",
-    "{ \"name\": \"fake-pkg\", \"version\": \"1.0.0\", \"type\": \"module\", \"main\": \"index.js\" }\n",
+    "{ \"name\": \"fake-pkg\", \"version\": \"1.0.0\", \"type\": \"module\", \"main\": \"index.js\", \"types\": \"./index.d.ts\" }\n",
   );
   write(
     &dir,
     "node_modules/fake-pkg/index.js",
     "export function greet(name) { return 'hi ' + name }\n",
+  );
+  write(
+    &dir,
+    "node_modules/fake-pkg/index.d.ts",
+    "export declare function greet(name: string): string;\n",
   );
 
   let (status, stdout, stderr) = run_sumu(&dir, &dir.join("app/main.tg"), &[]);

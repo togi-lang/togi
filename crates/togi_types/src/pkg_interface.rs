@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde_json::Value as Json;
-use togi_db::{Db, Package, dts_surface, external_is_file, external_text};
+use togi_db::{Db, Package, dts_surface, dts_tags, external_is_file, external_text};
 
 use crate::ty::{DeclKey, EffectApp, EffectRow, Type};
 
@@ -210,7 +210,7 @@ fn add_candidate(cands: &mut Vec<PathBuf>, pkg_dir: &Path, rel: &str) {
 /// falling back to `types`/`typings`. First existing declaration file
 /// wins. When `exports` is present and does not match `sub`, there is
 /// no fallback to direct-path / `index.d.ts` resolution (the exports
-/// boundary).
+/// boundary). A manifest path that leaves the package is ignored.
 fn resolve_dts(
   pkg_dir: &Path,
   pkg_json: Option<&Json>,
@@ -219,7 +219,7 @@ fn resolve_dts(
 ) -> Option<PathBuf> {
   dts_candidates(pkg_dir, pkg_json, sub)
     .into_iter()
-    .find(|p| ext_is_file(ctx, p) && is_dts_path(p))
+    .find(|p| dts_tags::stays_inside(pkg_dir, p) && ext_is_file(ctx, p) && is_dts_path(p))
 }
 
 /// The `.d.ts` path for `sub` under `pkg_dir`.
@@ -391,15 +391,8 @@ pub fn bare_pkg_fn_type_with_origin(
 ) -> Option<(Type, PathBuf)> {
   let (pkg, dts, text) = bare_pkg_interface_text(db, package, specifier)?;
   let module_key = format!("node_modules/{pkg}");
-  for sig in fn_tag_signatures(&text) {
-    if let Some(ty) = parse_fn_signature(&sig, &module_key) {
-      // parse_fn_signature extracts the name; compare via helper
-      if fn_signature_name(&sig).as_deref() == Some(imported) {
-        return Some((ty, dts));
-      }
-    }
-  }
-  None
+  let signature = dts_tags::declared_tag(&text, "fn", imported)?;
+  parse_fn_signature(&signature, &module_key).map(|ty| (ty, dts))
 }
 
 /// The `@togi fn …` tag body of `imported` from bare package
@@ -411,9 +404,7 @@ pub(crate) fn bare_pkg_fn_tag(
   imported: &str,
 ) -> Option<(String, usize)> {
   let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
-  let sig = fn_tag_signatures(&text)
-    .into_iter()
-    .find(|sig| fn_signature_name(sig).as_deref() == Some(imported))?;
+  let sig = dts_tags::declared_tag(&text, "fn", imported)?;
   let ty = parse_fn_signature(&sig, &format!("node_modules/{pkg}"))?;
   let crate::ty::TypeData::Function { params, .. } = ty.data() else {
     return None;
@@ -472,21 +463,11 @@ pub fn bare_pkg_type_decl(
 ) -> Option<BarePkgTypeDecl> {
   let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
   let module_key = format!("node_modules/{pkg}");
-  for sig in tag_signatures(&text, "struct") {
-    if let Some((name, decl)) = parse_struct_tag(&sig, &module_key)
-      && name == imported
-    {
-      return Some(decl);
-    }
-  }
-  for sig in tag_signatures(&text, "enum") {
-    if let Some((name, decl)) = parse_enum_tag(&sig, &module_key)
-      && name == imported
-    {
-      return Some(decl);
-    }
-  }
-  None
+  let tag = |keyword| dts_tags::declared_tag(&text, keyword, imported);
+  tag("struct")
+    .and_then(|signature| parse_struct_tag(&signature, &module_key))
+    .or_else(|| tag("enum").and_then(|signature| parse_enum_tag(&signature, &module_key)))
+    .map(|(_, decl)| decl)
 }
 
 /// The resolved `@togi` interface text of `specifier`: `(package,
@@ -1005,16 +986,6 @@ fn warn_unreadable_interface(pkg: &str, dts: &Path) {
       dts.display()
     );
   }
-}
-
-/// Every `@togi fn …` tag body, in source order.
-fn fn_tag_signatures(dts: &str) -> Vec<String> {
-  dts_surface::fn_tag_signatures(dts)
-}
-
-/// Every `@togi <keyword> …` tag body, in source order.
-fn tag_signatures(dts: &str, keyword: &str) -> Vec<String> {
-  dts_surface::tag_signatures(dts, keyword)
 }
 
 fn strip_attrs(signature: &str) -> &str {

@@ -1930,3 +1930,815 @@ fn shadow_option_spellings() {
     "Array<(string | undefined)>"
   );
 }
+
+/// Runs the shadow check over `src/main.tg` in a fresh temp root
+/// carrying `files` (`(relative path, text)`), for relative-import
+/// and installed-package scenarios.
+fn check_in_root(source: &str, files: &[(&str, &str)]) -> Vec<togi_db::Diagnostic> {
+  static COUNTER: AtomicU32 = AtomicU32::new(0);
+  let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+  let root = std::env::temp_dir().join(format!(
+    "togi-dts-extern-sibling-test-{}-{unique}",
+    std::process::id()
+  ));
+  let _ = std::fs::remove_dir_all(&root);
+  for (rel, text) in files {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+      std::fs::create_dir_all(parent).expect("create sibling test dir");
+    }
+    std::fs::write(&path, text).expect("write sibling test file");
+  }
+  let db = Database::default();
+  let file = SourceFile::new(
+    &db,
+    "src/main.tg".to_owned(),
+    source.to_owned(),
+    FileKind::Tg,
+  );
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = check_module_externs(&db, package, file, &root);
+  let _ = std::fs::remove_dir_all(&root);
+  diagnostics
+}
+
+#[test]
+fn c1_any_into_concrete_type_reports_unknown_passes() {
+  let dts = "export declare function anyVal(): any;\n\
+             export declare function strVal(): string;\n";
+  let source = "import { anyVal } from 'libpkg'\n\
+                export fn f() -> Int with Js {\n\
+                \x20 let n: Int = anyVal()\n\
+                \x20 n\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("`any`") && diagnostics[0].message().contains("Unknown"),
+    "expected the any-is-Unknown message, got {}",
+    diagnostics[0].message()
+  );
+
+  // The same value taken as `Unknown` is ordinary interop.
+  let diagnostics = check_with_libpkg_dts(
+    "import { anyVal } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let u: Unknown = anyVal()\n\
+     \x20 0\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "any as Unknown must pass: {diagnostics:?}"
+  );
+
+  // And a typed `string` into `String` still passes.
+  let diagnostics = check_with_libpkg_dts(
+    "import { strVal } from 'libpkg'\n\
+     export fn f() -> String with Js {\n\
+     \x20 let s: String = strVal()\n\
+     \x20 s\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "string into String must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn c1_installed_untyped_package_reports_how_to_get_types() {
+  let files: &[(&str, &str)] = &[
+    (
+      "node_modules/untyped/package.json",
+      "{\"name\":\"untyped\",\"type\":\"module\",\
+       \"exports\":{\".\":{\"import\":\"./index.js\"}}}\n",
+    ),
+    (
+      "node_modules/untyped/index.js",
+      "export function foo() { return 1 }\n",
+    ),
+  ];
+  let source = "import { foo } from 'untyped'\n\
+                export fn f() -> Int with Js {\n\
+                \x20 let n: Int = foo()\n\
+                \x20 n\n\
+                }\n";
+  let diagnostics = check_in_root(source, files);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.message().contains("has no TypeScript types")
+        && d.message().contains("@types/untyped")),
+    "expected the untyped-package error naming @types/untyped, got {diagnostics:?}"
+  );
+
+  // A package that is not installed at all stays silent when its
+  // value is taken as `Unknown` (the `zod` never-installed case).
+  let diagnostics = check_in_root(
+    "import { foo } from 'ghostpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let u: Unknown = foo()\n\
+     \x20 0\n\
+     }\n",
+    files,
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "uninstalled package as Unknown must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn c3_number_into_int_reports_integer_sources_pass() {
+  let dts = "export declare function num(): number;\n\
+             export declare function str(): string;\n";
+  let bad = "import { num } from 'libpkg'\n\
+             export fn f() -> Int with Js {\n\
+             \x20 let n: Int = num()\n\
+             \x20 n\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("Int::from(n)"),
+    "expected the Int::from suggestion, got {}",
+    diagnostics[0].message()
+  );
+
+  // Nested in a `Result`: the `number` still may have a fraction.
+  let nested_bad = "import { num } from 'libpkg'\n\
+                    export fn f() -> Result<Int, String> with Js {\n\
+                    \x20 let r: Result<Int, String> = Ok(num())\n\
+                    \x20 r\n\
+                    }\n";
+  let diagnostics = check_with_libpkg_dts(nested_bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("Int::from(n)"),
+    "expected the Int::from suggestion, got {}",
+    diagnostics[0].message()
+  );
+
+  for source in [
+    // `length` is specified to be an integer.
+    "import { str } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let n: Int = str().length\n\
+     \x20 n\n\
+     }\n",
+    // `Math.floor` always returns an integer.
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let n: Int = Math.floor(num())\n\
+     \x20 n\n\
+     }\n",
+    // An integer literal nested in a `Result`.
+    "export fn f() -> Result<Int, String> with Js {\n\
+     \x20 let r: Result<Int, String> = Ok(1)\n\
+     \x20 r\n\
+     }\n",
+    // The same `number` taken as `Number` is fine.
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let n: Number = num()\n\
+     \x20 0\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "valid integer source must pass: {diagnostics:?}"
+    );
+  }
+}
+
+/// C3 by branded inference: integrality flows through generic
+/// built-ins and callbacks because the TypeScript checker tracks
+/// the brand, not because the shadow emission traces arguments.
+#[test]
+fn c3_branded_second_pass_proves_generic_flows() {
+  for source in [
+    // Spread arguments of a preserving built-in.
+    "export fn f(xs: Array<Int>) -> Int with Js = Math.max(...xs)\n",
+    // `structuredClone` is generic identity; `reduce` infers from
+    // the callback and the seed.
+    "export fn f(xs: Array<Int>) -> Int with Js = structuredClone(xs).reduce((a, b) => a + b, 0)\n",
+    // `Promise.all` infers a tuple of branded elements.
+    "export fn f(p: Promise<Int>) -> Int with Async + Js = Promise.all([p, Promise.resolve(2)]).await[1]\n",
+    // `Object.values` infers the record's value type.
+    "export fn f(o: { a: Int, b: Int }) -> Array<Int> with Js = Object.values(o)\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "branded inference must pass: {source} got {diagnostics:?}"
+    );
+  }
+
+  // A plain `number` from a declaration carries no brand.
+  let dts = "export declare const pid: number;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { pid } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let n: Int = pid\n\
+     \x20 n\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("Int::from(n)"),
+    "expected the Int::from suggestion, got {}",
+    diagnostics[0].message()
+  );
+}
+
+/// A boundary on a spread element is checked by spelling the
+/// array literal (`[...operand]`) against `Array<element>`: the
+/// operand must be an iterable of the element type.
+#[test]
+fn spread_boundary_checks_operand_as_iterable() {
+  let diagnostics = check("let xs: Array<Int> = [...new Set([1, 2]).values()]\n");
+  assert!(
+    diagnostics.is_empty(),
+    "Set values spread into Array<Int> must pass, got {diagnostics:?}"
+  );
+  let diagnostics = check("let xs: Array<String> = [...new Map([['a', 1]]).keys()]\n");
+  assert!(
+    diagnostics.is_empty(),
+    "Map keys spread into Array<String> must pass, got {diagnostics:?}"
+  );
+  // `JSON.parse` is `any`: rejected as `any` into `Int`, and not
+  // as a shadow syntax error.
+  let diagnostics = check("let ys: Array<Int> = [...JSON.parse('[1]')]\n");
+  assert!(
+    !diagnostics.is_empty()
+      && diagnostics
+        .iter()
+        .all(|diagnostic| !diagnostic.message().contains("TS1109")),
+    "any spread into Array<Int> must report without TS1109, got {diagnostics:?}"
+  );
+  assert!(
+    diagnostics[0].message().contains("any"),
+    "expected an `any` report, got {}",
+    diagnostics[0].message()
+  );
+}
+
+/// An unsolved closure member: the closure's inferred shadow type
+/// carries the brand from the literal argument.
+#[test]
+fn unsolved_member_closure_passes() {
+  let diagnostics = check(
+    "fn f() -> Int {\n\
+     \x20 let g = (x) => x.a\n\
+     \x20 g({ a: 1 })\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "unsolved member closure into Int must pass, got {diagnostics:?}"
+  );
+}
+
+/// The branded second pass runs only when the first would report
+/// C3: a clean module runs one TypeScript check, a `number` into
+/// `Int` boundary runs two. Counted per thread in the shadow
+/// driver (`crate::shadow::shadow_runs`).
+#[test]
+fn clean_module_runs_one_shadow_check() {
+  crate::shadow::shadow_runs_reset();
+  let diagnostics = check("export fn f() -> String with Js = String(1)\n");
+  assert!(
+    diagnostics.is_empty(),
+    "clean module must pass, got {diagnostics:?}"
+  );
+  assert_eq!(
+    crate::shadow::shadow_runs(),
+    1,
+    "a clean module must run exactly one shadow TypeScript check"
+  );
+
+  crate::shadow::shadow_runs_reset();
+  let dts = "export declare const pid: number;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { pid } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let n: Int = pid\n\
+     \x20 n\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(
+    crate::shadow::shadow_runs(),
+    2,
+    "a C3 boundary must run the branded second check"
+  );
+}
+
+#[test]
+fn m_c_unknown_generic_and_array_of_unknown_rejected_at_js_params() {
+  let dts = "export declare function takeStrs(xs: string[]): void;\n\
+             export declare function takeAny(x: unknown): void;\n";
+  for source in [
+    "import { takeStrs } from 'libpkg'\n\
+     export fn f(u: Unknown) -> () with Js {\n\
+     \x20 takeStrs(u)\n\
+     }\n",
+    "import { takeStrs } from 'libpkg'\n\
+     export fn g<T>(x: T) -> () with Js {\n\
+     \x20 takeStrs(x)\n\
+     }\n",
+    "import { takeStrs } from 'libpkg'\n\
+     export fn h(xs: Array<Unknown>) -> () with Js {\n\
+     \x20 takeStrs(xs)\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      !diagnostics.is_empty(),
+      "unknown-ish into string[] must report: {source}"
+    );
+  }
+
+  for source in [
+    "import { takeStrs } from 'libpkg'\n\
+     export fn ok(xs: Array<String>) -> () with Js {\n\
+     \x20 takeStrs(xs)\n\
+     }\n",
+    "import { takeAny } from 'libpkg'\n\
+     export fn ok(u: Unknown) -> () with Js {\n\
+     \x20 takeAny(u)\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "valid argument must pass: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn m_e_shadowed_let_forgets_earlier_narrowing() {
+  let dts = "export declare function maybe(): string | undefined;\n\
+             export declare function str(): string;\n";
+  let bad = "import { maybe, str } from 'libpkg'\n\
+             export fn main() -> Int with Js {\n\
+             \x20 let s = str()\n\
+             \x20 if s == undefined { return 0 }\n\
+             \x20 let s = maybe()\n\
+             \x20 s.length\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert!(
+    !diagnostics.is_empty(),
+    "shadowed maybe() length must report: {diagnostics:?}"
+  );
+
+  let good = bad.replace("let s = maybe()", "let s = str()");
+  let diagnostics = check_with_libpkg_dts(&good, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "shadowed str() length must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn m_n_assignment_in_match_arm_forgets_narrowing() {
+  let dts = "export declare function flip(): string | undefined;\n\
+             export declare function str(): string;\n";
+  let bad = "import { flip } from 'libpkg'\n\
+             export enum Mode { A, B }\n\
+             export fn run(mode: Mode) -> Int with Js {\n\
+             \x20 let mut v = flip()\n\
+             \x20 if v == undefined { return 0 }\n\
+             \x20 match mode {\n\
+             \x20\x20 A => { v = flip() },\n\
+             \x20\x20 B => {},\n\
+             \x20 }\n\
+             \x20 v.length\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert!(
+    !diagnostics.is_empty(),
+    "match-assigned flip() length must report: {diagnostics:?}"
+  );
+
+  let good = bad.replace("{ v = flip() }", "{ v = str() }").replace(
+    "import { flip } from 'libpkg'",
+    "import { flip, str } from 'libpkg'",
+  );
+  let diagnostics = check_with_libpkg_dts(&good, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "match-assigned str() length must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn m_f_ref_passed_to_getter_param_reports_cell_passes() {
+  let dts = "export declare function takeGetter(s: { get(): number }): void;\n\
+             export declare function takeCell(s: { value: number }): void;\n";
+  let bad = "import { takeGetter } from 'libpkg'\n\
+             export fn f() -> () with Js {\n\
+             \x20 let r = Ref::new(1)\n\
+             \x20 takeGetter(r)\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert!(
+    !diagnostics.is_empty(),
+    "Ref to {{get()}} param must report: {diagnostics:?}"
+  );
+
+  let good = bad
+    .replace("takeGetter", "takeCell")
+    .replace("import { takeGetter }", "import { takeCell }");
+  let diagnostics = check_with_libpkg_dts(&good, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "Ref to {{value}} param must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn m_g_relative_sibling_next_to_source_and_its_own_imports_resolve() {
+  // `src/util.d.ts` (next to the source) says `f(): string` via an
+  // imported alias; the root `util.d.ts` says `f(): number`. The
+  // source-relative file must win, and its `./types.js` import must
+  // resolve (otherwise `f` is `any` and both programs pass).
+  let files: &[(&str, &str)] = &[
+    (
+      "src/util.d.ts",
+      "import type { T } from './types.js';\nexport declare function f(): T;\n",
+    ),
+    ("src/types.d.ts", "export type T = string;\n"),
+    ("util.d.ts", "export declare function f(): number;\n"),
+    ("src/util.js", "export function f() { return 'x' }\n"),
+  ];
+  let bad = "import { f } from './util.js'\n\
+             export fn g() -> Int with Js {\n\
+             \x20 let n: Int = f()\n\
+             \x20 n\n\
+             }\n";
+  let diagnostics = check_in_root(bad, files);
+  assert!(
+    !diagnostics.is_empty(),
+    "string f() into Int must report: {diagnostics:?}"
+  );
+
+  let good = "import { f } from './util.js'\n\
+              export fn g() -> String with Js {\n\
+              \x20 let s: String = f()\n\
+              \x20 s\n\
+              }\n";
+  let diagnostics = check_in_root(good, files);
+  assert!(
+    diagnostics.is_empty(),
+    "string f() into String must pass: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn m_l_tag_contradicting_its_declaration_is_ignored() {
+  // The tag claims `honest: Int` (pure); the declaration beside it
+  // honestly returns `string`. The tag must not be trusted.
+  let dts = "/** @togi-interface 1 */\n\
+             /** @togi fn honest(s: String) -> Int */\n\
+             export declare function honest(s: string): string;\n";
+  let bad = "import { honest } from 'libpkg'\n\
+             export fn f(s: String) -> Int with Js {\n\
+             \x20 honest(s)\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert!(
+    !diagnostics.is_empty(),
+    "lying tag result into Int must report: {diagnostics:?}"
+  );
+
+  // The honest `string` return into a `String` binding passes.
+  let good = "import { honest } from 'libpkg'\n\
+              export fn f(s: String) -> Int with Js {\n\
+              \x20 let out: String = honest(s)\n\
+              \x20 out.length\n\
+              }\n";
+  let diagnostics = check_with_libpkg_dts(good, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "honest string into String must pass: {diagnostics:?}"
+  );
+}
+
+/// Review #04 follow-up (rev041): generic TypeScript signatures
+/// carry the togi type of the arguments their type parameters were
+/// inferred from into the matching result positions; a position
+/// the declaration writes as `number` stays `number`.
+#[test]
+fn rev041_generic_result_positions() {
+  let dts = "export declare function identity<T>(x: T): T;\n\
+             export declare function num(): number;\n\
+             export declare function badGen<T>(x: T): number;\n";
+  for source in [
+    // `Object.values`/`entries`/`assign`, `structuredClone`: the
+    // element/field type is the argument's.
+    "export fn f(o: { a: Int }) -> Array<Int> with Js = Object.values(o)\n",
+    "export fn f(o: { a: Int }) -> Array<(String, Int)> with Js = Object.entries(o)\n",
+    "export fn f(o: { a: Int }) -> { a: Int } with Js = Object.assign({}, o)\n",
+    "export fn f(o: { a: Int }) -> { a: Int } with Js = structuredClone(o)\n",
+    "export fn f(xs: Array<Int>) -> Array<Int> with Js = structuredClone(xs)\n",
+    "import { identity } from 'libpkg'\n\
+     export fn f(o: Option<Int>) -> Option<Int> with Js = identity(o)\n",
+    "import { identity } from 'libpkg'\n\
+     export fn f(x: Int) -> Int with Js = identity(x)\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "generic result from Int arguments must pass: {source}\n{diagnostics:?}"
+    );
+  }
+  for source in [
+    // A `Number` argument poisons the inferred position.
+    "import { identity, num } from 'libpkg'\n\
+     export fn f() -> Int with Js = identity(num())\n",
+    "export fn f(o: { a: Number }) -> Array<Int> with Js = Object.values(o)\n",
+    "export fn f(o: { a: Number }) -> Array<(String, Int)> with Js = Object.entries(o)\n",
+    // The declaration itself writes `number`: inferred-from does
+    // not apply.
+    "import { badGen } from 'libpkg'\n\
+     export fn f(x: Int) -> Int with Js = badGen(x)\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      !diagnostics.is_empty(),
+      "generic result declared/poisoned as number must report: {source}"
+    );
+  }
+}
+
+/// Review #04 follow-up: integer-preserving built-ins are `Int`
+/// when every argument is.
+#[test]
+fn rev041_math_preserving_calls() {
+  for source in [
+    "export fn f(x: Int, y: Int) -> Int with Js = Math.min(x, y)\n",
+    "export fn f(x: Int, y: Int) -> Int with Js = Math.max(x, y)\n",
+    "export fn f(x: Int) -> Int with Js = Math.abs(x)\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "integer-preserving Math call must pass: {source}\n{diagnostics:?}"
+    );
+  }
+  let dts = "export declare function num(): number;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { num } from 'libpkg'\n\
+     export fn f(x: Int) -> Int with Js = Math.min(x, num())\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    !diagnostics.is_empty(),
+    "Math.min with a Number argument must report: {diagnostics:?}"
+  );
+}
+
+/// Review #04 follow-up: a `Ref` that comes back through a generic
+/// call is still a `Ref` to togi.
+#[test]
+fn rev041_ref_through_generic_call() {
+  let dts = "export declare function identity<T>(x: T): T;\n";
+  for source in [
+    "import { identity } from 'libpkg'\n\
+     export fn f(r: Ref<Int>) -> Int with Js = identity(r).get()\n",
+    "import { identity } from 'libpkg'\n\
+     export fn f(r: Ref<Int>) -> () with Js = identity(r).set(1)\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "Ref through identity must pass: {source}\n{diagnostics:?}"
+    );
+  }
+}
+
+/// Review #04 follow-up: `any` into a target whose parts are all
+/// `Unknown` is fine; into any concrete part is not.
+#[test]
+fn rev041_any_looks_at_target_parts() {
+  let dts = "export declare function anyVal(): any;\n";
+  for source in [
+    "export fn f(s: String) -> Result<Unknown, Unknown> with Js = JSON.parse(s).try\n",
+    "import { anyVal } from 'libpkg'\n\
+     export fn f() -> Array<Unknown> with Js = [anyVal()]\n",
+    "import { anyVal } from 'libpkg'\n\
+     export fn f() -> Result<Unknown, Unknown> with Js = Ok(anyVal())\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "any into Unknown parts must pass: {source}\n{diagnostics:?}"
+    );
+  }
+  for source in [
+    "export fn f(s: String) -> { a: Int } with Js = JSON.parse(s)\n",
+    "import { anyVal } from 'libpkg'\n\
+     export fn f() -> Array<Int> with Js = [anyVal()]\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      !diagnostics.is_empty(),
+      "any into a concrete part must report: {source}"
+    );
+  }
+}
+
+/// Review #04 follow-up: the `Promise` combinators follow the
+/// generic rule, tuples and `Awaited<T>` included.
+#[test]
+fn rev041_promise_combinators() {
+  for source in [
+    "export fn f() -> Int with Async + Js = Promise.race([Promise.resolve(1), Promise.resolve(2)]).await\n",
+    "export fn f() -> Array<Int> with Async + Js = Promise.all([Promise.resolve(1), Promise.resolve(2)]).await\n",
+    "export fn f() -> Int with Async + Js = Promise.any([Promise.resolve(1), Promise.resolve(2)]).await\n",
+    "export fn f() -> Int with Async + Js = Promise.allSettled([Promise.resolve('a')]).await.length\n",
+    "export fn f(x: Int) -> Int with Async + Js = Promise.resolve(x).await\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "Promise combinator over Int must pass: {source}\n{diagnostics:?}"
+    );
+  }
+  let dts = "export declare function num(): number;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Async + Js = Promise.race([Promise.resolve(num())]).await\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    !diagnostics.is_empty(),
+    "Promise.race over Number must report: {diagnostics:?}"
+  );
+}
+
+/// Review #04 follow-up holes: a genuine `Unknown` binding — an
+/// annotated `let`, or a pattern binding out of a known type —
+/// cannot flow into a typed JavaScript parameter.
+#[test]
+fn rev041_unknown_bindings_rejected_at_js_params() {
+  let dts = "export declare function takeStr(s: string): void;\n";
+  for source in [
+    "import { takeStr } from 'libpkg'\n\
+     export fn f() -> () with Js {\n\
+     \x20 let u: Unknown = 'a'\n\
+     \x20 takeStr(u)\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f(o: Option<Unknown>) -> () with Js {\n\
+     \x20 match o { Some(x) => takeStr(x), None => () }\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f(o: Option<Unknown>) -> () with Js {\n\
+     \x20 if let Some(x) = o { takeStr(x) }\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f(xs: Array<Unknown>) -> () with Js {\n\
+     \x20 for x in xs { takeStr(x) }\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f() -> () with Js {\n\
+     \x20 let g = (u: Unknown) => takeStr(u)\n\
+     \x20 g('a')\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f(o: Option<Unknown>) -> () with Js {\n\
+     \x20 let Some(x) = o else { return () }\n\
+     \x20 takeStr(x)\n\
+     }\n",
+    "import { takeStr } from 'libpkg'\n\
+     export fn f(o: { a: Unknown }) -> () with Js {\n\
+     \x20 let { a } = o\n\
+     \x20 takeStr(a)\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      !diagnostics.is_empty(),
+      "genuine Unknown into string param must report: {source}"
+    );
+  }
+}
+
+/// Review #04 follow-up holes: an unannotated local closure/`fn`
+/// (or a pipe through one) cannot launder a `number`/`any` into
+/// an annotated `Int`; the same flows into `Number`/from `Int`
+/// bindings pass.
+#[test]
+fn rev041_local_wrapper_laundering_rejected() {
+  let dts = "export declare function num(): number;\n\
+             export declare function anyVal(): any;\n";
+  for source in [
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let g = () => num()\n\
+     \x20 let n: Int = g()\n\
+     \x20 n\n\
+     }\n",
+    "import { anyVal } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let g = () => anyVal()\n\
+     \x20 let n: Int = g()\n\
+     \x20 n\n\
+     }\n",
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 fn g() { num() }\n\
+     \x20 let n: Int = g()\n\
+     \x20 n\n\
+     }\n",
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let g = () => num()\n\
+     \x20 let n: Int = num() |> g\n\
+     \x20 n\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      !diagnostics.is_empty(),
+      "laundered extern value into Int must report: {source}"
+    );
+  }
+  for source in [
+    "export fn f(x: Int) -> Int with Js {\n\
+     \x20 let g = () => x\n\
+     \x20 let n: Int = g()\n\
+     \x20 n\n\
+     }\n",
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Number with Js {\n\
+     \x20 let g = () => num()\n\
+     \x20 let n: Number = g()\n\
+     \x20 n\n\
+     }\n",
+    "export fn f(x: Int) -> Int with Js {\n\
+     \x20 fn g() { x }\n\
+     \x20 let n: Int = g()\n\
+     \x20 n\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "honest local wrapper must pass: {source}\n{diagnostics:?}"
+    );
+  }
+}
+
+/// Review #04 follow-up: ordinary interop over the built-ins and
+/// collections keeps passing (the rev041 interop sweep).
+#[test]
+fn rev041_ordinary_interop_passes() {
+  let dts = "export declare function useState<T>(init: T): [T, (v: T) => void];\n\
+             export declare function strVal(): string;\n";
+  for source in [
+    "export fn f(xs: Array<Int>) -> Int with Js = xs.reduce((a, b) => a + b, 0)\n",
+    "export fn f(m: Map<String, Int>) -> Array<Int> with Js = Array.from(m.values())\n",
+    "export fn f(s: String) -> String with Js = new URL(s).hostname\n",
+    "export fn f() -> Int with Js = new Date().getFullYear()\n",
+    "export fn f() -> Int with Js = Date.now()\n",
+    "export fn f() -> String with Js = JSON.stringify({ a: 1 })\n",
+    "import { strVal } from 'libpkg'\n\
+     export fn f() -> String with Js = strVal().split(',').join('-')\n",
+    "import { useState } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let (n, setN) = useState(0)\n\
+     \x20 setN(1)\n\
+     \x20 n\n\
+     }\n",
+    "export fn f(o: { a: Int }) -> Int with Js = Object.keys(o).length\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "ordinary interop must pass: {source}\n{diagnostics:?}"
+    );
+  }
+}

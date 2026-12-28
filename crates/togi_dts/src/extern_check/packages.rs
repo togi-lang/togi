@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use togi_types::{Type, TypeData};
 
@@ -33,6 +33,55 @@ pub(super) fn is_concrete_depth(ty: &Type, depth: usize) -> bool {
     TypeData::Record { fields, .. } => fields.iter().all(|(_, f)| is_concrete_depth(f, depth + 1)),
     _ => true,
   }
+}
+
+/// Whether the shadow program can say everything togi knows about
+/// `ty`: `Unknown` and type parameters are TypeScript's `unknown`,
+/// but an `Extern` or an unsolved variable has no spelling.
+pub(super) fn is_spellable(ty: &Type) -> bool {
+  spellable_depth(ty, 0)
+}
+
+/// Whether a boundary against `ty` can reject anything.
+pub(super) fn is_checkable(ty: &Type) -> bool {
+  !matches!(ty.data(), TypeData::Unknown | TypeData::Param { .. }) && is_spellable(ty)
+}
+
+fn spellable_depth(ty: &Type, depth: usize) -> bool {
+  let all = |types: &[Type]| types.iter().all(|ty| spellable_depth(ty, depth + 1));
+  if depth > 64 {
+    return false;
+  }
+  match ty.data() {
+    TypeData::Extern | TypeData::Var(_) => false,
+    TypeData::Nominal { args, .. } => all(args),
+    TypeData::Array(elem) | TypeData::Set(elem) | TypeData::Promise(elem) =>
+      spellable_depth(elem, depth + 1),
+    TypeData::Map(key, value) =>
+      spellable_depth(key, depth + 1) && spellable_depth(value, depth + 1),
+    TypeData::Tuple(elems) | TypeData::Union(elems) => all(elems),
+    TypeData::Function { params, ret, .. } => all(params) && spellable_depth(ret, depth + 1),
+    TypeData::Record { fields, .. } => fields
+      .iter()
+      .all(|(_, field)| spellable_depth(field, depth + 1)),
+    _ => true,
+  }
+}
+
+/// Whether the package of a bare `spec` is installed in a
+/// `node_modules` on the way up from `containing_file`.
+pub(super) fn is_installed(containing_file: &Path, spec: &str) -> bool {
+  let bare = spec.strip_prefix("node:").unwrap_or(spec);
+  if is_node_builtin(bare.split('/').next().unwrap_or(bare)) {
+    return false;
+  }
+  let Some((package, _)) = togi_types::split_bare(spec) else {
+    return false;
+  };
+  containing_file
+    .ancestors()
+    .skip(1)
+    .any(|dir| dir.join("node_modules").join(&package).is_dir())
 }
 
 /// Exports of a `.d.ts` text that are type declarations
@@ -84,6 +133,25 @@ pub(super) fn specifier_has_types(
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"))
     })
+}
+
+/// The declaration path `spec` resolves to, when it resolves to
+/// TypeScript at all. The shadow program imports this path
+/// directly: TypeScript's own resolution ignores a top-level
+/// `types` field beside an `exports` map, so the bare specifier
+/// would report TS7016 for a package togi could resolve.
+pub(super) fn resolved_declaration(
+  resolver: &oxc_resolver::Resolver,
+  containing_file: &Path,
+  spec: &str,
+) -> Option<PathBuf> {
+  let resolution = resolver.resolve_dts(containing_file, spec).ok()?;
+  let path = resolution.path();
+  let is_types = path
+    .extension()
+    .and_then(|ext| ext.to_str())
+    .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"));
+  is_types.then(|| path.to_path_buf())
 }
 
 fn has_types_node(containing_file: &Path) -> bool {

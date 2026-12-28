@@ -1,4 +1,3 @@
-use rustc_hash::FxHashSet;
 use togi_hir::{Expr, ExprId, IfCondition, JsxTag, RecordField, Statement};
 
 use super::{
@@ -151,11 +150,24 @@ impl ModuleChecker<'_> {
         // real control flow so shadow tsrs narrows inside the
         // branches (and sub-interactions are not re-emitted
         // detached, which would lose the narrowing).
-        if !covered && self.should_compound_if(index, condition, then_branch, else_branch) {
+        let compound = if covered {
+          None
+        } else {
+          self.compound_if(
+            index,
+            condition,
+            then_branch,
+            else_branch,
+            ret.as_ref(),
+            expected.as_ref(),
+          )
+        };
+        if let Some(inner) = compound {
           found.push(Interaction {
             ctx: index,
             kind: InteractionKind::If { id, return_ty: ret },
           });
+          found.extend(compound_boundaries(inner));
         } else {
           self.walk_condition(index, condition, found);
           self.walk_expr_ret(
@@ -261,7 +273,7 @@ impl ModuleChecker<'_> {
       // Early-exit guard `if (cond) { return … }` followed by uses
       // of the narrowed value: emit the rest of this block as one
       // sequence so tsrs narrows after the guard.
-      if let Some(interaction) = self.guard_sequence(
+      if let Some(interactions) = self.guard_sequence(
         index,
         statement,
         &statements[position ..],
@@ -269,7 +281,7 @@ impl ModuleChecker<'_> {
         depth,
         ret.clone(),
       ) {
-        found.push(interaction);
+        found.extend(interactions);
         return;
       }
       match statement {
@@ -530,36 +542,47 @@ impl ModuleChecker<'_> {
     }
   }
 
-  /// Whether an `if` should become one compound shadow statement:
-  /// an emittable condition touching an extern value, with at
-  /// least one interaction in the condition or branches.
-  fn should_compound_if(
+  /// The interactions inside an `if` that should become one compound
+  /// shadow statement: an emittable condition touching an extern
+  /// value, with at least one interaction in the condition or
+  /// branches. `None` when the `if` is walked branch by branch.
+  fn compound_if(
     &mut self,
     index: usize,
     condition: IfCondition,
     then_branch: ExprId,
     else_branch: Option<ExprId>,
-  ) -> bool {
+    ret: Option<&togi_types::Type>,
+    expected: Option<&togi_types::Type>,
+  ) -> Option<Vec<Interaction>> {
     let IfCondition::Expr(condition_expr) = condition else {
-      return false;
+      return None;
     };
     if !self.condition_touches_extern(index, condition_expr)
       || !self.condition_emittable(index, condition_expr)
     {
-      return false;
+      return None;
     }
-    let mut probe: Vec<Interaction> = Vec::new();
-    self.walk_expr(index, condition_expr, false, &mut probe, 0);
-    self.walk_expr(index, then_branch, false, &mut probe, 0);
-    if let Some(else_branch) = else_branch {
-      self.walk_expr(index, else_branch, false, &mut probe, 0);
+    let mut inner: Vec<Interaction> = Vec::new();
+    self.walk_expr(index, condition_expr, false, &mut inner, 0);
+    for branch in std::iter::once(then_branch).chain(else_branch) {
+      self.walk_expr_ret(
+        index,
+        branch,
+        false,
+        &mut inner,
+        0,
+        ret.cloned(),
+        expected.cloned(),
+      );
     }
-    !probe.is_empty()
+    (!inner.is_empty()).then_some(inner)
   }
 
   /// The compound interaction for an early-exit guard statement
   /// (`if (cond) { return … }` with no `else`) followed by extern
-  /// interactions in the rest of its block, if `statement` is one.
+  /// interactions in the rest of its block, if `statement` is one,
+  /// and the boundaries inside it.
   pub(super) fn guard_sequence(
     &mut self,
     index: usize,
@@ -568,7 +591,7 @@ impl ModuleChecker<'_> {
     tail: Option<ExprId>,
     depth: usize,
     tail_ret: Option<togi_types::Type>,
-  ) -> Option<Interaction> {
+  ) -> Option<Vec<Interaction>> {
     let Statement::Expr(if_id) = statement else {
       return None;
     };
@@ -586,27 +609,39 @@ impl ModuleChecker<'_> {
     {
       return None;
     }
-    let mut probe: Vec<Interaction> = Vec::new();
-    self.walk_block(
+    let mut inner: Vec<Interaction> = Vec::new();
+    self.walk_expr_ret(
       index,
-      &rest[1 ..],
-      tail,
-      &mut probe,
+      then_branch,
+      false,
+      &mut inner,
       depth,
       tail_ret.clone(),
       tail_ret.clone(),
     );
-    if probe.is_empty() {
+    let in_guard = inner.len();
+    self.walk_block(
+      index,
+      &rest[1 ..],
+      tail,
+      &mut inner,
+      depth,
+      tail_ret.clone(),
+      tail_ret.clone(),
+    );
+    if inner.len() == in_guard {
       return None;
     }
-    Some(Interaction {
+    let mut found = vec![Interaction {
       ctx: index,
       kind: InteractionKind::Seq {
         statements: rest.to_vec(),
         tail,
         return_ty: tail_ret,
       },
-    })
+    }];
+    found.extend(compound_boundaries(inner));
+    Some(found)
   }
 
   /// Whether a branch always leaves the enclosing function/loop:
@@ -640,21 +675,7 @@ impl ModuleChecker<'_> {
   /// Whether `id` can be spelled in shadow TS (dry-run emission
   /// into a throwaway builder; declarations are discarded).
   fn condition_emittable(&self, index: usize, id: ExprId) -> bool {
-    let mut builder = Builder {
-      checker: self,
-      ctx: &self.contexts[index],
-      ctx_index: index,
-      text: String::new(),
-      spans: Vec::new(),
-      decls: Vec::new(),
-      decl_names: FxHashSet::default(),
-      depth: 0,
-      scopes: Vec::new(),
-      return_ty: None,
-      bound_counter: 0,
-      promise_tys: rustc_hash::FxHashMap::default(),
-    };
-    builder.emit_expr(id)
+    Builder::new(self, index).emit_expr(id)
   }
 
   /// Whether any sub-expression of a condition is rooted at an
@@ -680,8 +701,25 @@ impl ModuleChecker<'_> {
   }
 }
 
+/// The boundaries among the interactions a compound statement covers.
+fn compound_boundaries(inner: Vec<Interaction>) -> impl Iterator<Item = Interaction> {
+  inner.into_iter().filter_map(|interaction| {
+    let InteractionKind::Boundary { value, ty, .. } = interaction.kind else {
+      return None;
+    };
+    Some(Interaction {
+      ctx: interaction.ctx,
+      kind: InteractionKind::Boundary {
+        value,
+        ty,
+        compound: true,
+      },
+    })
+  })
+}
+
 /// Direct sub-expressions of `id` (best-effort, for guard scans).
-fn expr_children(ctx: &super::BodyCtx, id: ExprId) -> Vec<ExprId> {
+pub(super) fn expr_children(ctx: &super::BodyCtx, id: ExprId) -> Vec<ExprId> {
   let mut children: Vec<ExprId> = Vec::new();
   match ctx.body.exprs.get(id.index()) {
     Some(Expr::Binary { left, right, .. } | Expr::Pipe { left, right }) => {

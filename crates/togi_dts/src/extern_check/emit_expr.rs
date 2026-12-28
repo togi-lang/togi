@@ -18,7 +18,7 @@ use togi_types::{IntrinsicCallKind, PropagateKind, Type};
 use super::{
   Builder,
   await_::call_arg_value,
-  packages::is_concrete,
+  packages::{is_concrete, is_spellable},
   paths::{escape_template, is_ident, key_text, quote_string},
 };
 
@@ -80,7 +80,17 @@ impl Builder<'_> {
         let args = args?;
         if names.len() == 1 {
           match names[0].as_str() {
-            "Number" | "Int" => return Some("number".to_owned()),
+            "Number" => return Some("number".to_owned()),
+            "Int" => {
+              return Some(
+                if self.checker.branded {
+                  "__TogiInt"
+                } else {
+                  "number"
+                }
+                .to_owned(),
+              );
+            },
             "BigInt" => return Some("bigint".to_owned()),
             "Bool" => return Some("boolean".to_owned()),
             "String" => return Some("string".to_owned()),
@@ -391,8 +401,14 @@ impl Builder<'_> {
     if !is_ident(name) {
       return false;
     }
-    if self.in_scope(name) || self.checker.imported_locals.contains(name) {
-      // An arrow parameter shadows any import/global of its name.
+    // An arrow parameter shadows any import/global of its name.
+    if let Some(shadow_name) = self.scoped_name(name) {
+      let shadow_name = shadow_name.to_owned();
+      self.text.push_str(&shadow_name);
+      return true;
+    }
+    if self.checker.imported_locals.contains(name) {
+      self.imports_used.insert(name.to_owned());
       self.text.push_str(name);
       return true;
     }
@@ -400,7 +416,8 @@ impl Builder<'_> {
       && !self.ctx.declared_names.contains(name)
       && !self.checker.module_value_names.contains(name);
     if !shadowed_global {
-      let ty = self.ctx.expr_type(id).unwrap_or_else(Type::unknown);
+      // A name inference recorded no type for says nothing.
+      let ty = self.ctx.expr_type(id).unwrap_or_else(Type::extern_);
       self.declare(name, &ty, id);
     }
     self.text.push_str(name);
@@ -793,16 +810,8 @@ impl Builder<'_> {
     // The built-in `Ref::new(v)` path records no resolution (a
     // user-defined `Ref::new` method does): emit an inline helper
     // call implementing the shadow `Ref<T>` shape around the emitted
-    // argument, so chained uses like `Ref::new(0).set(1)` emit
-    // strictly (and wrong-typed `set` arguments report) instead of
-    // failing the enclosing expression.
-    //
-    // The argument must be passed as the helper's call argument —
-    // evaluated eagerly in the enclosing (possibly async) scope —
-    // rather than inlined under the bare `get` arrow: an object
-    // literal would parse as a block (`() => { n: 1 }` is `void`),
-    // an `await` would fail outside an async arrow, and an empty
-    // array would infer `never[]` for `get`.
+    // argument, so that `value` has the cell's type and not the
+    // argument's literal type.
     let is_builtin_ref_new = matches!(
       self.ctx.body.exprs.get(callee.index()),
       Some(Expr::Path(segments)) if segments.len() == 2 && segments[0] == "Ref" && segments[1] == "new"
@@ -828,10 +837,7 @@ impl Builder<'_> {
       } else {
         inner_text
       };
-      let _ = write!(
-        self.text,
-        "((__v: {inner_text}) => ({{ value: __v, get: () => __v, set: (_v: {inner_text}) => undefined, update: (_f: (v: {inner_text}) => {inner_text}) => undefined }}))("
-      );
+      let _ = write!(self.text, "((__v: {inner_text}) => ({{ value: __v }}))(");
       match args.first() {
         Some(arg) => self.emit_arg(call_arg_value(arg)),
         None => self.text.push_str("(undefined as any)"),
@@ -883,6 +889,11 @@ impl Builder<'_> {
       }
       self.text.push_str("(null)");
       return true;
+    }
+    if !self.ctx.resolved.contains_key(&callee)
+      && let Some(ok) = self.emit_ref_method(callee, args)
+    {
+      return ok;
     }
     // G3(c): an `isSome()`/`isNone()` predicate call on a nullable
     // receiver (an `Extern` value, whose shadow union is `T | null`,
@@ -1008,6 +1019,105 @@ impl Builder<'_> {
     self.emit_positional_args(args);
     self.text.push(')');
     true
+  }
+
+  /// The `Ref` inner type `id` carries through an extern
+  /// call/member (the argument a generic result was inferred
+  /// from), when it has one.
+  fn generic_ref_inner(&self, id: ExprId, depth: usize) -> Option<Type> {
+    if depth > 16 {
+      return None;
+    }
+    if let Some(inner) = self.ctx.expr_type(id).and_then(|ty| ty.ref_inner()) {
+      return Some(inner);
+    }
+    match self.ctx.body.exprs.get(id.index()).cloned()? {
+      Expr::Call { callee, args, .. } => {
+        if self.ctx.resolved.contains_key(&callee) {
+          return None;
+        }
+        args
+          .iter()
+          .find_map(|arg| self.generic_ref_inner(super::await_::call_arg_value(arg), depth + 1))
+      },
+      Expr::New { callee, args } => {
+        if self.ctx.resolved.contains_key(&callee) {
+          return None;
+        }
+        args
+          .iter()
+          .find_map(|&arg| self.generic_ref_inner(arg, depth + 1))
+      },
+      Expr::Await(inner) => {
+        if let Some(ty) = self.ctx.expr_type(inner)
+          && let togi_types::TypeData::Promise(inner_ty) = ty.data()
+          && let Some(ref_inner) = inner_ty.ref_inner()
+        {
+          return Some(ref_inner);
+        }
+        self.generic_ref_inner(inner, depth + 1)
+      },
+      Expr::Try(inner) | Expr::Propagate(inner) | Expr::Unsafe(inner) =>
+        self.generic_ref_inner(inner, depth + 1),
+      Expr::Member { object, name } => {
+        let object_ty = self.ctx.expr_type(object)?;
+        self
+          .checker
+          .field_ty(self.ctx_index, &object_ty, &name)
+          .and_then(|field_ty| field_ty.ref_inner())
+          .or_else(|| self.generic_ref_inner(object, depth + 1))
+      },
+      Expr::Pipe { left, right } => self
+        .generic_ref_inner(left, depth + 1)
+        .or_else(|| self.generic_ref_inner(right, depth + 1)),
+      _ => None,
+    }
+  }
+
+  /// Emits `get`/`set`/`update` on a `Ref<T>` as the `value` access
+  /// they compile to. `None` when the call is not one of them.
+  fn emit_ref_method(&mut self, callee: ExprId, args: &[CallArg]) -> Option<bool> {
+    let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
+    else {
+      return None;
+    };
+    let inner = match self.ctx.expr_type(object).and_then(|ty| ty.ref_inner()) {
+      Some(inner) => inner,
+      // A `Ref` that comes back through an extern call (`identity(r)`)
+      // is still a `Ref` to togi: its togi type is `Extern`, but the
+      // argument it was inferred from is the cell.
+      None => self.generic_ref_inner(object, 0)?,
+    };
+    let inner = if is_spellable(&inner) {
+      self.checker.ts_type(&inner, &[], true)
+    } else {
+      "any".to_owned()
+    };
+    // The argument goes through a typed parameter, so a mismatch is
+    // reported on it and a closure's parameter gets its type.
+    let helper = match (name.as_str(), args) {
+      ("get", []) => {
+        let ok = self.emit_expr(object);
+        self.text.push_str(".value");
+        return Some(ok);
+      },
+      ("set", [_]) =>
+        format!("((__r: {{ value: {inner} }}, __v: {inner}) => {{ __r.value = __v; }})("),
+      ("update", [_]) => format!(
+        "((__r: {{ value: {inner} }}, __f: (value: {inner}) => {inner}) => {{ __r.value = __f(__r.value); }})("
+      ),
+      _ => return None,
+    };
+    let cp = self.checkpoint();
+    self.text.push_str(&helper);
+    if !self.emit_expr(object) {
+      self.rollback(cp);
+      return Some(false);
+    }
+    self.text.push_str(", ");
+    self.emit_positional_args(args);
+    self.text.push(')');
+    Some(true)
   }
 
   pub(super) fn emit_positional_args(&mut self, args: &[CallArg]) {
