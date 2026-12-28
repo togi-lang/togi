@@ -1,0 +1,142 @@
+// ADR-0006 path copies (issue 03): every line prints `true`.
+
+struct Cart { items: Array<Int>, n: Int }
+struct Holder { a: Array<Int>, b: Array<Int> }
+fn check(label: String, got: Bool) -> () with Js { console.log(label, got) }
+
+fn id<T>(x: T) -> T = x
+
+fn wrap(p: Cart) -> Cart = Cart { items: p.items, n: 0 }
+
+fn closureField() -> Bool {
+  let mut x = Cart { items: [1], n: 0 }
+  let get = () => x.items
+  let taken = get()
+  x.items.push(2)
+  taken.length == 1 && x.items.length == 2
+}
+
+fn fieldBothSides() -> Bool {
+  let mut x = Holder { a: [1], b: [2] }
+  x.a = x.b
+  x.a.push(3)
+  x.b.length == 1 && x.a.length == 2
+}
+
+fn swapWritten() -> Bool {
+  let mut xs = [[1], [2]]
+  let old = xs[0]
+  xs[0] = xs[1]
+  xs[1] = old
+  xs[0].push(9)
+  old.length == 1 && xs[1].length == 1 && xs[0].length == 2
+}
+
+fn fillWritten() -> Bool {
+  let row = [1]
+  let mut ys = [[0], [0]]
+  ys.fill(row)
+  ys[0].push(2)
+  row.length == 1 && ys[1].length == 1
+}
+
+fn loopMutParam(mut ps: Array<Cart>) -> Array<Cart> {
+  for i in 0..ps.length {
+    ps[i].n += 1
+  }
+  ps
+}
+
+fn loopWritten() -> Bool {
+  let ps = [Cart { items: [1], n: 0 }]
+  let out = loopMutParam(ps)
+  ps[0].n == 0 && out[0].n == 1
+}
+
+fn wrapWritten() -> Bool {
+  let p = Cart { items: [1], n: 7 }
+  let r = wrap(p)
+  let mut w = r
+  w.items.push(2)
+  p.items.length == 1 && w.items.length == 2
+}
+
+fn mapGetIntoMut() -> Bool {
+  let mut m: Map<String, Array<Int>> = Map::new()
+  m.set('k', [1])
+  let mut v = m.get('k').unwrapOr([])
+  v.push(2)
+  let again = m.get('k').unwrapOr([])
+  again.length == 1 && v.length == 2
+}
+
+fn refIntoMut() -> Bool {
+  let r = Ref::new([1])
+  let mut v = r.get()
+  v.push(2)
+  r.get().length == 1 && v.length == 2
+}
+
+fn returnedClosure() -> Bool {
+  let mut x = [1]
+  let get = () => x
+  let taken = get()
+  x.push(2)
+  taken.length == 1 && x.length == 2
+}
+
+fn idWritten() -> Bool {
+  let mut xs = [1]
+  let ys = id(xs)
+  xs.push(2)
+  ys.length == 1
+}
+
+let mut moduleLevel = [[1]]
+let moduleOld = moduleLevel[0]
+moduleLevel[0].push(2)
+
+fn deepIndex() -> Bool {
+  let row = [1]
+  let mut u = [[0]]
+  u.push(row)
+  u[1][0] = 9
+  row[0] == 1
+}
+
+fn sliceWritten() -> Bool {
+  let t = [[1], [2]]
+  let mut u = t.slice()
+  u[0].push(9)
+  t[0].length == 1 && u[0].length == 2
+}
+
+fn tick() -> Int with Async = 0
+
+fn awaitBetween() -> Bool with Async + Js {
+  let mut c = Cart { items: [1], n: 0 }
+  let n = c.n
+  let p = tick().await
+  c.items.push(2)
+  c.n = n + 1
+  c.items.length == 2 && p == 0
+}
+
+fn main() with Async + Js {
+  check('closure-field', closureField())
+  check('field-both-sides', fieldBothSides())
+  check('swap-written', swapWritten())
+  check('fill-written', fillWritten())
+  check('loop-written', loopWritten())
+  check('wrap-written', wrapWritten())
+  check('map-get-into-mut', mapGetIntoMut())
+  check('ref-into-mut', refIntoMut())
+  check('returned-closure', returnedClosure())
+  check('id-written', idWritten())
+  check('module-level', moduleOld.length == 1 && moduleLevel[0].length == 2)
+  check('deep-index', deepIndex())
+  check('slice-written', sliceWritten())
+  check('await-between', awaitBetween().await)
+}
+
+main().await

@@ -168,15 +168,12 @@ function* incAsk(n, $h) {
   });
 }
 function Bx$app(self, f, $h) {
-  self = self != null ? { ...self } : self;
   return f(self.v, $h);
 }
 async function Bx$app$async(self, f, $h) {
-  self = self != null ? { ...self } : self;
   return await f(self.v, $h);
 }
 function* Bx$app$gen(self, f, $h) {
-  self = self != null ? { ...self } : self;
   return yield* f(self.v, $h);
 }
 const bx = { v: 4 };

@@ -328,16 +328,9 @@ pub struct Emitter<'a> {
   /// a plain struct's named fields, or a one-field newtype's single
   /// unnamed payload field (empty key, mirroring [`EqShape::Struct`]).
   pub copy_shapes: BTreeMap<(String, String), crate::stmt::CopyShape>,
-  /// Whether the current body has a mutating call on a field or an
-  /// element, which needs more copies (see `nested_writes`).
-  pub nested_writes: bool,
-  /// Written type references of this module (dot-joined name paths,
-  /// e.g. `Point`, `shapes.Point`, `P`) resolved through imports,
-  /// aliases and qualified paths to their declaration's copy shape,
-  /// populated by `load_plain_object_nominals`. An absent key is
-  /// unresolvable or a non-copying declaration (newtype/enum): the
-  /// conservative no-copy outcome.
-  pub written_ref_kinds: BTreeMap<String, crate::stmt::CollectionClone>,
+  /// The copy plan of the current body and module (see `copies`):
+  /// written shapes, retentions and the pattern-subject context.
+  pub copies: crate::copies::CopiesState,
   /// The body context whose pattern bindings are being emitted, if
   /// any: a pattern leaf whose inferred type carries no information
   /// falls back to how this context uses the binding (field assignment

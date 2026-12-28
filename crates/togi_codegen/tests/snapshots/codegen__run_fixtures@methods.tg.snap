@@ -27,41 +27,34 @@ function Point$origin() {
   };
 }
 function Point$moveBy(self, dx, dy) {
-  self = self != null ? { ...self } : self;
   return {
     x: self.x + dx,
     y: self.y + dy
   };
 }
 function Point$lengthSq(self) {
-  self = self != null ? { ...self } : self;
   return self.x * self.x + self.y * self.y;
 }
 function Point$sum(self) {
-  self = self != null ? { ...self } : self;
   return self.x + self.y;
 }
 function UserId$display(self) {
   return `user ${self}`;
 }
 function Pair$swap(self) {
-  self = self != null ? { ...self } : self;
   return {
     first: self.second,
     second: self.first
   };
 }
 function Pair$mapFirst(self, f) {
-  self = self != null ? { ...self } : self;
   return [f(self.first), self.second];
 }
 function Counter$value(self) {
-  self = self != null ? { ...self } : self;
   return self.value + 100;
 }
 function Counter$step(self, n) {
   _tco: while (true) {
-    self = self != null ? { ...self } : self;
     if (n === 0) {
       return self.value;
     } else {

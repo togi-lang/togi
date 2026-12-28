@@ -58,7 +58,6 @@ function withLocal($h) {
   return 'local done';
 }
 function Counter$announce(self, $h) {
-  self = self != null ? { ...self } : self;
   $h.Log.log(`count ${self.start}`);
   return self.start;
 }

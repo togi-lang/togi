@@ -94,7 +94,6 @@ function earlyReturn(n, acc) {
 console.log(earlyReturn(1e5, 0));
 function Counter$countDown(self, n) {
   _tco: while (true) {
-    self = self != null ? { ...self } : self;
     if (n === 0) {
       return self.value;
     } else {
@@ -172,13 +171,13 @@ const out = { value: [] };
 function countdown(n) {
   if (n > 0) {
     countdown(n - 1);
-    out.value = [...((xs) => [...xs, n])(out.value)];
+    out.value = ((xs) => [...xs, n])(out.value);
     undefined;
     return undefined;
   }
 }
 countdown(3);
-console.log([...out.value]);
+console.log(out.value);
 const mixedLog = { value: '' };
 function mixed(n) {
   _tco: while (true) {

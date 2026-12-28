@@ -11,10 +11,11 @@
 //! - `sumu/unnecessary-mut`: a `let mut` binding that is neither
 //!   reassigned nor written through (a field, an index, or a mutating
 //!   method such as `push`; ADR-0006).
-//! - `sumu/pedantic-copy`: an aliasing copy of a collection/record
-//!   binding (`let ys = xs`) whose source is still used afterwards
-//!   (ADR-0006/0024); a copy whose source is dead afterwards is
-//!   silent.
+//! - `sumu/pedantic-copy`: a copy the compiler actually emits for
+//!   a collection/record binding (ADR-0006's plan): entering a
+//!   `mut` binding later written through, or leaving a `mut`
+//!   source later written through. Copies the plan leaves out
+//!   (`let` to `let`, immutable parameters) are silent.
 //! - `sumu/architecture`: violations of `togi.rules` from the nearest
 //!   `package.json` (`denyImports` / `denyEffects`), reported as errors.
 //! - `sumu/no-unwrap`: `.unwrap()`, `.expect(...)` or `panic(...)` outside

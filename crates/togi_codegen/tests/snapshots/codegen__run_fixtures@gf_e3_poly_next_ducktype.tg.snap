@@ -8,7 +8,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/gf_e3_poly_next_ducktype.tg
 function apply(f, x, $h) {
   return f(x, $h);
 }
-const c = { ...apply((x) => ({ next: () => x }), 7) };
+const c = apply((x) => ({ next: () => x }), 7);
 console.log(c);
 //# sourceMappingURL=gf_e3_poly_next_ducktype.js.map
 

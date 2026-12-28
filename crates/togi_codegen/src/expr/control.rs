@@ -64,7 +64,10 @@ impl<'a> Emitter<'a> {
         let saved_use_ctx = self
           .pattern_use_ctx
           .replace(PatternUseCtx::Body(then_branch));
+        let saved_subject = self.copies.pattern_subject.take();
+        self.copies.pattern_subject = Some((self.pattern_subject_of(body, value), Some(value)));
         self.emit_pattern_bindings(body, map, pattern, &subject, &mut path, &mut then_sink);
+        self.copies.pattern_subject = saved_subject;
         self.pattern_use_ctx = saved_use_ctx;
         self.emit_block_contents(body, map, then_branch, &mut then_sink, ValueTarget::Discard);
         self.pop_scope();
@@ -190,7 +193,10 @@ impl<'a> Emitter<'a> {
         let saved_use_ctx = self
           .pattern_use_ctx
           .replace(PatternUseCtx::Body(then_branch));
+        let saved_subject = self.copies.pattern_subject.take();
+        self.copies.pattern_subject = Some((self.pattern_subject_of(body, value), Some(value)));
         self.emit_pattern_bindings(body, map, pattern, &subject, &mut path, &mut then_sink);
+        self.copies.pattern_subject = saved_subject;
         self.pattern_use_ctx = saved_use_ctx;
         self.emit_block_contents(body, map, then_branch, &mut then_sink, target.clone());
         self.pop_scope();

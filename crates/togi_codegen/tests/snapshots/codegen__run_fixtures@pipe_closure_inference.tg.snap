@@ -66,14 +66,10 @@ const items = [{
   price: 20
 }];
 console.log(JSON.stringify(items.map(($capture) => {
-  $capture = $capture != null ? { ...$capture } : $capture;
   const _t1 = $capture.price;
   return addTax(.2, _t1);
 })));
-console.log(JSON.stringify(items.map((item) => {
-  item = item != null ? { ...item } : item;
-  return addTax(.2, item.price);
-})));
+console.log(JSON.stringify(items.map((item) => addTax(.2, item.price))));
 //# sourceMappingURL=pipe_closure_inference.js.map
 
 ## Node

@@ -1,18 +1,21 @@
 //! The `sumu/pedantic-copy` rule (ADR-0006/0024): a warning at each
-//! aliasing copy site (`let ys = xs`) whose source binding is still
-//! used afterwards, where the copy is a real one — the source holds
-//! an `Array`/`Map`/`Set` or a record, the value shapes codegen
-//! clones on binding. Qualified references through a namespace
-//! import (`vals.Point`) resolve to the actual declaration in the
-//! target file: only that declaration's shape counts, never a
-//! same-name declaration in this file. No warning when the source
-//! is dead after the copy, and none for primitives or reference
-//! types (`JsArray` goes
-//! through the same code path with no clone). A one-field newtype
-//! struct (`struct UserId(Int)`) is not a copyable record shape:
-//! codegen excludes it (its runtime value is its payload, not an
-//! object), so a binding of a newtype type is no more copyable
-//! than a binding of the payload type.
+//! place the compiler actually copies along a written path —
+//! entering a `mut` binding that is later written through
+//! (`let mut ys = xs` followed by `ys.push(..)`), or leaving a
+//! `mut` source that is later written through (`let ys = xs`
+//! followed by `xs.push(..)`). Copies the plan leaves out —
+//! `let` to `let`, immutable parameters, a `mut` binding nothing
+//! writes through, a source no later write can reach — do not
+//! warn. Qualified references through a namespace import
+//! (`vals.Point`) resolve to the actual declaration in the target
+//! file: only that declaration's shape counts, never a same-name
+//! declaration in this file. No warning for primitives or
+//! reference types (`JsArray` goes through the same code path
+//! with no clone). A one-field newtype struct
+//! (`struct UserId(Int)`) is not a copyable record shape: its
+//! runtime value is its payload, not an object, so a binding of a
+//! newtype type is no more copyable than a binding of the payload
+//! type.
 //!
 //! Like the other rules here this is syntax-layer analysis (see the
 //! crate docs): a binding counts as copyable when its own
@@ -71,6 +74,7 @@ struct Decl {
   name_range: TextRange,
   scope: TextRange,
   copyable: bool,
+  mutable: bool,
 }
 
 /// Type knowledge for the file types are being judged in:
@@ -120,6 +124,10 @@ impl<'a> TypeContext<'a> {
   }
 }
 
+#[allow(
+  clippy::too_many_lines,
+  reason = "one pass over let statements with the plan-copy gate inline"
+)]
 pub fn check_pedantic_copies(
   db: &togi_db::Database,
   package: togi_db::Package,
@@ -145,10 +153,10 @@ pub fn check_pedantic_copies(
       name_range: raw.name_range,
       scope: raw.scope,
       copyable: raw.copyable || copyable,
+      mutable: raw.mutable,
     });
   }
   let decls = resolved;
-  let rebinding_ranges = rebinding_ranges(root);
 
   for node in root.descendants() {
     if node.kind() != TogiSyntaxKind::TOGI_LET_STATEMENT {
@@ -190,84 +198,82 @@ pub fn check_pedantic_copies(
       continue;
     }
     let copy_end = node.text_range_with_trivia().end();
-    let used_later = used_after_copy(
-      &state.references,
-      &decls,
-      &source,
-      source_decl,
-      copy_end,
-      &rebinding_ranges,
-    );
-    // A reference earlier in the same loop body is a later use on
-    // the next iteration, when the copy executes again.
-    let used_in_loop = used_in_enclosing_loop_body(
-      &node,
-      &decls,
-      &source,
-      source_decl,
-      source_range,
-      &rebinding_ranges,
-      &state.references,
-    );
-    if !used_later && !used_in_loop {
+    // The plan copies here only when a written path is involved:
+    // entering a `mut` target that is later written through, or
+    // leaving a `mut` source that is later written through. A
+    // later loop iteration counts as later (its writes textually
+    // follow or precede within the same loop body).
+    let target_mutable = pattern_is_mut(pattern.syntax());
+    let entering = target_mutable
+      && written_after(
+        &state.assignments,
+        &state.mutating_calls,
+        &decls,
+        &target.0,
+        None,
+        copy_end,
+      );
+    let leaving = source_decl.mutable
+      && written_after(
+        &state.assignments,
+        &state.mutating_calls,
+        &decls,
+        &source,
+        Some(source_decl),
+        copy_end,
+      );
+    if !entering && !leaving {
       continue;
     }
-    state.push(
-      LintDiagnostic::new(
-        PEDANTIC_COPY_CODE,
-        Severity::Warning,
+    let (what, why) = if entering {
+      (
+        format!("copying `{source}` into `{}`", target.0),
         format!(
-          "copying `{source}` into `{}` while `{source}` is still used afterwards",
-          target.0
+          "`{}` is written through after this copy, so the compiler copies the written \
+           paths of `{source}` into it here; restructure to avoid the copy (build \
+           `{source}` fresh for `{}` or copy after its last write)",
+          target.0, target.0
         ),
-        source_range,
       )
-      .with_hint(format!(
-        "`{source}` stays live after this copy, so the value is copied here; \
-         restructure to avoid the copy (mutate one binding, or copy after \
-         the last use of `{source}`)"
-      )),
+    } else {
+      (
+        format!("copying `{source}` into `{}`", target.0),
+        format!(
+          "`{source}` is written through after this copy, so the compiler copies the \
+           written paths of `{source}` here; restructure to avoid the copy \
+           (copy after the last write to `{source}`)"
+        ),
+      )
+    };
+    state.push(
+      LintDiagnostic::new(PEDANTIC_COPY_CODE, Severity::Warning, what, source_range).with_hint(why),
     );
   }
 }
 
-/// Bare rebinding (`xs = ...`) does not read the copied value, but
-/// a member/index assignment (`r.x = ...`) does, so only the
-/// former ranges are excluded from later-use references.
-fn rebinding_ranges(root: &TogiSyntaxNode) -> BTreeSet<TextRange> {
-  root
-    .descendants()
-    .filter_map(|node| {
-      if node.kind() != TogiSyntaxKind::TOGI_ASSIGNMENT_STATEMENT {
-        return None;
-      }
-      let assign = togi_syntax::TogiAssignmentStatement::cast(node)?;
-      let target = assign.target().ok()?;
-      bare_name_read(&unwrap_parenthesized(target.syntax())).map(|(_, range)| range)
-    })
-    .collect()
-}
-
-/// Whether `source` is referenced after the copy at `copy_end`
-/// within the source declaration's scope, ignoring bare
-/// rebinding writes and references a shadowing redeclaration
-/// (simple or pattern) has claimed for itself.
-fn used_after_copy(
-  references: &[(String, TextRange)],
+/// Whether `name` is written through (assigned along a path, or a
+/// mutating collection method on it) at or after `copy_end`,
+/// counting only writes belonging to `decl` when one is given (or
+/// any same-name declaration otherwise, for the copy's target,
+/// whose own declaration starts at the copy).
+fn written_after(
+  assignments: &[(String, TextRange)],
+  mutating_calls: &[(String, TextRange)],
   decls: &[Decl],
-  source: &str,
-  source_decl: &Decl,
+  name: &str,
+  decl: Option<&Decl>,
   copy_end: togi_syntax::TextSize,
-  rebinding: &BTreeSet<TextRange>,
 ) -> bool {
-  references.iter().any(|(name, range)| {
-    *name == source
-      && range.start() >= copy_end
-      && range.start() >= source_decl.scope.start()
-      && range.end() <= source_decl.scope.end()
-      && !rebinding.contains(range)
-      && !shadowed_before(decls, source, copy_end, *range)
-  })
+  let belongs = |range: &TextRange| {
+    decl.is_none_or(|decl| {
+      nearest_decl(decls, name, range.start(), None)
+        .is_some_and(|nearest| nearest.name_range == decl.name_range)
+    })
+  };
+  assignments
+    .iter()
+    .chain(mutating_calls)
+    .any(|(written, range)| written == name && range.start() >= copy_end && belongs(range))
 }
 
 /// A declaration before its copyability is resolved: the annotation
@@ -278,6 +284,7 @@ struct RawDecl {
   name_range: TextRange,
   scope: TextRange,
   copyable: bool,
+  mutable: bool,
   init_name: Option<(String, TextRange)>,
 }
 
@@ -317,6 +324,7 @@ fn collect_decls(root: &TogiSyntaxNode, ctx: &TypeContext<'_>) -> Vec<RawDecl> {
           name_range: range,
           scope,
           copyable,
+          mutable: pattern_is_mut(pattern.syntax()),
           init_name,
         });
       },
@@ -338,6 +346,7 @@ fn collect_decls(root: &TogiSyntaxNode, ctx: &TypeContext<'_>) -> Vec<RawDecl> {
           name_range: range,
           scope,
           copyable,
+          mutable: pattern_is_mut(pattern.syntax()),
           init_name: None,
         });
       },
@@ -371,6 +380,7 @@ fn collect_decls(root: &TogiSyntaxNode, ctx: &TypeContext<'_>) -> Vec<RawDecl> {
           name_range: range,
           scope: enclosing_scope_range(&node),
           copyable,
+          mutable: param.mut_token().is_some(),
           init_name: None,
         });
       },
@@ -878,6 +888,11 @@ fn resolve_togi_specifier(from_path: &str, specifier: &str) -> Option<String> {
   Some(segments.join("/"))
 }
 
+/// Whether an identifier pattern node was written `mut`.
+fn pattern_is_mut(pattern: &TogiSyntaxNode) -> bool {
+  TogiIdentifierPattern::cast(pattern.clone()).is_some_and(|id| id.mut_token().is_some())
+}
+
 fn simple_pattern_name(pattern: &TogiSyntaxNode) -> Option<(String, TextRange)> {
   if pattern.kind() != TogiSyntaxKind::TOGI_IDENTIFIER_PATTERN {
     return None;
@@ -907,7 +922,7 @@ fn is_one_field_newtype(decl: &TogiStructDeclaration) -> bool {
 /// names bind nothing referable, and a bare `PascalCase` name is a
 /// variant/constant reference rather than a binding (both as in
 /// the unused-binding rule's own pattern walk).
-fn pattern_binding_names(pattern: &TogiSyntaxNode) -> Vec<(String, TextRange)> {
+fn pattern_binding_names(pattern: &TogiSyntaxNode) -> Vec<(String, TextRange, bool)> {
   let mut bindings = Vec::new();
   for node in pattern.descendants() {
     if node.kind() != TogiSyntaxKind::TOGI_IDENTIFIER_PATTERN {
@@ -926,7 +941,7 @@ fn pattern_binding_names(pattern: &TogiSyntaxNode) -> Vec<(String, TextRange)> {
     if name.chars().next().is_some_and(char::is_uppercase) && !name.contains('_') {
       continue;
     }
-    bindings.push((name, range));
+    bindings.push((name, range, id.mut_token().is_some()));
   }
   bindings
 }
@@ -936,12 +951,13 @@ fn pattern_binding_names(pattern: &TogiSyntaxNode) -> Vec<(String, TextRange)> {
 /// own: it shadows an earlier same-name binding, and a copy of
 /// the element it binds is not provably a collection copy.
 fn push_pattern_bindings(decls: &mut Vec<RawDecl>, pattern: &TogiSyntaxNode, scope: TextRange) {
-  for (name, range) in pattern_binding_names(pattern) {
+  for (name, range, mutable) in pattern_binding_names(pattern) {
     decls.push(RawDecl {
       name,
       name_range: range,
       scope,
       copyable: false,
+      mutable,
       init_name: None,
     });
   }
@@ -1071,81 +1087,4 @@ fn nearest_copyable(
   exclude: Option<TextRange>,
 ) -> bool {
   nearest_decl(decls, name, pos, exclude).is_some_and(|decl| decl.copyable)
-}
-
-/// Whether the source is referenced anywhere in a loop
-/// enclosing the copy at `node` — in its body before the copy
-/// included, or in its condition/iterable expression — since
-/// that reference executes again on the iteration after each
-/// re-copy. The copy's own initializer read does not count,
-/// and a reference counts only when it still belongs to the
-/// source declaration (its nearest preceding declaration of the
-/// name, in scope, is the source — not a shadowing pattern bind).
-fn used_in_enclosing_loop_body(
-  node: &TogiSyntaxNode,
-  decls: &[Decl],
-  source: &str,
-  source_decl: &Decl,
-  source_range: TextRange,
-  rebinding_ranges: &BTreeSet<TextRange>,
-  references: &[(String, TextRange)],
-) -> bool {
-  let mut ranges = Vec::new();
-  for ancestor in node.ancestors() {
-    match ancestor.kind() {
-      TogiSyntaxKind::TOGI_FOR_STATEMENT => {
-        if let Some(stmt) = togi_syntax::TogiForStatement::cast(ancestor) {
-          if let Ok(iterable) = stmt.iterable() {
-            ranges.push(iterable.syntax().text_range_with_trivia());
-          }
-          if let Ok(body) = stmt.body() {
-            ranges.push(body.syntax().text_range_with_trivia());
-          }
-        }
-      },
-      TogiSyntaxKind::TOGI_WHILE_STATEMENT => {
-        if let Some(stmt) = togi_syntax::TogiWhileStatement::cast(ancestor) {
-          if let Ok(condition) = stmt.condition() {
-            ranges.push(condition.syntax().text_range_with_trivia());
-          }
-          if let Ok(body) = stmt.body() {
-            ranges.push(body.syntax().text_range_with_trivia());
-          }
-        }
-      },
-      _ => {},
-    }
-  }
-  if ranges.is_empty() {
-    return false;
-  }
-  references.iter().any(|(name, range)| {
-    *name == source
-      && *range != source_range
-      && ranges
-        .iter()
-        .any(|body| range.start() >= body.start() && range.end() <= body.end())
-      && range.start() >= source_decl.scope.start()
-      && range.end() <= source_decl.scope.end()
-      && !rebinding_ranges.contains(range)
-      && nearest_decl(decls, source, range.start(), None)
-        .is_some_and(|decl| decl.name_range == source_decl.name_range)
-  })
-}
-
-/// Whether a same-name redeclaration between the copy and `range`
-/// means the reference belongs to the shadow, not the source.
-fn shadowed_before(
-  decls: &[Decl],
-  name: &str,
-  after: togi_syntax::TextSize,
-  range: TextRange,
-) -> bool {
-  decls.iter().any(|decl| {
-    decl.name == name
-      && decl.name_range.start() > after
-      && decl.name_range.start() < range.start()
-      && decl.scope.start() <= range.start()
-      && range.end() <= decl.scope.end()
-  })
 }

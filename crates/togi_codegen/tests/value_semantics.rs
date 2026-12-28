@@ -797,9 +797,10 @@ fn deep_copy_nested_set_mut_param() {
 
 #[test]
 fn nested_map_set_deep_clone_emits_single_pass_iife_loops() {
-  // The nested Map/Set deep clones are single-pass IIFE loops: no
-  // `[...base].map(...)` spread-and-map composition and no pair
-  // arrays; map keys are inserted verbatim from `elem[0]`.
+  // ADR-0006 plan: a `mut` Map parameter copies shallowly on entry
+  // (`new Map(m)`); values read out of it (`m.get('k')`) copy only
+  // where they enter a `mut` root along its written shape. No
+  // spread-and-map composition and no pair arrays are emitted.
   let source = "fn smash_map(mut m: Map<String, Array<Int>>) -> Int {\n  let mut v = m.get('k').unwrapOr([])\n  v[0]\n}\nfn smash_set(mut xs: Array<Set<Int>>) -> Int {\n  let mut out = 0\n  for s in xs {\n    out = s.size\n  }\n  out\n}\nlet mut m: Map<String, Array<Int>> = Map::new()\nlet _ = m.set('k', [1, 2])\nlet mut s: Set<Int> = Set::new()\nlet _ = s.add(1)\nconsole.log(smash_map(m))\nconsole.log(smash_set([s]))\n";
   let diags = diagnostics(source);
   assert!(
@@ -826,17 +827,10 @@ fn nested_map_set_deep_clone_emits_single_pass_iife_loops() {
     "nested Map clone must not build pair arrays:\n{code}"
   );
   assert!(
-    code.contains("for (const _togi_dc_elem of _togi_dc_src)"),
-    "expected single-pass IIFE loop:\n{code}"
+    code.contains("new Map(m)"),
+    "a mut Map parameter copies shallowly on entry:\n{code}"
   );
-  assert!(
-    code.contains("new Map()") && code.contains("new Set()"),
-    "expected fresh collection construction in the loop:\n{code}"
-  );
-  assert!(
-    code.contains(".set(_togi_dc_elem[0],"),
-    "map keys must be inserted verbatim:\n{code}"
-  );
+  assert_eq!(compile_and_run("nested-map-set-plan", source), "1\n1\n");
 }
 
 #[test]

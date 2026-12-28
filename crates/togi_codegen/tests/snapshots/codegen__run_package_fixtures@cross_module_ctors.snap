@@ -29,8 +29,8 @@ const positional = {
 };
 console.log(JSON.stringify([
   s,
-  { ...named },
-  { ...positional }
+  named,
+  positional
 ]));
 console.log(JSON.stringify('Empty'));
 console.log(JSON.stringify('Empty'));

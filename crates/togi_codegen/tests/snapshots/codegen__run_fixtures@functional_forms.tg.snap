@@ -27,21 +27,9 @@ const items = [{
   kind: 'other',
   price: 7
 }];
-console.log(items.map(($capture) => {
-  $capture = $capture != null ? { ...$capture } : $capture;
-  return $capture.name;
-}));
-console.log(items.filter(($capture) => {
-  $capture = $capture != null ? { ...$capture } : $capture;
-  return $capture.kind === 'summary';
-}).map(($capture) => {
-  $capture = $capture != null ? { ...$capture } : $capture;
-  return $capture.name;
-}));
-console.log(items.map(($capture) => {
-  $capture = $capture != null ? { ...$capture } : $capture;
-  return $capture.price * 2;
-}));
+console.log(items.map(($capture) => $capture.name));
+console.log(items.filter(($capture) => $capture.kind === 'summary').map(($capture) => $capture.name));
+console.log(items.map(($capture) => $capture.price * 2));
 console.log([
   1,
   2,

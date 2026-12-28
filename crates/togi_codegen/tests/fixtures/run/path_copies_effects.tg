@@ -1,0 +1,75 @@
+effect Ask { ctl ask() -> Int }
+effect Get { fn get2() -> Array<Array<Int>> }
+struct P { n: Int, xs: Array<Int> }
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+fn wait(x: Int) -> Int with Async + Js = delayed(x).await
+fn c1(p: P) -> Bool with Ask { let mut q = p
+ let old = q
+ q.xs.push(ask())
+ let mid = q
+ q.xs.push(ask())
+ p.xs.length == 1 && old.xs.length == 1 && mid.xs.length == 2 && q.xs.length == 3 }
+fn c2(xs: Array<Array<Int>>) -> Bool with Ask { let mut ys = xs.map(x => { let k = ask()
+  x })
+ ys[0].push(1)
+ let mut zs = xs.filter(x => ask() > 0)
+ zs[0].push(1)
+ xs[0].length == 1 && ys[0].length == 2 }
+fn a1(p: P) -> Bool with Async + Js { let mut q = p
+ let snap = q
+ q.xs.push(wait(2).await)
+ let g = () => q.xs
+ let h = g()
+ q.xs.push(wait(3).await)
+ p.xs.length == 1 && snap.xs.length == 1 && h.length == 2 && q.xs.length == 3 }
+fn a2(xs: Array<Array<Int>>) -> Bool with Async + Js { let mut ys = xs.map(x => { let k = wait(1).await
+  x }).await
+ ys[0][0] = 9
+ let mut hist = []
+ let mut row = [0]
+ for i in 0..3 { row[0] = wait(i).await
+  hist.push(row) }
+ xs[0][0] == 1 && hist[0][0] == 0 && hist[2][0] == 2 }
+fn resumeV() -> Bool { let mut acc = [1]
+ let r = handle askArr() { ask() => resume(1) }
+ let mut r2 = r
+ r2[0].push(5)
+ acc.push(1)
+ r[0].length == 1 }
+fn askArr() -> Array<Array<Int>> with Ask { let mut o = [[ask()]]
+ let k = o
+ o.push([ask()])
+ k }
+fn clause(xs: Array<Array<Int>>) -> Bool { let r = handle useGet() { get2() => xs }
+ xs[0].length == 1 && r == 2 }
+fn useGet() -> Int with Get { let mut g = get2()
+ g[0].push(2)
+ g[0].length }
+fn poly<e>(xs: Array<Array<Int>>, f: fn(Array<Int>) -> Array<Int> with e) -> Array<Array<Int>> with e { let mut o = [f(xs[0])]
+ o[0].push(7)
+ o }
+fn bump(x: Array<Int>) -> Array<Int> with Ask { let k = ask()
+ x }
+fn bumpA(x: Array<Int>) -> Array<Int> with Async + Js { let k = wait(1).await
+ x }
+fn pl(xs: Array<Array<Int>>) -> Bool with Ask { let a = poly(xs, x => x)
+ let b = poly(xs, bump)
+ xs[0].length == 1 && a[0].length == 2 && b[0].length == 2 }
+fn plA(xs: Array<Array<Int>>) -> Bool with Async + Js { let a = poly(xs, bumpA).await
+ xs[0].length == 1 && a[0].length == 2 }
+fn exits(xs: Array<Array<Int>>) -> Array<Array<Int>> { let mut o = xs
+ let v = handle ask1() { ask() => { return o } }
+ o[0].push(v)
+ o }
+fn ask1() -> Int with Ask = ask()
+fn lateExit(xs: Array<Array<Int>>) -> Bool { let mut e = exits(xs)
+ e[0].push(4)
+ xs[0].length == 1 }
+let mut top = [[1]]
+let keep = top
+top[0].push(2)
+for i in 0..2 { top.push([i]) }
+let keep2 = top
+top[0][0] = 42
+console.log(handle c1(P { n: 0, xs: [1] }) { ask() => resume(3) }, handle c2([[1], [2]]) { ask() => resume(3) }, a1(P { n: 0, xs: [1] }).await, a2([[1]]).await, resumeV(), clause([[1]]))
+console.log(handle pl([[1]]) { ask() => resume(3) }, plA([[1]]).await, lateExit([[1]]), keep[0].length == 1, keep2[0][0] == 1 && keep2[0].length == 2)

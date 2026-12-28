@@ -152,6 +152,10 @@ impl<'a> Emitter<'a> {
       self.push_scope();
       let mut path = Vec::new();
       let saved_arm_body = self.pattern_use_ctx.replace(PatternUseCtx::Body(arm.body));
+      let saved_subject = self.copies.pattern_subject.take();
+      if let Some((kind, sid)) = &ctx.subject_root {
+        self.copies.pattern_subject = Some((kind.clone(), Some(*sid)));
+      }
       self.emit_pattern_bindings(
         body,
         map,
@@ -160,6 +164,7 @@ impl<'a> Emitter<'a> {
         &mut path,
         &mut case_sink,
       );
+      self.copies.pattern_subject = saved_subject;
       self.pattern_use_ctx = saved_arm_body;
       self.emit_arm_body(arm.body, ctx.target.clone(), body, map, &mut case_sink);
       self.pop_scope();
@@ -409,6 +414,10 @@ impl<'a> Emitter<'a> {
     self.push_scope();
     let mut path = Vec::new();
     let saved_arm_body = self.pattern_use_ctx.replace(PatternUseCtx::Body(arm.body));
+    let saved_subject = self.copies.pattern_subject.take();
+    if let Some((kind, sid)) = &ctx.subject_root {
+      self.copies.pattern_subject = Some((kind.clone(), Some(*sid)));
+    }
     self.emit_pattern_bindings(
       body,
       map,
@@ -417,6 +426,7 @@ impl<'a> Emitter<'a> {
       &mut path,
       &mut then_sink,
     );
+    self.copies.pattern_subject = saved_subject;
     self.pattern_use_ctx = saved_arm_body;
     self.emit_arm_body(arm.body, target, body, map, &mut then_sink);
     self.pop_scope();
@@ -477,6 +487,10 @@ impl<'a> Emitter<'a> {
       self.push_scope();
       let mut path = Vec::new();
       let saved_arm_body = self.pattern_use_ctx.replace(PatternUseCtx::Body(arm.body));
+      let saved_subject = self.copies.pattern_subject.take();
+      if let Some((kind, sid)) = &ctx.subject_root {
+        self.copies.pattern_subject = Some((kind.clone(), Some(*sid)));
+      }
       self.emit_pattern_bindings(
         body,
         map,
@@ -485,6 +499,7 @@ impl<'a> Emitter<'a> {
         &mut path,
         &mut arm_sink,
       );
+      self.copies.pattern_subject = saved_subject;
       self.pattern_use_ctx = saved_arm_body;
       if let Some(guard) = arm.guard {
         let guard_expr = self.lower_expr(body, map, guard, &mut arm_sink);

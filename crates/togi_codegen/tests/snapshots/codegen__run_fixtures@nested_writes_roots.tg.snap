@@ -9,13 +9,9 @@ function show(label, ok) {
   return console.log(label, ok);
 }
 function letAlias(d) {
-  d = d != null ? {
-    ...d,
-    items: [...d.items]
-  } : d;
   let c = {
     ...d,
-    items: [...d.items]
+    items: d.items.slice()
   };
   c.items.push(1);
   c.items[0] = 9;
@@ -24,7 +20,7 @@ function letAlias(d) {
 function param(c) {
   c = c != null ? {
     ...c,
-    items: [...c.items]
+    items: c.items.slice()
   } : c;
   c.items.push(1);
   return c.items.length;
@@ -36,27 +32,32 @@ function back() {
   };
   const snap = {
     ...c,
-    items: [...c.items]
+    items: c.items.slice()
   };
   c.items.push(2);
   return snap.items.length === 1;
 }
 function elem() {
   let ys = [[1], [2]];
-  const row = [...ys[0]];
+  const row = ((_togi_cp) => _togi_cp.slice())(ys[0]);
   ys[0].push(9);
   return row.length === 1 && ys[0].length === 2;
 }
 function elemIn() {
   const row = [1];
-  let ys = [[...row]];
+  let ys = ((_togi_cp) => {
+    for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
+      _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].slice();
+    }
+    return _togi_cp;
+  })([row]);
   ys[0].push(9);
   return row.length === 1;
 }
 function pushed() {
   const row = [1];
   let ys = [];
-  ys.push([...row]);
+  ys.push(row.slice());
   ys[0].push(9);
   return row.length === 1;
 }
@@ -66,14 +67,14 @@ function assignedField() {
     items: [],
     n: 0
   };
-  c.items = [...row];
+  c.items = row.slice();
   c.items.push(2);
   return row.length === 1;
 }
 function assignedIndex() {
   const row = [1];
   let ys = [[0]];
-  ys[0] = [...row];
+  ys[0] = row.slice();
   ys[0].push(2);
   return row.length === 1;
 }
@@ -82,39 +83,18 @@ function readField() {
     items: [1],
     n: 0
   };
-  const old = [...c.items];
+  const old = c.items.slice();
   c.items.push(2);
   return old.length === 1;
 }
 function deep(d) {
-  d = d != null ? {
-    ...d,
-    carts: d.carts.map((_togi_dc) => ({
-      ..._togi_dc,
-      items: [..._togi_dc.items]
-    })),
-    by: ((_togi_dc_src) => {
-      const _togi_dc_out = new Map();
-      for (const _togi_dc_elem of _togi_dc_src) {
-        _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-      }
-      return _togi_dc_out;
-    })(d.by),
-    tags: new Set(d.tags)
-  } : d;
   let e = {
     ...d,
-    carts: d.carts.map((_togi_dc) => ({
-      ..._togi_dc,
-      items: [..._togi_dc.items]
+    by: new Map(d.by),
+    carts: d.carts.map((_togi_cp) => ({
+      ..._togi_cp,
+      items: _togi_cp.items.slice()
     })),
-    by: ((_togi_dc_src) => {
-      const _togi_dc_out = new Map();
-      for (const _togi_dc_elem of _togi_dc_src) {
-        _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-      }
-      return _togi_dc_out;
-    })(d.by),
     tags: new Set(d.tags)
   };
   e.carts[0].items.push(5);
@@ -131,7 +111,7 @@ function forMut(xs) {
   for (let x of xs) {
     x = x != null ? {
       ...x,
-      items: [...x.items]
+      items: x.items.slice()
     } : x;
     x.items.push(1);
     x.n += 1;
@@ -145,7 +125,7 @@ function patMut(o) {
     const _t1 = _t0;
     let c = _t1 != null ? {
       ..._t1,
-      items: [..._t1.items]
+      items: _t1.items.slice()
     } : _t1;
     c.items.push(3);
     return c.items.length;
@@ -158,7 +138,7 @@ function matchMut(o) {
     const _t2 = o;
     let c = _t2 != null ? {
       ..._t2,
-      items: [..._t2.items]
+      items: _t2.items.slice()
     } : _t2;
     c.items.push(3);
     return c.items.length;
@@ -167,19 +147,13 @@ function matchMut(o) {
   }
 }
 function getSet(m) {
-  let m2 = ((_togi_dc_src) => {
-    const _togi_dc_out = new Map();
-    for (const _togi_dc_elem of _togi_dc_src) {
-      _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-    }
-    return _togi_dc_out;
-  })(m);
+  let m2 = new Map(m);
   const _t3 = m2.get('k');
   if (_t3 !== undefined) {
     const _t4 = _t3;
-    let v = _t4 != null ? [..._t4] : _t4;
+    let v = _t4 != null ? _t4.slice() : _t4;
     v.push(1);
-    m2.set('k', v);
+    m2.set('k', v.slice());
   }
   let _t5;
   const _t6 = m2.get('k');
@@ -188,23 +162,19 @@ function getSet(m) {
   return _t5.length;
 }
 function destr(c) {
-  c = c != null ? {
-    ...c,
-    items: [...c.items]
-  } : c;
   const _t8 = c.items;
-  let items = _t8 != null ? [..._t8] : _t8;
+  let items = _t8 != null ? _t8.slice() : _t8;
   const n = c.n;
   items.push(1);
   return items.length;
 }
 function pdestr({ items }) {
-  items = items != null ? [...items] : items;
+  items = items != null ? items.slice() : items;
   items.push(1);
   return items.length;
 }
 function tup(t) {
-  let u = [[...t[0]], t[1]];
+  let u = [t[0].slice(), t[1]];
   u[0].push(1);
   return u[0].length;
 }
@@ -212,14 +182,8 @@ const c0 = {
   items: [1],
   n: 0
 };
-show('let alias', letAlias({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1 && c0.items[0] === 1);
-show('param', param({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1);
+show('let alias', letAlias(c0) === 2 && c0.items.length === 1 && c0.items[0] === 1);
+show('param', param(c0) === 2 && c0.items.length === 1);
 show('back', back());
 show('elem', elem());
 show('elemIn', elemIn());
@@ -228,60 +192,19 @@ show('assignedField', assignedField());
 show('assignedIndex', assignedIndex());
 show('readField', readField());
 const d0 = {
-  carts: [{
-    ...c0,
-    items: [...c0.items]
-  }],
+  carts: [c0],
   by: new Map(),
   tags: new Set()
 };
-show('deep', deep({
-  ...d0,
-  carts: d0.carts.map((_togi_dc) => ({
-    ..._togi_dc,
-    items: [..._togi_dc.items]
-  })),
-  by: ((_togi_dc_src) => {
-    const _togi_dc_out = new Map();
-    for (const _togi_dc_elem of _togi_dc_src) {
-      _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-    }
-    return _togi_dc_out;
-  })(d0.by),
-  tags: new Set(d0.tags)
-}) === 2 && d0.carts.length === 1 && d0.carts[0].items.length === 1 && d0.by.size === 0 && d0.tags.size === 0);
-const cs = [{
-  ...c0,
-  items: [...c0.items]
-}];
-show('for', forMut(cs.map((_togi_dc) => ({
-  ..._togi_dc,
-  items: [..._togi_dc.items]
-}))) === 2 && cs[0].items.length === 1 && cs[0].n === 0);
-show('pat', patMut({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1);
-show('match', matchMut({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1);
+show('deep', deep(d0) === 2 && d0.carts.length === 1 && d0.carts[0].items.length === 1 && d0.by.size === 0 && d0.tags.size === 0);
+const cs = [c0];
+show('for', forMut(cs) === 2 && cs[0].items.length === 1 && cs[0].n === 0);
+show('pat', patMut(c0) === 2 && c0.items.length === 1);
+show('match', matchMut(c0) === 2 && c0.items.length === 1);
 let m0 = new Map();
 m0.set('k', [1]);
-const ms = ((_togi_dc_src) => {
-  const _togi_dc_out = new Map();
-  for (const _togi_dc_elem of _togi_dc_src) {
-    _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-  }
-  return _togi_dc_out;
-})(m0);
-const _t12 = getSet(((_togi_dc_src) => {
-  const _togi_dc_out = new Map();
-  for (const _togi_dc_elem of _togi_dc_src) {
-    _togi_dc_out.set(_togi_dc_elem[0], [..._togi_dc_elem[1]]);
-  }
-  return _togi_dc_out;
-})(m0)) === 2;
+const ms = m0;
+const _t12 = getSet(m0) === 2;
 let _t13;
 if (_t12) {
   let _t9;
@@ -293,33 +216,21 @@ if (_t12) {
   _t13 = _t12;
 }
 show('getSet', _t13);
-show('destr', destr({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1);
+show('destr', destr(c0) === 2 && c0.items.length === 1);
 const rec = { items: [1] };
-show('pdestr', pdestr({
-  ...rec,
-  items: [...rec.items]
-}) === 2 && rec.items.length === 1);
+show('pdestr', pdestr(rec) === 2 && rec.items.length === 1);
 const tp = [[1], 2];
-show('tup', tup([[...tp[0]], tp[1]]) === 2 && tp[0].length === 1);
+show('tup', tup(tp) === 2 && tp[0].length === 1);
 const f = (c) => {
   c = c != null ? {
     ...c,
-    items: [...c.items]
+    items: c.items.slice()
   } : c;
   c.items.push(1);
   return c.items.length;
 };
-show('closure', f({
-  ...c0,
-  items: [...c0.items]
-}) === 2 && c0.items.length === 1);
-const opt = {
-  ...c0,
-  items: [...c0.items]
-};
+show('closure', f(c0) === 2 && c0.items.length === 1);
+const opt = c0;
 let _t14;
 let _t16;
 const _t17 = opt;
@@ -329,7 +240,7 @@ if (_t17 == null) {
   const _t18 = _t17;
   let _t19 = _t18 != null ? {
     ..._t18,
-    items: [..._t18.items]
+    items: _t18.items.slice()
   } : _t18;
   _t19.items.push(1);
   _t16 = _t19.items.length;

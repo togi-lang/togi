@@ -70,7 +70,7 @@ function heading(opt) {
 console.log(heading({ text: 'Ada' }));
 console.log(heading(undefined));
 function drain(stack) {
-  let items = [...stack];
+  let items = stack.slice();
   let count = 0;
   let _t4;
   for (;;) {

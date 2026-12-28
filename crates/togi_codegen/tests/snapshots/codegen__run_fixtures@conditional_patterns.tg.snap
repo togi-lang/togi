@@ -6,7 +6,6 @@ input_file: crates/togi_codegen/tests/fixtures/run/conditional_patterns.tg
 ## JavaScript
 
 function kindOf(shape) {
-  shape = shape != null ? { ...shape } : shape;
   const _t0 = shape;
   if (_t0 != null) {
     const kind = _t0.kind;
@@ -24,7 +23,6 @@ function zeroOr(x) {
   }
 }
 function heading(user) {
-  user = user != null ? { ...user } : user;
   if (!(user != null)) {
     return 'anon';
   }

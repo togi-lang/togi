@@ -1,0 +1,202 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "// ADR-0006 path copies (issue 03): every line prints `true`.\n\nstruct Cart { items: Array<Int>, n: Int }\nstruct Holder { a: Array<Int>, b: Array<Int> }\nfn check(label: String, got: Bool) -> () with Js { console.log(label, got) }\n\nfn id<T>(x: T) -> T = x\n\nfn wrap(p: Cart) -> Cart = Cart { items: p.items, n: 0 }\n\nfn closureField() -> Bool {\n  let mut x = Cart { items: [1], n: 0 }\n  let get = () => x.items\n  let taken = get()\n  x.items.push(2)\n  taken.length == 1 && x.items.length == 2\n}\n\nfn fieldBothSides() -> Bool {\n  let mut x = Holder { a: [1], b: [2] }\n  x.a = x.b\n  x.a.push(3)\n  x.b.length == 1 && x.a.length == 2\n}\n\nfn swapWritten() -> Bool {\n  let mut xs = [[1], [2]]\n  let old = xs[0]\n  xs[0] = xs[1]\n  xs[1] = old\n  xs[0].push(9)\n  old.length == 1 && xs[1].length == 1 && xs[0].length == 2\n}\n\nfn fillWritten() -> Bool {\n  let row = [1]\n  let mut ys = [[0], [0]]\n  ys.fill(row)\n  ys[0].push(2)\n  row.length == 1 && ys[1].length == 1\n}\n\nfn loopMutParam(mut ps: Array<Cart>) -> Array<Cart> {\n  for i in 0..ps.length {\n    ps[i].n += 1\n  }\n  ps\n}\n\nfn loopWritten() -> Bool {\n  let ps = [Cart { items: [1], n: 0 }]\n  let out = loopMutParam(ps)\n  ps[0].n == 0 && out[0].n == 1\n}\n\nfn wrapWritten() -> Bool {\n  let p = Cart { items: [1], n: 7 }\n  let r = wrap(p)\n  let mut w = r\n  w.items.push(2)\n  p.items.length == 1 && w.items.length == 2\n}\n\nfn mapGetIntoMut() -> Bool {\n  let mut m: Map<String, Array<Int>> = Map::new()\n  m.set('k', [1])\n  let mut v = m.get('k').unwrapOr([])\n  v.push(2)\n  let again = m.get('k').unwrapOr([])\n  again.length == 1 && v.length == 2\n}\n\nfn refIntoMut() -> Bool {\n  let r = Ref::new([1])\n  let mut v = r.get()\n  v.push(2)\n  r.get().length == 1 && v.length == 2\n}\n\nfn returnedClosure() -> Bool {\n  let mut x = [1]\n  let get = () => x\n  let taken = get()\n  x.push(2)\n  taken.length == 1 && x.length == 2\n}\n\nfn idWritten() -> Bool {\n  let mut xs = [1]\n  let ys = id(xs)\n  xs.push(2)\n  ys.length == 1\n}\n\nlet mut moduleLevel = [[1]]\nlet moduleOld = moduleLevel[0]\nmoduleLevel[0].push(2)\n\nfn deepIndex() -> Bool {\n  let row = [1]\n  let mut u = [[0]]\n  u.push(row)\n  u[1][0] = 9\n  row[0] == 1\n}\n\nfn sliceWritten() -> Bool {\n  let t = [[1], [2]]\n  let mut u = t.slice()\n  u[0].push(9)\n  t[0].length == 1 && u[0].length == 2\n}\n\nfn tick() -> Int with Async = 0\n\nfn awaitBetween() -> Bool with Async + Js {\n  let mut c = Cart { items: [1], n: 0 }\n  let n = c.n\n  let p = tick().await\n  c.items.push(2)\n  c.n = n + 1\n  c.items.length == 2 && p == 0\n}\n\nfn main() with Async + Js {\n  check('closure-field', closureField())\n  check('field-both-sides', fieldBothSides())\n  check('swap-written', swapWritten())\n  check('fill-written', fillWritten())\n  check('loop-written', loopWritten())\n  check('wrap-written', wrapWritten())\n  check('map-get-into-mut', mapGetIntoMut())\n  check('ref-into-mut', refIntoMut())\n  check('returned-closure', returnedClosure())\n  check('id-written', idWritten())\n  check('module-level', moduleOld.length == 1 && moduleLevel[0].length == 2)\n  check('deep-index', deepIndex())\n  check('slice-written', sliceWritten())\n  check('await-between', awaitBetween().await)\n}\n\nmain().await\n"
+input_file: crates/togi_codegen/tests/fixtures/run/path_copies.tg
+---
+## JavaScript
+
+function check(label, got) {
+  return console.log(label, got);
+}
+function id(x) {
+  return x;
+}
+function wrap(p) {
+  return {
+    items: p.items,
+    n: 0
+  };
+}
+function closureField() {
+  let x = {
+    items: [1],
+    n: 0
+  };
+  const get = () => x.items;
+  const taken = ((_togi_cp) => _togi_cp.slice())(get());
+  x.items.push(2);
+  return taken.length === 1 && x.items.length === 2;
+}
+function fieldBothSides() {
+  let x = {
+    a: [1],
+    b: [2]
+  };
+  x.a = x.b.slice();
+  x.a.push(3);
+  return x.b.length === 1 && x.a.length === 2;
+}
+function swapWritten() {
+  let xs = [[1], [2]];
+  const old = ((_togi_cp) => _togi_cp.slice())(xs[0]);
+  xs[0] = ((_togi_cp) => _togi_cp.slice())(((_togi_cp) => _togi_cp.slice())(xs[1]));
+  xs[1] = old.slice();
+  xs[0].push(9);
+  return old.length === 1 && xs[1].length === 1 && xs[0].length === 2;
+}
+function fillWritten() {
+  const row = [1];
+  let ys = [[0], [0]];
+  ((_togi_cp) => {
+    for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
+      _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].slice();
+    }
+    return _togi_cp;
+  })(ys.fill(row));
+  ys[0].push(2);
+  return row.length === 1 && ys[1].length === 1;
+}
+function loopMutParam(ps) {
+  ps = ps != null ? ps.map((_togi_cp) => ({ ..._togi_cp })) : ps;
+  const _t1 = ps.length;
+  for (let _t0 = 0; _t0 < _t1; _t0++) {
+    const i = _t0;
+    ps[i].n += 1;
+  }
+  return ps;
+}
+function loopWritten() {
+  const ps = [{
+    items: [1],
+    n: 0
+  }];
+  const out = loopMutParam(ps);
+  return ps[0].n === 0 && out[0].n === 1;
+}
+function wrapWritten() {
+  const p = {
+    items: [1],
+    n: 7
+  };
+  const r = wrap(p);
+  let w = {
+    ...r,
+    items: r.items.slice()
+  };
+  w.items.push(2);
+  return p.items.length === 1 && w.items.length === 2;
+}
+function mapGetIntoMut() {
+  let m = new Map();
+  m.set('k', [1]);
+  let _t2;
+  const _t3 = m.get('k');
+  const _t4 = [];
+  _t2 = _t3 == null ? _t4 : _t3;
+  let v = _t2.slice();
+  v.push(2);
+  let _t5;
+  const _t6 = m.get('k');
+  const _t7 = [];
+  _t5 = _t6 == null ? _t7 : _t6;
+  const again = _t5;
+  return again.length === 1 && v.length === 2;
+}
+function refIntoMut() {
+  const r = { value: [1] };
+  let v = r.value.slice();
+  v.push(2);
+  return r.value.length === 1 && v.length === 2;
+}
+function returnedClosure() {
+  let x = [1];
+  const get = () => x;
+  const taken = ((_togi_cp) => _togi_cp.slice())(get());
+  x.push(2);
+  return taken.length === 1 && x.length === 2;
+}
+function idWritten() {
+  let xs = [1];
+  const ys = ((_togi_cp) => _togi_cp.slice())(id(xs));
+  xs.push(2);
+  return ys.length === 1;
+}
+let moduleLevel = [[1]];
+const moduleOld = ((_togi_cp) => _togi_cp.slice())(moduleLevel[0]);
+moduleLevel[0].push(2);
+function deepIndex() {
+  const row = [1];
+  let u = [[0]];
+  u.push(row.slice());
+  u[1][0] = 9;
+  return row[0] === 1;
+}
+function sliceWritten() {
+  const t = [[1], [2]];
+  let u = ((_togi_cp) => {
+    for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
+      _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].slice();
+    }
+    return _togi_cp;
+  })(t.slice());
+  u[0].push(9);
+  return t[0].length === 1 && u[0].length === 2;
+}
+function tick() {
+  return 0;
+}
+async function awaitBetween() {
+  let c = {
+    items: [1],
+    n: 0
+  };
+  const n = c.n;
+  const p = await tick();
+  c.items.push(2);
+  c.n = n + 1;
+  return c.items.length === 2 && p === 0;
+}
+async function main() {
+  check('closure-field', closureField());
+  check('field-both-sides', fieldBothSides());
+  check('swap-written', swapWritten());
+  check('fill-written', fillWritten());
+  check('loop-written', loopWritten());
+  check('wrap-written', wrapWritten());
+  check('map-get-into-mut', mapGetIntoMut());
+  check('ref-into-mut', refIntoMut());
+  check('returned-closure', returnedClosure());
+  check('id-written', idWritten());
+  check('module-level', moduleOld.length === 1 && moduleLevel[0].length === 2);
+  check('deep-index', deepIndex());
+  check('slice-written', sliceWritten());
+  return check('await-between', await awaitBetween());
+}
+await main();
+//# sourceMappingURL=path_copies.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+closure-field true
+field-both-sides true
+swap-written true
+fill-written true
+loop-written true
+wrap-written true
+map-get-into-mut true
+ref-into-mut true
+returned-closure true
+id-written true
+module-level true
+deep-index true
+slice-written true
+await-between true
+```
+
+stderr:
+```
+```

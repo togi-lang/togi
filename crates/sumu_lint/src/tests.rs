@@ -1126,14 +1126,28 @@ fn pedantic_copy_silent_when_source_dead_after_copy() {
 
 #[test]
 fn pedantic_copy_warns_for_annotated_map_param_and_record_literal() {
+  // An immutable parameter copied into an immutable binding needs
+  // no copy (ADR-0006: never for `let` to `let` or immutable
+  // parameters), so it must not warn; entering a `mut` binding
+  // that is written through, and leaving a `mut` source written
+  // through afterwards, do.
   let from_param =
     "fn f(counts: Map<String, Int>) -> Int {\n  let copy = counts\n  copy.size + counts.size\n}\n";
-  assert_eq!(pedantic_copy_diags(from_param).len(), 1, "{from_param}");
+  assert!(
+    pedantic_copy_diags(from_param).is_empty(),
+    "immutable param to let copies nothing: {from_param}"
+  );
   let from_record = "fn f() -> Int {\n  let mut r = { x: 1 }\n  let s = r\n  r.x = 2\n  s.x\n}\n";
   assert_eq!(pedantic_copy_diags(from_record).len(), 1, "{from_record}");
   let from_struct = "struct Point { x: Int }\n\
                      fn f(p: Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n";
-  assert_eq!(pedantic_copy_diags(from_struct).len(), 1, "{from_struct}");
+  assert!(
+    pedantic_copy_diags(from_struct).is_empty(),
+    "immutable struct param to let copies nothing: {from_struct}"
+  );
+  let into_mut =
+    "fn f(p: Array<Int>) -> Int {\n  let mut q = p\n  q.push(1)\n  p.length + q.length\n}\n";
+  assert_eq!(pedantic_copy_diags(into_mut).len(), 1, "{into_mut}");
 }
 
 #[test]
@@ -1167,9 +1181,10 @@ fn pedantic_copy_ignores_one_field_newtypes() {
     pedantic_copy_diags(via_alias).is_empty(),
     "alias to a newtype must not warn: {via_alias}"
   );
-  // A single *named* field is a plain-object record and still warns.
+  // A single *named* field is a plain-object record: entering a
+  // `mut` binding written through afterwards still warns.
   let named = "struct Point { x: Int }\n\
-               fn f(p: Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n";
+               fn f(p: Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n";
   assert_eq!(pedantic_copy_diags(named).len(), 1, "{named}");
 }
 
@@ -1189,11 +1204,11 @@ fn pedantic_copy_ignores_later_use_of_a_pattern_shadow() {
   );
   // A use of the original before the pattern shadow still warns.
   let alive = "fn f() -> Int {\n\
-               \x20 let xs = [1, 2]\n\
+               \x20 let mut xs = [1, 2]\n\
                \x20 let ys = xs\n\
-               \x20 let n = xs.length + ys.length\n\
+               \x20 xs.push(3)\n\
                \x20 let [xs] = ys\n\
-               \x20 n + xs\n\
+               \x20 xs + ys.length\n\
                }\n";
   assert_eq!(pedantic_copy_diags(alive).len(), 1, "{alive}");
 }
@@ -1206,7 +1221,8 @@ fn pedantic_copy_warns_when_source_used_earlier_in_loop_body() {
                   \x20 let mut total = 0\n\
                   \x20 for _ in 0..n {\n\
                   \x20   total += xs.length\n\
-                  \x20   let ys = xs\n\
+                  \x20   let mut ys = xs\n\
+                  \x20   ys.push(total)\n\
                   \x20   total += ys.length\n\
                   \x20 }\n\
                   \x20 total\n\
@@ -1216,7 +1232,8 @@ fn pedantic_copy_warns_when_source_used_earlier_in_loop_body() {
                     \x20 let mut total = 0\n\
                     \x20 while total < n {\n\
                     \x20   total += xs.length\n\
-                    \x20   let ys = xs\n\
+                    \x20   let mut ys = xs\n\
+                    \x20   ys.push(total)\n\
                     \x20   total += ys.length\n\
                     \x20 }\n\
                     \x20 total\n\
@@ -1289,9 +1306,10 @@ fn pedantic_copy_ignores_later_use_of_match_and_let_pattern_bindings() {
     "while-let shadow must not warn: {while_let}"
   );
   // A use of the original before the pattern shadow still warns.
-  let alive = "fn f(xs: Array<Int>, opt: Option<Array<Int>>) -> Int {\n\
+  let alive = "fn f(mut xs: Array<Int>, opt: Option<Array<Int>>) -> Int {\n\
                \x20 let ys = xs\n\
                \x20 let n = xs.length\n\
+               \x20 xs.push(3)\n\
                \x20 match opt {\n\
                \x20   Some(xs) => n + xs.length + ys.length,\n\
                \x20   None => n,\n\
@@ -1308,7 +1326,8 @@ fn pedantic_copy_warns_when_source_used_in_loop_condition_or_iterable() {
                          \x20 let mut total = 0\n\
                          \x20 while total < xs.length {\n\
                          \x20   total += 1\n\
-                         \x20   let ys = xs\n\
+                         \x20   let mut ys = xs\n\
+                         \x20   ys.push(total)\n\
                          \x20   total += ys.length\n\
                          \x20 }\n\
                          \x20 total\n\
@@ -1321,7 +1340,8 @@ fn pedantic_copy_warns_when_source_used_in_loop_condition_or_iterable() {
   let for_iterable = "fn f(xs: Array<Int>) -> Int {\n\
                       \x20 let mut total = 0\n\
                       \x20 for _ in xs {\n\
-                      \x20   let ys = xs\n\
+                      \x20   let mut ys = xs\n\
+                      \x20   ys.push(total)\n\
                       \x20   total += ys.length\n\
                       \x20 }\n\
                       \x20 total\n\
@@ -1356,7 +1376,7 @@ fn pedantic_copy_warns_for_imported_plain_struct_across_package_files() {
   let imported = diags(
     "export struct Point { x: Int }\n",
     "import { Point } from './types.tg'\n\
-     fn f(p: Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+     fn f(p: Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
   );
   assert_eq!(imported.len(), 1, "{imported:?}");
   // A one-field newtype in another file stays excluded, matching
@@ -1418,7 +1438,7 @@ fn pedantic_copy_struct_knowledge_is_scoped_per_file() {
       ("a.tg", "export struct Point { x: Int }\n"),
       (
         "b.tg",
-        "fn f(p: Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+        "fn f(p: Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "b.tg",
@@ -1435,7 +1455,7 @@ fn pedantic_copy_struct_knowledge_is_scoped_per_file() {
       (
         "src/main.tg",
         "import { Point as Pt } from './types.tg'\n\
-         fn f(p: Pt) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: Pt) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "src/main.tg",
@@ -1447,7 +1467,7 @@ fn pedantic_copy_struct_knowledge_is_scoped_per_file() {
       (
         "src/main.tg",
         "import { Point } from '../types.tg'\n\
-         fn f(p: Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "src/main.tg",
@@ -1484,7 +1504,7 @@ fn pedantic_copy_resolves_namespace_qualified_types() {
       (
         "main.tg",
         "import * as vals from './vals.tg'\n\
-         fn f(p: vals.Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: vals.Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",
@@ -1518,7 +1538,7 @@ fn pedantic_copy_resolves_namespace_qualified_types() {
         "main.tg",
         "import * as vals from './vals.tg'\n\
          struct Point(Int)\n\
-         fn f(p: vals.Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: vals.Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",
@@ -1534,7 +1554,7 @@ fn pedantic_copy_resolves_namespace_qualified_types() {
     &[(
       "main.tg",
       "struct Point { x: Int }\n\
-       fn f(p: other.Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+       fn f(p: other.Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
     )],
     "main.tg",
   );
@@ -1573,7 +1593,7 @@ fn pedantic_copy_resolves_aliased_namespace_forms() {
       (
         "main.tg",
         "import fallback, * as v from './vals.tg'\n\
-         fn f(p: v.Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: v.Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",
@@ -1605,7 +1625,7 @@ fn pedantic_copy_resolves_aliased_namespace_forms() {
       (
         "main.tg",
         "import { vals } from './barrel.tg'\n\
-         fn f(p: vals.Point) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: vals.Point) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",
@@ -1620,7 +1640,7 @@ fn pedantic_copy_resolves_aliased_namespace_forms() {
         "main.tg",
         "import * as vals from './vals.tg'\n\
          type P = vals.Point\n\
-         fn f(p: P) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: P) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",
@@ -1635,7 +1655,7 @@ fn pedantic_copy_resolves_aliased_namespace_forms() {
       (
         "main.tg",
         "import * as vals from './vals.tg'\n\
-         fn f(p: vals.P) -> Int {\n  let q = p\n  p.x + q.x\n}\n",
+         fn f(p: vals.P) -> Int {\n  let mut q = p\n  q.x = 2\n  p.x + q.x\n}\n",
       ),
     ],
     "main.tg",

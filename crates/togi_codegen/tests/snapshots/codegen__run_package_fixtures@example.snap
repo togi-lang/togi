@@ -25,7 +25,6 @@ await main();
 ## models.tg → models.js
 
 export function Task$isDone(self) {
-  self = self != null ? { ...self } : self;
   return self.done;
 }
 export function Priority$label(self) {
@@ -43,13 +42,12 @@ export function Priority$label(self) {
 }
 /* @__NO_SIDE_EFFECTS__ */
 export function statusOf(task) {
-  task = task != null ? { ...task } : task;
   return task.done ? {
     type: 'Completed',
-    task: { ...task }
+    task
   } : {
     type: 'Pending',
-    task: { ...task }
+    task
   };
 }
 //# sourceMappingURL=models.js.map
@@ -66,7 +64,7 @@ export function summarize(tasks) {
   const _t1 = tasks.length;
   for (let _t0 = 0; _t0 < _t1; _t0++) {
     const index = _t0;
-    const task = { ...tasks[index] };
+    const task = tasks[index];
     if (Task$isDone(task)) {
       doneCount = doneCount + 1;
     }
@@ -74,16 +72,11 @@ export function summarize(tasks) {
   }
   let _t2;
   let _t4;
-  const _t5 = firstMatching(tasks, (task) => {
-    task = task != null ? { ...task } : task;
-    return !Task$isDone(task);
-  });
+  const _t5 = firstMatching(tasks, (task) => !Task$isDone(task));
   if (_t5 == null) {
     _t4 = undefined;
   } else {
-    const _t6 = _t5;
-    const _t7 = _t6 != null ? { ..._t6 } : _t6;
-    _t4 = _t7.title;
+    _t4 = _t5.title;
   }
   const _t3 = _t4;
   _t2 = _t3 == null ? 'nothing pending' : _t3;
@@ -93,17 +86,17 @@ export function summarize(tasks) {
   return lines;
 }
 function firstMatching(items, keep) {
-  const _t8 = items;
-  let _t9;
-  const _t10 = keep;
-  for (let _t11 = 0; _t11 < _t8.length; _t11++) {
-    const _t12 = _t8[_t11];
-    if (_t10(_t12, _t11, _t8)) {
-      _t9 = _t12 == null ? _togi_none_1 : typeof _t12 === 'symbol' && Symbol.keyFor(_t12) !== undefined && Symbol.keyFor(_t12).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t12).slice(10), 10) + 1)) : _t12;
+  const _t6 = items;
+  let _t7;
+  const _t8 = keep;
+  for (let _t9 = 0; _t9 < _t6.length; _t9++) {
+    const _t10 = _t6[_t9];
+    if (_t8(_t10, _t9, _t6)) {
+      _t7 = _t10 == null ? _togi_none_1 : typeof _t10 === 'symbol' && Symbol.keyFor(_t10) !== undefined && Symbol.keyFor(_t10).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t10).slice(10), 10) + 1)) : _t10;
       break;
     }
   }
-  return _t9;
+  return _t7;
 }
 /* @__NO_SIDE_EFFECTS__ */
 export function describeError(error) {
@@ -124,7 +117,6 @@ export function describeError(error) {
   }
 }
 function describeTask(task) {
-  task = task != null ? { ...task } : task;
   const status = statusLabel(statusOf(task));
   const priority = Priority$label(task.priority);
   return `#${task.id} ${task.title} (${priority}, ${status})`;
@@ -245,7 +237,7 @@ function collectTasks(rawTasks) {
     }
     return {
       ok: true,
-      value: tasks.map((_togi_dc) => ({ ..._togi_dc }))
+      value: tasks.slice()
     };
   } else {
     return {

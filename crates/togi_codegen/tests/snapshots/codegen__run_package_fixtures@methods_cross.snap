@@ -33,11 +33,9 @@ export function Shape$area(self) {
   }
 }
 export function Point$lengthSq(self) {
-  self = self != null ? { ...self } : self;
   return self.x * self.x + self.y * self.y;
 }
 export function Point$sum(self) {
-  self = self != null ? { ...self } : self;
   return self.x + self.y;
 }
 //# sourceMappingURL=shapes.js.map

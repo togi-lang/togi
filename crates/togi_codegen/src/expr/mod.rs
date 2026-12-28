@@ -203,7 +203,17 @@ impl<'a> Emitter<'a> {
         .or_else(|| named_mode.and_then(|mode| self.named_callee_expr(span, callee, mode)))
         .unwrap_or_else(|| self.lower_callee_seq(callee, body, map, sink));
       self.callee = saved_callee;
+      let saved_entry = self.copies.call_entry.take();
+      self.copies.call_entry = self.mutating_entry_context(body, callee, args);
+      let saved_prune = std::mem::take(&mut self.copies.call_prune);
+      if let Some(summary) = self.copies.retentions.get(&id.0) {
+        self.copies.call_prune = (0 .. args.len())
+          .filter(|index| !summary.is_kept(*index))
+          .collect();
+      }
       let mut arguments = self.lower_call_args(body, map, args, sink, None);
+      self.copies.call_prune = saved_prune;
+      self.copies.call_entry = saved_entry;
       if self.poly_targets.contains_key(&callee.0)
         && let Some(mode) = named_mode
       {
@@ -283,9 +293,9 @@ impl<'a> Emitter<'a> {
         let value = self.ident_expr(span, &param);
         let body_expr = match kind {
           calls::JsConversion::ArrayFrom =>
-            self.clone_collection(span, crate::stmt::CollectionClone::Array, value),
+            self.shallow_copy(span, crate::copies::CopyKind::Array, value),
           calls::JsConversion::MapFrom =>
-            self.clone_collection(span, crate::stmt::CollectionClone::Map, value),
+            self.shallow_copy(span, crate::copies::CopyKind::Map, value),
           calls::JsConversion::ArrayFromJsUnchecked | calls::JsConversion::MapFromJsUnchecked =>
             value,
         };

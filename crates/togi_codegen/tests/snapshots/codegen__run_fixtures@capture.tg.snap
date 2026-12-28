@@ -30,7 +30,6 @@ console.log(join2('pre-', 'x'));
 console.log(add(1, 41));
 console.log(add(21, 21));
 function Point$addX(self, dx) {
-  self = self != null ? { ...self } : self;
   return {
     x: self.x + dx,
     y: self.y

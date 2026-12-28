@@ -22,7 +22,7 @@ impl<'a> Emitter<'a> {
   /// The copy shape the current pattern-use context implies for the
   /// binding `name` (see `Emitter::pattern_use_ctx`): how the
   /// enclosing body (or the statements following the `let`) uses it.
-  pub fn pattern_use_kind(&self, body: &Body, name: &str) -> Option<crate::stmt::CollectionClone> {
+  pub fn pattern_use_kind(&self, body: &Body, name: &str) -> Option<crate::copies::CopyKind> {
     match &self.pattern_use_ctx {
       Some(PatternUseCtx::Body(root)) => self.param_use_kind(body, *root, name),
       Some(PatternUseCtx::Following {
@@ -32,6 +32,89 @@ impl<'a> Emitter<'a> {
       }) => self.param_use_kind_following_bodies(body, statements, *tail, bodies, name),
       None => None,
     }
+  }
+
+  /// The copy shape for one pattern leaf (ADR-0006): entering when
+  /// the leaf is `mut`, leaving the pattern subject along the shape
+  /// below the leaf's path when the subject is known and a later
+  /// write can still follow.
+  pub fn pattern_leaf_shape(
+    &self,
+    body: &Body,
+    name: &str,
+    mutable: bool,
+    path: &[PathSeg],
+  ) -> crate::copies::WrittenShape {
+    let mut shape = crate::copies::WrittenShape::default();
+    if mutable {
+      shape.union(&self.shape_of_name(name));
+    }
+    if let Some((subject, subject_id)) = &self.copies.pattern_subject {
+      let seg_steps: Vec<crate::copies::Step> = path
+        .iter()
+        .filter_map(|seg| match seg {
+          PathSeg::Key(key) => Some(crate::copies::Step::Field(key.clone())),
+          PathSeg::Index(_) | PathSeg::IndexFromEnd(_) | PathSeg::Slice { .. } =>
+            Some(crate::copies::Step::Elem),
+          PathSeg::DecodeOption(_) => None,
+        })
+        .collect();
+      let leaving = match subject {
+        crate::copies::PatternSubject::Root(root, subject_path) => {
+          let mut full = subject_path.clone();
+          full.extend(seg_steps.iter().cloned());
+          let needed = subject_id.is_none_or(|sid| self.later_write(sid, root, &full));
+          if needed {
+            Some(self.shape_below_name(root, &full))
+          } else {
+            None
+          }
+        },
+        crate::copies::PatternSubject::Shape(subject_shape) => {
+          let needed = subject_id.is_none_or(|sid| self.any_later_write(body, sid));
+          if needed {
+            Some(subject_shape.below(&seg_steps))
+          } else {
+            None
+          }
+        },
+      };
+      if let Some(leaving) = leaving {
+        shape.union(&leaving);
+      }
+    }
+    shape
+  }
+
+  /// `value`, copied along `shape` behind a fresh source temporary
+  /// and a null guard (a destructured `None` payload stays put).
+  fn pattern_leaf_copy(
+    &mut self,
+    span: oxc_span::Span,
+    value: Expression<'a>,
+    leaf_ty: Option<&togi_types::Type>,
+    shape: &crate::copies::WrittenShape,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Expression<'a> {
+    if shape.is_empty() {
+      return value;
+    }
+    let source = self.fresh_temp();
+    sink.push(self.variable_statement(span, VariableDeclarationKind::Const, &source, Some(value)));
+    let cloned = self.copy_along_shape(
+      None,
+      None,
+      span,
+      leaf_ty,
+      shape,
+      self.ident_expr(span, &source),
+    );
+    self.none_guarded(
+      span,
+      self.ident_expr(span, &source),
+      cloned,
+      self.ident_expr(span, &source),
+    )
   }
 
   /// The leaf bindings of a pattern, each with the access path it extracts
@@ -198,60 +281,12 @@ impl<'a> Emitter<'a> {
         {
           let test = self.pattern_test(body, map, *alternative, base_js, &mut path.clone(), 0);
           let value = self.path_expr(span, base_js, bind_path);
-          // Value semantics (ADR-0006): the same copy as the
-          // single-bind branch of `emit_pattern_bindings` — a
-          // record/struct binding copies unconditionally, a
-          // collection only when `mut` — applied per alternative, so
-          // mutating an or-pattern binding never clobbers the
-          // subject's nested value.
+          // ADR-0006: entering when the leaf is `mut`, leaving the
+          // subject along the written shape below its path.
           let leaf_ty = self.pattern_types.get(&leaf.0).cloned();
-          let mut clone_kind = leaf_ty.as_ref().and_then(|ty| self.clone_kind_of_type(ty));
-          let uninformed = leaf_ty.as_ref().is_none_or(|ty| {
-            matches!(
-              ty.data(),
-              togi_types::TypeData::Var(_)
-                | togi_types::TypeData::Unknown
-                | togi_types::TypeData::Extern
-            )
-          });
-          if clone_kind.is_none() && uninformed {
-            clone_kind = self.pattern_use_kind(body, name);
-          }
+          let shape = self.pattern_leaf_shape(body, name, *mutable, bind_path);
           let mut branch: Vec<Statement<'a>> = Vec::new();
-          let value = match clone_kind {
-            Some(kind)
-              if kind == crate::stmt::CollectionClone::Record || *mutable || self.nested_writes =>
-            {
-              let source = self.fresh_temp();
-              branch.push(self.variable_statement(
-                span,
-                VariableDeclarationKind::Const,
-                &source,
-                Some(value),
-              ));
-              let cloned = self.clone_value_typed(
-                span,
-                leaf_ty.as_ref(),
-                kind,
-                self.ident_expr(span, &source),
-              );
-              let not_null = Expression::new_binary_expression(
-                span,
-                self.ident_expr(span, &source),
-                oxc_ast::ast::BinaryOperator::Inequality,
-                Expression::new_null_literal(span, &self.builder),
-                &self.builder,
-              );
-              Expression::new_conditional_expression(
-                span,
-                not_null,
-                cloned,
-                self.ident_expr(span, &source),
-                &self.builder,
-              )
-            },
-            _ => value,
-          };
+          let value = self.pattern_leaf_copy(span, value, leaf_ty.as_ref(), &shape, &mut branch);
           branch.push(self.assign_to(span, &js, value));
           assignments.push((test, branch));
         }
@@ -303,62 +338,37 @@ impl<'a> Emitter<'a> {
           VariableDeclarationKind::Const
         };
         let value = self.path_expr(span, base_js, path);
-        // Value semantics (ADR-0006): a destructured record/struct
-        // binding copies like an aliasing binding (`let p = props.p`
-        // copies), so mutating it never clobbers the subject's nested
-        // value; collections copy when `mut`, as for parameters.
+        // ADR-0006: entering when the leaf is `mut`, leaving the
+        // subject along the written shape below its path. An
+        // uninformed leaf type (e.g. an `Extern` element of a
+        // heterogeneous array subject) falls back to how the
+        // enclosing body uses the binding.
         let leaf_ty = self.pattern_types.get(&pattern.0).cloned();
-        let mut clone_kind = leaf_ty.as_ref().and_then(|ty| self.clone_kind_of_type(ty));
-        // An uninformed leaf type (e.g. an `Extern` element of a
-        // heterogeneous array subject) falls back to how the enclosing
-        // body uses the binding, mirroring uninformed parameters.
-        let uninformed = leaf_ty.as_ref().is_none_or(|ty| {
-          matches!(
-            ty.data(),
-            togi_types::TypeData::Var(_)
-              | togi_types::TypeData::Unknown
-              | togi_types::TypeData::Extern
-          )
-        });
-        if clone_kind.is_none() && uninformed {
-          clone_kind = self.pattern_use_kind(body, &name);
-        }
-        let value = match clone_kind {
-          Some(clone_kind)
-            if clone_kind == crate::stmt::CollectionClone::Record
-              || mutable
-              || self.nested_writes =>
-          {
-            let source = self.fresh_temp();
-            sink.push(self.variable_statement(
-              span,
-              VariableDeclarationKind::Const,
-              &source,
-              Some(value),
-            ));
-            let cloned = self.clone_value_typed(
-              span,
-              leaf_ty.as_ref(),
-              clone_kind,
-              self.ident_expr(span, &source),
-            );
-            let not_null = Expression::new_binary_expression(
-              span,
-              self.ident_expr(span, &source),
-              oxc_ast::ast::BinaryOperator::Inequality,
-              Expression::new_null_literal(span, &self.builder),
-              &self.builder,
-            );
-            Expression::new_conditional_expression(
-              span,
-              not_null,
-              cloned,
-              self.ident_expr(span, &source),
-              &self.builder,
+        let mut shape = self.pattern_leaf_shape(body, &name, mutable, path);
+        if shape.is_empty() {
+          let uninformed = leaf_ty.as_ref().is_none_or(|ty| {
+            matches!(
+              ty.data(),
+              togi_types::TypeData::Var(_)
+                | togi_types::TypeData::Unknown
+                | togi_types::TypeData::Extern
             )
-          },
-          _ => value,
-        };
+          });
+          if uninformed && let Some(kind) = self.pattern_use_kind(body, &name) {
+            let fallback = crate::copies::WrittenShape {
+              self_written: true,
+              hint: Some(match kind {
+                crate::copies::CopyKind::Array => crate::copies::Hint::Array,
+                crate::copies::CopyKind::Map => crate::copies::Hint::Map,
+                crate::copies::CopyKind::Set => crate::copies::Hint::Set,
+                crate::copies::CopyKind::Record => crate::copies::Hint::Record,
+              }),
+              ..crate::copies::WrittenShape::default()
+            };
+            shape = fallback;
+          }
+        }
+        let value = self.pattern_leaf_copy(span, value, leaf_ty.as_ref(), &shape, sink);
         sink.push(self.variable_statement(span, kind, &js, Some(value)));
       },
       Pattern::Tuple(elements) =>

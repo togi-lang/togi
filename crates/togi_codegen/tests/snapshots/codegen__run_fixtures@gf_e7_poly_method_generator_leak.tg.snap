@@ -153,11 +153,9 @@ function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
   return _t10;
 }
 function Box$apply(self, f, $h) {
-  self = self != null ? { ...self } : self;
   return f(self.v, $h);
 }
 function* Box$get(self, $h) {
-  self = self != null ? { ...self } : self;
   return (yield {
     effect: 'Ask',
     op: 'ask',

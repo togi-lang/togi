@@ -158,14 +158,15 @@ fn ref_get_pure_reads_emit_no_clone() {
 
 #[test]
 fn ref_get_result_returned_still_clones() {
-  // A bare `r.get()` that returns out of a function still clones,
-  // so mutating the returned array never mutates the cell.
+  // `r.get()` reads the cell by reference (Ref is a reference
+  // type); the copy happens where the value enters the `mut`
+  // binding, so mutating the returned array never mutates the cell.
   let code = emit(
     "fn read(r: Ref<Array<Int>>) -> Array<Int> = r.get()\nfn count() -> Int {\n  let r = Ref::new([1])\n  let mut b = read(r)\n  let _ = b.push(2)\n  r.get().length\n}\n\nconsole.log(count())\n",
   );
   assert!(
-    code.contains("[...r.value]"),
-    "returning r.get() must still clone the cell contents:\n{code}"
+    code.contains(".slice()"),
+    "entering the mut binding must copy the returned array:\n{code}"
   );
   assert_eq!(run_node("get-return-clone", &code).trim(), "1", "{code}");
 }

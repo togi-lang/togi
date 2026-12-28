@@ -32,7 +32,6 @@ import { format } from 'node:util';
 import { plus, greet, triple, offset, starValue, starWord, extraNs } from './reexports.js';
 import handled from './reexports.js';
 function firstX(p) {
-  p = p != null ? { ...p } : p;
   return p.x;
 }
 function describeRadius(r) {

@@ -37,6 +37,9 @@ pub struct MatchParts<'a> {
 #[derive(Clone)]
 pub struct MatchCtx<'a> {
   pub subject_temp: &'a str,
+  /// The match subject's binding root and access path, when it is
+  /// one, with the subject expression (for pattern-leaf copies).
+  pub subject_root: Option<(crate::copies::PatternSubject, ExprId)>,
   pub target: ValueTarget,
   pub span: Span,
   /// Whether type checking proved the match exhaustive over a
@@ -105,6 +108,7 @@ impl<'a> Emitter<'a> {
     }
     let ctx = MatchCtx {
       subject_temp: &subject_temp,
+      subject_root: Some((self.pattern_subject_of(body, subject), subject)),
       target,
       span,
       exhaustive,

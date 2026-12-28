@@ -297,160 +297,6 @@ impl<'a> Emitter<'a> {
   ///
   /// Identity comes from `resolved_ty` — the lowered type inference
   /// assigned the parameter (top-level `param_types`, or a closure's
-  /// `Function` parameter types) — never from the bare written name:
-  /// a local one-field newtype or enum sharing its name with an
-  /// imported struct must not copy, while a written alias
-  /// (`type P = Point`) or qualified name (`shapes.Point`) resolves
-  /// to the same declaration identity as the bare name. A nominal
-  /// copies only when its exact `(module, name)` declaration is a
-  /// plain-object struct in [`Self::plain_object_nominals`];
-  /// one-field newtypes, enums and `Ref` are not in that set.
-  ///
-  /// When no resolved type is available at this seam (handler-clause
-  /// parameters, whose types live on the operation signature), the
-  /// written annotation is resolved through this module's imports,
-  /// aliases and qualified paths to its declaration identity
-  /// ([`Self::written_ref_kinds`], populated with origin tracking by
-  /// `load_plain_object_nominals`): an imported, qualified
-  /// (`shapes.Point`) or aliased (`type P = shapes.Point`) plain-object
-  /// struct copies, a newtype/enum declaration does not, and an
-  /// unresolvable written type conservatively does not copy.
-  pub fn param_collection_kind(
-    &self,
-    body: &Body,
-    param: &togi_hir::Param,
-    resolved_ty: Option<&togi_types::Type>,
-  ) -> Option<crate::stmt::CollectionClone> {
-    use togi_types::TypeData;
-
-    use crate::stmt::CollectionClone;
-
-    fn reference_kind(
-      emitter: &Emitter<'_>,
-      names: &[String],
-    ) -> Option<crate::stmt::CollectionClone> {
-      match names {
-        [name] if name == "Array" => return Some(crate::stmt::CollectionClone::Array),
-        [name] if name == "Map" => return Some(crate::stmt::CollectionClone::Map),
-        [name] if name == "Set" => return Some(crate::stmt::CollectionClone::Set),
-        _ => {},
-      }
-      if let Some(kind) = emitter.written_ref_kinds.get(&names.join(".")) {
-        return Some(*kind);
-      }
-      match names {
-        [name]
-          if emitter
-            .plain_object_nominals
-            .contains(&(emitter.from_path.clone(), name.clone())) =>
-          Some(crate::stmt::CollectionClone::Record),
-        _ => None,
-      }
-    }
-
-    if let Some(ty) = resolved_ty {
-      return match ty.data() {
-        TypeData::Array(_) => Some(CollectionClone::Array),
-        TypeData::Map(..) => Some(CollectionClone::Map),
-        TypeData::Set(_) => Some(CollectionClone::Set),
-        TypeData::Record { .. } => Some(CollectionClone::Record),
-        TypeData::Nominal { decl, .. } =>
-          if decl.module == "core" {
-            match decl.name.as_str() {
-              "Array" => Some(CollectionClone::Array),
-              "Map" => Some(CollectionClone::Map),
-              "Set" => Some(CollectionClone::Set),
-              _ => None,
-            }
-          } else if self
-            .plain_object_nominals
-            .contains(&(decl.module.clone(), decl.name.clone()))
-          {
-            Some(CollectionClone::Record)
-          } else {
-            self.clone_kind_of_type(ty)
-          },
-        _ => self.clone_kind_of_type(ty),
-      };
-    }
-
-    let ty_id = param.ty?;
-    match body.ty(ty_id) {
-      togi_hir::Type::Record(_) => Some(CollectionClone::Record),
-      togi_hir::Type::Refined(inner) => match body.ty(*inner) {
-        togi_hir::Type::Record(_) => Some(CollectionClone::Record),
-        togi_hir::Type::Reference { names, .. } => reference_kind(self, names),
-        _ => None,
-      },
-      togi_hir::Type::Reference { names, .. } => reference_kind(self, names),
-      _ => None,
-    }
-  }
-
-  /// The copy-on-entry statements for `params` (ADR-0006): a
-  /// record/struct parameter is shallow-copied on entry
-  /// unconditionally, while a collection parameter copies only when
-  /// `mut`. The checker rejects every write through a plain parameter,
-  /// so the copy of a plain record is no longer needed for soundness.
-  /// Pattern parameters are skipped: their synthetic prologue
-  /// destructures or binds the value itself. `resolved_tys`, when
-  /// given, are the parameters' lowered types in declaration order
-  /// (see [`Self::param_collection_kind`]). Call after the
-  /// parameters are bound, so `lookup` finds their JS names.
-  ///
-  /// The copy shape for one parameter (see [`Self::param_entry_copies`]),
-  /// before the `mut` gate: the typed shape if known, else — for an
-  /// unannotated parameter whose lowered type carries no information
-  /// (`Unknown`/`Var`/`Extern`, or no resolved type at all, as for
-  /// handler-clause parameters) — the shape its body uses imply.
-  pub fn param_entry_kind(
-    &self,
-    body: &Body,
-    param: &togi_hir::Param,
-    resolved_ty: Option<&togi_types::Type>,
-    closure_body: Option<ExprId>,
-  ) -> Option<crate::stmt::CollectionClone> {
-    use togi_types::TypeData;
-
-    let mut kind = self.param_collection_kind(body, param, resolved_ty);
-    let uninformed = resolved_ty.is_none_or(|ty| {
-      matches!(
-        ty.data(),
-        TypeData::Var(_) | TypeData::Unknown | TypeData::Extern
-      )
-    });
-    if kind.is_none()
-      && uninformed
-      && param.ty.is_none()
-      && let Some(root) = closure_body
-    {
-      kind = self.param_use_kind(body, root, &param.name);
-    }
-    kind
-  }
-
-  /// A null-guarded copy-on-entry assignment for the binding `js`:
-  /// a nullish argument (from JavaScript, where the annotation is
-  /// not enforced) passes through untouched — `{...undefined}` would
-  /// silently turn it into `{}`, defeating the null checks such
-  /// parameters are written against.
-  pub fn entry_copy_statement(
-    &self,
-    span: Span,
-    js: &str,
-    ty: Option<&togi_types::Type>,
-    kind: crate::stmt::CollectionClone,
-  ) -> Statement<'a> {
-    let cloned = self.clone_value_typed(span, ty, kind, self.ident_expr(span, js));
-    let value = self.none_guarded(
-      span,
-      self.ident_expr(span, js),
-      cloned,
-      self.ident_expr(span, js),
-    );
-    self.assign_to(span, js, value)
-  }
-
   /// `probe != null ? present : absent`.
   pub fn none_guarded(
     &self,
@@ -546,11 +392,11 @@ impl<'a> Emitter<'a> {
     body: &Body,
     params: &[togi_hir::Param],
     resolved_tys: Option<&[togi_types::Type]>,
-    closure_body: Option<ExprId>,
+    _closure_body: Option<ExprId>,
     destructured_params: &BTreeSet<usize>,
   ) -> Vec<Statement<'a>> {
-    use crate::stmt::CollectionClone;
-
+    // ADR-0006: only a `mut` parameter copies, along its written
+    // shape in this body; an immutable parameter never copies.
     let mut statements = Vec::new();
     for (index, param) in params.iter().enumerate() {
       if let Some(pattern) = param.pattern {
@@ -560,42 +406,29 @@ impl<'a> Emitter<'a> {
         let mut leaves = Vec::new();
         self.param_pattern_leaves(body, pattern, &mut leaves, 0);
         for (leaf_pattern, name, mutable) in leaves {
+          if !mutable {
+            continue;
+          }
+          let shape = self.shape_of_name(&name);
+          if shape.is_empty() {
+            continue;
+          }
           let leaf_ty = self.pattern_types.get(&leaf_pattern.0);
-          let mut kind = leaf_ty.and_then(|ty| self.clone_kind_of_type(ty));
-          let uninformed = leaf_ty.is_none_or(|ty| {
-            matches!(
-              ty.data(),
-              togi_types::TypeData::Var(_)
-                | togi_types::TypeData::Unknown
-                | togi_types::TypeData::Extern
-            )
-          });
-          if kind.is_none()
-            && uninformed
-            && let Some(root) = closure_body
-          {
-            kind = self.param_use_kind(body, root, &name);
-          }
-          let Some(kind) = kind else {
-            continue;
-          };
-          if kind != CollectionClone::Record && !mutable {
-            continue;
-          }
           let js = self.lookup(&name);
-          statements.push(self.entry_copy_statement(span, &js, leaf_ty, kind));
+          statements.push(self.entry_copy_statement(span, &js, leaf_ty, &shape));
         }
         continue;
       }
-      let resolved_ty = resolved_tys.and_then(|tys| tys.get(index));
-      let Some(kind) = self.param_entry_kind(body, param, resolved_ty, closure_body) else {
-        continue;
-      };
-      if kind != CollectionClone::Record && !param.mutable {
+      if !param.mutable {
         continue;
       }
+      let shape = self.shape_of_name(&param.name);
+      if shape.is_empty() {
+        continue;
+      }
+      let resolved_ty = resolved_tys.and_then(|tys| tys.get(index));
       let js = self.lookup(&param.name);
-      statements.push(self.entry_copy_statement(span, &js, resolved_ty, kind));
+      statements.push(self.entry_copy_statement(span, &js, resolved_ty, &shape));
     }
     statements
   }
@@ -614,8 +447,8 @@ impl<'a> Emitter<'a> {
     body: &Body,
     root: ExprId,
     name: &str,
-  ) -> Option<crate::stmt::CollectionClone> {
-    use crate::stmt::CollectionClone;
+  ) -> Option<crate::copies::CopyKind> {
+    use crate::copies::CopyKind as CollectionClone;
 
     // (field assignment seen, collection kind from a mutating call)
     let mut found: (bool, Option<CollectionClone>) = (false, None);
@@ -641,8 +474,8 @@ impl<'a> Emitter<'a> {
     tail: Option<ExprId>,
     bodies: &[Body],
     name: &str,
-  ) -> Option<crate::stmt::CollectionClone> {
-    use crate::stmt::CollectionClone;
+  ) -> Option<crate::copies::CopyKind> {
+    use crate::copies::CopyKind as CollectionClone;
 
     let mut found: (bool, Option<CollectionClone>) = (false, None);
     let mut shadowed = BTreeSet::new();
@@ -679,9 +512,9 @@ impl<'a> Emitter<'a> {
     name: &str,
     shadowed: &BTreeSet<String>,
     depth: usize,
-    found: &mut (bool, Option<crate::stmt::CollectionClone>),
+    found: &mut (bool, Option<crate::copies::CopyKind>),
   ) {
-    use crate::stmt::CollectionClone;
+    use crate::copies::CopyKind as CollectionClone;
 
     if depth > 512 {
       return;
@@ -877,7 +710,7 @@ impl<'a> Emitter<'a> {
     name: &str,
     shadowed: &mut BTreeSet<String>,
     depth: usize,
-    found: &mut (bool, Option<crate::stmt::CollectionClone>),
+    found: &mut (bool, Option<crate::copies::CopyKind>),
   ) {
     match statement {
       HirStatement::Let {

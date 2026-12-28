@@ -2067,7 +2067,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Local `fn` declarations inside a block (hoisted; `export` there is an error) | Compiles |
 | Regular-expression literals, `null` as a value, `throw` statements, `try`/`catch` blocks, `switch`, `typeof`, `===`/`!==`, a unary left operand of `**`, `class`, `impl`, `interface`, macros | Not syntax |
 
-Three limits are worth knowing. First, type checking covers
+Two limits are worth knowing. First, type checking covers
 togi's own types (see Type checking), and values that come
 from JavaScript (globals, package imports, and members of such
 values) are typed `Extern` inside togi but shadow-checked by
@@ -2078,13 +2078,7 @@ is skipped until it is installed. Second,
 `match` exhaustiveness is checked at compile time over
 togi's own types (see `match` and patterns); a `match` over an
 `Extern` or `Unknown` subject still needs a catch-all `_` arm and
-keeps a runtime throw behind it. Third, one kind of write can
-still reach another value, which ADR-0006 forbids: an index write
-two levels deep, such as `u[0][0] = 9`, also changes a `row` stored
-earlier with `u.push(row)`, or the array that `u` was made from with
-`slice` or `filter`. Until that is fixed, change the inner array
-through a name of its own: `let mut inner = u[0]`, `inner[0] = 9`,
-then `u[0] = inner`.
+keeps a runtime throw behind it.
 
 ## Naming
 

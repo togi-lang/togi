@@ -1,18 +1,12 @@
 use oxc_allocator::ArenaVec;
 use oxc_ast::ast::{
-  Argument,
-  ArrayExpressionElement,
-  ArrowFunctionBody,
   AssignmentOperator,
   AssignmentTarget,
   BindingPattern,
   Expression,
-  ForStatementLeft,
   FunctionBody,
   IdentifierReference,
-  ObjectPropertyKind,
   SimpleAssignmentTarget,
-  SpreadElement,
   Statement,
   UnaryOperator,
   VariableDeclarationKind,
@@ -37,21 +31,7 @@ use crate::{
     match_expr::MatchParts,
     value::{IfParts, ValueTarget},
   },
-  nested_writes::plain_option_payload,
 };
-
-/// The shallow-copy shape emitted when a collection or record value
-/// is bound or plain-assigned from an existing binding/member
-/// (ADR-0006).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CollectionClone {
-  Array,
-  Map,
-  Set,
-  /// A plain-object record (`{...r}`): an anonymous record type or a
-  /// struct (never a one-field newtype, whose value is its payload).
-  Record,
-}
 
 /// One struct declaration's field shape for type-directed deep
 /// value-semantics copies: `(runtime key, type)` pairs in declaration
@@ -61,305 +41,6 @@ pub enum CollectionClone {
 pub struct CopyShape {
   pub generic_params: Vec<String>,
   pub fields: Vec<(String, togi_types::Type)>,
-}
-
-/// The outcome of resolving a written type reference: its copy shape
-/// (`None` for a non-copying or unresolvable type) and, when it traced
-/// to a declaration, that declaration's identity for
-/// `plain_object_nominals` queueing.
-type WrittenOutcome = (Option<CollectionClone>, Option<togi_types::DeclKey>);
-
-/// Resolves the written name path `segments` used in `file` to its
-/// declaration outcome: imports, namespace-qualified paths and
-/// re-exports trace to their origin via `resolve_type_path` (origin
-/// tracking), a type alias recurses into its right-hand side in the
-/// alias's own module, and the terminal declaration decides — a
-/// plain-object struct (not a one-field newtype) or an anonymous
-/// record copies, everything else does not.
-fn written_type_outcome(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  file: togi_db::SourceFile,
-  segments: &[String],
-  visited: &mut std::collections::BTreeSet<(String, String)>,
-) -> WrittenOutcome {
-  if segments.len() > 2 {
-    let tree = togi_hir::module_item_tree(db, file);
-    let Some(module) =
-      togi_types::signatures::namespace_module(db, package, &tree, file, &segments[0])
-    else {
-      return (None, None);
-    };
-    return written_type_outcome(db, package, module, &segments[1 ..], visited);
-  }
-  let tree = togi_hir::module_item_tree(db, file);
-  let Some(origin) = togi_types::signatures::resolve_type_path(db, package, &tree, file, segments)
-  else {
-    // A core collection name no declaration shadowed.
-    return match segments {
-      [name] if name == "Array" => (
-        Some(CollectionClone::Array),
-        Some(togi_types::DeclKey::core("Array")),
-      ),
-      [name] if name == "Map" => (
-        Some(CollectionClone::Map),
-        Some(togi_types::DeclKey::core("Map")),
-      ),
-      [name] if name == "Set" => (
-        Some(CollectionClone::Set),
-        Some(togi_types::DeclKey::core("Set")),
-      ),
-      _ => (None, None),
-    };
-  };
-  let decl = togi_types::signatures::decl_key_of(db, origin);
-  let origin_tree = togi_hir::module_item_tree(db, origin.file);
-  match origin.item.get(&origin_tree) {
-    Some(togi_hir::Item::Struct(item)) => {
-      let plain = !(item.fields.len() == 1 && item.fields[0].name.is_none());
-      (plain.then_some(CollectionClone::Record), Some(decl))
-    },
-    Some(togi_hir::Item::TypeAlias(item)) => {
-      if !visited.insert((decl.module.clone(), decl.name)) {
-        return (None, None);
-      }
-      let ty = item.ty;
-      written_type_id_outcome(db, package, origin.file, &origin_tree, ty, visited)
-    },
-    Some(_) => (None, Some(decl)),
-    None => (None, None),
-  }
-}
-
-/// Resolves an alias right-hand side (a type in `file`'s item-tree
-/// arena) to its copy outcome; see [`written_type_outcome`].
-fn written_type_id_outcome(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  file: togi_db::SourceFile,
-  tree: &togi_hir::ModuleItemTree,
-  ty: togi_hir::TypeId,
-  visited: &mut std::collections::BTreeSet<(String, String)>,
-) -> WrittenOutcome {
-  match tree.ty(ty).clone() {
-    togi_hir::Type::Reference { names, .. } =>
-      written_type_outcome(db, package, file, &names, visited),
-    togi_hir::Type::Record(_) => (Some(CollectionClone::Record), None),
-    togi_hir::Type::Refined(inner) =>
-      written_type_id_outcome(db, package, file, tree, inner, visited),
-    _ => (None, None),
-  }
-}
-
-/// The type names `file` exports, following unnamed `export *` chains.
-fn collect_exported_type_names(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  file: togi_db::SourceFile,
-  visited_files: &mut std::collections::BTreeSet<String>,
-  out: &mut std::collections::BTreeSet<String>,
-) {
-  if !visited_files.insert(file.path(db).to_owned()) {
-    return;
-  }
-  let tree = togi_hir::module_item_tree(db, file);
-  for item in &tree.items {
-    match item {
-      togi_hir::Item::Struct(item) if item.exported => {
-        out.insert(item.name.clone());
-      },
-      togi_hir::Item::Enum(item) if item.exported => {
-        out.insert(item.name.clone());
-      },
-      togi_hir::Item::TypeAlias(item) if item.exported => {
-        out.insert(item.name.clone());
-      },
-      togi_hir::Item::ExportNamed(item) =>
-        for specifier in &item.specifiers {
-          out.insert(specifier.exported().to_owned());
-        },
-      togi_hir::Item::ExportAll(item) =>
-        if let Some(name) = &item.name {
-          out.insert(name.clone());
-        } else if let Some(source) = &item.source
-          && let Some(target) =
-            togi_types::signatures::target_module(db, package, file.path(db), source)
-        {
-          collect_exported_type_names(db, package, target, visited_files, out);
-        },
-      _ => {},
-    }
-  }
-}
-
-/// The module `file`'s namespace export `member` stands for, traced
-/// through named namespace exports and re-exports (the codegen-local
-/// counterpart of the types crate's unexported-trace helper).
-fn namespace_member_target(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  file: togi_db::SourceFile,
-  member: &str,
-  visited: &mut std::collections::BTreeSet<(String, String)>,
-) -> Option<togi_db::SourceFile> {
-  let path = file.path(db).to_owned();
-  if !visited.insert((path.clone(), member.to_owned())) {
-    return None;
-  }
-  let tree = togi_hir::module_item_tree(db, file);
-  for item in &tree.items {
-    match item {
-      togi_hir::Item::ExportAll(item) if item.name.as_deref() == Some(member) => {
-        return item
-          .source
-          .as_deref()
-          .and_then(|source| togi_types::signatures::target_module(db, package, &path, source));
-      },
-      togi_hir::Item::ExportNamed(item) =>
-        for specifier in &item.specifiers {
-          if specifier.exported() != member {
-            continue;
-          }
-          return match &item.source {
-            None => {
-              let import = tree.items.iter().find_map(|item| {
-                if let togi_hir::Item::Import(item) = item
-                  && let Some(binding) = item
-                    .bindings
-                    .iter()
-                    .find(|binding| binding.local == specifier.name)
-                {
-                  Some((item, binding))
-                } else {
-                  None
-                }
-              })?;
-              let source = import.0.source.as_deref()?;
-              let target = togi_types::signatures::target_module(db, package, &path, source)?;
-              if import.1.kind == togi_hir::ImportBindingKind::Namespace {
-                Some(target)
-              } else {
-                namespace_member_target(db, package, target, &import.1.imported, visited)
-              }
-            },
-            Some(source) => {
-              let target = togi_types::signatures::target_module(db, package, &path, source)?;
-              namespace_member_target(db, package, target, &specifier.name, visited)
-            },
-          };
-        },
-      _ => {},
-    }
-  }
-  for item in &tree.items {
-    if let togi_hir::Item::ExportAll(item) = item
-      && item.name.is_none()
-      && let Some(source) = &item.source
-      && let Some(target) = togi_types::signatures::target_module(db, package, &path, source)
-      && togi_hir::module_exports(db, package, target).exports(member)
-      && let Some(found) = namespace_member_target(db, package, target, member, visited)
-    {
-      return Some(found);
-    }
-  }
-  None
-}
-
-/// Every written candidate under the namespace prefix `prefix` of the
-/// module `target` stands for (`shapes.Point`, nested namespace
-/// exports recursively), for `written_ref_kinds` population.
-fn collect_namespace_candidates(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  target: togi_db::SourceFile,
-  prefix: &[String],
-  out: &mut Vec<Vec<String>>,
-  visited: &mut std::collections::BTreeSet<String>,
-  depth: usize,
-) {
-  if depth > 4 || !visited.insert(format!("{}\0{}", target.path(db), prefix.join("."))) {
-    return;
-  }
-  let mut names = std::collections::BTreeSet::new();
-  collect_exported_type_names(
-    db,
-    package,
-    target,
-    &mut std::collections::BTreeSet::new(),
-    &mut names,
-  );
-  for name in names {
-    let mut segments = prefix.to_owned();
-    segments.push(name.clone());
-    out.push(segments.clone());
-    if let Some(module) = namespace_member_target(
-      db,
-      package,
-      target,
-      &name,
-      &mut std::collections::BTreeSet::new(),
-    ) {
-      collect_namespace_candidates(db, package, module, &segments, out, visited, depth + 1);
-    }
-  }
-}
-
-/// The written candidates one import binding stands for: a namespace
-/// import expands its target module's exported types under the local
-/// name; a named import is a single candidate — unless it imports a
-/// namespace re-export (`import { shapes as sp } from './barrel.tg'`
-/// where the barrel has `export * as shapes from './shapes.tg'`),
-/// which expands the target module's types under the local name
-/// exactly like a direct namespace import, so `sp.Point` resolves in
-/// `written_ref_kinds` like `shapes.Point`.
-fn expand_import_binding_candidates(
-  db: &dyn togi_db::Db,
-  package: togi_db::Package,
-  from_path: &str,
-  item: &togi_hir::ImportItem,
-  binding: &togi_hir::ImportBinding,
-  candidates: &mut Vec<Vec<String>>,
-) {
-  use std::collections::BTreeSet;
-
-  let Some(source) = &item.source else {
-    if binding.kind != togi_hir::ImportBindingKind::Namespace {
-      candidates.push(vec![binding.local.clone()]);
-    }
-    return;
-  };
-  let Some(target) = togi_types::signatures::target_module(db, package, from_path, source) else {
-    if binding.kind != togi_hir::ImportBindingKind::Namespace {
-      candidates.push(vec![binding.local.clone()]);
-    }
-    return;
-  };
-  if binding.kind == togi_hir::ImportBindingKind::Namespace {
-    collect_namespace_candidates(
-      db,
-      package,
-      target,
-      std::slice::from_ref(&binding.local),
-      candidates,
-      &mut BTreeSet::new(),
-      0,
-    );
-    return;
-  }
-  candidates.push(vec![binding.local.clone()]);
-  if let Some(ns_target) =
-    namespace_member_target(db, package, target, &binding.imported, &mut BTreeSet::new())
-  {
-    collect_namespace_candidates(
-      db,
-      package,
-      ns_target,
-      std::slice::from_ref(&binding.local),
-      candidates,
-      &mut BTreeSet::new(),
-      0,
-    );
-  }
 }
 
 impl<'a> Emitter<'a> {
@@ -513,7 +194,11 @@ impl<'a> Emitter<'a> {
         // Value semantics (ADR-0006): a plain `b = a` of a
         // collection read from an existing binding/member copies.
         let rhs = if operator.is_none() {
-          self.maybe_clone_collection(body, span, value, rhs)
+          let rhs = self.transfer_copy(body, span, value, rhs);
+          match crate::copies::access_path(body, target) {
+            Some((root, path)) => self.entry_copy(body, span, value, rhs, &root, &path),
+            None => rhs,
+          }
         } else {
           rhs
         };
@@ -648,7 +333,7 @@ impl<'a> Emitter<'a> {
         } else {
           let argument = value.map(|value| {
             let lowered = self.lower_expr(body, map, value, sink);
-            self.maybe_clone_collection(body, span_of(map.expr_range(value)), value, lowered)
+            self.transfer_copy(body, span_of(map.expr_range(value)), value, lowered)
           });
           if value.is_some_and(|value| self.value_is_tail_resume(body, value)) {
             // `return resume(…)`: a tail resume, leaving the
@@ -785,104 +470,17 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// The shallow-copy shape a collection value read at `id` needs
-  /// on binding or plain assignment (value semantics, ADR-0006):
-  /// only a name/member/index read (an existing value another
-  /// binding may alias), never a fresh literal, `new`, or call —
-  /// those are already unaliased. `None` for primitives and every
-  /// other shape, keeping those paths zero-overhead.
-  pub fn collection_clone_kind(&self, body: &Body, id: ExprId) -> Option<CollectionClone> {
-    if self.nested_writes {
-      return self.nested_write_clone_kind(body, id);
-    }
-    // `opt.unwrapOr(default)` / `res.unwrapOr(default)` returns the
-    // payload itself, which may alias a caller's collection; a
-    // binding of that result copies it like any other collection
-    // read (ADR-0006). Only a call inference recorded as the
-    // `unwrapOr` intrinsic counts: an unrecorded `.unwrapOr(…)`
-    // member call (an ordinary/user method, or an error-rejected
-    // receiver) does not return an intrinsic payload by this rule.
-    // A nullable `Extern` receiver's `unwrapOr` is recorded as the
-    // intrinsic (ADR-0024's guard), so it keeps this treatment.
-    let is_unwrap_or = self
-      .intrinsic_calls
-      .get(&id.0)
-      .is_some_and(|call| call.kind == togi_types::IntrinsicCallKind::UnwrapOr);
-    // A plain user-function call (`let b = id(a)`) may return its
-    // argument (or a value aliasing it); binding the result copies
-    // it so later mutation of the source cannot leak into `b`
-    // (ADR-0006). Member calls (`JSON.stringify(x)`, methods) are
-    // interop/fresh results and are left alone.
-    let is_plain_call = matches!(
-      body.expr(id),
-      Expr::Call { callee, .. } if matches!(
-        body.exprs.get(callee.index()),
-        Some(Expr::Name(_))
-      ) || matches!(
-        body.exprs.get(callee.index()),
-        // `Map::new()` / `Set::new()` are fresh built-ins, already
-        // unaliased; every other path callee is a user function.
-        Some(Expr::Path(segments))
-          if !(segments.len() == 2
-            && (segments[0] == "Map" || segments[0] == "Set")
-            && segments[1] == "new")
-      )
-    );
-    if !is_unwrap_or
-      && !is_plain_call
-      && !matches!(
-        body.expr(id),
-        Expr::Name(_) | Expr::Member { .. } | Expr::Index { .. }
-      )
-    {
-      return None;
-    }
-    // A constructor call builds a fresh record/struct value, so it
-    // is already unaliased (like a fresh literal); only a plain
-    // function call may return an existing record.
-    let is_ctor_call = matches!(
-      body.expr(id),
-      Expr::Call { callee, .. } if self.ctor_of_expr(*callee).is_some()
-    );
-    match self.expr_types.get(&id.0)?.data() {
-      togi_types::TypeData::Array(_) => Some(CollectionClone::Array),
-      togi_types::TypeData::Map(..) => Some(CollectionClone::Map),
-      togi_types::TypeData::Set(_) => Some(CollectionClone::Set),
-      _ if !is_ctor_call && self.type_is_plain_object_record(self.expr_types.get(&id.0)?) =>
-        Some(CollectionClone::Record),
-      _ => None,
-    }
-  }
-
-  /// Whether `ty` is a plain-object record value at runtime: an
-  /// anonymous record type, or a struct declaration in
-  /// [`Self::plain_object_nominals`] (every struct except a one-field
-  /// newtype, whose runtime value is its payload, not an object).
-  /// Enums (unit variants are strings), core nominals (`Option`,
-  /// `Result`, `Ref`), and extern values are not record-copied.
-  pub fn type_is_plain_object_record(&self, ty: &togi_types::Type) -> bool {
-    match ty.data() {
-      togi_types::TypeData::Record { .. } => true,
-      togi_types::TypeData::Nominal { decl, .. } => self
-        .plain_object_nominals
-        .contains(&(decl.module.clone(), decl.name.clone())),
-      _ => false,
-    }
-  }
-
   /// Loads the plain-object struct declarations among the nominal
   /// types in the current body (the `load_eq_shapes` walk, without
   /// the `Eq` restriction): a `struct` whose runtime value is an
-  /// object, i.e. not a one-field newtype. Also resolves this
-  /// module's written type references to their declaration outcomes
-  /// ([`Self::written_ref_kinds`]); unresolvable names stay absent,
-  /// conservatively not copied at the written-type fallback.
+  /// object, i.e. not a one-field newtype, with their field shapes
+  /// for the copies module's type-directed descent.
   pub fn load_plain_object_nominals(&mut self, db: &dyn togi_db::Db) {
     use std::collections::{BTreeMap, BTreeSet};
 
     self.plain_object_nominals = BTreeSet::new();
     self.copy_shapes = BTreeMap::new();
-    self.written_ref_kinds = BTreeMap::new();
+
     let mut queue: Vec<togi_types::DeclKey> = Vec::new();
     for ty in self.expr_types.values() {
       crate::derive::collect_nominals(ty, &mut queue, 0);
@@ -891,54 +489,19 @@ impl<'a> Emitter<'a> {
       crate::derive::collect_nominals(ty, &mut queue, 0);
     }
     // This module's own plain-object structs are classified too, so
-    // a written same-module name resolves by identity even when the
+    // a same-module struct resolves by identity even when the
     // nominal never appears in an expression type (handler-clause
-    // parameters carry no resolved type at their seam). Every written
-    // reference form this module can name — local declarations,
-    // import locals, and namespace members — is likewise resolved
-    // through imports/aliases/qualified paths to its declaration
-    // identity (`written_ref_kinds`, with the traced declaration also
-    // queued here): an imported or aliased plain-object struct copies
-    // at the written-type fallback, a newtype/enum or an unresolvable
-    // name does not.
+    // parameters carry no resolved type at their seam).
     if let Some(file) = togi_db::package_file(db, self.package, self.from_path.clone()) {
       let tree = togi_hir::module_item_tree(db, file);
-      let mut candidates: Vec<Vec<String>> = Vec::new();
       for item in &tree.items {
-        match item {
-          togi_hir::Item::Struct(item) => {
-            if !(item.fields.len() == 1 && item.fields[0].name.is_none()) {
-              queue.push(togi_types::DeclKey::new(
-                self.from_path.clone(),
-                item.name.clone(),
-              ));
-            }
-            candidates.push(vec![item.name.clone()]);
-          },
-          togi_hir::Item::Enum(item) => candidates.push(vec![item.name.clone()]),
-          togi_hir::Item::TypeAlias(item) => candidates.push(vec![item.name.clone()]),
-          togi_hir::Item::Import(item) =>
-            for binding in &item.bindings {
-              expand_import_binding_candidates(
-                db,
-                self.package,
-                &self.from_path,
-                item,
-                binding,
-                &mut candidates,
-              );
-            },
-          _ => {},
-        }
-      }
-      for segments in candidates {
-        let (kind, decl) =
-          written_type_outcome(db, self.package, file, &segments, &mut BTreeSet::new());
-        if let Some(decl) = decl {
-          queue.push(decl);
-        }
-        if let Some(kind) = kind {
-          self.written_ref_kinds.insert(segments.join("."), kind);
+        if let togi_hir::Item::Struct(item) = item
+          && !(item.fields.len() == 1 && item.fields[0].name.is_none())
+        {
+          queue.push(togi_types::DeclKey::new(
+            self.from_path.clone(),
+            item.name.clone(),
+          ));
         }
       }
     }
@@ -986,527 +549,10 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// Emits the shallow copy for [`CollectionClone`]: `[...xs]` for
-  /// an `Array`, `new Map(xs)` / `new Set(xs)` for `Map`/`Set`, and
-  /// `{...r}` for a record.
-  pub fn clone_collection(
-    &self,
-    span: Span,
-    kind: CollectionClone,
-    value: Expression<'a>,
-  ) -> Expression<'a> {
-    match kind {
-      CollectionClone::Record => {
-        let mut properties = ArenaVec::new_in(&self.builder);
-        properties.push(ObjectPropertyKind::SpreadProperty(SpreadElement::boxed(
-          span,
-          value,
-          &self.builder,
-        )));
-        Expression::new_object_expression(span, properties, &self.builder)
-      },
-      CollectionClone::Array => {
-        let mut elements = ArenaVec::new_in(&self.builder);
-        elements.push(ArrayExpressionElement::new_spread_element(
-          span,
-          value,
-          &self.builder,
-        ));
-        Expression::new_array_expression(span, elements, &self.builder)
-      },
-      CollectionClone::Map | CollectionClone::Set => {
-        let ctor = match kind {
-          CollectionClone::Map => "Map",
-          CollectionClone::Set => "Set",
-          CollectionClone::Array | CollectionClone::Record => {
-            unreachable!("array and record handled above")
-          },
-        };
-        let mut arguments = ArenaVec::new_in(&self.builder);
-        arguments.push(Argument::from(value));
-        Expression::new_new_expression(
-          span,
-          self.ident_expr(span, ctor),
-          None,
-          arguments,
-          &self.builder,
-        )
-      },
-    }
-  }
-
-  /// A collision-free temporary name for deep-clone arrow
-  /// parameters (`_togi_dc`, `_togi_dc$`, …): reusing one name at
-  /// every nesting level is sound because each nested arrow's
-  /// parameter shadows the outer one exactly where its own base
-  /// value is in scope.
-  fn deep_clone_temp_name(&self) -> String {
-    let mut attempt = 0_u32;
-    loop {
-      let candidate = format!("_togi_dc{}", "$".repeat(attempt as usize));
-      if !self.all_user_names.contains(&candidate) {
-        return candidate;
-      }
-      attempt += 1;
-    }
-  }
-
-  /// A collision-free deep-clone temporary with a role suffix
-  /// (`_togi_dc_src`, `_togi_dc_out`, `_togi_dc_elem`, …), distinct
-  /// within one IIFE; nested IIFEs reuse the same names and shadow
-  /// the outer ones only inside their own body.
-  fn deep_clone_temp_name_with(&self, suffix: &str) -> String {
-    let mut attempt = 0_u32;
-    loop {
-      let candidate = format!("_togi_dc{suffix}{}", "$".repeat(attempt as usize));
-      if !self.all_user_names.contains(&candidate) {
-        return candidate;
-      }
-      attempt += 1;
-    }
-  }
-
-  /// Single-pass IIFE-loop deep clone for a nested `Map`/`Set`:
-  /// `((src) => { const out = new Map(); for (const elem of src)
-  /// out.set(elem[0], deep(elem[1])); return out; })(base())`.
-  /// One iteration, no spread array and no `[key, value]` pair
-  /// arrays; map keys stay verbatim (`elem[0]` untouched). The base
-  /// access path is passed through the IIFE argument, so a
-  /// non-identifier base evaluates exactly once.
-  fn deep_map_set_clone(
-    &self,
-    span: Span,
-    base: &dyn Fn() -> Expression<'a>,
-    kind: CollectionClone,
-    make_insert: &dyn Fn(&str, &str) -> Expression<'a>,
-  ) -> Expression<'a> {
-    let ctor = match kind {
-      CollectionClone::Map => "Map",
-      CollectionClone::Set => "Set",
-      CollectionClone::Array | CollectionClone::Record => {
-        unreachable!("deep_map_set_clone is only for Map/Set")
-      },
-    };
-    let src = self.deep_clone_temp_name_with("_src");
-    let out = self.deep_clone_temp_name_with("_out");
-    let elem = self.deep_clone_temp_name_with("_elem");
-    let insert = make_insert(&elem, &out);
-    let empty = Expression::new_new_expression(
-      span,
-      self.ident_expr(span, ctor),
-      None,
-      ArenaVec::new_in(&self.builder),
-      &self.builder,
-    );
-    let left = ForStatementLeft::VariableDeclaration(self.variable_declaration_boxed(
-      span,
-      VariableDeclarationKind::Const,
-      &elem,
-      None,
-    ));
-    let for_of = Statement::new_for_of_statement(
-      span,
-      false,
-      left,
-      self.ident_expr(span, &src),
-      self.block_statement(span, vec![self.expr_statement(span, insert)]),
-      &self.builder,
-    );
-    let body = self.function_body_boxed(span, vec![
-      self.variable_statement(span, VariableDeclarationKind::Const, &out, Some(empty)),
-      for_of,
-      Statement::new_return_statement(span, Some(self.ident_expr(span, &out)), &self.builder),
-    ]);
-    let formal = self.formal_params(&[src], &[], span);
-    let arrow = Expression::new_arrow_function_expression(
-      span,
-      false,
-      None,
-      formal,
-      None,
-      ArrowFunctionBody::FunctionBody(body),
-      &self.builder,
-    );
-    self.call_expr(span, arrow, vec![base()])
-  }
-
-  fn deep_arrow(&self, span: Span, param: &str, body: Expression<'a>) -> Expression<'a> {
-    let formal = self.formal_params(&[param.to_owned()], &[], span);
-    Expression::new_arrow_function_expression(
-      span,
-      false,
-      None,
-      formal,
-      None,
-      ArrowFunctionBody::from(body),
-      &self.builder,
-    )
-  }
-
-  fn index_expr(&self, span: Span, base: Expression<'a>, index: usize) -> Expression<'a> {
-    Expression::new_computed_member_expression(
-      span,
-      base,
-      self.lower_number(span, &index.to_string()),
-      false,
-      &self.builder,
-    )
-  }
-
-  /// Whether a value of type `ty` carries mutable nested containers
-  /// a value-semantics copy must not share with its source: a native
-  /// collection, a record, a tuple (a JavaScript array at runtime),
-  /// or a nominal whose shape is a plain struct / collection-wrapping
-  /// newtype. `JsArray`/`JsMap` extern references, `Option`/`Result`
-  /// payloads (their extraction sites copy instead), enums and
-  /// primitives are never nested-copyable.
-  pub(crate) fn is_copyable_type(&self, ty: &togi_types::Type, depth: usize) -> bool {
-    use togi_types::TypeData;
-
-    if depth > 32 {
-      return false;
-    }
-    match ty.data() {
-      TypeData::Array(_)
-      | TypeData::Map(..)
-      | TypeData::Set(_)
-      | TypeData::Record { .. }
-      | TypeData::Tuple(_) => true,
-      TypeData::Nominal { decl, args, .. } => {
-        if self.nested_writes
-          && let Some(payload) = plain_option_payload(ty)
-        {
-          return self.is_copyable_type(&payload, depth + 1);
-        }
-        if decl.module == "core" {
-          return matches!(decl.name.as_str(), "Array" | "Map" | "Set");
-        }
-        if self
-          .plain_object_nominals
-          .contains(&(decl.module.clone(), decl.name.clone()))
-        {
-          return true;
-        }
-        match self
-          .copy_shapes
-          .get(&(decl.module.clone(), decl.name.clone()))
-        {
-          Some(shape) if shape.fields.len() == 1 && shape.fields[0].0.is_empty() => {
-            let payload = crate::derive::substitute_type_params(
-              &shape.fields[0].1,
-              &shape.generic_params,
-              args,
-              0,
-            );
-            self.is_copyable_type(&payload, depth + 1)
-          },
-          Some(_) => true,
-          None => false,
-        }
-      },
-      _ => false,
-    }
-  }
-
-  /// Whether `ty` has a copyable container nested below its top
-  /// level, i.e. a shallow copy would still share a mutable nested
-  /// value with the source.
-  fn has_nested_copyable(&self, ty: &togi_types::Type, depth: usize) -> bool {
-    use togi_types::TypeData;
-
-    if depth > 32 {
-      return false;
-    }
-    match ty.data() {
-      TypeData::Array(elem) | TypeData::Set(elem) => self.is_copyable_type(elem, depth + 1),
-      TypeData::Map(_, value) => self.is_copyable_type(value, depth + 1),
-      TypeData::Record { fields, .. } => fields
-        .iter()
-        .any(|(_, field_ty)| self.is_copyable_type(field_ty, depth + 1)),
-      TypeData::Tuple(elems) => elems
-        .iter()
-        .any(|elem| self.is_copyable_type(elem, depth + 1)),
-      TypeData::Nominal { decl, args, .. } => {
-        if self.nested_writes
-          && let Some(payload) = plain_option_payload(ty)
-        {
-          return self.is_copyable_type(&payload, depth + 1);
-        }
-        if decl.module == "core" {
-          return match decl.name.as_str() {
-            "Array" | "Set" => args
-              .first()
-              .is_some_and(|arg| self.is_copyable_type(arg, depth + 1)),
-            "Map" => args
-              .get(1)
-              .is_some_and(|arg| self.is_copyable_type(arg, depth + 1)),
-            _ => false,
-          };
-        }
-        self
-          .copy_shapes
-          .get(&(decl.module.clone(), decl.name.clone()))
-          .is_some_and(|shape| {
-            shape.fields.iter().any(|(_, field_ty)| {
-              let field_ty =
-                crate::derive::substitute_type_params(field_ty, &shape.generic_params, args, 0);
-              self.is_copyable_type(&field_ty, depth + 1)
-            })
-          })
-      },
-      _ => false,
-    }
-  }
-
-  /// The deep-copy expression for a value of type `ty` reachable
-  /// through `base` (a factory rebuilding the pure access path to
-  /// the value): nested arrays map, sets/maps rebuild with deepened
-  /// values, records/structs spread with deepened fields, tuples
-  /// rebuild elementwise, and a newtype forwards to its payload.
-  /// Anything not deep-copyable passes through `base()` untouched.
-  #[allow(clippy::too_many_lines, reason = "one arm per nested container shape")]
-  fn deep_clone_expr(
-    &self,
-    span: Span,
-    ty: &togi_types::Type,
-    base: &dyn Fn() -> Expression<'a>,
-    depth: usize,
-  ) -> Expression<'a> {
-    use togi_types::TypeData;
-
-    if depth > 32 {
-      return self
-        .clone_kind_of_type(ty)
-        .map_or_else(base, |kind| self.clone_collection(span, kind, base()));
-    }
-    match ty.data() {
-      TypeData::Array(elem) =>
-        if self.is_copyable_type(elem, depth + 1) {
-          let param = self.deep_clone_temp_name();
-          let body = self.deep_clone_expr(span, elem, &|| self.ident_expr(span, &param), depth + 1);
-          let arrow = self.deep_arrow(span, &param, body);
-          self.call_expr(span, self.member_expr(span, base(), "map"), vec![arrow])
-        } else {
-          self.clone_collection(span, CollectionClone::Array, base())
-        },
-      TypeData::Set(elem) =>
-        if self.is_copyable_type(elem, depth + 1) {
-          let elem_ty = (**elem).clone();
-          self.deep_map_set_clone(span, base, CollectionClone::Set, &|elem_name, out_name| {
-            let body = self.deep_clone_expr(
-              span,
-              &elem_ty,
-              &|| self.ident_expr(span, elem_name),
-              depth + 1,
-            );
-            self.call_expr(
-              span,
-              self.member_expr(span, self.ident_expr(span, out_name), "add"),
-              vec![body],
-            )
-          })
-        } else {
-          self.clone_collection(span, CollectionClone::Set, base())
-        },
-      TypeData::Map(_, value) =>
-        if self.is_copyable_type(value, depth + 1) {
-          let value_ty = (**value).clone();
-          self.deep_map_set_clone(span, base, CollectionClone::Map, &|elem_name, out_name| {
-            let deep_value = self.deep_clone_expr(
-              span,
-              &value_ty,
-              &|| self.index_expr(span, self.ident_expr(span, elem_name), 1),
-              depth + 1,
-            );
-            let key = self.index_expr(span, self.ident_expr(span, elem_name), 0);
-            self.call_expr(
-              span,
-              self.member_expr(span, self.ident_expr(span, out_name), "set"),
-              vec![key, deep_value],
-            )
-          })
-        } else {
-          self.clone_collection(span, CollectionClone::Map, base())
-        },
-      TypeData::Record { fields, .. } => {
-        let fields: Vec<(String, togi_types::Type)> = fields.clone();
-        self.deep_record_object(span, &fields, base, depth)
-      },
-      TypeData::Tuple(elems) => {
-        if elems
-          .iter()
-          .any(|elem| self.is_copyable_type(elem, depth + 1))
-        {
-          let mut elements = ArenaVec::new_in(&self.builder);
-          for (index, elem) in elems.iter().enumerate() {
-            let value = self.deep_clone_expr(
-              span,
-              elem,
-              &|| self.index_expr(span, base(), index),
-              depth + 1,
-            );
-            elements.push(value.into());
-          }
-          Expression::new_array_expression(span, elements, &self.builder)
-        } else {
-          self.clone_collection(span, CollectionClone::Array, base())
-        }
-      },
-      TypeData::Nominal { decl, args, .. } => {
-        if self.nested_writes
-          && let Some(payload) = plain_option_payload(ty)
-          && self.is_copyable_type(&payload, depth + 1)
-        {
-          return self.none_guarded(
-            span,
-            base(),
-            self.deep_clone_expr(span, &payload, base, depth + 1),
-            base(),
-          );
-        }
-        if decl.module == "core" {
-          return match decl.name.as_str() {
-            "Array" if let Some(elem) = args.first() => self.deep_clone_expr(
-              span,
-              &togi_types::Type::array(elem.clone()),
-              base,
-              depth + 1,
-            ),
-            "Set" if let Some(elem) = args.first() =>
-              self.deep_clone_expr(span, &togi_types::Type::set(elem.clone()), base, depth + 1),
-            "Map" if args.len() > 1 => self.deep_clone_expr(
-              span,
-              &togi_types::Type::map(args[0].clone(), args[1].clone()),
-              base,
-              depth + 1,
-            ),
-            _ => base(),
-          };
-        }
-        match self
-          .copy_shapes
-          .get(&(decl.module.clone(), decl.name.clone()))
-          .cloned()
-        {
-          Some(shape) if shape.fields.len() == 1 && shape.fields[0].0.is_empty() => {
-            let payload = crate::derive::substitute_type_params(
-              &shape.fields[0].1,
-              &shape.generic_params,
-              args,
-              0,
-            );
-            if self.is_copyable_type(&payload, depth + 1) {
-              self.deep_clone_expr(span, &payload, base, depth + 1)
-            } else {
-              base()
-            }
-          },
-          Some(shape) => {
-            let fields: Vec<(String, togi_types::Type)> = shape
-              .fields
-              .iter()
-              .filter(|(name, _)| !name.is_empty())
-              .map(|(name, field_ty)| {
-                (
-                  name.clone(),
-                  crate::derive::substitute_type_params(field_ty, &shape.generic_params, args, 0),
-                )
-              })
-              .collect();
-            self.deep_record_object(span, &fields, base, depth)
-          },
-          None => base(),
-        }
-      },
-      _ => base(),
-    }
-  }
-
-  /// `{...base, field: deep(base.field), …}` for the copyable fields
-  /// of a record/struct value reachable through `base`; a plain
-  /// spread when no field needs deepening.
-  fn deep_record_object(
-    &self,
-    span: Span,
-    fields: &[(String, togi_types::Type)],
-    base: &dyn Fn() -> Expression<'a>,
-    depth: usize,
-  ) -> Expression<'a> {
-    let deepened: Vec<&(String, togi_types::Type)> = fields
-      .iter()
-      .filter(|(_, field_ty)| self.is_copyable_type(field_ty, depth + 1))
-      .collect();
-    if deepened.is_empty() {
-      return self.clone_collection(span, CollectionClone::Record, base());
-    }
-    let mut properties = ArenaVec::new_in(&self.builder);
-    properties.push(ObjectPropertyKind::SpreadProperty(SpreadElement::boxed(
-      span,
-      base(),
-      &self.builder,
-    )));
-    for (name, field_ty) in deepened {
-      let value = self.deep_clone_expr(
-        span,
-        field_ty,
-        &|| self.field_expr(span, base(), name),
-        depth + 1,
-      );
-      properties.push(self.field_property(span, name, value));
-    }
-    Expression::new_object_expression(span, properties, &self.builder)
-  }
-
-  /// The type-directed deep copy for a value already decided to copy
-  /// at the shallow level (`kind`): nested mutable containers are
-  /// rebuilt so the copy shares none with its source. `ty` is the
-  /// value's type when known; an absent or unrecognized type falls
-  /// back to the shallow [`Self::clone_collection`]. A non-identifier
-  /// `value` is evaluated exactly once, as the argument of an
-  /// immediately-invoked arrow the deep expression reads fields,
-  /// indices and elements from.
-  pub fn clone_value_typed(
-    &self,
-    span: Span,
-    ty: Option<&togi_types::Type>,
-    kind: CollectionClone,
-    value: Expression<'a>,
-  ) -> Expression<'a> {
-    let Some(ty) = ty.filter(|ty| self.is_copyable_type(ty, 0)) else {
-      return self.clone_collection(span, kind, value);
-    };
-    if !self.has_nested_copyable(ty, 0) {
-      return self.clone_collection(span, kind, value);
-    }
-    if let Expression::Identifier(reference) = &value {
-      let name = reference.name.as_str().to_owned();
-      return self.deep_clone_expr(span, ty, &|| self.ident_expr(span, &name), 0);
-    }
-    let param = self.deep_clone_temp_name();
-    let body = self.deep_clone_expr(span, ty, &|| self.ident_expr(span, &param), 0);
-    let arrow = self.deep_arrow(span, &param, body);
-    self.call_expr(span, arrow, vec![value])
-  }
-
-  /// Applies [`Self::collection_clone_kind`] to an already-lowered
-  /// value: clones when `id` reads an existing collection value,
-  /// passes through otherwise.
-  pub fn maybe_clone_collection(
-    &self,
-    body: &Body,
-    span: Span,
-    id: ExprId,
-    value: Expression<'a>,
-  ) -> Expression<'a> {
-    match self.collection_clone_kind(body, id) {
-      Some(kind) => {
-        let ty = self.expr_types.get(&id.0);
-        self.clone_value_typed(span, ty, kind, value)
-      },
-      None => value,
-    }
-  }
-
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per let shape, like the other lowering helpers"
+  )]
   pub fn lower_let_into(
     &mut self,
     pattern: PatternId,
@@ -1533,7 +579,12 @@ impl<'a> Emitter<'a> {
           // mutation of `a` cannot leak into `b`. Fresh literals
           // and primitives pass through untouched.
           let value = self.lower_expr(body, map, init, sink);
-          let value = self.maybe_clone_collection(body, init_span, init, value);
+          let value = self.transfer_copy(body, init_span, init, value);
+          let value = if mutable {
+            self.entry_copy(body, init_span, init, value, &name, &[])
+          } else {
+            value
+          };
           let js = self.bind_let_here(&name);
           sink.push(self.variable_statement(pattern_span, kind, &js, Some(value)));
         } else if self.direct_match_let_target(body, init, &name) {
@@ -1544,15 +595,24 @@ impl<'a> Emitter<'a> {
           let js = self.bind_let_here(&name);
           if js != temp {
             let value = self.ident_expr(init_span, &temp);
-            let value = self.maybe_clone_collection(body, init_span, init, value);
+            let value = self.transfer_copy(body, init_span, init, value);
+            let value = if mutable {
+              self.entry_copy(body, init_span, init, value, &name, &[])
+            } else {
+              value
+            };
             sink.push(self.variable_statement(pattern_span, kind, &js, Some(value)));
-          } else if let Some(clone_kind) = self.collection_clone_kind(body, init) {
+          } else if self.copy_needed(body, init, mutable.then_some(name.as_str())) {
             // The temp already carries the binding's name: copy the
             // (possibly aliasing) result in place.
-            let ty = self.expr_types.get(&init.0);
-            let cloned =
-              self.clone_value_typed(init_span, ty, clone_kind, self.ident_expr(init_span, &temp));
-            sink.push(self.assign_to(init_span, &temp, cloned));
+            let value = self.ident_expr(init_span, &temp);
+            let value = self.transfer_copy(body, init_span, init, value);
+            let value = if mutable {
+              self.entry_copy(body, init_span, init, value, &name, &[])
+            } else {
+              value
+            };
+            sink.push(self.assign_to(init_span, &temp, value));
           }
         } else {
           let temp = self.fresh_temp();
@@ -1560,7 +620,12 @@ impl<'a> Emitter<'a> {
           self.assign_expr_to(init, &temp, body, map, sink);
           let js = self.bind_let_here(&name);
           let value = self.ident_expr(init_span, &temp);
-          let value = self.maybe_clone_collection(body, init_span, init, value);
+          let value = self.transfer_copy(body, init_span, init, value);
+          let value = if mutable {
+            self.entry_copy(body, init_span, init, value, &name, &[])
+          } else {
+            value
+          };
           sink.push(self.variable_statement(pattern_span, kind, &js, Some(value)));
         }
       },
@@ -1615,8 +680,11 @@ impl<'a> Emitter<'a> {
             &self.builder,
           ));
         }
+        let saved_subject = self.copies.pattern_subject.take();
+        self.copies.pattern_subject = Some((self.pattern_subject_of(body, init), Some(init)));
         let mut path = Vec::new();
         self.emit_pattern_bindings(body, map, pattern, &subject, &mut path, sink);
+        self.copies.pattern_subject = saved_subject;
         self.decode_temps = saved_decode_temps;
       },
     }

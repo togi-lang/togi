@@ -6,7 +6,6 @@ input_file: crates/togi_codegen/tests/fixtures/run/data.tg
 ## JavaScript
 
 function greet(user) {
-  user = user != null ? { ...user } : user;
   const name = user.name;
   const years = user.age;
   return console.log(`hello ${name}, ${years}`);

@@ -82,7 +82,7 @@ impl<'a> Emitter<'a> {
         false,
       ));
     }
-    for arg in args {
+    for (arg_index, arg) in args.iter().enumerate() {
       match arg {
         CallArg::Spread(value_id) => {
           let arg_span = span_of(map.expr_range(*value_id));
@@ -91,7 +91,29 @@ impl<'a> Emitter<'a> {
             let value = self.lower_expr(body, map, *value_id, &mut private);
             // The callee may keep the value, and later nested writes
             // must not show in it.
-            let value = self.clone_for_nested_write(body, arg_span, *value_id, value);
+            let value = if self.copies.call_prune.contains(&arg_index) {
+              value
+            } else {
+              self.transfer_copy(body, arg_span, *value_id, value)
+            };
+            // A spread into a mutating receiver stores the array's
+            // elements: copy each along the shape below the slot.
+            let value = match &self.copies.call_entry {
+              Some((shape, indices)) if indices.contains(&arg_index) => {
+                let mut spread_shape = crate::copies::WrittenShape::default();
+                spread_shape.place(&[crate::copies::Step::Elem], shape);
+                let ty = self.expr_types.get(&value_id.0);
+                self.entry_copy_value(
+                  Some(body),
+                  Some(*value_id),
+                  arg_span,
+                  ty,
+                  &spread_shape,
+                  value,
+                )
+              },
+              _ => value,
+            };
             (value, private)
           };
           lowered.push((stmts, value, Some(arg_span), true));
@@ -106,7 +128,22 @@ impl<'a> Emitter<'a> {
             let value = self.lower_expr(body, map, *value_id, &mut private);
             // The callee may keep the value, and later nested writes
             // must not show in it.
-            let value = self.clone_for_nested_write(body, arg_span, *value_id, value);
+            let value = if self.copies.call_prune.contains(&arg_index) {
+              value
+            } else {
+              self.transfer_copy(body, arg_span, *value_id, value)
+            };
+            // Entering a mutating receiver's slot (see
+            // `mutating_entry_context`): copy along the shape below
+            // the slot. The written index counts written arguments;
+            // a piped first value is not one of them here.
+            let value = match &self.copies.call_entry {
+              Some((shape, indices)) if indices.contains(&arg_index) => {
+                let ty = self.expr_types.get(&value_id.0);
+                self.entry_copy_value(Some(body), Some(*value_id), arg_span, ty, shape, value)
+              },
+              _ => value,
+            };
             (value, private)
           };
           lowered.push((stmts, value, Some(arg_span), false));
@@ -271,7 +308,7 @@ impl<'a> Emitter<'a> {
         .unwrap_or_else(|| self.lower_callee_seq(callee, body, map, sink));
       self.callee = saved_callee;
       let first = self.lower_expr(body, map, left, sink);
-      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
+      let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
       let mut arguments = self.lower_call_args(body, map, &args, sink, Some(first));
       if self.poly_targets.contains_key(&callee.0)
         && let Some(mode) = named_mode
@@ -290,7 +327,7 @@ impl<'a> Emitter<'a> {
       self.delegate_call(span, right, callee, call)
     } else if let Some((param, inner)) = self.synthetic_capture_body(body, right) {
       let first = self.lower_expr(body, map, left, sink);
-      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
+      let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
       self.push_scope();
       self.bind_param_value(&param, first, span, sink);
       let value = self.lower_expr(body, map, inner, sink);
@@ -320,7 +357,7 @@ impl<'a> Emitter<'a> {
       let lowered_callee = self.lower_callee_seq(right, body, map, sink);
       self.callee = saved_callee;
       let first = self.lower_expr(body, map, left, sink);
-      let first = self.clone_for_nested_write(body, span_of(map.expr_range(left)), left, first);
+      let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
       let mut arguments = self.lower_args(body, map, &[], sink, Some(first));
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(right));
       let call = Expression::new_call_expression(
@@ -493,32 +530,22 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// The entry-copy shape for an inlined combinator parameter,
-  /// gated like a fn/closure parameter: records/structs copy
-  /// unconditionally, collections only when `mut`. The shape comes
-  /// from the closure's resolved parameter type (or the payload
-  /// type `payload_ty` when that is uninformative), falling back to
-  /// how the closure body uses an unannotated parameter.
+  /// The entry-copy shape for an inlined combinator parameter: a
+  /// `mut` parameter enters along its own written shape in the
+  /// closure; an immutable one never copies (ADR-0006).
   pub fn combinator_entry_kind(
     &self,
-    body: &Body,
+    _body: &Body,
     param: &Param,
-    resolved_ty: Option<&togi_types::Type>,
-    payload_ty: Option<&togi_types::Type>,
-    closure_body: ExprId,
-  ) -> Option<crate::stmt::CollectionClone> {
-    use crate::stmt::CollectionClone;
-
-    let mut kind = self.param_entry_kind(body, param, resolved_ty, Some(closure_body));
-    if kind.is_none()
-      && let Some(payload_ty) = payload_ty
-    {
-      kind = self.clone_kind_of_type(payload_ty);
-    }
-    match kind {
-      Some(CollectionClone::Record) => kind,
-      Some(_) if param.mutable => kind,
-      _ => None,
+    _resolved_ty: Option<&togi_types::Type>,
+    _payload_ty: Option<&togi_types::Type>,
+    _closure_body: ExprId,
+  ) -> Option<crate::copies::WrittenShape> {
+    if param.mutable {
+      let shape = self.shape_of_name(&param.name);
+      (!shape.is_empty()).then_some(shape)
+    } else {
+      None
     }
   }
 
@@ -534,7 +561,7 @@ impl<'a> Emitter<'a> {
     value: Expression<'a>,
     span: Span,
     sink: &mut Vec<Statement<'a>>,
-    kind: Option<crate::stmt::CollectionClone>,
+    kind: Option<crate::copies::WrittenShape>,
     ty: Option<&togi_types::Type>,
   ) {
     let Some(kind) = kind else {
@@ -543,7 +570,7 @@ impl<'a> Emitter<'a> {
     };
     let source = self.fresh_temp();
     sink.push(self.variable_statement(span, VariableDeclarationKind::Const, &source, Some(value)));
-    let cloned = self.clone_value_typed(span, ty, kind, self.ident_expr(span, &source));
+    let cloned = self.copy_along_shape(None, None, span, ty, &kind, self.ident_expr(span, &source));
     let not_null = Expression::new_binary_expression(
       span,
       self.ident_expr(span, &source),
@@ -779,51 +806,8 @@ impl<'a> Emitter<'a> {
     let value = self.lower_expr(body, map, arg_id, sink);
     // Value semantics: the cell owns a shallow copy of a collection
     // argument, so later mutation of the source cannot alias it.
-    let value = self.maybe_clone_collection(body, arg_span, arg_id, value);
+    let value = self.transfer_copy(body, arg_span, arg_id, value);
     Some(self.make_object(span, vec![("value".to_owned(), value)]))
-  }
-
-  /// The shallow-copy shape of a `Ref<T>` cell's contents: when
-  /// `T` is a native collection or a plain-object record, values
-  /// crossing the cell boundary (read by `get`, written by `set` /
-  /// `update`) copy so the cell never aliases the caller's value.
-  pub fn ref_inner_clone_kind(&self, object: ExprId) -> Option<crate::stmt::CollectionClone> {
-    self
-      .expr_types
-      .get(&object.0)
-      .and_then(togi_types::Type::ref_inner)
-      .and_then(|inner| self.clone_kind_of_type(&inner))
-  }
-
-  /// The shallow-copy shape of a type `ty`: a native collection or
-  /// a plain-object record, `None` otherwise.
-  pub fn clone_kind_of_type(&self, ty: &togi_types::Type) -> Option<crate::stmt::CollectionClone> {
-    use crate::stmt::CollectionClone;
-    match ty.data() {
-      togi_types::TypeData::Array(_) => Some(CollectionClone::Array),
-      togi_types::TypeData::Map(..) => Some(CollectionClone::Map),
-      togi_types::TypeData::Set(_) => Some(CollectionClone::Set),
-      _ if self.type_is_plain_object_record(ty) => Some(CollectionClone::Record),
-      // A tuple, or a newtype or `Option` around a collection.
-      _ if self.nested_writes && self.is_copyable_type(ty, 0) => Some(CollectionClone::Array),
-      _ => None,
-    }
-  }
-
-  /// The shallow-copy shape for a `Ref::get` result: the cell's
-  /// inner shape (see [`Self::ref_inner_clone_kind`]), falling back
-  /// to the call's inferred type.
-  pub fn ref_get_clone_kind(
-    &self,
-    id: ExprId,
-    object: ExprId,
-  ) -> Option<crate::stmt::CollectionClone> {
-    self.ref_inner_clone_kind(object).or_else(|| {
-      self
-        .expr_types
-        .get(&id.0)
-        .and_then(|ty| self.clone_kind_of_type(ty))
-    })
   }
 
   /// Whether a `Member`/`Index` read result at `result` is a pure
@@ -846,8 +830,7 @@ impl<'a> Emitter<'a> {
       | TypeData::Str
       | TypeData::Unit
       | TypeData::Literal(_) => true,
-      TypeData::Nominal { .. } =>
-        !self.is_copyable_type(ty, 0) && self.clone_kind_of_type(ty).is_none(),
+      TypeData::Nominal { .. } => !self.is_copyable_type(ty, 0),
       _ => false,
     }
   }
@@ -906,6 +889,7 @@ impl<'a> Emitter<'a> {
   /// receiver's inferred type must be the core `Ref`).
   #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the call context bundled like the other call lowerings"
   )]
   pub fn try_lower_ref_method(
@@ -936,27 +920,18 @@ impl<'a> Emitter<'a> {
     }
     match name.as_str() {
       "get" => {
+        // `Ref` is a reference type: `get()` reads the cell by
+        // reference. A value copied into a `mut` binding copies on
+        // entry there, so the cell's contents stay put.
         let receiver = self.lower_expr(body, map, object, sink);
-        let value = self.member_expr(span, receiver, "value");
-        // A collection read out of the cell is shallow-copied, so
-        // mutating the result never mutates the cell's contents.
-        let clone_kind = self.ref_get_clone_kind(id, object);
-        let ty = self
-          .expr_types
-          .get(&object.0)
-          .and_then(togi_types::Type::ref_inner)
-          .or_else(|| self.expr_types.get(&id.0).cloned());
-        Some(match clone_kind {
-          Some(kind) => self.clone_value_typed(span, ty.as_ref(), kind, value),
-          None => value,
-        })
+        Some(self.member_expr(span, receiver, "value"))
       },
       "set" => {
         let arg_id = Self::call_arg_expr(args, 0)?;
         let arg_span = span_of(map.expr_range(arg_id));
         let receiver = self.lower_expr(body, map, object, sink);
         let value = self.lower_expr(body, map, arg_id, sink);
-        let value = self.maybe_clone_collection(body, arg_span, arg_id, value);
+        let value = self.transfer_copy(body, arg_span, arg_id, value);
         let assign = Expression::new_assignment_expression(
           span,
           AssignmentOperator::Assign,
@@ -1000,16 +975,26 @@ impl<'a> Emitter<'a> {
         let read_back = self.member_expr(span, receiver_read, "value");
         let func = self.lower_expr(body, map, arg_id, sink);
         let new_value = self.call_expr(span, func, vec![read_back]);
-        // Like `set`, the assigned result is cloned when the cell's
-        // contents are a collection/record, so the cell never
-        // aliases a value the closure returned (or read back).
-        let inner_ty = self
-          .expr_types
-          .get(&object.0)
-          .and_then(togi_types::Type::ref_inner);
-        let new_value = match self.ref_inner_clone_kind(object) {
-          Some(kind) => self.clone_value_typed(span, inner_ty.as_ref(), kind, new_value),
-          None => new_value,
+        // The cell must not alias a captured `mut` the closure
+        // returned: copy along what the closure body reads.
+        let new_value = {
+          let shape = self.closure_result_shape(body, arg_id, 0);
+          if shape.is_empty() || !self.any_later_write(body, arg_id) {
+            new_value
+          } else {
+            let inner_ty = self
+              .expr_types
+              .get(&object.0)
+              .and_then(togi_types::Type::ref_inner);
+            self.copy_along_shape(
+              Some(body),
+              Some(arg_id),
+              span,
+              inner_ty.as_ref(),
+              &shape,
+              new_value,
+            )
+          }
         };
         let assign = Expression::new_assignment_expression(
           span,
@@ -1114,19 +1099,10 @@ impl<'a> Emitter<'a> {
         .map(|(key, value)| togi_types::Type::map(key, value)),
       JsConversion::ArrayFromJsUnchecked | JsConversion::MapFromJsUnchecked => None,
     };
+    let _ = target_ty;
     Some(match kind {
-      JsConversion::ArrayFrom => self.clone_value_typed(
-        span,
-        target_ty.as_ref(),
-        crate::stmt::CollectionClone::Array,
-        value,
-      ),
-      JsConversion::MapFrom => self.clone_value_typed(
-        span,
-        target_ty.as_ref(),
-        crate::stmt::CollectionClone::Map,
-        value,
-      ),
+      JsConversion::ArrayFrom => self.shallow_copy(span, crate::copies::CopyKind::Array, value),
+      JsConversion::MapFrom => self.shallow_copy(span, crate::copies::CopyKind::Map, value),
       JsConversion::ArrayFromJsUnchecked | JsConversion::MapFromJsUnchecked => value,
     })
   }
@@ -1166,14 +1142,14 @@ impl<'a> Emitter<'a> {
     // top-level `let` checked in its own body), the call's result
     // type (`JsArray`/`JsMap`) names it instead.
     let kind = match receiver_ty.data() {
-      togi_types::TypeData::Array(_) => crate::stmt::CollectionClone::Array,
-      togi_types::TypeData::Map(..) => crate::stmt::CollectionClone::Map,
+      togi_types::TypeData::Array(_) => crate::copies::CopyKind::Array,
+      togi_types::TypeData::Map(..) => crate::copies::CopyKind::Map,
       togi_types::TypeData::Var(_) | togi_types::TypeData::Unknown => {
         let result_ty = self.expr_types.get(&id.0)?;
         if result_ty.is_js_array() {
-          crate::stmt::CollectionClone::Array
+          crate::copies::CopyKind::Array
         } else if result_ty.is_js_map() {
-          crate::stmt::CollectionClone::Map
+          crate::copies::CopyKind::Map
         } else {
           return None;
         }
@@ -1181,7 +1157,8 @@ impl<'a> Emitter<'a> {
       _ => return None,
     };
     let receiver = self.lower_expr(body, map, object, sink);
-    Some(self.clone_value_typed(span, Some(&receiver_ty), kind, receiver))
+    let _ = &receiver_ty;
+    Some(self.shallow_copy(span, kind, receiver))
   }
 
   /// Whether expression `id` is the built-in `Int::from` path with

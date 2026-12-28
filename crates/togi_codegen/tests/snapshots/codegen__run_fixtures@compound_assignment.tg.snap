@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "fn tally(xs) {\n  let mut total = 0\n  let mut label = 'n:'\n  for x in xs {\n    total += x\n    label += '{x},'\n  }\n  total -= 1\n  total *= 4\n  total /= 2\n  total %= 7\n  console.log(label)\n  total\n}\n\nconsole.log(tally([1, 2, 3]))\n\nfn offsets() {\n  let mut counts = [10, 20]\n  let mut i = 0\n  while i < counts.length {\n    counts[i] += i\n    i += 1\n  }\n  console.log(JSON.stringify(counts))\n}\n\noffsets()\n\nlet mut point = { x: 1 }\npoint.x *= 5\nconsole.log(point.x)\n"
+description: "fn tally(xs: Array<Int>) {\n  let mut total = 0\n  let mut label = 'n:'\n  for x in xs {\n    total += x\n    label += '{x},'\n  }\n  total -= 1\n  total *= 4\n  total /= 2\n  total %= 7\n  console.log(label)\n  total\n}\n\nconsole.log(tally([1, 2, 3]))\n\nfn offsets() {\n  let mut counts = [10, 20]\n  let mut i = 0\n  while i < counts.length {\n    counts[i] += i\n    i += 1\n  }\n  console.log(JSON.stringify(counts))\n}\n\noffsets()\n\nlet mut point = { x: 1 }\npoint.x *= 5\nconsole.log(point.x)\n"
 input_file: crates/togi_codegen/tests/fixtures/run/compound_assignment.tg
 ---
 ## JavaScript
@@ -31,7 +31,7 @@ function offsets() {
     counts[i] += i;
     i += 1;
   }
-  return console.log(JSON.stringify(counts));
+  return console.log(JSON.stringify(counts.slice()));
 }
 offsets();
 let point = { x: 1 };

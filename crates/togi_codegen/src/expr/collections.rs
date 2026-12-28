@@ -62,18 +62,14 @@ impl<'a> Emitter<'a> {
     let mut lowered = ArenaVec::new_in(&self.builder);
     for ((element, value), operand_id) in elements.iter().zip(values).zip(operand_ids.iter()) {
       let element_span = span_of(map.expr_range(*element));
+      let value = self.transfer_copy(body, element_span, *operand_id, value);
       if let Some(Expr::Spread(_)) = body.exprs.get(element.index()) {
-        let value = self.clone_for_nested_write(body, element_span, *operand_id, value);
         lowered.push(ArrayExpressionElement::new_spread_element(
           element_span,
           value,
           &self.builder,
         ));
       } else {
-        // Value semantics (ADR-0006): a collection read from an
-        // existing binding/member/index is copied into the tuple or
-        // array, so `let t = (a, a)` never aliases `a` twice.
-        let value = self.maybe_clone_collection(body, element_span, *operand_id, value);
         lowered.push(value.into());
       }
     }
@@ -95,7 +91,7 @@ impl<'a> Emitter<'a> {
     for (field, lowered) in fields.iter().zip(values) {
       if let RecordField::Spread(value_id) = field {
         let field_span = span_of(map.expr_range(*value_id));
-        let lowered = self.clone_for_nested_write(body, field_span, *value_id, lowered);
+        let lowered = self.transfer_copy(body, field_span, *value_id, lowered);
         properties.push(ObjectPropertyKind::SpreadProperty(SpreadElement::boxed(
           field_span,
           lowered,
@@ -114,11 +110,13 @@ impl<'a> Emitter<'a> {
       // Value semantics (ADR-0006): a collection field read from an
       // existing binding is copied into the record/struct, so
       // `Holder { xs: s_arr }` never aliases `s_arr`.
-      let clone_kind = self.collection_clone_kind(body, *value_id);
-      let value = self.maybe_clone_collection(body, field_span, *value_id, lowered);
-      // A computed `['__proto__']` key cannot be shorthand.
+      let copied = !self.leaving_shape(body, *value_id, 0).is_empty()
+        && self.copy_needed(body, *value_id, None);
+      let value = self.transfer_copy(body, field_span, *value_id, lowered);
+      // A computed `['__proto__']` key cannot be shorthand, and a
+      // copied field always spells its key out.
       let shorthand = key != "__proto__"
-        && clone_kind.is_none()
+        && !copied
         && matches!(body.exprs.get(value_id.index()), Some(Expr::Name(name)) if *name == *key && self.lookup(name) == *key && self.ctor_of_expr(*value_id).is_none() && self.guard_path_expr(field_span, name).is_none());
       let key = self.object_property_key(field_span, key);
       let property =
@@ -425,11 +423,7 @@ impl<'a> Emitter<'a> {
         // collections read from existing bindings (see
         // `lower_record_expr`); a spread entry already copies by
         // spreading, so it is not cloned again.
-        let lowered_value = if matches!(entry, SpreadEntry::Spread(_)) {
-          self.clone_for_nested_write(body, value_span, value_id, lowered_value)
-        } else {
-          self.maybe_clone_collection(body, value_span, value_id, lowered_value)
-        };
+        let lowered_value = self.transfer_copy(body, value_span, value_id, lowered_value);
         entries.push(entry);
         arg_ids.push(value_id);
         probed.push((private, lowered_value));
@@ -472,7 +466,7 @@ impl<'a> Emitter<'a> {
       // Value semantics (ADR-0006): constructor fields copy
       // collections read from existing bindings (see
       // `lower_record_expr`).
-      let value = self.maybe_clone_collection(body, arg_span, value_id, lowered_value);
+      let value = self.transfer_copy(body, arg_span, value_id, lowered_value);
       keys.push(key);
       arg_ids.push(value_id);
       probed.push((private, value));

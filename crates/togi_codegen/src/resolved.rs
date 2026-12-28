@@ -156,7 +156,102 @@ impl<'a> Emitter<'a> {
     }
     self.load_eq_shapes(db);
     self.load_plain_object_nominals(db);
-    self.nested_writes = self.item_has_nested_writes(db, file, item);
+    // The copy plan (ADR-0006): this body's written shapes unioned
+    // with the module-wide union, plus call retentions for the
+    // leaving/newness analyses.
+    {
+      let tree = togi_hir::module_item_tree(db, file);
+      self.copies.module_shapes = crate::copies::module_shapes_union(tree.items.iter().filter_map(
+        |tree_item| match tree_item {
+          togi_hir::Item::Function(_)
+          | togi_hir::Item::TopLevel(_)
+          | togi_hir::Item::ExportDefault(_) => Some(crate::copies::body_shapes(
+            &togi_hir::function_body(db, file, tree_item.id()),
+          )),
+          _ => None,
+        },
+      ));
+      let body = togi_hir::function_body(db, file, item);
+      let (mut_self_calls, js_receivers) = self.mut_self_and_js_calls(db, &body);
+      let mut plan = crate::copies::compute_plan(
+        &body,
+        &self.copies.module_shapes.clone(),
+        &mut_self_calls,
+        &js_receivers,
+      );
+      plan.item_index = match item.get(&tree) {
+        Some(togi_hir::Item::TopLevel(_) | togi_hir::Item::ExportDefault(_)) => tree
+          .items
+          .iter()
+          .position(|tree_item| tree_item.id() == item),
+        _ => None,
+      };
+      plan.module_writes = tree
+        .items
+        .iter()
+        .enumerate()
+        .flat_map(|(index, tree_item)| match tree_item {
+          togi_hir::Item::Function(_)
+          | togi_hir::Item::TopLevel(_)
+          | togi_hir::Item::ExportDefault(_) => crate::copies::compute_plan(
+            &togi_hir::function_body(db, file, tree_item.id()),
+            &BTreeMap::new(),
+            &std::collections::BTreeSet::new(),
+            &std::collections::BTreeSet::new(),
+          )
+          .writes
+          .into_iter()
+          .map(move |write| (index, write))
+          .collect::<Vec<_>>(),
+          _ => Vec::new(),
+        })
+        .collect();
+      // Only module-level `mut` names carry the module union into
+      // other bodies: a function-local name must not inherit writes
+      // to an unrelated same-named local elsewhere.
+      {
+        let mut module_mut_names = std::collections::BTreeSet::new();
+        for tree_item in &tree.items {
+          let togi_hir::Item::TopLevel(top) = tree_item else {
+            continue;
+          };
+          let top_body = togi_hir::function_body(db, file, top.id);
+          for pattern in &top_body.patterns {
+            match pattern {
+              togi_hir::Pattern::Bind { name, mutable }
+              | togi_hir::Pattern::Identifier { name, mutable }
+                if *mutable =>
+              {
+                module_mut_names.insert(name.clone());
+              },
+              _ => {},
+            }
+          }
+        }
+        self
+          .copies
+          .module_shapes
+          .retain(|name, _| module_mut_names.contains(name));
+        // Rebuild the plan's shapes under the filter (it was built
+        // with the unfiltered union): module names only, plus this
+        // body's own writes.
+        {
+          let mut merged: std::collections::BTreeMap<_, _> = self
+            .copies
+            .module_shapes
+            .iter()
+            .map(|(name, shape)| (name.clone(), shape.clone()))
+            .collect();
+          for (name, shape) in crate::copies::body_shapes(&body) {
+            merged.entry(name).or_default().union(&shape);
+          }
+          plan.shapes = merged;
+        }
+      }
+      self.copies.plan = Some(plan);
+      self.copies.pattern_subject = None;
+      self.compute_call_retentions(db, file, &body);
+    }
     self.operation_arities = BTreeMap::new();
     let mut arity_cache: BTreeMap<(String, u32, String), Option<usize>> = BTreeMap::new();
     for (index, resolved) in &self.expr_resolved {

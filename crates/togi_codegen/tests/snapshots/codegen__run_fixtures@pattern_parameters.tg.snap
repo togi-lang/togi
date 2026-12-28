@@ -41,7 +41,6 @@ console.log(JSON.stringify(whole([
   3
 ])));
 function Point$shift(self, [dx, dy]) {
-  self = self != null ? { ...self } : self;
   return {
     x: self.x + dx,
     y: self.y + dy

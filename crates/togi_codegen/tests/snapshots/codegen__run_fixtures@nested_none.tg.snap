@@ -209,7 +209,7 @@ const _t43 = _t45;
 _t42 = _t43 != null;
 console.log(_t42);
 function popLabel(xs) {
-  let items = [...xs];
+  let items = xs.slice();
   const _t49 = items;
   let _t50;
   if (_t49.length > 0) {

@@ -66,7 +66,6 @@ respond({
   error: 'badness'
 });
 function quadrant(p) {
-  p = p != null ? { ...p } : p;
   if (p.x >= 0 && p.y >= 0) {
     const x = p.x;
     const y = p.y;

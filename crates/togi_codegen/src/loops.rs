@@ -23,6 +23,16 @@ use crate::{
 };
 
 impl<'a> Emitter<'a> {
+  /// `let` when [`Self::loop_entry_copy`] assigns the variable
+  /// (it was `loop_variable` copy kind in `nested_writes`).
+  pub const fn loop_variable_kind(mutable: bool, copies: bool) -> VariableDeclarationKind {
+    if mutable || copies {
+      VariableDeclarationKind::Let
+    } else {
+      VariableDeclarationKind::Const
+    }
+  }
+
   pub fn lower_for_plain_into(
     &mut self,
     pattern: PatternId,
@@ -42,7 +52,18 @@ impl<'a> Emitter<'a> {
     let mut body_sink = Vec::new();
     self.push_scope();
     let js = self.bind_here(&name);
-    let copy = self.loop_variable_copy(pattern_span, pattern, mutable, &js);
+    let leaving = self
+      .leaving_shape(body, iterable_expr, 0)
+      .below(&[crate::copies::Step::Elem]);
+    let ty = self.pattern_types.get(&pattern.0).cloned();
+    let copy = self.loop_entry_copy(
+      pattern_span,
+      &name,
+      mutable,
+      &js,
+      ty.as_ref(),
+      Some(leaving),
+    );
     let kind = Self::loop_variable_kind(mutable, copy.is_some());
     body_sink.extend(copy);
     self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
@@ -151,7 +172,15 @@ impl<'a> Emitter<'a> {
     }
     let mut path = Vec::new();
     let saved_use_ctx = self.pattern_use_ctx.replace(PatternUseCtx::Body(loop_body));
+    let saved_subject = self.copies.pattern_subject.take();
+    if let ForIterable::Expr(iterable_expr) = iterable {
+      self.copies.pattern_subject = Some((
+        self.pattern_subject_of_elem(body, *iterable_expr),
+        Some(*iterable_expr),
+      ));
+    }
     self.emit_pattern_bindings(body, map, pattern, &loop_var, &mut path, &mut body_sink);
+    self.copies.pattern_subject = saved_subject;
     self.pattern_use_ctx = saved_use_ctx;
     let loop_id = self.fresh_exit_id();
     self.exit_loops.push(ExitLoop {
@@ -397,7 +426,10 @@ impl<'a> Emitter<'a> {
         }
         let mut path = Vec::new();
         let saved_use_ctx = self.pattern_use_ctx.replace(PatternUseCtx::Body(loop_body));
+        let saved_subject = self.copies.pattern_subject.take();
+        self.copies.pattern_subject = Some((self.pattern_subject_of(body, value), Some(value)));
         self.emit_pattern_bindings(body, map, pattern, &subject, &mut path, &mut body_sink);
+        self.copies.pattern_subject = saved_subject;
         self.pattern_use_ctx = saved_use_ctx;
         let loop_id = self.fresh_exit_id();
         self.exit_loops.push(ExitLoop {

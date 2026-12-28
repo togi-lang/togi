@@ -444,7 +444,6 @@ async function gt1Async(n) {
   return await delayed(n) > 1;
 }
 function Box$apply(self, f, $h) {
-  self = self != null ? { ...self } : self;
   return f(self.v, $h);
 }
 const applyAsync = apply$async;
@@ -790,7 +789,7 @@ async function main() {
     _t76 = _t79;
   }
   const q = _t76;
-  const r = [...twice([1, 2], inc)];
+  const r = twice([1, 2], inc);
   const s = count((x) => x > 1, 3);
   const t = await count$async(gt1Async, 3);
   let _t81;
