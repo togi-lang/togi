@@ -168,10 +168,16 @@ impl Checker<'_> {
         continue;
       }
       // A closure only escapes its defining body when its binding
-      // is used from another item (uses in the same body instantiate
-      // fresh copies and bind those): only then is the unchecked
-      // operation reachable with a wrongly-typed value.
-      if !self.param_escapes(at) {
+      // is used from another item or exported (uses in the same body
+      // bind the parameter variable itself, so the operation is
+      // checked against those calls): only then is the unchecked
+      // operation reachable with a wrongly-typed value. A later
+      // top-level statement counts only for ordering, whose
+      // operands' types never reach this check from there; the
+      // other operations keep their existing top-level-sequence
+      // treatment, which valid programs there rely on.
+      let ordering = matches!(check, DeferredCheck::Ordering { .. });
+      if !self.param_escapes(at, ordering) {
         continue;
       }
       if !reported.insert((at, None)) {
@@ -188,22 +194,44 @@ impl Checker<'_> {
 
   /// Whether the parameter at `at` can be reached from another
   /// item than the defining body: a closure parameter whose binding
-  /// no other item references (or a private function's parameter
-  /// when nothing references the function) is only ever used where
-  /// it is written, with types its call sites there supply.
-  fn param_escapes(&self, at: IssueAt) -> bool {
+  /// no other item references and which is not exported (or a
+  /// private function's parameter when nothing references the
+  /// function) is only ever used where it is written, with types
+  /// its call sites there supply.
+  fn param_escapes(&self, at: IssueAt, ordering: bool) -> bool {
     match at {
       // Not the direct value of a `let` (returned, stored or
-      // passed on) counts as escaping.
+      // passed on) counts as escaping. An exported `let` escapes
+      // whether or not this file uses it: importers instantiate
+      // the stored type's holes per use, never binding the
+      // parameter here, so the operation stays unchecked there.
       IssueAt::ClosureParam { expr, .. } => self.closure_binding_names(expr).is_none_or(|names| {
-        names
-          .iter()
-          .any(|name| self.referenced_in_other_item(name, true))
+        names.iter().any(|name| {
+          self.binding_is_exported(name) || self.referenced_in_other_item(name, ordering)
+        })
       }),
       IssueAt::Param(_) =>
-        self.signature.exported || self.referenced_in_other_item(&self.signature.name, false),
+        self.signature.exported || self.referenced_in_other_item(&self.signature.name, true),
       _ => true,
     }
+  }
+
+  /// Whether the top-level item being checked exports `name` from
+  /// this module (`export { name }`, under any alias): the binding
+  /// then reaches importers in other files, whose uses never bind
+  /// the closure's parameter variables here.
+  fn binding_is_exported(&self, name: &str) -> bool {
+    if !matches!(
+      self.tree.items.get(self.item_id.index()),
+      Some(Item::TopLevel(_))
+    ) {
+      return false;
+    }
+    self.tree.items.iter().any(|item| {
+      matches!(item, Item::ExportNamed(item)
+        if item.source.is_none()
+          && item.specifiers.iter().any(|specifier| specifier.name == name))
+    })
   }
 
   /// The names a `let` pattern binds the closure expression `closure`
@@ -234,19 +262,37 @@ impl Checker<'_> {
   }
 
   /// Whether `name` is referenced by any item other than this
-  /// checker's own, in this file. With `function_items_only`, only
-  /// references from `fn` items count: top-level items form one
-  /// module sequence, so a top-level `let` closure called from a
-  /// later top-level statement is still used where it is written,
-  /// while a call from a `fn` item instantiates it nowhere near
-  /// its defining body's checks.
-  fn referenced_in_other_item(&self, name: &str, function_items_only: bool) -> bool {
+  /// checker's own, in this file. References from `fn` items (and
+  /// `export default`) always count. References from other items
+  /// count only when `include_non_function` holds (an ordering
+  /// check, or a function's own name, whose earlier behavior this
+  /// preserves): a top-level `let`'s type is resolved once at its
+  /// declaration and its holes instantiate per use (see
+  /// `lookup.rs`), so a call from a later top-level statement
+  /// never binds the closure's parameters — but the module
+  /// sequence's other operations keep their existing treatment
+  /// there. An earlier top-level statement cannot see this item's
+  /// `let` at all, so it does not count when this checker is
+  /// itself top-level.
+  fn referenced_in_other_item(&self, name: &str, include_non_function: bool) -> bool {
+    let self_is_top_level = matches!(
+      self.tree.items.get(self.item_id.index()),
+      Some(Item::TopLevel(_))
+    );
     for index in 0 .. self.tree.items.len() {
-      if function_items_only && !matches!(self.tree.items.get(index), Some(Item::Function(_))) {
-        continue;
-      }
       let item_id = ItemId(u32::try_from(index).unwrap_or(u32::MAX));
       if item_id == self.item_id {
+        continue;
+      }
+      let other = self.tree.items.get(index);
+      if !include_non_function && !matches!(other, Some(Item::Function(_) | Item::ExportDefault(_)))
+      {
+        continue;
+      }
+      if self_is_top_level
+        && index < self.item_id.index()
+        && matches!(other, Some(Item::TopLevel(_)))
+      {
         continue;
       }
       let body = togi_hir::function_body(self.db, self.file, item_id);

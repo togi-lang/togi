@@ -607,6 +607,74 @@ fn an_operation_on_an_unannotated_parameter_is_not_dropped() {
 }
 
 #[test]
+fn exported_or_later_used_closure_parameters_still_need_annotations() {
+  // An exported closure escapes whether or not this file calls it:
+  // importers instantiate its holes per use, so the ordering inside
+  // is never checked there without an annotation.
+  rejects("let less = (x, y) => x < y\nexport { less }\n", &[
+    "parameter `x` needs a type annotation",
+    "parameter `y` needs a type annotation",
+  ]);
+  rejects(
+    "let less = (x, y) => x < y\nexport { less as smaller }\n",
+    &[
+      "parameter `x` needs a type annotation",
+      "parameter `y` needs a type annotation",
+    ],
+  );
+  accepts("let less = (x: Int, y: Int) => x < y\nexport { less }\n");
+  // Export escapes for every operation, not only ordering.
+  rejects("let f = x => x.a\nexport { f }\n", &[
+    "parameter `x` needs a type annotation",
+  ]);
+  // A parameter only passed on has no unchecked operation to report.
+  accepts("let id = (x) => x\nexport { id }\n");
+  // A call from a later top-level statement instantiates the stored
+  // type's holes per use instead of binding the parameters, so the
+  // call cannot supply their types: the annotation is reported at
+  // the closure, as for a `fn` item's call.
+  rejects(
+    "let less = (x, y) => x < y\nconsole.log(less(true, false))\n",
+    &[
+      "parameter `x` needs a type annotation",
+      "parameter `y` needs a type annotation",
+    ],
+  );
+  accepts("let id = (x) => x\nconsole.log(id(1))\n");
+  // The two-file form: the error is reported in the defining file,
+  // at the closure's parameters, not at the importer's call.
+  let db = togi_db::Database::default();
+  let source_a = "let less = (x, y) => x < y\nexport { less }\n";
+  let a = togi_db::SourceFile::new(
+    &db,
+    "a.tg".to_owned(),
+    source_a.to_owned(),
+    togi_syntax::FileKind::Tg,
+  );
+  let b = togi_db::SourceFile::new(
+    &db,
+    "b.tg".to_owned(),
+    "import { less } from './a.tg'\nconsole.log(less(true, false))\n".to_owned(),
+    togi_syntax::FileKind::Tg,
+  );
+  let package = togi_db::Package::new(&db, String::new(), vec![a, b]);
+  let diagnostics = crate::module_diagnostics(&db, package, a);
+  assert_eq!(diagnostics.len(), 2, "{diagnostics:#?}");
+  assert!(
+    diagnostics
+      .iter()
+      .all(|d| d.code() == togi_db::NEEDS_TYPE_ANNOTATION_CODE),
+    "{diagnostics:#?}"
+  );
+  let starts: Vec<u32> = diagnostics
+    .iter()
+    .map(|d| u32::from(d.range().expect("issue range").start()))
+    .collect();
+  // Both parameters report at the closure's parameter list (11..26).
+  assert_eq!(starts, [11, 11], "{diagnostics:#?}");
+}
+
+#[test]
 fn a_method_call_on_an_unsolved_value_is_an_error() {
   // A dot call compiles to a JavaScript member call while the
   // receiver's type is unknown, and methods are not members.
