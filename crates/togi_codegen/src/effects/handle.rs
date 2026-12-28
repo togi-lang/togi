@@ -145,6 +145,26 @@ impl<'a> Emitter<'a> {
       .get(&id.0)
       .cloned()
       .unwrap_or_default();
+    if !ctl_effects.is_empty()
+      && self.handle_is_inline(body, expr, clauses, &clause_effects, &ctl_effects)
+    {
+      self.lower_handle_inline_to(
+        HandleParts {
+          id,
+          expr,
+          clauses,
+          target,
+        },
+        body,
+        map,
+        sink,
+        &clause_effects,
+        &ctl_effects,
+        return_clause.as_ref(),
+      );
+      self.tco = saved_tco;
+      return;
+    }
     if !ctl_effects.is_empty() {
       self.lower_handle_ctl_to(
         HandleParts {

@@ -496,7 +496,7 @@ impl<'a> Emitter<'a> {
   /// The convention the callback at `cb` is invoked at in this
   /// variant: its recorded value convention, else the call's, else
   /// its type row's (ADR-0007). `None` when nothing records one.
-  fn array_callback_mode(&self, call_id: ExprId, cb: ExprId) -> Option<ConcreteMode> {
+  pub(crate) fn array_callback_mode(&self, call_id: ExprId, cb: ExprId) -> Option<ConcreteMode> {
     if let Some(vc) = self.value_conventions.get(&cb.0) {
       return Some(vc.own.effective(self.variant));
     }

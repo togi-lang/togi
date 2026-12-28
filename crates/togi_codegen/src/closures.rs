@@ -184,6 +184,7 @@ impl<'a> Emitter<'a> {
     let saved_async_resume = self.async_resume.take();
     let saved_gen_resume = self.gen_resume.take();
     let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
     let saved_exit = self.push_real_exit_region();
     let saved_gen = self.in_gen;
     let saved_variant = self.variant;
@@ -223,6 +224,7 @@ impl<'a> Emitter<'a> {
     self.async_resume = saved_async_resume;
     self.gen_resume = saved_gen_resume;
     self.tail_resume_calls = saved_tail_resume;
+    self.inline_ctl = saved_inline_ctl;
     self.restore_exit_region(saved_exit);
     self.pop_scope();
     let inner = if tco_ctx.is_some() {
@@ -321,6 +323,7 @@ impl<'a> Emitter<'a> {
       self.gen_resume = Some((resume_js, depth));
     }
     let saved_tail_resume = std::mem::replace(&mut self.tail_resume_calls, tail_resume_calls);
+    let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
     let saved_exit = if exit_synthetic {
       let region = self.push_synthetic_exit_region();
       (region, Vec::new())
@@ -403,6 +406,7 @@ impl<'a> Emitter<'a> {
     self.async_resume = saved_async_resume;
     self.gen_resume = saved_gen_resume;
     self.tail_resume_calls = saved_tail_resume;
+    self.inline_ctl = saved_inline_ctl;
     if exit_synthetic {
       self.exit_region = saved_exit.0;
       // Loops pushed inside the clause are balanced by their own
@@ -558,7 +562,7 @@ impl<'a> Emitter<'a> {
     };
     let yield_resume = with_resume && self.in_gen;
     let tail_resume_calls = if with_resume {
-      self.collect_tail_resume_calls(body, clause_body)
+      self.collect_tail_resume_calls(body, clause_body, false)
     } else {
       BTreeSet::new()
     };

@@ -6,6 +6,7 @@ pub mod ctl;
 pub mod ctl_drive;
 pub mod exit;
 pub mod handle;
+pub mod inline_ctl;
 
 use crate::emitter::{Emitter, row_needs_evidence};
 
@@ -172,6 +173,9 @@ impl<'a> Emitter<'a> {
     callee: ExprId,
     call: Expression<'a>,
   ) -> Expression<'a> {
+    if self.suppress_delegate_call == Some(call_id) {
+      return call;
+    }
     if self.tail_resume_calls.contains(&call_id.0) {
       // A tail `resume(…)` in a `ctl` clause: return the branded
       // marker instead of recursing; the driver loop feeds the

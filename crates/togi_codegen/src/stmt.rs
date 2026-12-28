@@ -329,7 +329,10 @@ impl<'a> Emitter<'a> {
         self.lower_expr_statement_into(expr, body, map, sink);
       },
       HirStatement::Return(value) => {
-        if self.tco.is_some()
+        if let Some(value) = value
+          && self.emit_inline_return_resume(*value, body, map, sink)
+        {
+        } else if self.tco.is_some()
           && let Some(value) = value
           && matches!(
             body.expr(*value),
@@ -344,13 +347,7 @@ impl<'a> Emitter<'a> {
           self.emit_value_to(*value, ValueTarget::Return, body, map, sink);
         } else {
           let argument = value.map(|value| self.lower_expr(body, map, value, sink));
-          if value.is_some_and(|value| self.value_is_tail_resume(body, value)) {
-            // `return resume(…)`: a tail resume, leaving the
-            // clause with the marker the driver loop feeds back.
-            self.emit_return_into(SPAN, argument, body, map, sink);
-          } else {
-            self.emit_exit_return_into(SPAN, argument, body, map, sink);
-          }
+          self.emit_exit_return_into(SPAN, argument, body, map, sink);
         }
       },
       HirStatement::Break => {

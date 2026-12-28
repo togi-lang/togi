@@ -215,7 +215,7 @@ impl<'a> Emitter<'a> {
     clippy::too_many_lines,
     reason = "one arm per expression kind, like the other analysis walks"
   )]
-  fn expr_calls_async_gen(&self, body: &Body, id: ExprId, depth: usize) -> bool {
+  pub(crate) fn expr_calls_async_gen(&self, body: &Body, id: ExprId, depth: usize) -> bool {
     if depth > 512 {
       return false;
     }

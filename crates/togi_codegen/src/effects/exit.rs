@@ -16,6 +16,12 @@ pub const EXIT_KEY: &str = "togi.ctl.exit";
 /// instead of recursing into `resume`: `{ [Symbol.for(
 /// 'togi.ctl.resume')]: { value } }`.
 pub const RESUME_KEY: &str = "togi.ctl.resume";
+/// The `exit_loops` serial of an inline-`ctl`-loop barrier: a
+/// `break`/`continue` whose innermost recorded loop is the barrier
+/// targets a loop outside the clause being inlined, so it records
+/// the exit in the inline loop's temporaries and breaks its label
+/// instead (see `effects::inline_ctl`).
+pub const INLINE_BARRIER_SERIAL: u32 = u32::MAX;
 
 impl<'a> Emitter<'a> {
   pub const fn fresh_exit_id(&mut self) -> u32 {
@@ -171,6 +177,34 @@ impl<'a> Emitter<'a> {
         Statement::new_continue_statement(span, None, &emitter.builder)
       }
     };
+    if let Some(barrier) = self
+      .exit_loops
+      .last()
+      .filter(|loop_| loop_.serial == INLINE_BARRIER_SERIAL)
+      && let Some(ctx) = self.inline_ctl.last().cloned()
+    {
+      let barrier_id = barrier.id;
+      sink.push(self.assign_to(
+        span,
+        &ctx.exit_kind_var,
+        Expression::new_string_literal(span, self.alloc(kind), None, &self.builder),
+      ));
+      sink.push(self.assign_to(
+        span,
+        &ctx.exit_target_var,
+        Expression::new_numeric_literal(span, f64::from(barrier_id), None, &self.builder),
+      ));
+      sink.push(Statement::new_break_statement(
+        span,
+        Some(oxc_ast::ast::LabelIdentifier::new(
+          span,
+          self.ident(&ctx.label),
+          &self.builder,
+        )),
+        &self.builder,
+      ));
+      return;
+    }
     match self.exit_loops.last() {
       Some(loop_) if loop_.serial == self.exit_region.serial => {
         // A plain `break` inside a `switch` match arm would break
@@ -238,6 +272,72 @@ impl<'a> Emitter<'a> {
     sink.push(self.declare_temp(span, &exit_var));
     sink.push(self.assign_to(span, &exit_var, self.ctl_exit_check(span, result_var)));
     let serial = self.exit_region.serial;
+    // A completion naming a loop below the innermost inline-loop
+    // barrier names a loop outside the clause being inlined: hand
+    // it to that loop's temporaries and break its label, so the
+    // resolution after the loop carries it further (see
+    // `effects::inline_ctl`).
+    if let Some(ctx) = self.inline_ctl.last().cloned()
+      && let Some(barrier_at) = self
+        .exit_loops
+        .iter()
+        .rposition(|loop_| loop_.serial == INLINE_BARRIER_SERIAL)
+    {
+      let below: Vec<u32> = self.exit_loops[.. barrier_at]
+        .iter()
+        .rev()
+        .filter(|loop_| loop_.serial == serial)
+        .map(|loop_| loop_.id)
+        .collect();
+      for target in below {
+        let is_target = Expression::new_binary_expression(
+          span,
+          self.member_expr(span, self.ident_expr(span, &exit_var), "target"),
+          BinaryOperator::StrictEquality,
+          Expression::new_numeric_literal(span, target.into(), None, &self.builder),
+          &self.builder,
+        );
+        let test = Expression::new_logical_expression(
+          span,
+          self.ident_expr(span, &exit_var),
+          LogicalOperator::And,
+          is_target,
+          &self.builder,
+        );
+        sink.push(Statement::new_if_statement(
+          span,
+          test,
+          self.block_statement(span, vec![
+            self.assign_to(
+              span,
+              &ctx.exit_kind_var,
+              self.member_expr(span, self.ident_expr(span, &exit_var), "kind"),
+            ),
+            self.assign_to(
+              span,
+              &ctx.exit_target_var,
+              self.member_expr(span, self.ident_expr(span, &exit_var), "target"),
+            ),
+            self.assign_to(
+              span,
+              &ctx.exit_value_var,
+              self.member_expr(span, self.ident_expr(span, &exit_var), "value"),
+            ),
+            Statement::new_break_statement(
+              span,
+              Some(oxc_ast::ast::LabelIdentifier::new(
+                span,
+                self.ident(&ctx.label),
+                &self.builder,
+              )),
+              &self.builder,
+            ),
+          ]),
+          None,
+          &self.builder,
+        ));
+      }
+    }
     let loops: Vec<u32> = self
       .exit_loops
       .iter()
@@ -370,17 +470,24 @@ impl<'a> Emitter<'a> {
   /// itself instead of recursing (ADR-0016). Nested closures
   /// and nested handles are boundaries. No calls are collected
   /// when the clause binds its own `resume`.
-  pub fn collect_tail_resume_calls(&self, body: &Body, clause_body: ExprId) -> BTreeSet<u32> {
+  pub fn collect_tail_resume_calls(
+    &self,
+    body: &Body,
+    clause_body: ExprId,
+    returned: bool,
+  ) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
     if self.clause_binds_at_own_level(body, clause_body, 0) {
       return out;
     }
     Self::collect_tail_positions(body, clause_body, &mut out, 0);
-    self.collect_return_values(body, clause_body, &mut out, 0);
+    if returned {
+      self.collect_return_values(body, clause_body, &mut out, 0);
+    }
     out
   }
 
-  fn clause_binds_at_own_level(&self, body: &Body, id: ExprId, depth: usize) -> bool {
+  pub(crate) fn clause_binds_at_own_level(&self, body: &Body, id: ExprId, depth: usize) -> bool {
     if depth > 512 {
       return false;
     }
@@ -531,7 +638,7 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  fn is_resume_call(body: &Body, id: ExprId) -> bool {
+  pub(crate) fn is_resume_call(body: &Body, id: ExprId) -> bool {
     match body.exprs.get(id.index()) {
       Some(Expr::Call { callee, args, .. }) =>
         matches!(body.exprs.get(callee.index()), Some(Expr::Name(name)) if name == "resume")
@@ -579,8 +686,8 @@ impl<'a> Emitter<'a> {
   }
 
   /// Resume calls in the value of any own-level `return` (a
-  /// `return resume(…)` leaves the clause with that call's
-  /// value, so it is a tail resume wherever it appears).
+  /// `return resume(…)` in an inline clause needs no driver: see
+  /// `emit_inline_return_resume`).
   #[allow(
     clippy::too_many_lines,
     reason = "one arm per expression kind, like the other analysis walks"
@@ -769,13 +876,5 @@ impl<'a> Emitter<'a> {
       | HirStatement::Continue
       | HirStatement::Unsupported { .. } => {},
     }
-  }
-
-  /// Whether `id`'s tail positions include a resume call the
-  /// current clause marked as a tail resume.
-  pub fn value_is_tail_resume(&self, body: &Body, id: ExprId) -> bool {
-    let mut out = BTreeSet::new();
-    Self::collect_tail_positions(body, id, &mut out, 0);
-    out.iter().any(|call| self.tail_resume_calls.contains(call))
   }
 }

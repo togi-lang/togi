@@ -227,13 +227,17 @@ impl<'a> Emitter<'a> {
       self.lower_expr(body, map, id, sink);
       return;
     }
+    if !self.inline_ctl.is_empty() && self.tail_resume_calls.contains(&id.0) {
+      self.emit_inline_tail_resume(id, body, map, sink);
+      return;
+    }
     let span = span_of(map.expr_range(id));
     match body.expr(id).clone() {
       Expr::If {
         condition,
         then_branch,
         else_branch,
-      } if self.ternary_parts(body, id).is_none() => {
+      } if self.ternary_parts(body, id).is_none() || !self.inline_ctl.is_empty() => {
         self.lower_if_to_target(
           IfParts {
             condition,

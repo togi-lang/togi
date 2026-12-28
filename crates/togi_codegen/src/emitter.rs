@@ -429,6 +429,14 @@ pub struct Emitter<'a> {
   /// the clause is driven by a generator helper, like
   /// `async_resume` for plain async helpers.
   pub gen_resume: Option<(String, usize)>,
+  /// Inline `ctl` loops currently being lowered (ADR-0016): each
+  /// entry is one simple handle's loop in the function being
+  /// lowered, innermost last. Cleared across function boundaries.
+  pub inline_ctl: Vec<InlineCtlCtx>,
+  /// A call whose `Gen`/`AsyncGen` delegation is suppressed (the
+  /// single handled call of an inline loop, which must produce the
+  /// generator object itself): it lowers as a plain call.
+  pub suppress_delegate_call: Option<ExprId>,
   /// Force-bind depth while lowering `Task` operation arguments:
   /// their handlers are JavaScript (std), which calls function
   /// arguments — and the elements of array arguments — with no
@@ -441,6 +449,8 @@ pub struct Emitter<'a> {
   /// only JavaScript calls it, so a JavaScript function stays bare
   /// there (`xs.map(Math.floor)`).
   pub native_callback: Option<togi_hir::ExprId>,
+  /// The [`InlineCtlCtx::leave_var`]s some clause sets.
+  pub used_leave_vars: BTreeSet<String>,
 }
 
 /// One `ctl` exit region (see [`Emitter::exit_region`]).
@@ -449,6 +459,24 @@ pub struct ExitRegion {
   pub fn_target: u32,
   pub synthetic: bool,
   pub serial: u32,
+}
+
+/// One inline `ctl` loop being lowered (see
+/// [`Emitter::inline_ctl`]): its variables and label, plus the
+/// exit-kind/target/value temporaries a clause `break`/`continue`
+/// aimed outside the loop records before breaking the label.
+#[derive(Clone)]
+pub struct InlineCtlCtx {
+  pub gen_var: String,
+  pub step_var: String,
+  pub is_async: bool,
+  pub label: String,
+  pub exit_kind_var: String,
+  pub exit_target_var: String,
+  pub exit_value_var: String,
+  /// Set by `return resume(…)`: when the handled code is done, its
+  /// result leaves the enclosing function.
+  pub leave_var: String,
 }
 
 /// One loop enclosing the lowered code (see

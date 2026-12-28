@@ -1570,13 +1570,13 @@ impl<'a> Emitter<'a> {
     let span = span_of(map.expr_range(id));
     match body.expr(id).clone() {
       Expr::Return(value) => {
-        let is_tail_resume = value.is_some_and(|value| self.value_is_tail_resume(body, value));
-        let argument = value.map(|value| self.lower_expr(body, map, value, sink));
-        if is_tail_resume {
-          self.emit_return_into(span, argument, body, map, sink);
-        } else {
-          self.emit_exit_return_into(span, argument, body, map, sink);
+        if let Some(value) = value
+          && self.emit_inline_return_resume(value, body, map, sink)
+        {
+          return self.undefined_expr(span);
         }
+        let argument = value.map(|value| self.lower_expr(body, map, value, sink));
+        self.emit_exit_return_into(span, argument, body, map, sink);
         self.undefined_expr(span)
       },
       Expr::Break => {

@@ -373,8 +373,8 @@ console.log(handle callEff((n: Int) => {
   let (code, stdout) = compile_and_run("async-poly", source);
   assert_eq!(stdout, "22\n");
   assert!(
-    code.contains("Symbol.for('togi.ctl.asyncGen')"),
-    "the async generator hand-off marker must be emitted branded, got:\n{code}"
+    !code.contains("_togi_ctl_handle"),
+    "the simple async handle inlines (the async variant delegates directly), got:\n{code}"
   );
   assert!(
     !code.contains("__togi_async_gen"),

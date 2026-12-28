@@ -339,10 +339,13 @@ impl<'a> Emitter<'a> {
     let saved_async_resume = self.async_resume.take();
     let saved_gen_resume = self.gen_resume.take();
     let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
     let saved_exit = self.push_synthetic_exit_region();
     let saved_gen = self.in_gen;
+    let saved_async_gen = self.in_async_gen;
     self.evidence = Some(evidence.to_owned());
     self.in_gen = true;
+    self.in_async_gen = is_async;
     self.push_scope();
     if let Some(scope) = self.scopes.last_mut() {
       scope.js_names.insert(evidence.to_owned());
@@ -352,8 +355,10 @@ impl<'a> Emitter<'a> {
     self.async_resume = saved_async_resume;
     self.gen_resume = saved_gen_resume;
     self.tail_resume_calls = saved_tail_resume;
+    self.inline_ctl = saved_inline_ctl;
     self.exit_region = saved_exit;
     self.in_gen = saved_gen;
+    self.in_async_gen = saved_async_gen;
     self.evidence = saved_evidence;
     wrapper_body.push(Statement::new_return_statement(
       span,

@@ -1,0 +1,41 @@
+effect Ask { ctl ask() -> Int }
+effect Raise { ctl raise(m: String) -> Int }
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+fn two() -> Int with Ask = ask() * 10 + ask()
+fn twoA() -> Int with Ask + Async + Js = ask() * 10 + delayed(ask()).await
+// `return` leaves the function around the `handle`, with the result of `resume`.
+fn a() -> Int { let r = handle two() { ask() => { return resume(1) } }
+ r + 100 }
+fn viaLet() -> Int { let r = handle two() { ask() => { let k = resume(1)
+   return k } }
+ r + 100 }
+fn inDriver(b: Bool) -> Int { let r = handle two() { ask() => { if b { return resume(1) }
+   let k = resume(2)
+   k + 1 } }
+ r + 100 }
+fn returnClause() -> Int { let r = handle two() { ask() => { return resume(1) }
+   return(x) => x * 2 }
+ r + 100 }
+fn onlySecond() -> Int { let n = Ref::new(0)
+ let r = handle two() { ask() => { n.set(n.get() + 1)
+   if n.get() == 2 { return resume(5) }
+   resume(3) } }
+ r + 100 }
+fn thenAbort() -> Int { let n = Ref::new(0)
+ let r = handle two() { ask() => { n.set(n.get() + 1)
+   if n.get() == 1 { return resume(5) }
+   7 } }
+ r + 100 }
+fn inLoop() -> Int { let mut t = 0
+ for i in 0..3 { let r = handle two() { ask() => { if i == 1 { return resume(i) }
+    resume(i) } }
+  t += r + 1 }
+ t + 1000 }
+fn nested() -> Int { let r = handle outer() { raise(m) => { return resume(4) } }
+ r + 100 }
+fn outer() -> Int with Raise { let r = handle two() { ask() => { return resume(raise('x')) } }
+ r + 1000 }
+fn asynchronous() -> Int with Async + Js { let r = handle twoA().await { ask() => { return resume(delayed(1).await) } }
+ r + 100 }
+console.log(a(), viaLet(), inDriver(true), inDriver(false), returnClause(), 'want 11 11 11 124 22')
+console.log(onlySecond(), thenAbort(), inLoop(), nested(), asynchronous().await, 'want 35 7 11 44 11')

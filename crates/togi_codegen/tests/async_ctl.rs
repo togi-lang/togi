@@ -295,8 +295,8 @@ console.log(handle get() {{
     "return clause awaited over sync handled"
   );
   assert!(
-    code.contains("async function* (x)"),
-    "the return arrow must be an async generator, got:\n{code}"
+    !code.contains("async function* (x)") && !code.contains("_togi_ctl_handle"),
+    "the return clause must inline in the loop (no arrow, no driver), got:\n{code}"
   );
 
   let async_handled = format!(
@@ -330,12 +330,8 @@ console.log(main().await)
   let (code, stdout) = compile_and_run("async-return-async-handled", &async_handled);
   assert_eq!(stdout, "10\n110\n120\n", "return clause over async handled");
   assert!(
-    code.contains("async function* (x)"),
-    "the return arrow must be an async generator, got:\n{code}"
-  );
-  assert!(
-    code.contains("async function* (x)"),
-    "a sync return body over an async handle must still emit an async generator, got:\n{code}"
+    !code.contains("async function* (x)") && !code.contains("_togi_ctl_handle"),
+    "return clauses must inline in the loop (no arrow, no driver), got:\n{code}"
   );
 }
 
@@ -394,8 +390,8 @@ console.log(main().await)
     "async wrappers must be emitted, got:\n{code}"
   );
   assert!(
-    code.contains("(function* ()") && code.contains("_togi_ctl_handle(function*"),
-    "the sync handle inside the async fn must keep a sync wrapper, got:\n{code}"
+    !code.contains("_togi_ctl_handle"),
+    "both simple handles inline in the async fn (no driver), got:\n{code}"
   );
 }
 
@@ -590,8 +586,8 @@ console.log(handle get() {
   );
   assert_eq!(
     code.matches("_togi_ctl_handle(").count(),
-    4,
-    "one definition plus three call sites, got:\n{code}"
+    3,
+    "one definition plus two driver call sites (the aborting handle inlines), got:\n{code}"
   );
 
   // Sync forwarding through a nested handle uses the generator helper.
@@ -622,8 +618,8 @@ console.log(handle layer() {
   assert_eq!(stdout, "101\n", "forwarded other() through the gen helper");
   assert_eq!(
     code.matches("function* _togi_ctl_handle_gen(").count(),
-    1,
-    "the generator helper must be defined exactly once, got:\n{code}"
+    0,
+    "both simple handles inline (no generator helper), got:\n{code}"
   );
 
   // No `ctl` handle: no helper at all (zero overhead).
@@ -739,12 +735,12 @@ console.log('fake-calls', fake.calls);
 ";
   let (code, stdout) = compile_and_run_appended("hostile-async-gen", &source, appended);
   assert_eq!(
-    stdout, "31\ncaught unhandled effect undefined::undefined\nfake-calls 0\n",
-    "the string-key marker is an ordinary unhandled yield, never driven"
+    stdout, "31\ncaught _togi_ctl_handle_async is not defined\nfake-calls 0\n",
+    "the simple handle inlines (no driver to call) and the fake is never driven"
   );
   assert!(
-    code.contains("Symbol.for('togi.ctl.asyncGen')"),
-    "the async-gen marker must be branded, got:\n{code}"
+    !code.contains("_togi_ctl_handle_async"),
+    "the simple async handle must inline, got:\n{code}"
   );
   assert!(
     !code.contains("__togi_async_gen"),
