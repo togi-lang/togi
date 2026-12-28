@@ -19,6 +19,7 @@ pnpm install
 pnpm lint          # moeru-lint . (supports --fix)
 pnpm typecheck     # tsc -b tsconfig.lib.json tsconfig.node.json
 pnpm test          # vitest run
+TOGI_FUZZ_CASES=2000 cargo test -p togi_codegen --test value_semantics_fuzz  # random value-semantics programs (default: a fixed 48)
 just build         # cargo build --workspace && pnpm build
 just test          # cargo test --workspace + pnpm test
 just lint          # cargo clippy -D warnings + pnpm lint
