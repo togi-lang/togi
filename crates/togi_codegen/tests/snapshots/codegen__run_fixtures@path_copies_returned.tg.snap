@@ -1,0 +1,411 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "struct P { n: Int, xs: Array<Int> }\neffect Ask { ctl ask() -> Array<P> }\neffect Get { fn give() -> Array<P> }\nfn fresh() -> Array<P> = [P { n: 1, xs: [1] }]\nfn call(g: fn() -> Array<P>) -> Array<P> = g()\nfn mk() -> Array<P> with Ask = ask()\nfn mg() -> Array<P> with Get = give()\nfn passed() -> Int { let mut rows = fresh()\n let t = call(() => rows)\n rows[0].xs.push(9)\n t[0].xs.length }\nfn stored() -> Int { let mut rows = fresh()\n let o = { g: () => rows }\n let t = (o.g)()\n rows[0].xs.push(9)\n t[0].xs.length }\nfn clauseCtl() -> Int { let mut rows = fresh()\n let t = handle mk() { ask() => rows }\n rows[0].xs.push(9)\n t[0].xs.length }\nfn resumed() -> Int { let mut rows = fresh()\n let t = handle mk() { ask() => resume(rows) }\n rows[0].xs.push(9)\n t[0].xs.length }\nfn clauseFn() -> Int { let mut rows = fresh()\n let t = handle mg() { give() => rows }\n rows[0].xs.push(9)\n t[0].xs.length }\nfn mapped() -> Int { let mut rows = fresh()\n let t = [1, 2].map(i => rows)\n rows[0].xs.push(9)\n t[0][0].xs.length }\nfn branch(b: Bool) -> Int { let mut rows = fresh()\n let g = () => if b { rows } else { [] }\n let h = call(g)\n let k = () => match b { true => { let z = 1\n   rows }, false => [] }\n let l = call(k)\n rows[0].xs.push(9)\n h[0].xs.length * l[0].xs.length }\nfn field() -> Int { let mut p = P { n: 1, xs: [1] }\n let g = [() => p.xs]\n let t = g[0]()\n p.xs.push(9)\n t.length }\nfn localFn() -> Int { let mut rows = fresh()\n fn inner() -> Array<P> { if rows.length > 5 { return [] }\n  rows }\n let t = call(inner)\n rows[0].xs.push(9)\n t[0].xs.length }\nfn opt() -> Int { let mut rows = fresh()\n let o = Some(1).map(i => rows)\n rows[0].xs.push(9)\n match o { Some(t) => t[0].xs.length, None => 0 } }\nlet mut top = fresh()\nlet getTop = () => top\nfn getTop2() -> Array<P> = top\nfn getTop3(b: Bool) -> P { if b { return top[0] }\n top[0] }\nlet a = getTop()\nlet b = getTop2()\nlet c = getTop3(true)\nlet d = getTop3(false)\nlet e = { t: top }\ntop[0].xs.push(9)\nconsole.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want ten 1')\nconsole.log(a[0].xs.length, b[0].xs.length, c.xs.length, d.xs.length, e.t[0].xs.length, top[0].xs.length, 'want 1 1 1 1 1 2')\n"
+input_file: crates/togi_codegen/tests/fixtures/run/path_copies_returned.tg
+---
+## JavaScript
+
+function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
+  const _t11 = (_t19) => {
+    let _t14 = $gen.next(_t19);
+    while (!_t14.done) {
+      const _t15 = _t14.value;
+      if (!$handled.includes(_t15.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t15 };
+      }
+      const _t16 = $handlers[_t15.effect][_t15.op];
+      let _t17 = false;
+      let _t18 = true;
+      const _t20 = (_t21) => {
+        if (_t17 || !_t18) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t17 = true;
+        const _t23 = _t11(_t21);
+        if (_t23 && _t23[Symbol.for('togi.ctl.exit')]) {
+          throw _t23;
+        }
+        return _t23;
+      };
+      let _t22;
+      try {
+        const _t24 = _t16(..._t15.args, _t20);
+        let _t25 = _t24.next();
+        while (!_t25.done) {
+          const _t26 = _t25.value;
+          throw new Error('unhandled effect ' + _t26.effect + ('::' + _t26.op));
+        }
+        _t22 = _t25.value;
+      } catch (_t27) {
+        if (_t27 && _t27[Symbol.for('togi.ctl.exit')]) {
+          _t22 = _t27;
+        } else {
+          if (_t27 && _t27[Symbol.for('togi.ctl.forward')]) {
+            const _t28 = _t27[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t28.effect + ('::' + _t28.op));
+          }
+          throw _t27;
+        }
+      } finally {
+        _t18 = false;
+      }
+      if (_t22 && _t22[Symbol.for('togi.ctl.exit')]) {
+        return _t22;
+      }
+      if (_t22 && _t22[Symbol.for('togi.ctl.resume')]) {
+        _t14 = $gen.next(_t22[Symbol.for('togi.ctl.resume')].value);
+        continue;
+      }
+      return _t22;
+    }
+    const _t29 = _t14.value;
+    if (_t29 && _t29[Symbol.for('togi.ctl.exit')]) {
+      return _t29;
+    }
+    let _t30;
+    if ($onReturn) {
+      const _t31 = $onReturn(_t29);
+      let _t32 = _t31.next();
+      while (!_t32.done) {
+        const _t33 = _t32.value;
+        throw new Error('unhandled effect ' + _t33.effect + ('::' + _t33.op));
+      }
+      _t30 = _t32.value;
+    } else {
+      _t30 = _t29;
+    }
+    return _t30;
+  };
+  let _t12;
+  let _t13 = $gen.next();
+  while (true) {
+    if (_t13.done) {
+      const _t41 = _t13.value;
+      if (_t41 && _t41[Symbol.for('togi.ctl.exit')]) {
+        _t12 = _t41;
+        break;
+      }
+      if ($onReturn) {
+        const _t49 = $onReturn(_t41);
+        let _t50 = _t49.next();
+        while (!_t50.done) {
+          const _t51 = _t50.value;
+          throw new Error('unhandled effect ' + _t51.effect + ('::' + _t51.op));
+        }
+        _t12 = _t50.value;
+      } else {
+        _t12 = _t41;
+      }
+      break;
+    }
+    const _t34 = _t13.value;
+    if (!$handled.includes(_t34.effect)) {
+      throw new Error('unhandled effect ' + _t34.effect + ('::' + _t34.op));
+    } else {
+      const _t35 = $handlers[_t34.effect][_t34.op];
+      let _t36 = false;
+      let _t37 = true;
+      const _t38 = (_t39) => {
+        if (_t36 || !_t37) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t36 = true;
+        const _t46 = _t11(_t39);
+        if (_t46 && _t46[Symbol.for('togi.ctl.exit')]) {
+          throw _t46;
+        }
+        return _t46;
+      };
+      let _t42;
+      try {
+        const _t43 = _t35(..._t34.args, _t38);
+        let _t44 = _t43.next();
+        while (!_t44.done) {
+          const _t45 = _t44.value;
+          throw new Error('unhandled effect ' + _t45.effect + ('::' + _t45.op));
+        }
+        _t42 = _t44.value;
+      } catch (_t47) {
+        if (_t47 && _t47[Symbol.for('togi.ctl.exit')]) {
+          _t42 = _t47;
+        } else {
+          if (_t47 && _t47[Symbol.for('togi.ctl.forward')]) {
+            const _t48 = _t47[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t48.effect + ('::' + _t48.op));
+          }
+          throw _t47;
+        }
+      } finally {
+        _t37 = false;
+      }
+      if (_t42 && _t42[Symbol.for('togi.ctl.exit')]) {
+        _t12 = _t42;
+        break;
+      }
+      if (_t42 && _t42[Symbol.for('togi.ctl.resume')]) {
+        _t13 = $gen.next(_t42[Symbol.for('togi.ctl.resume')].value);
+        continue;
+      }
+      _t12 = _t42;
+      break;
+    }
+  }
+  return _t12;
+}
+function fresh() {
+  return [{
+    n: 1,
+    xs: [1]
+  }];
+}
+function call(g) {
+  return g();
+}
+function* mk($h) {
+  return yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  };
+}
+function mg($h) {
+  return $h.Get.give();
+}
+function passed() {
+  let rows = fresh();
+  const t = ((_togi_cp) => _togi_cp.map((_togi_cp) => ({
+    ..._togi_cp,
+    n: _togi_cp.n,
+    xs: _togi_cp.xs.map((_togi_cp) => _togi_cp)
+  })))(call(() => rows.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }))));
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function stored() {
+  let rows = fresh();
+  const o = { g: () => rows.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  })) };
+  const t = o.g();
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function clauseCtl() {
+  let rows = fresh();
+  let _t0;
+  {
+    const $h = { Ask: { ask: function* (resume) {
+      return rows.map((_togi_cp) => ({
+        ..._togi_cp,
+        xs: _togi_cp.xs.slice()
+      }));
+    } } };
+    let _t2;
+    _t2 = _togi_ctl_handle(function* () {
+      let _t1;
+      _t1 = yield* mk($h);
+      return _t1;
+    }(), $h, ['Ask'], null);
+    let _t3;
+    _t3 = _t2 && _t2[Symbol.for('togi.ctl.exit')];
+    if (_t3 && _t3.kind === 'return') {
+      return _t3.value;
+    }
+    if (_t3) {
+      return _t2;
+    }
+    _t0 = _t2;
+  }
+  const t = _t0;
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function resumed() {
+  let rows = fresh();
+  let _t4;
+  {
+    const $h = { Ask: { ask: function* (resume) {
+      return { [Symbol.for('togi.ctl.resume')]: { value: rows.map((_togi_cp) => ({
+        ..._togi_cp,
+        xs: _togi_cp.xs.slice()
+      })) } };
+    } } };
+    let _t6;
+    _t6 = _togi_ctl_handle(function* () {
+      let _t5;
+      _t5 = yield* mk($h);
+      return _t5;
+    }(), $h, ['Ask'], null);
+    let _t7;
+    _t7 = _t6 && _t6[Symbol.for('togi.ctl.exit')];
+    if (_t7 && _t7.kind === 'return') {
+      return _t7.value;
+    }
+    if (_t7) {
+      return _t6;
+    }
+    _t4 = _t6;
+  }
+  const t = _t4;
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function clauseFn() {
+  let rows = fresh();
+  let _t8;
+  {
+    const $h = { Get: { give: () => rows.map((_togi_cp) => ({
+      ..._togi_cp,
+      xs: _togi_cp.xs.slice()
+    })) } };
+    _t8 = mg($h);
+  }
+  const t = _t8;
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function mapped() {
+  let rows = fresh();
+  const t = ((_togi_cp) => {
+    for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
+      _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].map((_togi_cp) => ({
+        ..._togi_cp,
+        n: _togi_cp.n,
+        xs: _togi_cp.xs.map((_togi_cp) => _togi_cp)
+      }));
+    }
+    return _togi_cp;
+  })([1, 2].map((i) => rows.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }))));
+  rows[0].xs.push(9);
+  return t[0][0].xs.length;
+}
+function branch(b) {
+  let rows = fresh();
+  const g = () => b ? rows.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  })) : [];
+  const h = call(g);
+  const k = () => {
+    if (b === true) {
+      const z = 1;
+      return rows.map((_togi_cp) => ({
+        ..._togi_cp,
+        xs: _togi_cp.xs.slice()
+      }));
+    } else {
+      return [];
+    }
+  };
+  const l = call(k);
+  rows[0].xs.push(9);
+  return h[0].xs.length * l[0].xs.length;
+}
+function field() {
+  let p = {
+    n: 1,
+    xs: [1]
+  };
+  const g = [() => p.xs.slice()];
+  const t = g[0]();
+  p.xs.push(9);
+  return t.length;
+}
+function localFn() {
+  let rows = fresh();
+  function inner() {
+    if (rows.length > 5) {
+      return [];
+    }
+    return rows.map((_togi_cp) => ({
+      ..._togi_cp,
+      xs: _togi_cp.xs.slice()
+    }));
+  }
+  const t = call(inner);
+  rows[0].xs.push(9);
+  return t[0].xs.length;
+}
+function opt() {
+  let rows = fresh();
+  let _t9;
+  const _t10 = 1;
+  if (_t10 == null) {
+    _t9 = undefined;
+  } else {
+    _t9 = rows.map((_togi_cp) => ({
+      ..._togi_cp,
+      xs: _togi_cp.xs.slice()
+    }));
+  }
+  const o = _t9;
+  rows[0].xs.push(9);
+  if (o !== undefined) {
+    const t = o;
+    return t[0].xs.length;
+  } else {
+    return 0;
+  }
+}
+let top = fresh();
+const getTop = () => top.map((_togi_cp) => ({
+  ..._togi_cp,
+  xs: _togi_cp.xs.slice()
+}));
+function getTop2() {
+  return top.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }));
+}
+function getTop3(b) {
+  if (b) {
+    return ((_togi_cp) => ({
+      ..._togi_cp,
+      xs: _togi_cp.xs.slice()
+    }))(top[0]);
+  }
+  return ((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }))(top[0]);
+}
+const a = getTop();
+const b = getTop2();
+const c = getTop3(true);
+const d = getTop3(false);
+const e = ((_togi_cp) => ({
+  ..._togi_cp,
+  t: _togi_cp.t.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }))
+}))({ t: top.map((_togi_cp) => ({
+  ..._togi_cp,
+  xs: _togi_cp.xs.slice()
+})) });
+top[0].xs.push(9);
+console.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want ten 1');
+console.log(a[0].xs.length, b[0].xs.length, c.xs.length, d.xs.length, e.t[0].xs.length, top[0].xs.length, 'want 1 1 1 1 1 2');
+//# sourceMappingURL=path_copies_returned.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+1 1 1 1 1 1 1 1 1 1 want ten 1
+1 1 1 1 1 2 want 1 1 1 1 1 2
+```
+
+stderr:
+```
+```

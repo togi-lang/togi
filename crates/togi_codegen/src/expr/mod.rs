@@ -271,6 +271,7 @@ impl<'a> Emitter<'a> {
   ) -> Expression<'a> {
     let span = span_of(map.expr_range(id));
     let value = self.lower_expr_inner(body, map, id, sink);
+    let value = self.result_copy(body, span, id, value);
     let value = self.adapt_evidence_value(span, id, value, body);
     self.adapt_function_value(span, id, value, sink)
   }

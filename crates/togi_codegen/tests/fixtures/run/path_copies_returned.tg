@@ -1,0 +1,68 @@
+struct P { n: Int, xs: Array<Int> }
+effect Ask { ctl ask() -> Array<P> }
+effect Get { fn give() -> Array<P> }
+fn fresh() -> Array<P> = [P { n: 1, xs: [1] }]
+fn call(g: fn() -> Array<P>) -> Array<P> = g()
+fn mk() -> Array<P> with Ask = ask()
+fn mg() -> Array<P> with Get = give()
+fn passed() -> Int { let mut rows = fresh()
+ let t = call(() => rows)
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn stored() -> Int { let mut rows = fresh()
+ let o = { g: () => rows }
+ let t = (o.g)()
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn clauseCtl() -> Int { let mut rows = fresh()
+ let t = handle mk() { ask() => rows }
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn resumed() -> Int { let mut rows = fresh()
+ let t = handle mk() { ask() => resume(rows) }
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn clauseFn() -> Int { let mut rows = fresh()
+ let t = handle mg() { give() => rows }
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn mapped() -> Int { let mut rows = fresh()
+ let t = [1, 2].map(i => rows)
+ rows[0].xs.push(9)
+ t[0][0].xs.length }
+fn branch(b: Bool) -> Int { let mut rows = fresh()
+ let g = () => if b { rows } else { [] }
+ let h = call(g)
+ let k = () => match b { true => { let z = 1
+   rows }, false => [] }
+ let l = call(k)
+ rows[0].xs.push(9)
+ h[0].xs.length * l[0].xs.length }
+fn field() -> Int { let mut p = P { n: 1, xs: [1] }
+ let g = [() => p.xs]
+ let t = g[0]()
+ p.xs.push(9)
+ t.length }
+fn localFn() -> Int { let mut rows = fresh()
+ fn inner() -> Array<P> { if rows.length > 5 { return [] }
+  rows }
+ let t = call(inner)
+ rows[0].xs.push(9)
+ t[0].xs.length }
+fn opt() -> Int { let mut rows = fresh()
+ let o = Some(1).map(i => rows)
+ rows[0].xs.push(9)
+ match o { Some(t) => t[0].xs.length, None => 0 } }
+let mut top = fresh()
+let getTop = () => top
+fn getTop2() -> Array<P> = top
+fn getTop3(b: Bool) -> P { if b { return top[0] }
+ top[0] }
+let a = getTop()
+let b = getTop2()
+let c = getTop3(true)
+let d = getTop3(false)
+let e = { t: top }
+top[0].xs.push(9)
+console.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want ten 1')
+console.log(a[0].xs.length, b[0].xs.length, c.xs.length, d.xs.length, e.t[0].xs.length, top[0].xs.length, 'want 1 1 1 1 1 2')

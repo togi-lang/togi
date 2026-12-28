@@ -201,6 +201,9 @@ pub struct BodyPlan {
   /// Every write of the module by item position, for liveness
   /// across top-level statements and into functions.
   pub module_writes: Vec<(usize, WriteRec)>,
+  /// The expressions whose value a function, closure or `handle`
+  /// returns, by arena index (see [`result_leaves`]).
+  pub results: BTreeSet<u32>,
 }
 
 /// The per-body copy state the emitter carries.
@@ -581,7 +584,78 @@ pub fn compute_plan(
     loops_of: walker.loops_of,
     item_index: None,
     module_writes: Vec::new(),
+    results: BTreeSet::new(),
   }
+}
+
+/// The expressions whose value leaves the function, closure or `handle`
+/// they stand in, through any `if`, `match` or block around them. A value
+/// read from a `mut` root declared further out leaves that root there, and
+/// only there is the root known: the caller may be anywhere.
+///
+/// A literal or constructor is not listed, because each value stored in it
+/// is copied where it is stored.
+#[must_use]
+pub fn result_leaves(body: &Body, is_function: bool) -> BTreeSet<u32> {
+  let mut pending: Vec<ExprId> = Vec::new();
+  let returned = |statements: &[Statement], pending: &mut Vec<ExprId>| {
+    pending.extend(statements.iter().filter_map(|statement| match statement {
+      Statement::Return(value) => *value,
+      _ => None,
+    }));
+  };
+  returned(&body.statements, &mut pending);
+  if is_function {
+    pending.extend(body.tail);
+  }
+  for expr in &body.exprs {
+    match expr {
+      Expr::Closure { body, .. } => pending.push(*body),
+      Expr::Return(value) => pending.extend(*value),
+      Expr::Block { statements, .. } => returned(statements, &mut pending),
+      Expr::Handle { expr, clauses } => {
+        pending.push(*expr);
+        pending.extend(clauses.iter().map(|clause| match clause {
+          togi_hir::HandlerClause::Operation { body, .. }
+          | togi_hir::HandlerClause::Return { body, .. } => *body,
+        }));
+      },
+      _ => {},
+    }
+  }
+  let mut leaves = BTreeSet::new();
+  let mut seen = BTreeSet::new();
+  while let Some(id) = pending.pop() {
+    if !seen.insert(id.0) {
+      continue;
+    }
+    match body.exprs.get(id.index()) {
+      Some(Expr::Block { tail, .. }) => pending.extend(*tail),
+      Some(Expr::Unsafe(inner)) => pending.push(*inner),
+      Some(Expr::If {
+        then_branch,
+        else_branch,
+        ..
+      }) => {
+        pending.push(*then_branch);
+        pending.extend(*else_branch);
+      },
+      Some(Expr::Match { arms, .. }) => pending.extend(arms.iter().map(|arm| arm.body)),
+      Some(Expr::Array(elements) | Expr::Tuple(elements))
+        if !elements
+          .iter()
+          .any(|element| matches!(body.exprs.get(element.index()), Some(Expr::Spread(_)))) => {},
+      Some(Expr::Record { fields })
+        if !fields
+          .iter()
+          .any(|field| matches!(field, togi_hir::RecordField::Spread(_))) => {},
+      Some(_) => {
+        leaves.insert(id.0);
+      },
+      None => {},
+    }
+  }
+  leaves
 }
 
 /// Unions the written shapes of every body of a module, by name: a

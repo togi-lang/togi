@@ -1000,27 +1000,6 @@ impl<'a> Emitter<'a> {
         let read_back = self.member_expr(span, receiver_read, "value");
         let func = self.lower_expr(body, map, arg_id, sink);
         let new_value = self.call_expr(span, func, vec![read_back]);
-        // The cell must not alias a captured `mut` the closure
-        // returned: copy along what the closure body reads.
-        let new_value = {
-          let shape = self.closure_result_shape(body, arg_id, 0);
-          if shape.is_empty() || !self.any_later_write(body, arg_id) {
-            new_value
-          } else {
-            let inner_ty = self
-              .expr_types
-              .get(&object.0)
-              .and_then(togi_types::Type::ref_inner);
-            self.copy_along_shape(
-              Some(body),
-              Some(arg_id),
-              span,
-              inner_ty.as_ref(),
-              &shape,
-              new_value,
-            )
-          }
-        };
         let assign = Expression::new_assignment_expression(
           span,
           AssignmentOperator::Assign,

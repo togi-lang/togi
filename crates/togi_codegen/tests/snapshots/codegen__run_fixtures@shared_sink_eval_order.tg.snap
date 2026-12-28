@@ -209,7 +209,7 @@ function t1() {
     _t23 = 0;
   }
   _t25[_t26] = _t23;
-  return console.log('expect [7,0,0] i=1:', xs.slice(), i);
+  return console.log('expect [7,0,0] i=1:', xs, i);
 }
 t1();
 function t2() {
@@ -230,7 +230,7 @@ function t2() {
     _t27 = 20;
   }
   _t28[_t29] = _t30 + _t27;
-  return console.log('expect [11,2,3]:', xs.slice());
+  return console.log('expect [11,2,3]:', xs);
 }
 t2();
 function t3() {

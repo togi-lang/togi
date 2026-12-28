@@ -22,8 +22,8 @@ function closureField() {
     items: [1],
     n: 0
   };
-  const get = () => x.items;
-  const taken = ((_togi_cp) => _togi_cp.slice())(get());
+  const get = () => x.items.slice();
+  const taken = get();
   x.items.push(2);
   return taken.length === 1 && x.items.length === 2;
 }
@@ -110,8 +110,8 @@ function refIntoMut() {
 }
 function returnedClosure() {
   let x = [1];
-  const get = () => x;
-  const taken = ((_togi_cp) => _togi_cp.slice())(get());
+  const get = () => x.slice();
+  const taken = get();
   x.push(2);
   return taken.length === 1 && x.length === 2;
 }

@@ -343,10 +343,7 @@ impl<'a> Emitter<'a> {
         {
           self.emit_value_to(*value, ValueTarget::Return, body, map, sink);
         } else {
-          let argument = value.map(|value| {
-            let lowered = self.lower_expr(body, map, value, sink);
-            self.transfer_copy(body, span_of(map.expr_range(value)), value, lowered)
-          });
+          let argument = value.map(|value| self.lower_expr(body, map, value, sink));
           if value.is_some_and(|value| self.value_is_tail_resume(body, value)) {
             // `return resume(…)`: a tail resume, leaving the
             // clause with the marker the driver loop feeds back.

@@ -176,14 +176,6 @@ impl Emitter<'_> {
       return;
     }
     match body.exprs.get(id.index()).cloned() {
-      Some(Expr::Call { callee, .. }) => {
-        if let Some(closure_body) = Self::closure_body_of(body, callee) {
-          self.roots_read_into(body, closure_body, depth + 1, seen, out);
-        }
-        for child in expr_children(body, id) {
-          self.roots_read_into(body, child, depth + 1, seen, out);
-        }
-      },
       Some(Expr::Block { statements, tail }) => {
         for stmt in &statements {
           self.roots_read_stmt(body, stmt, depth + 1, seen, out);
@@ -1007,6 +999,30 @@ impl<'a> Emitter<'a> {
     }
     let ty = self.expr_types.get(&id.0);
     self.entry_copy_value(Some(body), Some(id), span, ty, &shape, value)
+  }
+
+  /// The leaving copy of a value a function, closure or `handle`
+  /// returns (see [`crate::copies::result_leaves`]).
+  pub fn result_copy(
+    &self,
+    body: &Body,
+    span: Span,
+    id: ExprId,
+    value: Expression<'a>,
+  ) -> Expression<'a> {
+    let is_result = self
+      .copies
+      .plan
+      .as_ref()
+      .is_some_and(|plan| plan.results.contains(&id.0));
+    let is_constructor = matches!(
+      body.exprs.get(id.index()),
+      Some(Expr::Call { callee, .. }) if self.ctor_of_expr(*callee).is_some()
+    );
+    if !is_result || is_constructor {
+      return value;
+    }
+    self.transfer_copy(body, span, id, value)
   }
 
   /// An entering copy: like [`Self::copy_along_shape`], but when

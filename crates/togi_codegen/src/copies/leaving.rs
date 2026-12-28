@@ -355,19 +355,7 @@ impl Emitter<'_> {
     {
       return self.leaving_shape(body, object, depth + 1);
     }
-    // A closure literal or closure-valued name: the result shares
-    // what the closure body reads (a captured `mut` root included).
-    if let Some(closure_body) = Self::closure_body_of(body, callee) {
-      let mut shape = self.leaving_shape(body, closure_body, depth + 1);
-      if let Some(Expr::Block { statements, .. }) = body.exprs.get(closure_body.index()) {
-        for stmt in statements {
-          if let togi_hir::Statement::Return(Some(value)) = stmt {
-            shape.union(&self.leaving_shape(body, *value, depth + 1));
-          }
-        }
-      }
-      return shape;
-    }
+    // A closure copies what it returns itself (`result_copy`).
     // A togi function or method with a retention summary.
     if let Some(summary) = self.copies.retentions.get(&call_id.0).cloned() {
       let effective = self.effective_args(body, call_id, callee, args);
@@ -423,24 +411,6 @@ impl Emitter<'_> {
       deep: true,
       ..WrittenShape::default()
     }
-  }
-
-  /// The leaving shape of a closure-valued call's result: what the
-  /// closure body reads (used by `Ref.update`, whose closure result
-  /// is stored into the cell).
-  pub fn closure_result_shape(&self, body: &Body, func_id: ExprId, depth: usize) -> WrittenShape {
-    let Some(closure_body) = Self::closure_body_of(body, func_id) else {
-      return WrittenShape::default();
-    };
-    let mut shape = self.leaving_shape(body, closure_body, depth + 1);
-    if let Some(Expr::Block { statements, .. }) = body.exprs.get(closure_body.index()) {
-      for stmt in statements {
-        if let togi_hir::Statement::Return(Some(value)) = stmt {
-          shape.union(&self.leaving_shape(body, *value, depth + 1));
-        }
-      }
-    }
-    shape
   }
 
   fn leaving_shape_builtin(

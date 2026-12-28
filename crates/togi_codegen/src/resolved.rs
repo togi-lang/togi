@@ -179,6 +179,10 @@ impl<'a> Emitter<'a> {
         &mut_self_calls,
         &js_receivers,
       );
+      plan.results = crate::copies::result_leaves(
+        &body,
+        matches!(item.get(&tree), Some(togi_hir::Item::Function(_))),
+      );
       plan.item_index = match item.get(&tree) {
         Some(togi_hir::Item::TopLevel(_) | togi_hir::Item::ExportDefault(_)) => tree
           .items
@@ -246,6 +250,9 @@ impl<'a> Emitter<'a> {
             merged.entry(name).or_default().union(&shape);
           }
           plan.shapes = merged;
+          plan
+            .module_writes
+            .retain(|(_, write)| module_mut_names.contains(&write.root));
         }
       }
       self.copies.plan = Some(plan);

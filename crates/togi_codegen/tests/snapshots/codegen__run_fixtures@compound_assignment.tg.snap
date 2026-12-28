@@ -31,7 +31,7 @@ function offsets() {
     counts[i] += i;
     i += 1;
   }
-  return console.log(JSON.stringify(counts.slice()));
+  return console.log(JSON.stringify(counts));
 }
 offsets();
 let point = { x: 1 };

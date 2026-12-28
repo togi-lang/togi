@@ -237,7 +237,7 @@ function collectTasks(rawTasks) {
     }
     return {
       ok: true,
-      value: tasks.slice()
+      value: tasks
     };
   } else {
     return {

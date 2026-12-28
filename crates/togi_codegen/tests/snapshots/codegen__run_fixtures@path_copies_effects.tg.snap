@@ -243,8 +243,8 @@ async function a1(p) {
     xs: q.xs.slice()
   };
   q.xs.push(await wait(2));
-  const g = () => q.xs;
-  const h = ((_togi_cp) => _togi_cp.slice())(g());
+  const g = () => q.xs.slice();
+  const h = g();
   q.xs.push(await wait(3));
   return p.xs.length === 1 && snap.xs.length === 1 && h.length === 2 && q.xs.length === 3;
 }
