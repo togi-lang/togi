@@ -151,6 +151,12 @@ pub fn item_signature(
     .as_ref()
     .map(|terms| ctx.lower_effect_row(&tree, file, terms));
   issues.extend(ctx.issues.iter().cloned());
+  issues.extend(super::return_effects::check_return_effect_vars(
+    &display_name,
+    &params,
+    effects.as_ref(),
+    return_type.as_ref(),
+  ));
   if fn_item.exported && return_type.is_none() {
     issues.push(TypeIssue::new(
       MISSING_RETURN_TYPE_CODE,

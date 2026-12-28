@@ -1,0 +1,50 @@
+effect Ask { ctl ask() -> Int }
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+fn asks(x: Int) -> Int with Ask = x + ask()
+fn load(x: Int) -> Int with Async + Js = delayed(x * 2).await
+fn both(x: Int) -> Int with Ask + Async + Js = x + ask() + load(x).await - x
+let pure = (x: Int) => x + 100
+fn m1() -> Int with Ask { let mut xs = [asks]
+ xs.push((x: Int) => x)
+ xs[1](1) + xs[0](1) }
+console.log(handle m1() { ask() => resume(5) }, 'want 7')
+fn m2() -> Int with Ask { let mut mp: Map<String, fn(Int) -> Int with Ask> = Map::new()
+ mp.set('a', asks)
+ mp.set('b', (x: Int) => x)
+ mp.get('a').unwrapOr(pure)(1) + mp.get('b').unwrapOr(pure)(1) }
+console.log(handle m2() { ask() => resume(5) }, 'want 7')
+fn m3() -> Int with Ask { let r = Ref::new(asks)
+ r.set((x: Int) => x)
+ r.get()(1) }
+console.log(handle m3() { ask() => resume(5) }, 'want 1')
+fn m4() -> Int with Ask { let xs = [asks]
+ let ys = xs.concat([(x: Int) => x])
+ let zs = xs.concat([(x: Int) => x + 1])
+ ys[1](1) + zs[1](1) + ys[0](1) }
+console.log(handle m4() { ask() => resume(5) }, 'want 9')
+fn m5() -> Int with Ask { let mut xs = [asks, asks]
+ xs.fill((x: Int) => x)
+ xs[0](1) + xs[1](1) }
+console.log(handle m5() { ask() => resume(5) }, 'want 2')
+fn id6<T>(x: T, y: T) -> T = x
+fn m6() -> Int with Ask { let a = id6((x: Int) => x, asks)
+ let b = id6(asks, (x: Int) => x)
+ a(1) + b(1) }
+console.log(handle m6() { ask() => resume(5) }, 'want 7')
+fn choose7<T>(b: Bool, x: T, y: T) -> T = if b { x } else { y }
+fn m7() -> Int with Ask { let f = choose7(false, (x: Int) => x, asks)
+ let g = choose7(true, (x: Int) => x, asks)
+ f(1) + g(1) }
+console.log(handle m7() { ask() => resume(5) }, 'want 7')
+fn m8() -> Int with Ask { let mut xs = [asks]
+ xs.unshift((x: Int) => x)
+ xs[0](1) + xs[1](1) }
+console.log(handle m8() { ask() => resume(5) }, 'want 7')
+fn m9() -> Int with Ask { let mut xs = [asks]
+ xs.splice(1, 0, (x: Int) => x)
+ xs[0](1) + xs[1](1) }
+console.log(handle m9() { ask() => resume(5) }, 'want 7')
+fn m10() -> Int with Ask + Async + Js { let mut xs = [both]
+ xs.push((x: Int) => x)
+ xs[1](1).await + xs[0](1).await }
+console.log(handle m10().await { ask() => resume(5) }, 'want 8')

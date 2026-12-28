@@ -369,7 +369,12 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
     let needs_evidence = self.expr_needs_evidence(id);
-    let mode = self.slot_mode(id).unwrap_or(value.concrete);
+    let mode = self
+      .alias_init_modes
+      .get(&id.0)
+      .copied()
+      .or_else(|| self.slot_mode(id))
+      .unwrap_or(value.concrete);
     let variant_js = crate::emitter::variant_name(&value.js_name, mode, value.concrete);
     if value.receiver.is_none() && !(needs_evidence && self.evidence.is_some()) {
       let callee = self.method_fn_expr(span, &variant_js, &value.module);

@@ -1,0 +1,53 @@
+effect Ask { ctl ask() -> Int }
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+fn asks(x: Int) -> Int with Ask = x + ask()
+fn load(x: Int) -> Int with Async + Js = delayed(x * 2).await
+fn both(x: Int) -> Int with Ask + Async + Js = x + ask() + load(x).await - x
+let pure = (x: Int) => x + 100
+fn m1(b: Bool) -> Int with Ask { let o = if b { Some(asks) } else { Some((x: Int) => x) }
+ match o { Some(f) => f(1), None => 0 } }
+console.log(handle m1(false) { ask() => resume(5) }, handle m1(true) { ask() => resume(5) }, 'want 1 6')
+fn m2(b: Bool) -> Int with Ask { let r = if b { Ok((x: Int) => x) } else { Err(asks) }
+ match r { Ok(f) => f(1) + 100, Err(f) => f(1) } }
+console.log(handle m2(false) { ask() => resume(5) }, handle m2(true) { ask() => resume(5) }, 'want 6 101')
+fn m3(b: Bool) -> Int with Ask { let r = if b { Err((x: Int) => x) } else { Ok(asks) }
+ match r { Ok(f) => f(1), Err(f) => f(1) + 100 } }
+console.log(handle m3(false) { ask() => resume(5) }, handle m3(true) { ask() => resume(5) }, 'want 6 101')
+enum Choice4 { Fn(fn(Int) -> Int with Ask), None }
+fn m4(b: Bool) -> Int with Ask { let c = if b { Choice4::Fn(asks) } else { Choice4::Fn((x: Int) => x) }
+ match c { Choice4::Fn(f) => f(1), Choice4::None => 0 } }
+console.log(handle m4(false) { ask() => resume(5) }, handle m4(true) { ask() => resume(5) }, 'want 1 6')
+struct Holder5 { g: fn(Int) -> Int with Ask }
+fn m5(b: Bool) -> Int with Ask { let h = if b { Holder5 { g: asks } } else { Holder5 { g: (x: Int) => x } }
+ h.g(1) }
+console.log(handle m5(false) { ask() => resume(5) }, handle m5(true) { ask() => resume(5) }, 'want 1 6')
+struct Bx6<T> { f: T }
+fn m6(b: Bool) -> Int with Ask { let bx = if b { Bx6 { f: asks } } else { Bx6 { f: (x: Int) => x } }
+ bx.f(1) }
+console.log(handle m6(false) { ask() => resume(5) }, handle m6(true) { ask() => resume(5) }, 'want 1 6')
+fn m7(b: Bool) -> Int with Ask { let o = if b { Some(Some(asks)) } else { Some(Some((x: Int) => x)) }
+ match o { Some(Some(f)) => f(1), _ => 0 } }
+console.log(handle m7(false) { ask() => resume(5) }, handle m7(true) { ask() => resume(5) }, 'want 1 6')
+fn m8(b: Bool) -> Int with Async + Js { let o = if b { Some(load) } else { Some((x: Int) => x + 1) }
+ match o { Some(f) => f(1).await, None => 0 } }
+console.log(m8(false).await, m8(true).await, 'want 2 2')
+fn m9(b: Bool) -> Int with Ask + Async + Js { let o = if b { Some(both) } else { Some((x: Int) => x) }
+ match o { Some(f) => f(1).await, None => 0 } }
+console.log(handle m9(false).await { ask() => resume(5) }, handle m9(true).await { ask() => resume(5) }, 'want 1 7')
+fn m10(b: Bool) -> Int with Async + Js { let r = if b { Ok(load) } else { Ok((x: Int) => x + 1) }
+ match r { Ok(f) => f(1).await, Err(_) => 0 } }
+console.log(m10(false).await, m10(true).await, 'want 2 2')
+fn m11(b: Bool) -> Int with Ask { let t = if b { (asks, 0) } else { ((x: Int) => x, 0) }
+ let (f, _) = t
+ f(1) }
+console.log(handle m11(false) { ask() => resume(5) }, handle m11(true) { ask() => resume(5) }, 'want 1 6')
+fn m12(b: Bool) -> Int with Ask { let p = (x: Int) => x
+ let f = if b { asks } else { p }
+ p(1) + f(1) }
+console.log(handle m12(false) { ask() => resume(5) }, handle m12(true) { ask() => resume(5) }, 'want 2 7')
+fn m13(b: Bool, p: fn(Int) -> Int) -> Int with Ask { let f = if b { asks } else { p }
+ p(1) + f(1) }
+console.log(handle m13(false, x => x) { ask() => resume(5) }, 'want 2')
+fn sel14(b: Bool) -> Result<fn(Int) -> Int with Ask, String> = if b { Ok(asks) } else { Ok(x => x) }
+fn m14(b: Bool) -> Int with Ask { match sel14(b) { Ok(f) => f(1), Err(_) => 0 } }
+console.log(handle m14(false) { ask() => resume(5) }, handle m14(true) { ask() => resume(5) }, 'want 1 6')

@@ -531,6 +531,12 @@ impl Checker<'_> {
     if joined.is_unknown() || joined == self.resolve(current) {
       return false;
     }
+    // Widening a function's row changes how it is called, and calls (or
+    // closures) before this assignment were already checked against the
+    // narrower row.
+    if holds_function(&self.prune(&joined)) {
+      return false;
+    }
     if !self.assignable_snapshot(&joined, current) || !self.assignable_snapshot(&joined, found) {
       return false;
     }
@@ -709,5 +715,18 @@ impl Checker<'_> {
           self.mismatch(IssueAt::Expr(id), expected, base);
         },
     }
+  }
+}
+
+/// Whether a value of `ty` is, or directly holds, a function.
+fn holds_function(ty: &Type) -> bool {
+  match ty.data() {
+    TypeData::Function { .. } => true,
+    TypeData::Array(elem) | TypeData::Set(elem) | TypeData::Promise(elem) => holds_function(elem),
+    TypeData::Map(key, value) => holds_function(key) || holds_function(value),
+    TypeData::Union(members) | TypeData::Tuple(members) => members.iter().any(holds_function),
+    TypeData::Record { fields, .. } => fields.iter().any(|(_, field)| holds_function(field)),
+    TypeData::Nominal { args, .. } => args.iter().any(holds_function),
+    _ => false,
   }
 }

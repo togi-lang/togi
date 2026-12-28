@@ -310,6 +310,7 @@ impl Checker<'_> {
         ));
       }
     }
+    let storing = self.storing_member_call(call_id);
     let expanded = self.expand_builtin_args(arg_refs);
     for (expr, param_index, opaque_spread) in &expanded {
       let expr = *expr;
@@ -331,7 +332,13 @@ impl Checker<'_> {
             Some(matches!(self.resolve(&ret).data(), TypeData::Promise(_))),
           _ => None,
         };
-        self.check_function_escapes_to_js(expr, &arg_ty, promise_ok);
+        // A storing member keeps the value for togi code to
+        // retrieve and call: nothing is handed to JavaScript as
+        // a callback, so the escape gate does not apply (the
+        // element type already constrains the row).
+        if !storing {
+          self.check_function_escapes_to_js(expr, &arg_ty, promise_ok);
+        }
       } else {
         let arg_ty = self.infer(expr, None);
         self.check_function_escapes_to_js(expr, &arg_ty, None);
@@ -340,6 +347,25 @@ impl Checker<'_> {
     let union = self.perform_builtin_callback_rows(call_id, &params, &expanded);
     self.call_rows.insert(call_id, union);
     (*ret).clone()
+  }
+
+  /// Whether `call_id` is a built-in member call that stores its
+  /// element argument (`xs.push(…)`, `m.set(…)`, `s.add(…)`,
+  /// `xs.fill(…)`, `xs.concat(…)`, …) rather than invoking it.
+  fn storing_member_call(&self, call_id: ExprId) -> bool {
+    matches!(
+      self.body.exprs.get(call_id.index()),
+      Some(togi_hir::Expr::Call { callee, .. })
+        if matches!(
+          self.body.exprs.get(callee.index()),
+          Some(togi_hir::Expr::Member { name, .. })
+            if matches!(
+              name.as_str(),
+              "push" | "unshift" | "splice" | "fill" | "concat" | "set" | "add" | "insert"
+                | "append" | "extend"
+            )
+        )
+    )
   }
 
   /// Expand call arguments for a built-in member: a literal
@@ -393,6 +419,15 @@ impl Checker<'_> {
     params: &[Type],
     expanded: &[(ExprId, Option<usize>, bool)],
   ) -> EffectRow {
+    // A member that stores its element (`xs.push(…)`, `m.set(…)`,
+    // `s.add(…)`, `xs.fill(…)`, `xs.concat(…)`, …) never invokes
+    // it: the element's row is not performed by the call, and the
+    // call's own convention stays the built-in's (plain). Invoked
+    // callbacks (`map`, `sort`, …) keep the union below.
+    let storing = self.storing_member_call(call_id);
+    if storing {
+      return EffectRow::empty();
+    }
     let mut performed_rows: Vec<EffectRow> = Vec::new();
     for (expr, param_index, opaque_spread) in expanded {
       let expr = *expr;

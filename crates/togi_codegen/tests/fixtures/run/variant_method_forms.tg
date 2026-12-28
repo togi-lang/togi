@@ -1,0 +1,20 @@
+effect Ask {
+  ctl ask() -> Int
+}
+fn delayed(v: Int) = new Promise(resolve => {
+  setTimeout(() => resolve(v), 1)
+})
+fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await
+fn incAsk(n: Int) -> Int with Ask = n + ask()
+struct Bx { v: Int }
+fn Bx::app<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)
+let bx = Bx { v: 4 }
+console.log(bx.app(load).await)
+console.log(handle bx.app(incAsk) { ask() => resume(1) })
+console.log(Bx::app(bx, load).await)
+console.log(handle Bx::app(bx, incAsk) { ask() => resume(1) })
+console.log(handle bx |> _.app(incAsk) { ask() => resume(1) })
+let boundAsync = bx.app
+console.log(boundAsync(load).await)
+let boundCtl = bx.app
+console.log(handle boundCtl(incAsk) { ask() => resume(1) })

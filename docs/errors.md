@@ -725,6 +725,20 @@ rows: an operation declaring anything but the native effects `Async` and
 declare (add `with Async` to the operation); an `fn` clause performing an
 outer `ctl` effect (make the operation `ctl`).
 
+<a id="togi-return-effect-var"></a>
+
+### `togi/return-effect-var`
+
+A function type the signature produces in its return type does not name every
+effect variable the signature declares, so the returned function's calling
+convention is not known at its call sites: the caller selects the variant for
+the join of the whole signature, but reads the produced function at the named
+row. Write its row with all of them (`with e1 + e2`). This includes a produced
+function type naming no variable (a plain `fn(Int) -> Int` return beside `e`,
+an array element, or a concrete `with Ask` beside `e`); the exceptions are a
+function type inside another function type's parameters (a callback the caller
+supplies) and a pure record field beside an effectful one.
+
 <a id="togi-missing-await"></a>
 
 ### `togi/missing-await`

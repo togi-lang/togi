@@ -190,6 +190,10 @@ pub const EFFECT_NAME_CLASH_CODE: &str = "togi/effect-name-clash";
 /// of an extern (JS) call (ADR-0004).
 pub const HABIT_AS_CAST_CODE: &str = "togi/habit-as-cast";
 
+/// A return function type missing a signature effect variable
+/// (ADR-0007), so its convention is unknowable at call sites.
+pub const RETURN_EFFECT_VAR_CODE: &str = "togi/return-effect-var";
+
 /// A method declaration whose receiver is not a `struct`/`enum`
 /// declared in this module (ADR-0021, ADR-0005): methods attach only
 /// to nominal types, in the module that declares the type.

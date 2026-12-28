@@ -1,0 +1,64 @@
+effect Ask { ctl ask() -> Int }
+fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })
+fn asks(x: Int) -> Int with Ask = x + ask()
+fn load(x: Int) -> Int with Async + Js = delayed(x * 2).await
+fn both(x: Int) -> Int with Ask + Async + Js = x + ask() + load(x).await - x
+let pure = (x: Int) => x + 100
+fn m1() -> Int with Ask { let mut r = { g: asks }
+ r.g = (x: Int) => x
+ r.g(1) }
+fn k1() -> Int with Ask { let mut r: { g: fn(Int) -> Int with Ask } = { g: (x: Int) => x }
+ r.g = asks
+ r.g(1) }
+console.log(handle m1() { ask() => resume(5) }, handle k1() { ask() => resume(5) }, 'want 1 6')
+fn m2() -> Int with Ask { let mut xs = [asks]
+ xs[0] = (x: Int) => x
+ xs[0](1) }
+fn k2() -> Int with Ask { let mut xs: Array<fn(Int) -> Int with Ask> = [(x: Int) => x]
+ xs[0] = asks
+ xs[0](1) }
+console.log(handle m2() { ask() => resume(5) }, handle k2() { ask() => resume(5) }, 'want 1 6')
+struct Holder3 { g: fn(Int) -> Int with Ask }
+fn m3() -> Int with Ask { let mut h = Holder3 { g: asks }
+ h.g = (x: Int) => x
+ h.g(1) }
+fn k3() -> Int with Ask { let mut h = Holder3 { g: pure }
+ h.g = asks
+ h.g(1) }
+console.log(handle m3() { ask() => resume(5) }, handle k3() { ask() => resume(5) }, 'want 1 6')
+fn m4() -> Int with Ask { let mut f: fn(Int) -> Int with Ask = (x: Int) => x
+ let a = f(1)
+ f = asks
+ a + f(1) }
+console.log(handle m4() { ask() => resume(5) }, 'want 7')
+fn m5() -> Int with Ask { let mut f = asks
+ f = x => x
+ f(1) }
+fn k5() -> Int with Ask { let r = { g: asks }
+ let r2 = { ...r, g: (x: Int) => x + 1 }
+ r2.g(1) }
+console.log(handle m5() { ask() => resume(5) }, handle k5() { ask() => resume(5) }, 'want 1 2')
+fn m6() -> Int with Ask { let mut f = asks
+ f = x => x
+ let r = { g: asks }
+ let r2 = { ...r, g: (x: Int) => x + 1 }
+ f(1) + r2.g(1) }
+console.log(handle m6() { ask() => resume(5) }, 'want 3')
+fn a() -> Int { let mut f = (x: Int) => x + 5
+ f = x => x
+ f(1) }
+fn b() -> Int { let mut f = (x: Int) => x + 5
+ f = (x) => x
+ let r2 = { g: 1 }
+ f(1) + r2.g }
+fn d() -> Int { let mut n = 1
+ n = 2
+ let r2 = 5
+ n + r2 }
+console.log(a(), b(), d(), 'want 1 2 7')
+fn m7() -> Int with Ask { let mut f: fn(Int) -> Int with Ask = x => x
+ let mut t = 0
+ for i in 0..4 { t = t + f(i)
+  if i == 1 { f = asks } }
+ t }
+console.log(handle m7() { ask() => resume(5) }, 'want 16')

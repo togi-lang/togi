@@ -1,0 +1,1 @@
+fn first<e>(p: fn(Int) -> Int, f: fn(Int) -> Int with e) -> fn(Int) -> Int = p

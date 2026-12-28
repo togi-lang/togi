@@ -530,7 +530,7 @@ impl<'a> Emitter<'a> {
         };
         let finish = |emitter: &Self,
                       sink: &mut Vec<Statement<'a>>,
-                      target_expr: Expression<'a>,
+                      target_expr: AssignmentTarget<'a>,
                       old: Option<Expression<'a>>,
                       rhs: Expression<'a>| {
           // With a captured old value the stored value is
@@ -555,7 +555,7 @@ impl<'a> Emitter<'a> {
             Expression::new_assignment_expression(
               span,
               assign_op,
-              emitter.assignment_target(span, target_expr),
+              target_expr,
               value,
               &emitter.builder,
             ),
@@ -571,12 +571,15 @@ impl<'a> Emitter<'a> {
             let object_name = temp_name(&object_temp);
             let index_temp = force_temp(self, index, sink);
             let index_name = temp_name(&index_temp);
-            let target_expr = Expression::new_computed_member_expression(
+            let target_expr = self.assignment_target(
               span,
-              self.ident_expr(span, &object_name),
-              self.ident_expr(span, &index_name),
-              false,
-              &self.builder,
+              Expression::new_computed_member_expression(
+                span,
+                self.ident_expr(span, &object_name),
+                self.ident_expr(span, &index_name),
+                false,
+                &self.builder,
+              ),
             );
             let old = operator.map(|_| {
               let current = Expression::new_computed_member_expression(
@@ -594,7 +597,10 @@ impl<'a> Emitter<'a> {
           Expr::Member { object, name } if !value_sink.is_empty() => {
             let object_temp = force_temp(self, object, sink);
             let object_name = temp_name(&object_temp);
-            let target_expr = self.member_expr(span, self.ident_expr(span, &object_name), &name);
+            let target_expr = self.assignment_target(
+              span,
+              self.member_expr(span, self.ident_expr(span, &object_name), &name),
+            );
             let old = operator.map(|_| {
               let current = self.member_expr(span, self.ident_expr(span, &object_name), &name);
               self.capture_expr_temp(span, current, sink)
@@ -606,10 +612,16 @@ impl<'a> Emitter<'a> {
             let js = self.lookup(&name);
             let old = self.capture_expr_temp(span, self.ident_expr(span, &js), sink);
             sink.append(&mut value_sink);
-            finish(self, sink, self.ident_expr(span, &js), Some(old), rhs);
+            finish(
+              self,
+              sink,
+              self.assignment_target(span, self.ident_expr(span, &js)),
+              Some(old),
+              rhs,
+            );
           },
           _ => {
-            let lowered_target = self.lower_expr(body, map, target, sink);
+            let lowered_target = self.lower_assignment_target(span, target, body, map, sink);
             sink.append(&mut value_sink);
             finish(self, sink, lowered_target, None, rhs);
           },

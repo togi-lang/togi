@@ -113,6 +113,7 @@ use togi_db::{
   RECURSIVE_INFERENCE_CODE,
   REFERENCE_KEY_CODE,
   REFUTABLE_PARAMETER_CODE,
+  RETURN_EFFECT_VAR_CODE,
   RelatedLocation,
   SourceFile,
   TERMINATION_CODE,
@@ -227,6 +228,7 @@ mod reference_keys;
 mod rows;
 mod runner;
 mod selectors;
+mod slot_flow;
 mod stmts;
 mod termination;
 mod types;

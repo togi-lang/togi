@@ -24,6 +24,7 @@ use super::{
   NEEDLESS_AWAIT_CODE,
   Package,
   PatternId,
+  RETURN_EFFECT_VAR_CODE,
   RelatedLocation,
   SourceFile,
   TextEdit,
@@ -157,6 +158,10 @@ pub fn infer_body_diagnostics(
   // declared row, or where a row would be inserted).
   let tree_with = togi_hir::module_item_tree_with_source_map(db, file);
   let item_map = tree_with.source_map.items.get(item.index());
+  let return_type_range = match tree_with.tree.items.get(item.index()) {
+    Some(Item::Function(f)) => f.return_type.map(|id| tree_with.source_map.type_range(id)),
+    _ => None,
+  };
   let empty = TextRange::empty(TextSize::from(0));
   let origins = issue_origins(db, package, file, item, &types);
   let mut root_ranges = None;
@@ -183,6 +188,9 @@ pub fn infer_body_diagnostics(
           map.expr_ranges.get(expr.index()).copied().unwrap_or(empty),
         IssueAt::Item if issue.code == MISSING_EFFECTS_CODE => item_map
           .and_then(|item_map| item_map.name)
+          .or_else(|| map.expr_ranges.first().copied())
+          .unwrap_or(empty),
+        IssueAt::Item if issue.code == RETURN_EFFECT_VAR_CODE => return_type_range
           .or_else(|| map.expr_ranges.first().copied())
           .unwrap_or(empty),
         IssueAt::Receiver | IssueAt::Item => map.expr_ranges.first().copied().unwrap_or(empty),

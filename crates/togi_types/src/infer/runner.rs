@@ -1354,6 +1354,10 @@ impl<'a> Checker<'a> {
       .iter()
       .map(|(id, row)| (*id, self.convention_of_row(row)))
       .collect();
+    // Slots flow into composites inference typed without an
+    // expected type (ADR-0007): fill them before conventions are
+    // computed from `expected_types`.
+    self.propagate_expr_slots();
     let value_conventions: Vec<(ExprId, super::ValueConvention)> = expr_types
       .iter()
       .filter_map(|(id, ty)| {

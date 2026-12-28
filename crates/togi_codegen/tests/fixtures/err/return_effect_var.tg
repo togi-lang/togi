@@ -1,0 +1,1 @@
+fn pick<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1 = f

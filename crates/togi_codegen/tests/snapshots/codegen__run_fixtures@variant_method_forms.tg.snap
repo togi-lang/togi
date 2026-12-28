@@ -1,0 +1,191 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+assertion_line: 205
+description: "effect Ask {\n  ctl ask() -> Int\n}\nfn delayed(v: Int) = new Promise(resolve => {\n  setTimeout(() => resolve(v), 1)\n})\nfn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\nfn incAsk(n: Int) -> Int with Ask = n + ask()\nstruct Bx { v: Int }\nfn Bx::app<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\nlet bx = Bx { v: 4 }\nconsole.log(bx.app(load).await)\nconsole.log(handle bx.app(incAsk) { ask() => resume(1) })\nconsole.log(Bx::app(bx, load).await)\nconsole.log(handle Bx::app(bx, incAsk) { ask() => resume(1) })\nconsole.log(handle bx |> _.app(incAsk) { ask() => resume(1) })\nlet boundAsync = bx.app\nconsole.log(boundAsync(load).await)\nlet boundCtl = bx.app\nconsole.log(handle boundCtl(incAsk) { ask() => resume(1) })\n"
+input_file: crates/togi_codegen/tests/fixtures/run/variant_method_forms.tg
+---
+## JavaScript
+
+function _togi_ctl_handle($gen, $handlers, $handled, $onReturn) {
+  const _t18 = (_t26) => {
+    let _t21 = $gen.next(_t26);
+    while (!_t21.done) {
+      const _t22 = _t21.value;
+      if (!$handled.includes(_t22.effect)) {
+        throw { [Symbol.for('togi.ctl.forward')]: _t22 };
+      }
+      const _t23 = $handlers[_t22.effect][_t22.op];
+      let _t24 = false;
+      let _t25 = true;
+      const _t27 = (_t28) => {
+        if (_t24 || !_t25) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t24 = true;
+        return _t18(_t28);
+      };
+      let _t29;
+      try {
+        _t29 = _t23(..._t22.args, _t27);
+      } finally {
+        _t25 = false;
+      }
+      return _t29;
+    }
+    return $onReturn ? $onReturn(_t21.value) : _t21.value;
+  };
+  let _t19;
+  let _t20 = $gen.next();
+  while (true) {
+    if (_t20.done) {
+      _t19 = $onReturn ? $onReturn(_t20.value) : _t20.value;
+      break;
+    }
+    const _t30 = _t20.value;
+    if (!$handled.includes(_t30.effect)) {
+      throw new Error('unhandled effect ' + _t30.effect + ('::' + _t30.op));
+    } else {
+      const _t31 = $handlers[_t30.effect][_t30.op];
+      let _t32 = false;
+      let _t33 = true;
+      const _t34 = (_t35) => {
+        if (_t32 || !_t33) {
+          throw new Error('togi: resume called more than once');
+        }
+        _t32 = true;
+        return _t18(_t35);
+      };
+      let _t37 = false;
+      let _t38;
+      let _t39 = false;
+      while (!_t37) {
+        try {
+          _t19 = _t39 ? _t18(_t38) : _t31(..._t30.args, _t34);
+          _t37 = true;
+        } catch (_t40) {
+          if (_t40 && _t40[Symbol.for('togi.ctl.forward')]) {
+            const _t41 = _t40[Symbol.for('togi.ctl.forward')];
+            throw new Error('unhandled effect ' + _t41.effect + ('::' + _t41.op));
+          } else {
+            throw _t40;
+          }
+        } finally {
+          _t33 = false;
+        }
+      }
+      break;
+    }
+  }
+  return _t19;
+}
+function delayed(v) {
+  return new Promise((resolve) => {
+    return setTimeout(() => resolve(v), 1);
+  });
+}
+async function load(n) {
+  return await delayed(n * 2);
+}
+function* incAsk(n, $h) {
+  return n + (yield {
+    effect: 'Ask',
+    op: 'ask',
+    args: []
+  });
+}
+function Bx$app(self, f, $h) {
+  self = self != null ? { ...self } : self;
+  return f(self.v, $h);
+}
+async function Bx$app$async(self, f, $h) {
+  self = self != null ? { ...self } : self;
+  return await f(self.v, $h);
+}
+function* Bx$app$gen(self, f, $h) {
+  self = self != null ? { ...self } : self;
+  return yield* f(self.v, $h);
+}
+const bx = { v: 4 };
+console.log(await Bx$app$async(bx, load));
+let _t0;
+{
+  const $h = { Ask: { ask: (resume) => resume(1) } };
+  let _t3;
+  _t3 = _togi_ctl_handle(function* () {
+    let _t1;
+    _t1 = yield* Bx$app$gen(bx, function* (_t2) {
+      return yield* incAsk(_t2, $h);
+    }, $h);
+    return _t1;
+  }(), $h, ['Ask'], null);
+  _t0 = _t3;
+}
+console.log(_t0);
+console.log(await Bx$app$async(bx, load));
+let _t4;
+{
+  const $h = { Ask: { ask: (resume) => resume(1) } };
+  let _t7;
+  _t7 = _togi_ctl_handle(function* () {
+    let _t5;
+    _t5 = yield* Bx$app$gen(bx, function* (_t6) {
+      return yield* incAsk(_t6, $h);
+    }, $h);
+    return _t5;
+  }(), $h, ['Ask'], null);
+  _t4 = _t7;
+}
+console.log(_t4);
+let _t8;
+{
+  const $h = { Ask: { ask: (resume) => resume(1) } };
+  let _t11;
+  _t11 = _togi_ctl_handle(function* () {
+    let _t9;
+    _t9 = yield* Bx$app$gen(bx, function* (_t10) {
+      return yield* incAsk(_t10, $h);
+    }, $h);
+    return _t9;
+  }(), $h, ['Ask'], null);
+  _t8 = _t11;
+}
+console.log(_t8);
+const boundAsync = (_t12) => Bx$app$async(bx, _t12);
+console.log(await boundAsync(load));
+const boundCtl = function* (_t13) {
+  return yield* Bx$app$gen(bx, _t13);
+};
+let _t14;
+{
+  const $h = { Ask: { ask: (resume) => resume(1) } };
+  let _t17;
+  _t17 = _togi_ctl_handle(function* () {
+    let _t15;
+    _t15 = yield* boundCtl(function* (_t16) {
+      return yield* incAsk(_t16, $h);
+    }, $h);
+    return _t15;
+  }(), $h, ['Ask'], null);
+  _t14 = _t17;
+}
+console.log(_t14);
+//# sourceMappingURL=variant_method_forms.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+8
+5
+8
+5
+5
+8
+5
+```
+
+stderr:
+```
+```

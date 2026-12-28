@@ -698,6 +698,20 @@ struct BodyRefs {
   alias_uses: Vec<(String, togi_types::FnConvention)>,
 }
 
+/// Whether a recorded method value names an effect-polymorphic
+/// method (its declaring item found by JavaScript name).
+fn method_value_is_poly(db: &dyn Db, package: Package, value: &togi_types::MethodValue) -> bool {
+  let Some(origin) = togi_db::package_file(db, package, value.module.clone()) else {
+    return false;
+  };
+  let origin_tree = togi_hir::module_item_tree(db, origin);
+  origin_tree.items.iter().any(|origin_item| {
+    matches!(origin_item, Item::Function(f)
+      if f.js_name() == value.js_name
+        && crate::emitter::signature_is_poly(db, package, origin, f.id))
+  })
+}
+
 #[allow(
   clippy::too_many_lines,
   reason = "the plan passes bundled like the module emission gate"
@@ -789,6 +803,7 @@ fn variant_plan(
         continue;
       };
       let top_body = togi_hir::function_body(db, file, top_level.id);
+      let top_types = togi_types::infer_body(db, package, file, top_level.id);
       for statement in &top_body.statements {
         let togi_hir::Statement::Let {
           pattern,
@@ -812,18 +827,25 @@ fn variant_plan(
           Some(togi_hir::Expr::Path(segments)) =>
             segments.len() == 1 && known_poly.contains(&segments[0]),
           Some(togi_hir::Expr::Member { object, name }) => {
-            matches!(top_body.exprs.get(object.index()), Some(togi_hir::Expr::Name(ns))
-            if !namespaces.get(ns).is_none_or(|module| {
-              let mut visited = BTreeSet::new();
-              let Some((origin_file, origin_name)) = togi_types::signatures::export_origin(
-                db, package, *module, name, &mut visited,
-              ) else { return false };
-              let origin_tree = togi_hir::module_item_tree(db, origin_file);
-              !origin_tree.items.iter().any(|origin_item| {
-                matches!(origin_item, Item::Function(f) if !f.is_method() && f.name == origin_name
-                  && crate::emitter::signature_is_poly(db, package, origin_file, f.id))
-              })
-            }))
+            // A method value (`bx.app`) denotes the polymorphic
+            // method inference recorded for this initializer.
+            let method_value_poly = top_types
+              .method_values
+              .iter()
+              .any(|(id, value)| *id == *init && method_value_is_poly(db, package, value));
+            method_value_poly
+              || matches!(top_body.exprs.get(object.index()), Some(togi_hir::Expr::Name(ns))
+              if !namespaces.get(ns).is_none_or(|module| {
+                let mut visited = BTreeSet::new();
+                let Some((origin_file, origin_name)) = togi_types::signatures::export_origin(
+                  db, package, *module, name, &mut visited,
+                ) else { return false };
+                let origin_tree = togi_hir::module_item_tree(db, origin_file);
+                !origin_tree.items.iter().any(|origin_item| {
+                  matches!(origin_item, Item::Function(f) if !f.is_method() && f.name == origin_name
+                    && crate::emitter::signature_is_poly(db, package, origin_file, f.id))
+                })
+              }))
           },
           _ => false,
         };
@@ -866,6 +888,11 @@ fn variant_plan(
         .value_conventions
         .iter()
         .map(|(id, vc)| (id.0, *vc))
+        .collect(),
+      method_values: &types
+        .method_values
+        .iter()
+        .map(|(id, value)| (id.0, value.clone()))
         .collect(),
       local_poly: &local_poly,
       import_infos: &import_infos,
@@ -1226,6 +1253,7 @@ struct BodyAnalysisInput<'a> {
   expr_resolved: &'a BTreeMap<u32, togi_hir::ResolvedExpr>,
   classified: &'a BTreeMap<togi_hir::PatternId, togi_hir::ResolvedPattern>,
   value_conventions: &'a BTreeMap<u32, togi_types::ValueConvention>,
+  method_values: &'a BTreeMap<u32, togi_types::MethodValue>,
   local_poly: &'a BTreeMap<String, (u32, String, togi_types::ConcreteMode)>,
   import_infos: &'a BTreeMap<String, ImportInfo>,
   namespaces: &'a BTreeMap<String, SourceFile>,
@@ -1669,6 +1697,20 @@ fn analyze_body_poly_refs(input: &BodyAnalysisInput<'_>) -> BodyAnalysis {
     walk.walk_expr(refinement.expr, 0);
   }
   walk.scopes.pop();
+  // Polymorphic methods inference recorded at every method callee
+  // or bound value (dot calls, qualified calls, pipe calls and
+  // method values alike; a dot member carries no resolution
+  // classification, so the resolution pass below cannot see it).
+  for (index, value) in input.method_values {
+    if walk.targets.contains_key(index) || !method_value_is_poly(input.db, input.package, value) {
+      continue;
+    }
+    walk.targets.insert(*index, PolyTarget::Method {
+      js_name: value.js_name.clone(),
+      module: value.module.clone(),
+      concrete: value.concrete,
+    });
+  }
   // Polymorphic methods, by their resolution classification.
   for (index, resolved) in input.expr_resolved {
     if let togi_hir::ResolvedExpr::Method(target) = resolved

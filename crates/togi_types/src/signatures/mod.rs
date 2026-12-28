@@ -51,6 +51,7 @@ mod item;
 mod lower;
 mod methods;
 mod queries;
+mod return_effects;
 mod types;
 
 pub use decls::{

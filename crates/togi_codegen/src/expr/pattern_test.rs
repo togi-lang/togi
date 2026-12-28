@@ -237,7 +237,8 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  pub fn assignment_target(&self, span: Span, lowered: Expression<'a>) -> AssignmentTarget<'a> {
+  #[allow(clippy::unused_self, reason = "callers hold the emitter")]
+  pub fn assignment_target(&self, _span: Span, lowered: Expression<'a>) -> AssignmentTarget<'a> {
     match lowered {
       Expression::Identifier(reference) => AssignmentTarget::from(
         SimpleAssignmentTarget::AssignmentTargetIdentifier(reference),
@@ -248,14 +249,48 @@ impl<'a> Emitter<'a> {
       Expression::ComputedMemberExpression(member) => AssignmentTarget::from(
         SimpleAssignmentTarget::from(MemberExpression::ComputedMemberExpression(member)),
       ),
-      _ => self.placeholder_target(span),
+      _ => panic!("togi: internal error: assignment target lowered to a non-place expression"),
     }
   }
 
-  pub fn placeholder_target(&self, span: Span) -> AssignmentTarget<'a> {
-    let reference = IdentifierReference::boxed(span, self.ident("_"), &self.builder);
-    AssignmentTarget::from(SimpleAssignmentTarget::AssignmentTargetIdentifier(
-      reference,
-    ))
+  /// Lowers an assignment target structurally — a name, a member
+  /// or an index — never as a value: lowering as a value wraps a
+  /// function-typed target in a convention/evidence adapter, which
+  /// is not a place and used to drop the write onto `_`.
+  pub fn lower_assignment_target(
+    &mut self,
+    span: Span,
+    id: togi_hir::ExprId,
+    body: &Body,
+    map: &BodySourceMap,
+    sink: &mut Vec<oxc_ast::ast::Statement<'a>>,
+  ) -> AssignmentTarget<'a> {
+    match body.expr(id).clone() {
+      togi_hir::Expr::Name(name) => {
+        let js = self.lookup(&name);
+        AssignmentTarget::from(SimpleAssignmentTarget::AssignmentTargetIdentifier(
+          IdentifierReference::boxed(span, self.ident(&js), &self.builder),
+        ))
+      },
+      togi_hir::Expr::Member { object, name } => {
+        let object_expr = self.lower_expr(body, map, object, sink);
+        self.assignment_target(span, self.member_expr(span, object_expr, &name))
+      },
+      togi_hir::Expr::Index { object, index } => {
+        let object_expr = self.lower_expr(body, map, object, sink);
+        let index_expr = self.lower_expr(body, map, index, sink);
+        self.assignment_target(
+          span,
+          Expression::new_computed_member_expression(
+            span,
+            object_expr,
+            index_expr,
+            false,
+            &self.builder,
+          ),
+        )
+      },
+      _ => panic!("togi: internal error: assignment target cannot be lowered to a place"),
+    }
   }
 }

@@ -1600,7 +1600,23 @@ empty row is pure, and a type written without `with` is pure —
 passing an effectful closure there is an error that names the
 extra effects. A lowercase name is an effect variable, declared
 in `<…>` like a type parameter, and a call through it propagates
-it. Rows are unordered sets; duplicates collapse.
+it. Rows are unordered sets; duplicates collapse. A function type
+in a return type must name every effect variable of the signature
+(`togi/return-effect-var`): `fn pick<e1, e2>(f: fn(Int) -> Int with e1,
+g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1` is an error,
+because the returned function could be called at `e1`'s convention
+while `e2` is still free; write `-> fn(Int) -> Int with e1 + e2`.
+The rule covers every function type the signature produces — the
+returned function itself, one nested in its return type, or one in
+a container element — including one naming no variable beside `e`
+(`fn first<e>(p: fn(Int) -> Int, f: fn(Int) -> Int with e) ->
+fn(Int) -> Int`): the variant selected at the call is built for
+the join of the signature, so a plain call would receive a
+generator. Function types the signature merely takes (a callback
+parameter of the returned function, `-> fn(fn(Int) -> Int) -> Int
+with e`) and a pure record field beside an effectful one
+(`{ pure: fn() -> Int, run: fn(Int) -> Int with e }`) are exempt:
+no produced function's convention depends on the variables there.
 
 Private functions infer their row, a recursive group shares one.
 An exported function must declare its row when it is not empty;

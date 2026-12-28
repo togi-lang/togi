@@ -1,0 +1,15 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+assertion_line: 960
+description: "fn pick<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1 = f\n"
+input_file: crates/togi_codegen/tests/fixtures/err/return_effect_var.tg
+---
+togi/return-effect-var
+
+  × the return type of `pick` has a function type that does not name every
+  │ effect variable of the signature (missing e2); write the returned
+  │ function's row with all of them (`with e1 + e2`)
+   ╭─[return_effect_var.tg:1:4]
+ 1 │ fn pick<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1 = f
+   ·    ────
+   ╰────

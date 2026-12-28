@@ -1,0 +1,14 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn first<e>(p: fn(Int) -> Int, f: fn(Int) -> Int with e) -> fn(Int) -> Int = p\n"
+input_file: crates/togi_codegen/tests/fixtures/err/return_effect_var_first.tg
+---
+togi/return-effect-var
+
+  × the return type of `first` has a function type that does not name
+  │ every effect variable of the signature (missing e); write the returned
+  │ function's row with all of them (`with e`)
+   ╭─[return_effect_var_first.tg:1:4]
+ 1 │ fn first<e>(p: fn(Int) -> Int, f: fn(Int) -> Int with e) -> fn(Int) -> Int = p
+   ·    ─────
+   ╰────

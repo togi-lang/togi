@@ -1035,3 +1035,45 @@ fn a_declared_effect_shadows_the_std_one_in_a_handle() {
   );
   assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn return_function_type_must_name_every_effect_variable() {
+  // `pick` returns `f` at `e1`'s row while `e2` is still free: the
+  // returned function's convention is unknowable at its call sites.
+  let diagnostics = check(
+    "fn pick<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1 = f\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/return-effect-var") && d.contains("e2")),
+    "{diagnostics:?}"
+  );
+  // Naming the whole join is accepted, as is a non-function return.
+  let ok = check(
+    "fn pick<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> fn(Int) -> Int with e1 + e2 = f\n\
+     fn both<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> Int with e1 + e2 = f(1) + g(2)\n",
+  );
+  assert!(ok.is_empty(), "{ok:?}");
+}
+
+#[test]
+fn a_mut_function_keeps_the_row_it_started_with() {
+  // Calls before the assignment (or in a loop, or in a closure) were
+  // compiled for a plain function.
+  let asks = "effect Ask { ctl ask() -> Int }\nfn asks(x: Int) -> Int with Ask = x + ask()\n";
+  for value in ["(x: Int) => x", "Some((x: Int) => x)"] {
+    let assigned = value.replace("(x: Int) => x", "asks");
+    let diagnostics = check(&format!(
+      "{asks}fn m() {{\n  let mut f = {value}\n  f = {assigned}\n}}\n"
+    ));
+    assert!(
+      diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+      "{value}: {diagnostics:?}"
+    );
+  }
+  let ok = check(&format!(
+    "{asks}fn m() {{\n  let mut f: fn(Int) -> Int with Ask = x => x\n  f = asks\n  let mut g = asks\n  g = x => x\n  let mut n = 1\n  n = 2.5\n}}\n"
+  ));
+  assert!(ok.is_empty(), "{ok:?}");
+}

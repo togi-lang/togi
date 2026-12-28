@@ -319,7 +319,9 @@ impl Checker<'_> {
         )
       },
       "includes" => function(vec![elem], Type::bool_()),
-      "indexOf" | "push" => function(vec![elem], Type::int()),
+      "indexOf" | "push" | "unshift" => function(vec![elem], Type::int()),
+      "fill" => function(vec![elem], array_ty),
+      "splice" => function(vec![Type::int(), Type::int(), elem], array_ty),
       "join" => function(vec![Type::string()], Type::string()),
       "slice" => function(vec![Type::int(), Type::int()], array_ty),
       "concat" => function(vec![array_ty.clone()], array_ty),

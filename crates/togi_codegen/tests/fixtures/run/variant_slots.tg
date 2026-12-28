@@ -1,0 +1,55 @@
+effect Ask {
+  ctl ask() -> Int
+}
+fn delayed(v: Int) = new Promise(resolve => {
+  setTimeout(() => resolve(v), 1)
+})
+fn asks(x: Int) -> Int with Ask = x + ask()
+fn load(x: Int) -> Int with Async + Js = delayed(x * 2).await
+fn loadAsk(x: Int) -> Int with Ask + Async + Js = delayed(x).await + ask()
+fn pick(b: Bool) -> fn(Int) -> Int with Ask = if b { asks } else { (x: Int) => x + 1 }
+fn main() -> Int with Ask {
+  let f1 = if false { asks } else { (x: Int) => x + 1 }
+  let a = f1(0)
+  let f2 = match false { true => asks, false => (x: Int) => x + 2 }
+  let b = f2(0)
+  let f3 = match 1 { 1 => if false { asks } else { (x: Int) => x + 3 }, _ => asks }
+  let c = f3(0)
+  let mk = () => {
+    let y = 1
+    if true { asks } else { (x: Int) => x + y }
+  }
+  let f4 = mk()
+  let d = f4(0)
+  let h = { f: if false { asks } else { (x: Int) => x + 5 } }
+  let e = h.f(0)
+  let fs = [asks, (x: Int) => x + 6]
+  let g = fs[1](0)
+  let i = fs[0](0)
+  let j = handle pick(false)(0) { ask() => resume(100) }
+  let k = pick(true)(0)
+  a + b + c + d + e + g + i + j + k
+}
+console.log(handle main() { ask() => resume(1) })
+fn pickAG(b: Bool) -> fn(Int) -> Int with Ask + Async + Js = if b { loadAsk } else { (x: Int) => x + 1 }
+fn mainAG() -> Int with Ask + Async + Js {
+  let f1 = if false { loadAsk } else { (x: Int) => x + 1 }
+  let a = f1(0).await
+  let f2 = match false { true => loadAsk, false => load }
+  let b = f2(3).await
+  let h = { f: if false { loadAsk } else { (x: Int) => x + 10 } }
+  let c = h.f(0).await
+  let fs = [loadAsk, (x: Int) => x + 100]
+  let d = fs[1](0).await
+  let e = pickAG(false)(0).await
+  a + b + c + d + e
+}
+console.log(handle mainAG().await { ask() => resume(1) })
+fn mainA() -> Int with Async + Js {
+  let f = if false { load } else { (x: Int) => x + 1 }
+  let g = match false { true => load, false => (x: Int) => x + 2 }
+  let a = f(1).await
+  let b = g(1).await
+  a + b
+}
+console.log(mainA().await)
