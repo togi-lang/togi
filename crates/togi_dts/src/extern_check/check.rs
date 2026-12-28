@@ -193,7 +193,7 @@ impl<'a> ModuleChecker<'a> {
   /// and casts untainted `Int` sub-expressions to it, so the
   /// checker's own inference carries integrality through
   /// generics, callbacks and collections.
-  fn emit_shadow(&self) -> ShadowBuild {
+  pub(super) fn emit_shadow(&self) -> ShadowBuild {
     let local_decls = self.local_type_declarations();
     let mut shadow = String::new();
     let mut spans: Vec<(usize, usize, TextRange)> = Vec::new();
@@ -208,7 +208,8 @@ impl<'a> ModuleChecker<'a> {
       shadow.push_str("type __TogiInt = number & { readonly __togi_int_brand: true };\n");
     }
     for name in &self.any_locals {
-      let _ = writeln!(shadow, "declare const {name}: any;");
+      let shadow_name = togi_hir::js_binding_base(name);
+      let _ = writeln!(shadow, "declare const {shadow_name}: any;");
     }
     for line in &local_decls {
       shadow.push_str(line);

@@ -119,14 +119,21 @@ impl ModuleChecker<'_> {
     let mut namespace_name: Option<String> = None;
     let mut named: Vec<String> = Vec::new();
     for binding in bindings {
+      // A reserved local (`package`) binds under its renamed
+      // shadow spelling (`package_`); uses emit the same.
+      let local_shadow = togi_hir::js_binding_base(&binding.local);
       match binding.kind {
-        ImportBindingKind::Default => default_name = Some(binding.local.clone()),
-        ImportBindingKind::Namespace => namespace_name = Some(binding.local.clone()),
+        ImportBindingKind::Default => default_name = Some(local_shadow),
+        ImportBindingKind::Namespace => namespace_name = Some(local_shadow),
         ImportBindingKind::Named => {
           named.push(if binding.imported == binding.local {
-            binding.imported.clone()
+            if local_shadow == binding.local {
+              binding.imported.clone()
+            } else {
+              format!("{} as {local_shadow}", binding.imported)
+            }
           } else {
-            format!("{} as {}", binding.imported, binding.local)
+            format!("{} as {local_shadow}", binding.imported)
           });
         },
       }

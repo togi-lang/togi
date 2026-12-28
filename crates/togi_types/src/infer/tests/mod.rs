@@ -572,6 +572,48 @@ fn top_level_generic_fn_binding_instantiates_per_use() {
 }
 
 #[test]
+fn array_from_with_mapper_types_by_source() {
+  // `Array::from(source, map)` is `Array<B>` with
+  // `map: fn(A, Int) -> B` over string, array and iterable sources.
+  for source in [
+    "fn up(c: String, i: Int) -> String = c\nfn f() -> Array<String> = Array::from('ab', up)\n",
+    "fn f() -> Array<String> = Array::from('ab', (c, i) => c)\n",
+    "fn f() -> Array<Int> = Array::from([1, 2], (n, i) => n + i)\n",
+    "fn f(s: Set<Int>) -> Array<Int> = Array::from(s, (n, i) => n)\n",
+    "fn f() -> Array<Int> = Array.from([1, 2], (n, i) => n + i)\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  // The mapper's result drives `B`: returning the index where a
+  // `String` element is declared mismatches.
+  let diagnostics = check("fn f() -> Array<String> = Array::from('ab', (c, i) => i)\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // The mapper may ignore the index, but gets no third argument.
+  let diagnostics = check("fn f() -> Array<String> = Array::from('ab', c => c)\n");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  let diagnostics = check("fn f() -> Array<String> = Array::from('ab', (c, i, xs) => c)\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // A non-iterable source and a third argument are rejected.
+  for source in [
+    "fn f() -> Array<Int> = Array::from(3, (n, i) => n)\n",
+    "fn f() -> Array<Int> = Array::from([1], (n, i) => n, 2)\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
 fn top_level_shadowing_resolves_to_nearest_binding() {
   // #45: a later top-level `let` shadows the earlier one for every
   // later reference (top-level statements and function bodies).

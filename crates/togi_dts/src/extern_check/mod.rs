@@ -215,6 +215,9 @@ struct ModuleChecker<'a> {
 struct Decl {
   name: String,
   line: String,
+  /// The type text of a function placeholder. It is the type of the first
+  /// use; a use instantiated differently is cast to its own type.
+  function_ty: Option<String>,
   spans: Vec<(usize, usize, TextRange)>,
 }
 
@@ -229,6 +232,10 @@ struct Builder<'m> {
   spans: Vec<(usize, usize, TextRange)>,
   decls: Vec<Decl>,
   decl_names: FxHashSet<String>,
+  /// Togi name -> shadow name for hoisted declarations: a reserved
+  /// word (`package`, `delete`) is written through
+  /// `togi_hir::js_binding_base` (`package_`), never verbatim.
+  decl_shadow: FxHashMap<String, String>,
   depth: usize,
   /// Names bound by enclosing shadow arrow parameters / block
   /// locals, with the name each has in the shadow file: uses refer

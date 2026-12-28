@@ -5,6 +5,7 @@ use oxc_ast::ast::{
   AssignmentOperator,
   BinaryOperator,
   Expression,
+  IdentifierName,
   LogicalOperator,
   Statement,
   VariableDeclarationKind,
@@ -1065,6 +1066,37 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) -> Option<Expression<'a>> {
     let kind = self.js_conversion_path_expr(callee, body)?;
+    // `Array::from(source, map)`: the real `Array.from` call (the
+    // copy lowering cannot apply a mapper).
+    if kind == JsConversion::ArrayFrom
+      && args.len() == 2
+      && matches!(&args[0], CallArg::Positional(_))
+      && matches!(&args[1], CallArg::Positional(_))
+      && let CallArg::Positional(source_id) = args[0]
+      && let CallArg::Positional(map_id) = args[1]
+    {
+      let source = self.lower_expr(body, map, source_id, sink);
+      let mapper = self.lower_expr(body, map, map_id, sink);
+      let property = IdentifierName::new(span, self.ident("from"), &self.builder);
+      let callee = Expression::new_static_member_expression(
+        span,
+        self.ident_expr(span, "Array"),
+        property,
+        false,
+        &self.builder,
+      );
+      let mut arguments = ArenaVec::new_in(&self.builder);
+      arguments.push(Argument::from(source));
+      arguments.push(Argument::from(mapper));
+      return Some(Expression::new_call_expression(
+        span,
+        callee,
+        None,
+        arguments,
+        false,
+        &self.builder,
+      ));
+    }
     let arg_id = match args.first() {
       Some(CallArg::Positional(id) | CallArg::Named { value: id, .. } | CallArg::Spread(id)) => *id,
       None => return None,

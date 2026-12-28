@@ -144,9 +144,26 @@ impl Builder<'_> {
       names.push(&param.name);
     }
     let is_async = expr_contains_await(self.ctx, body, 0);
+    // Parameters take their renamed shadow spelling (`package_`);
+    // a parameter intentionally reuses the outer binding's own
+    // shadow name when it shadows that same togi name.
+    let mut shadows: Vec<String> = Vec::new();
+    for name in &names {
+      let base = togi_hir::js_binding_base(name);
+      let shadow = if !self.shadow_taken(&base) && !shadows.iter().any(|prior| prior == &base)
+        || self.decl_shadow.get(*name) == Some(&base)
+        || self.scoped_name(name) == Some(base.as_str())
+      {
+        base
+      } else {
+        self.fresh_shadow(name)
+      };
+      shadows.push(shadow);
+    }
     let scope: FxHashMap<String, String> = names
       .iter()
-      .map(|name| ((*name).to_owned(), (*name).to_owned()))
+      .zip(&shadows)
+      .map(|(name, shadow)| ((*name).to_owned(), shadow.clone()))
       .collect();
     // A closure body returns from the closure, not the enclosing
     // function: its `return`s must not be checked against the
@@ -154,16 +171,19 @@ impl Builder<'_> {
     let outer_return_ty = self.return_ty.take();
     let outer_stale = std::mem::take(&mut self.stale);
     self.scopes.push(scope);
+    // Parenthesized, so an immediately-invoked closure calls the
+    // arrow, not its body.
+    self.text.push('(');
     if is_async {
       self.text.push_str("async ");
     }
     self.text.push('(');
     let param_texts: Vec<String> = params
       .iter()
-      .zip(&names)
+      .zip(&shadows)
       .map(|(param, name)| {
         param.ty.map_or_else(
-          || (*name).to_owned(),
+          || name.clone(),
           |ty| {
             self
               .written_ts_type_safe(ty)
@@ -184,6 +204,7 @@ impl Builder<'_> {
       },
       None => false,
     };
+    self.text.push(')');
     self.scopes.pop();
     self.return_ty = outer_return_ty;
     self.stale.extend(outer_stale);

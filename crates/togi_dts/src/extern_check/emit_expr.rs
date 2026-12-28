@@ -17,10 +17,98 @@ use togi_types::{IntrinsicCallKind, PropagateKind, Type};
 
 use super::{
   Builder,
+  ModuleChecker,
   await_::call_arg_value,
   packages::{is_concrete, is_spellable},
   paths::{escape_template, is_ident, key_text, quote_string},
 };
+
+/// Whether `row` already carries the concrete `Async` effect.
+fn row_is_async(row: &togi_types::EffectRow) -> bool {
+  row
+    .effects
+    .iter()
+    .any(|app| app.decl.module == "core" && app.decl.name == "Async")
+}
+
+/// `ty` with every effect-variable row (the rows an
+/// effect-polymorphic instantiation left open) carrying `Async`:
+/// the concrete variant a call that selected `Async` sees.
+fn with_async_variant(ty: &Type) -> Type {
+  match ty.data().clone() {
+    togi_types::TypeData::Function {
+      params,
+      ret,
+      effects,
+    } => {
+      let mut effects = effects;
+      if !effects.vars.is_empty() && !row_is_async(&effects) {
+        effects.effects.push(togi_types::EffectApp {
+          decl: togi_types::DeclKey {
+            module: "core".to_owned(),
+            name: "Async".to_owned(),
+          },
+          name: "Async".to_owned(),
+          args: Vec::new(),
+        });
+      }
+      Type::function_with_effects(
+        params.iter().map(with_async_variant).collect(),
+        with_async_variant(&ret),
+        effects,
+      )
+    },
+    togi_types::TypeData::Array(elem) => Type::array(with_async_variant(&elem)),
+    togi_types::TypeData::Map(key, value) =>
+      Type::map(with_async_variant(&key), with_async_variant(&value)),
+    togi_types::TypeData::Set(elem) => Type::set(with_async_variant(&elem)),
+    togi_types::TypeData::Promise(inner) => Type::promise(with_async_variant(&inner)),
+    togi_types::TypeData::Tuple(elems) =>
+      Type::tuple(elems.iter().map(with_async_variant).collect()),
+    togi_types::TypeData::Record { fields, tail } => Type::new(togi_types::TypeData::Record {
+      fields: fields
+        .iter()
+        .map(|(name, field_ty)| (name.clone(), with_async_variant(field_ty)))
+        .collect(),
+      tail,
+    }),
+    togi_types::TypeData::Nominal { decl, name, args } =>
+      Type::new(togi_types::TypeData::Nominal {
+        decl,
+        name,
+        args: args.iter().map(with_async_variant).collect(),
+      }),
+    togi_types::TypeData::Union(members) => Type::new(togi_types::TypeData::Union(
+      members.iter().map(with_async_variant).collect(),
+    )),
+    other => Type::new(other),
+  }
+}
+
+/// The concrete `Async`-variant spelling of a function type whose
+/// top row lacks `Async`, when it has open effect variables at
+/// all; `None` when no cast is owed.
+fn async_variant_text(checker: &ModuleChecker<'_>, ty: &Type) -> Option<String> {
+  let togi_types::TypeData::Function { effects, .. } = ty.data() else {
+    return None;
+  };
+  if row_is_async(effects) {
+    return None;
+  }
+  let variant = with_async_variant(ty);
+  let togi_types::TypeData::Function {
+    effects: variant_row,
+    ..
+  } = variant.data()
+  else {
+    return None;
+  };
+  if row_is_async(variant_row) {
+    Some(checker.ts_type(&variant, &[], false))
+  } else {
+    None
+  }
+}
 
 impl Builder<'_> {
   /// The shadow type text and full source range of the outermost
@@ -258,6 +346,16 @@ impl Builder<'_> {
         self.text.push('[');
         self.emit_arg(*index);
         self.text.push(']');
+        // A togi array read is the element type (no out-of-range
+        // `undefined`): assert it away. A TypeScript array read
+        // (an extern/`JsArray` object) keeps TypeScript's rule.
+        if self
+          .ctx
+          .expr_type(*object)
+          .is_some_and(|ty| matches!(ty.data(), togi_types::TypeData::Array(_)))
+        {
+          self.text.push('!');
+        }
         true
       },
       Expr::Call { callee, args, .. } => self.emit_call(id, *callee, args),
@@ -401,15 +499,44 @@ impl Builder<'_> {
     if !is_ident(name) {
       return false;
     }
+    // A polymorphic function value flowing into an `Async` slot
+    // (passed as a callback) is typed for that variant here.
+    let slot_async = self
+      .ctx
+      .types
+      .value_conventions
+      .iter()
+      .find(|(expr, _)| *expr == id)
+      .is_some_and(|(_, convention)| {
+        convention
+          .slot
+          .is_some_and(|slot| slot.is_async && !slot.enclosing)
+      });
+    let cast_text = if slot_async {
+      self
+        .ctx
+        .expr_type(id)
+        .and_then(|ty| async_variant_text(self.checker, &ty))
+    } else {
+      None
+    };
+    let start = self.text.len();
+    let span_start = self.spans.len();
     // An arrow parameter shadows any import/global of its name.
     if let Some(shadow_name) = self.scoped_name(name) {
       let shadow_name = shadow_name.to_owned();
       self.text.push_str(&shadow_name);
+      if let Some(text) = cast_text {
+        self.wrap_cast(start, span_start, &text);
+      }
       return true;
     }
     if self.checker.imported_locals.contains(name) {
       self.imports_used.insert(name.to_owned());
-      self.text.push_str(name);
+      self.text.push_str(&togi_hir::js_binding_base(name));
+      if let Some(text) = cast_text {
+        self.wrap_cast(start, span_start, &text);
+      }
       return true;
     }
     let shadowed_global = togi_hir::JS_GLOBALS.contains(&name)
@@ -420,7 +547,25 @@ impl Builder<'_> {
       let ty = self.ctx.expr_type(id).unwrap_or_else(Type::extern_);
       self.declare(name, &ty, id);
     }
-    self.text.push_str(name);
+    let written = self
+      .decl_shadow
+      .get(name)
+      .map_or(name, String::as_str)
+      .to_owned();
+    self.text.push_str(&written);
+    let cast_text = cast_text.or_else(|| {
+      let declared = self
+        .decls
+        .iter()
+        .find(|decl| decl.name == name)?
+        .function_ty
+        .as_ref()?;
+      let own = self.checker.ts_type(&self.ctx.expr_type(id)?, &[], false);
+      (own != *declared).then_some(own)
+    });
+    if let Some(text) = cast_text {
+      self.wrap_cast(start, span_start, &text);
+    }
     true
   }
 
@@ -570,6 +715,16 @@ impl Builder<'_> {
         _ => None,
       }
     {
+      // `Array::from(x, f)`: the real `Array.from` call, so the
+      // shadow `Array<B>` and the mapper check against each other.
+      if !is_map && args.len() == 2 {
+        self.text.push_str("Array.from(");
+        self.emit_arg(call_arg_value(&args[0]));
+        self.text.push_str(", ");
+        self.emit_arg(call_arg_value(&args[1]));
+        self.text.push(')');
+        return true;
+      }
       match args.first() {
         Some(arg) => {
           let arg = call_arg_value(arg);
@@ -1020,9 +1175,22 @@ impl Builder<'_> {
       return true;
     }
     let cp = self.checkpoint();
+    let start = self.text.len();
     if !self.emit_expr(callee) {
       self.rollback(cp);
       return false;
+    }
+    // A faithful call to an effect-polymorphic callee is typed
+    // for the variant this call selected: cast the callee to its
+    // concrete `Async` variant so its parameters and result
+    // check as the `Promise`-returning instantiation.
+    if self.call_selected_async(id)
+      && let Some(text) = self
+        .ctx
+        .expr_type(callee)
+        .and_then(|ty| async_variant_text(self.checker, &ty))
+    {
+      self.wrap_cast(start, cp.1, &text);
     }
     self.text.push('(');
     self.emit_positional_args(args);

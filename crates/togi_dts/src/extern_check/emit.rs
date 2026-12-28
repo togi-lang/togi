@@ -68,6 +68,53 @@ fn pattern_binds_name(
 
 /// `message` with the names the source has.
 pub(super) fn source_names(message: &str) -> String {
+  let renamed = strip_renames(message);
+  // Reserved-word shadow names (`package_`, `delete_$1`) read as
+  // the togi name they spell.
+  let mut out = String::new();
+  let mut token_start: Option<usize> = None;
+  let flush = |out: &mut String, token: &str| {
+    out.push_str(&source_token(token));
+  };
+  for (index, ch) in renamed.char_indices() {
+    if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+      if token_start.is_none() {
+        token_start = Some(index);
+      }
+    } else if let Some(start) = token_start.take() {
+      flush(&mut out, &renamed[start .. index]);
+      out.push(ch);
+    } else {
+      out.push(ch);
+    }
+  }
+  if let Some(start) = token_start {
+    flush(&mut out, &renamed[start ..]);
+  }
+  out
+}
+
+/// One identifier token of a diagnostic message with its reserved
+/// shadow suffix removed (`package_` -> `package`,
+/// `delete_$1` -> `delete`); any other token is unchanged.
+fn source_token(token: &str) -> String {
+  if let Some(stem) = token.strip_suffix('_')
+    && togi_hir::is_js_reserved_word(stem)
+  {
+    return stem.to_owned();
+  }
+  if let Some((stem, suffix)) = token.rsplit_once("_$")
+    && !suffix.is_empty()
+    && suffix.bytes().all(|byte| byte.is_ascii_digit())
+    && togi_hir::is_js_reserved_word(stem)
+  {
+    return stem.to_owned();
+  }
+  token.to_owned()
+}
+
+/// `message` with the `__togiN` shadowing suffixes removed.
+fn strip_renames(message: &str) -> String {
   let mut out = String::new();
   let mut rest = message;
   while let Some(at) = rest.find(RENAME_MARK) {
@@ -242,6 +289,7 @@ impl<'m> Builder<'m> {
       spans: Vec::new(),
       decls: Vec::new(),
       decl_names: FxHashSet::default(),
+      decl_shadow: FxHashMap::default(),
       depth: 0,
       scopes: Vec::new(),
       renamed: 0,
@@ -265,6 +313,7 @@ impl Builder<'_> {
     self.spans.truncate(cp.1);
     for decl in self.decls.drain(cp.2 ..) {
       self.decl_names.remove(&decl.name);
+      self.decl_shadow.remove(&decl.name);
     }
   }
 
@@ -284,19 +333,64 @@ impl Builder<'_> {
       .map(String::as_str)
   }
 
+  /// Whether some other shadow binding already spells `shadow`.
+  pub(super) fn shadow_taken(&self, shadow: &str) -> bool {
+    self.decl_shadow.values().any(|taken| taken == shadow)
+      || self
+        .scopes
+        .iter()
+        .any(|scope| scope.values().any(|taken| taken == shadow))
+      || self
+        .checker
+        .imported_locals
+        .iter()
+        .any(|name| togi_hir::js_binding_base(name) == shadow)
+      || self
+        .checker
+        .any_locals
+        .iter()
+        .any(|name| togi_hir::js_binding_base(name) == shadow)
+  }
+
+  /// A shadow name no live binding spells: reserved words take
+  /// their `$`-free renamed form (`package__togi1`); messages map
+  /// it back through [`source_names`].
+  pub(super) fn fresh_shadow(&mut self, name: &str) -> String {
+    loop {
+      self.renamed += 1;
+      let candidate = format!("{name}{RENAME_MARK}{}", self.renamed);
+      if !self.shadow_taken(&candidate) {
+        return candidate;
+      }
+    }
+  }
+
+  /// The shadow name of a hoisted declaration of `name`: the
+  /// renamed binding (`package_`), or a fresh name when that
+  /// spelling is another binding's.
+  pub(super) fn decl_shadow_name(&mut self, name: &str) -> String {
+    let base = togi_hir::js_binding_base(name);
+    if self.shadow_taken(&base) {
+      self.fresh_shadow(name)
+    } else {
+      base
+    }
+  }
+
   /// Binds `name` in the innermost scope and returns its shadow name.
   /// A binding that shadows another gets a name of its own, so it has
   /// neither the other's type nor its narrowing. Call it after the
   /// initializer is emitted: that still sees the shadowed binding.
   pub(super) fn bind(&mut self, name: &str) -> String {
-    let taken = self.decl_names.contains(name)
+    let shadowed = self.decl_shadow.contains_key(name)
+      || self.decl_names.contains(name)
       || self.scoped_name(name).is_some()
       || self.checker.imported_locals.contains(name);
-    let shadow_name = if taken {
-      self.renamed += 1;
-      format!("{name}{RENAME_MARK}{}", self.renamed)
+    let base = togi_hir::js_binding_base(name);
+    let shadow_name = if !shadowed && !self.shadow_taken(&base) {
+      base
     } else {
-      name.to_owned()
+      self.fresh_shadow(name)
     };
     if let Some(scope) = self.scopes.last_mut() {
       scope.insert(name.to_owned(), shadow_name.clone());
@@ -401,7 +495,8 @@ impl Builder<'_> {
         }
         let shadow_name = match self.scoped_name(name) {
           Some(shadow_name) => shadow_name.to_owned(),
-          None if self.decl_names.contains(name) => name.to_owned(),
+          None if self.decl_shadow.contains_key(name) =>
+            self.decl_shadow.get(name).expect("checked above").clone(),
           None => continue,
         };
         let entry = self
@@ -558,6 +653,8 @@ impl Builder<'_> {
       return;
     }
     self.decl_names.insert(name.to_owned());
+    let shadow = self.decl_shadow_name(name);
+    self.decl_shadow.insert(name.to_owned(), shadow.clone());
     // Variable-mediated extern flows (ADR-0019 slice C): a local
     // bound to an `Extern` initializer (`let m = Math.max`,
     // `let s = z.string()`, `let u = new URL(…)`) is declared from
@@ -577,7 +674,7 @@ impl Builder<'_> {
         let ok = self.emit_expr(init);
         self.scopes = scopes;
         if ok {
-          let prefix_len = format!("let {name} = ").len();
+          let prefix_len = format!("let {shadow} = ").len();
           let init_text = self.text[cp.0 ..].to_owned();
           let init_spans: Vec<(usize, usize, TextRange)> = self.spans[cp.1 ..]
             .iter()
@@ -589,7 +686,8 @@ impl Builder<'_> {
           self.decls.extend(dep_decls);
           self.decls.push(Decl {
             name: name.to_owned(),
-            line: format!("let {name} = {init_text};"),
+            line: format!("let {shadow} = {init_text};"),
+            function_ty: None,
             spans: init_spans,
           });
           return;
@@ -608,6 +706,7 @@ impl Builder<'_> {
     // ordinary interop reads members off it freely.
     let annotated_unknown =
       matches!(ty.data(), togi_types::TypeData::Unknown) && self.annotated_binding(name, use_id);
+    let mut function_ty = None;
     let line = if is_spellable(ty)
       && (!matches!(ty.data(), togi_types::TypeData::Unknown) || annotated_unknown)
     {
@@ -631,18 +730,41 @@ impl Builder<'_> {
           || self
             .checker
             .local_definition_reaches_extern(self.ctx_index, name, use_id));
-      let ty_text = if tainted {
-        self.checker.ts_type_plain(ty, &[], false)
+      // A binding initialized by an un-awaited call that selected
+      // the `Async` variant holds a `Promise` at runtime, whatever
+      // its togi type: declare it so, so flowing it into a
+      // `number` parameter reports instead of passing silently
+      // (a function-valued result is exempt: its `Async` rides in
+      // the returned function's own row, already rendered).
+      let promised = self.init_is_async_call(name, use_id)
+        && !matches!(
+          ty.data(),
+          togi_types::TypeData::Promise(_) | togi_types::TypeData::Function { .. }
+        );
+      let (render, plain) = if promised {
+        let inner = Type::promise(ty.clone());
+        (
+          self.checker.ts_type(&inner, &[], false),
+          self.checker.ts_type_plain(&inner, &[], false),
+        )
       } else {
-        self.checker.ts_type(ty, &[], false)
+        (
+          self.checker.ts_type(ty, &[], false),
+          self.checker.ts_type_plain(ty, &[], false),
+        )
       };
-      format!("let {name}: {ty_text} = undefined as unknown as {ty_text};")
+      if !tainted && matches!(ty.data(), togi_types::TypeData::Function { .. }) {
+        function_ty = Some(render.clone());
+      }
+      let ty_text = if tainted { plain } else { render };
+      format!("let {shadow}: {ty_text} = undefined as unknown as {ty_text};")
     } else {
-      format!("let {name}: any = undefined as any;")
+      format!("let {shadow}: any = undefined as any;")
     };
     self.decls.push(Decl {
       name: name.to_owned(),
       line,
+      function_ty,
       spans: Vec::new(),
     });
   }
@@ -657,8 +779,14 @@ impl Builder<'_> {
     init_ctx: usize,
     init: ExprId,
   ) -> bool {
+    let shadow = self
+      .decl_shadow
+      .get(name)
+      .cloned()
+      .unwrap_or_else(|| togi_hir::js_binding_base(name));
     let mut sub = Builder {
       decl_names: self.decl_names.clone(),
+      decl_shadow: self.decl_shadow.clone(),
       depth: self.depth,
       bound_counter: self.bound_counter,
       ..Builder::new(self.checker, init_ctx)
@@ -667,7 +795,7 @@ impl Builder<'_> {
       return false;
     }
     self.imports_used.extend(sub.imports_used);
-    let prefix_len = format!("let {name} = ").len();
+    let prefix_len = format!("let {shadow} = ").len();
     let init_spans: Vec<(usize, usize, TextRange)> = sub
       .spans
       .iter()
@@ -676,12 +804,18 @@ impl Builder<'_> {
     for decl in sub.decls {
       if !self.decl_names.contains(&decl.name) {
         self.decl_names.insert(decl.name.clone());
+        if let Some(decl_shadow) = sub.decl_shadow.get(&decl.name) {
+          self
+            .decl_shadow
+            .insert(decl.name.clone(), decl_shadow.clone());
+        }
         self.decls.push(decl);
       }
     }
     self.decls.push(Decl {
       name: name.to_owned(),
-      line: format!("let {name} = {};", sub.text),
+      line: format!("let {shadow} = {};", sub.text),
+      function_ty: None,
       spans: init_spans,
     });
     true
@@ -816,6 +950,56 @@ impl Builder<'_> {
     }
   }
 
+  /// Whether the call at `id` (in this builder's context) selected
+  /// a concrete `Async` variant: inference recorded it in
+  /// `call_conventions` with no enclosing effect parameter.
+  /// Wraps the text just emitted at `start` in
+  /// `(… as unknown as <ty_text>)`, shifting the spans recorded
+  /// for it (the span starting at `start` grows over the cast).
+  pub(super) fn wrap_cast(&mut self, start: usize, span_start: usize, ty_text: &str) {
+    let inner = self.text.split_off(start);
+    self.text.push('(');
+    self.text.push_str(&inner);
+    let suffix = format!(" as unknown as {ty_text})");
+    self.text.push_str(&suffix);
+    for span in &mut self.spans[span_start ..] {
+      span.0 += 1;
+      span.1 += 1;
+      if span.0 == start + 1 {
+        span.1 += suffix.len();
+      }
+    }
+  }
+
+  pub(super) fn call_selected_async(&self, id: ExprId) -> bool {
+    self
+      .ctx
+      .types
+      .call_conventions
+      .iter()
+      .find(|(call, _)| *call == id)
+      .is_some_and(|(_, convention)| convention.is_async && !convention.enclosing)
+  }
+
+  /// Whether `name`'s initializer is an un-awaited call that
+  /// selected the `Async` variant (in whichever context — a
+  /// top-level `let` and its use are separate contexts).
+  pub(super) fn init_is_async_call(&self, name: &str, use_id: ExprId) -> bool {
+    self
+      .checker
+      .find_init(self.ctx_index, name, use_id)
+      .is_some_and(|(init_ctx, init)| {
+        let ctx = &self.checker.contexts[init_ctx];
+        matches!(ctx.body.exprs.get(init.index()), Some(Expr::Call { .. }))
+          && ctx
+            .types
+            .call_conventions
+            .iter()
+            .find(|(call, _)| *call == init)
+            .is_some_and(|(_, convention)| convention.is_async && !convention.enclosing)
+      })
+  }
+
   pub(super) fn placeholder(&mut self, id: ExprId) {
     self.note_hidden_assignments(id);
     let start = self.text.len();
@@ -827,10 +1011,23 @@ impl Builder<'_> {
       Some(ty) if !is_closure && is_spellable(&ty) => {
         // As in `declare`: no brand on an asserted type for a
         // value an extern reaches.
+        // A call that selected the `Async` variant of an
+        // effect-polymorphic callee holds a `Promise` at runtime:
+        // type the placeholder so, so `.await` unwraps it and an
+        // un-awaited use in a `number` position still reports.
+        // A function-valued result carries its `Async` in its own
+        // row (already rendered) and is not wrapped.
+        let promised = matches!(self.ctx.body.exprs.get(id.index()), Some(Expr::Call { .. }))
+          && self.call_selected_async(id)
+          && !matches!(
+            ty.data(),
+            togi_types::TypeData::Promise(_) | togi_types::TypeData::Function { .. }
+          );
+        let eff_ty = if promised { Type::promise(ty) } else { ty };
         let ty_text = if self.branded && self.checker.extern_tainted(self.ctx_index, id) {
-          self.checker.ts_type_plain(&ty, &[], false)
+          self.checker.ts_type_plain(&eff_ty, &[], false)
         } else {
-          self.checker.ts_type(&ty, &[], false)
+          self.checker.ts_type(&eff_ty, &[], false)
         };
         format!("(undefined as unknown as {ty_text})")
       },

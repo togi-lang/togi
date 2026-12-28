@@ -79,7 +79,7 @@ impl ModuleChecker<'_> {
         _ => None,
       };
       let Some(name) = name else { continue };
-      let mut candidate = name.clone();
+      let mut candidate = togi_hir::js_binding_base(name);
       let mut suffix = 2_u32;
       while taken.contains(&candidate) {
         candidate = format!("{name}$shadow{suffix}");

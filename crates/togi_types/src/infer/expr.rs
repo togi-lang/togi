@@ -270,6 +270,68 @@ impl Checker<'_> {
     expected: Option<&Type>,
   ) -> (Type, bool) {
     self.check_js_conversion_unsafe(id, kind);
+    // `Array::from(source, map)`: `Array<B>` with
+    // `map: fn(A, Int) -> B`, over a string, array-like or
+    // iterable source (`A` is its element type).
+    if kind == JsConversion::ArrayFrom
+      && args.len() == 2
+      && matches!(&args[0], CallArg::Positional(_))
+      && matches!(&args[1], CallArg::Positional(_))
+    {
+      let (source_id, map_id) = match (&args[0], &args[1]) {
+        (CallArg::Positional(source), CallArg::Positional(map)) => (*source, *map),
+        _ => unreachable!("checked above"),
+      };
+      let source_ty = self.infer(source_id, None);
+      let elem = match self.resolve(&source_ty).data().clone() {
+        TypeData::Str => Type::string(),
+        TypeData::Array(elem) | TypeData::Set(elem) => (*elem).clone(),
+        TypeData::Extern | TypeData::Unknown | TypeData::Var(_) | TypeData::Param { .. } =>
+          source_ty.js_array_elem().unwrap_or_else(|| self.fresh()),
+        TypeData::Nominal { .. } =>
+          if let Some(elem) = source_ty.js_array_elem() {
+            elem
+          } else {
+            self.issues.push(TypeIssue::new(
+              TYPE_MISMATCH_CODE,
+              format!(
+                "`Array::from` expects a string, array-like or iterable source, found `{}`",
+                source_ty.print_abbreviated()
+              ),
+              IssueAt::Expr(source_id),
+            ));
+            self.fresh()
+          },
+        other => {
+          self.issues.push(TypeIssue::new(
+            TYPE_MISMATCH_CODE,
+            format!(
+              "`Array::from` expects a string, array-like or iterable source, found `{}`",
+              Type::new(other).print_abbreviated()
+            ),
+            IssueAt::Expr(source_id),
+          ));
+          self.fresh()
+        },
+      };
+      let mapped = self.fresh();
+      let expected_map = Type::function(vec![elem, Type::int()], mapped.clone());
+      let map_ty = self.infer(map_id, Some(&expected_map));
+      // As everywhere in JavaScript, a mapper may ignore the index.
+      if let TypeData::Function { params, .. } = self.resolve(&map_ty).data()
+        && params.len() > 2
+      {
+        self.issues.push(TypeIssue::new(
+          TYPE_MISMATCH_CODE,
+          format!(
+            "`Array::from` mapper takes the element and its index, found {} parameters",
+            params.len()
+          ),
+          IssueAt::Expr(map_id),
+        ));
+      }
+      return (Type::array(mapped), false);
+    }
     if args.len() == 1 {
       match &args[0] {
         CallArg::Positional(arg_id) | CallArg::Named { value: arg_id, .. } => {

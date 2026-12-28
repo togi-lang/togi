@@ -2742,3 +2742,172 @@ fn rev041_ordinary_interop_passes() {
     );
   }
 }
+
+/// Reserved words (`package`, strict-mode only; `delete`/`enum`,
+/// syntax errors in TypeScript) are renamed in the shadow file for
+/// functions, parameters, locals and pattern names, while spans
+/// and messages keep the togi name.
+#[test]
+fn reserved_names_use_renamed_shadow_bindings() {
+  for source in [
+    // The ticket program: function + parameter names.
+    "fn package(interface: Int) -> Int = interface + 1\nconsole.log(package(11))\n",
+    // Syntax-error reserved words as function, parameter and local.
+    "fn delete(enum: Int) -> Int = enum + 1\nconsole.log(delete(1))\n",
+    "fn f() -> Int with Js {\n  let package = 3\n  console.log(package)\n  package\n}\n",
+    // A reserved closure parameter and a reserved pattern name.
+    "console.log(((package: Int) => package + 1)(2))\n",
+    "fn f() -> Int with Js {\n  let (delete, x) = (4, 5)\n  console.log(delete + x)\n  delete\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "reserved names must pass: {source}\n{diagnostics:?}"
+    );
+  }
+
+  // A genuine mistake through a reserved name still reports, at
+  // the togi name's span and without the shadow spelling.
+  let dts = "export declare function takeStr(s: string): void;\n";
+  let source = "import { takeStr } from 'libpkg'\n\
+                fn package(interface: Int) -> Int = interface + 1\n\
+                export fn f() -> Int with Js {\n\
+                 \x20 takeStr(package(1))\n\
+                 \x20 1\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("TS2345"),
+    "expected TS2345, got {}",
+    diagnostics[0].message()
+  );
+  assert!(
+    !diagnostics[0].message().contains("package_"),
+    "message must use togi names, got {}",
+    diagnostics[0].message()
+  );
+  assert_eq!(
+    u32::from(diagnostics[0].range().expect("range").start()),
+    offset_of(source, "package(1)"),
+    "diagnostic must point at the togi call: {diagnostics:?}"
+  );
+}
+
+/// A togi array read is the element type in the shadow (no
+/// `possibly undefined`), while a TypeScript array read keeps
+/// TypeScript's own rule.
+#[test]
+fn togi_array_index_reads_have_element_type_in_shadow() {
+  let diagnostics = check(
+    "export fn f(g: Array<Array<Int>>) -> Int with Js {\n\
+     \x20 console.log(g[0].length + g[1][0])\n\
+     \x20 1\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "togi array reads must pass, got {diagnostics:?}"
+  );
+
+  // The same read over a TypeScript `string[][]` still reports
+  // TS2532: only togi arrays get the element-type rule.
+  let dts = "export declare const rows: string[][];\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { rows } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 console.log(rows[0].length)\n\
+     \x20 1\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("TS2532"),
+    "expected TS2532, got {}",
+    diagnostics[0].message()
+  );
+}
+
+/// An effect-polymorphic call is typed in the shadow for the
+/// variant the call selected: `Promise` results where the
+/// effect variable was instantiated with `Async`, plain results
+/// where it was not.
+#[test]
+fn effect_polymorphic_calls_use_selected_variant_in_shadow() {
+  let prelude = "fn twice<e>(f: fn(Int) -> Int with e) -> fn(Int) -> Int with e = f\n\
+                 fn load(x: Int) -> Int with Async = x\n\
+                 fn inc(x: Int) -> Int = x + 1\n";
+  for source in [
+    // A plain function and a returned closure, awaited.
+    format!("{prelude}console.log(twice(load)(1).await)\n"),
+    // The plain instantiation needs no await.
+    format!("{prelude}console.log(twice(inc)(1))\n"),
+    // The polymorphic function passed as a value (local alias).
+    format!("{prelude}let g = twice\nconsole.log(g(load)(1).await)\n"),
+    // A non-first effect parameter selects the variant.
+    format!(
+      "{prelude}fn ch<e>(b: Bool, f: fn(Int) -> Int with e) -> Int with e = f(1)\n\
+       console.log(ch(false, load).await)\n"
+    ),
+    // Two effect variables: either side may carry `Async`.
+    format!(
+      "{prelude}fn both<e1, e2>(f: fn(Int) -> Int with e1, g: fn(Int) -> Int with e2) -> Int with e1 + e2 = f(1) + g(2)\n\
+       console.log(both(load, inc).await)\n\
+       console.log(both(inc, load).await)\n"
+    ),
+    // A method's effect variable instantiates the same way.
+    format!(
+      "{prelude}struct Bx {{ v: Int }}\n\
+       fn Bx::app<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\n\
+       console.log(Bx {{ v: 4 }}.app(load).await)\n"
+    ),
+    // The returned closure flows into an `Async` slot.
+    format!(
+      "{prelude}fn useAsync(f: fn(Int) -> Int with Async) -> Int with Async = f(1).await\n\
+       console.log(useAsync(twice(load)).await)\n"
+    ),
+  ] {
+    let diagnostics = check(&source);
+    assert!(
+      diagnostics.is_empty(),
+      "selected variant must pass: {source}\n{diagnostics:?}"
+    );
+  }
+
+  // An un-awaited `Promise` reaching a `number` parameter is a
+  // real mistake and must still report.
+  let dts = "export declare function takeNum(n: number): void;\n";
+  for source in [
+    format!("import {{ takeNum }} from 'libpkg'\n{prelude}takeNum(twice(load)(1))\n"),
+    format!("import {{ takeNum }} from 'libpkg'\n{prelude}let p = twice(load)(1)\ntakeNum(p)\n"),
+  ] {
+    let diagnostics = check_with_libpkg_dts(&source, false, dts, &[]);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert!(
+      diagnostics[0].message().contains("TS2345"),
+      "expected TS2345, got {}",
+      diagnostics[0].message()
+    );
+  }
+}
+
+/// A function used at two instantiations in one statement has one
+/// declaration in the shadow; each use has its own type.
+#[test]
+fn one_function_used_at_two_types_in_one_statement() {
+  let source = "fn id<T>(x: T) -> T = x\n\
+    fn load(x: Int) -> Int with Async = x\n\
+    fn ch<e>(f: fn(Int) -> Int with e) -> Int with e = f(1)\n\
+    console.log(id(1), id('a'))\n\
+    console.log(ch(x => x), ch(load).await)\n\
+    console.log(ch(load).await, ch(x => x))\n";
+  let diagnostics = check(source);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  let dts = "export declare function take(n: number, s: string): void;\n";
+  let source = "import { take } from 'libpkg'\nfn id<T>(x: T) -> T = x\ntake(id(1), id(2))\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}

@@ -264,6 +264,17 @@ fn array_from_copies_and_from_js_unchecked_aliases() {
 }
 
 #[test]
+fn array_from_with_mapper_applies_it() {
+  // `Array::from(source, map)` runs the real `Array.from`: a
+  // string source maps its characters with their indexes.
+  let stdout = compile_and_run(
+    "array-from-mapper",
+    "export fn go() -> String with Js {\n  let letters = Array::from('ab', (c: String, i: Int) => '{c}{i}')\n  let doubled = Array::from([1, 2], (n: Int, i: Int) => n * 10 + i)\n  letters.join(',') + '/' + doubled.join(',')\n}\nconsole.log(go())\n",
+  );
+  assert_eq!(stdout, "a0,b1/10,21\n");
+}
+
+#[test]
 fn map_conversions_copy_and_alias() {
   // ADR-0024: the `Map` twins of the array conversions —
   // `toJs()` and `Map::from` copy, `Map::fromJsUnchecked` aliases.
