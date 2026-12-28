@@ -43,6 +43,7 @@ mod emit_expr;
 mod imports;
 mod inflow;
 mod map;
+mod outflow;
 mod packages;
 mod paths;
 mod projection;
@@ -205,6 +206,12 @@ struct ModuleChecker<'a> {
   /// `return` inside a closure is checked against the closure's
   /// own return type, never the enclosing function's.
   closure_depth: usize,
+  /// Outflow candidates (see `outflow`): extern-call arguments
+  /// that may have a fraction into a locally rooted callee.
+  outflow_candidates: Vec<outflow::OutflowCandidate>,
+  /// `(context, call range)` of those calls, gating first-pass
+  /// declaration reconstruction for the bindings they use.
+  outflow_call_ranges: Vec<(usize, TextRange)>,
 }
 
 /// One `const` declaration line hoisted above an interaction block:

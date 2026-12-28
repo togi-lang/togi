@@ -17,6 +17,8 @@ use super::{
 use crate::shadow::{
   CollectionOrigin,
   Inflow,
+  InflowAt,
+  Outflow,
   ShadowCheckRequest,
   ShadowDiagnostic,
   check_shadow_inflows,
@@ -85,12 +87,19 @@ impl<'a> ModuleChecker<'a> {
       branded: false,
       suppress_brand: std::cell::Cell::new(false),
       closure_depth: 0,
+      outflow_candidates: Vec::new(),
+      outflow_call_ranges: Vec::new(),
     }
   }
 
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one pipeline: collect, first shadow check, branded second pass, diagnostic assembly"
+  )]
   pub(super) fn run(&mut self) -> Vec<Diagnostic> {
     self.build_contexts();
     self.collect_interactions();
+    self.compute_outflow_candidates();
     // Fast path: no extern interaction anywhere in the module, so
     // tsrs is never invoked (an unused import cannot hurt either).
     if self.interactions.is_empty() {
@@ -120,7 +129,7 @@ impl<'a> ModuleChecker<'a> {
     };
     let boundaries = self.boundary_inflows(&blocks);
     let (sites, inflows): (Vec<InflowSite<'_>>, Vec<Inflow>) = boundaries.into_iter().unzip();
-    let (result, mut faults) = check_shadow_inflows(
+    let (result, mut faults, _) = check_shadow_inflows(
       &ShadowCheckRequest {
         project_root: &self.effective_root,
         virtual_file_name,
@@ -130,6 +139,7 @@ impl<'a> ModuleChecker<'a> {
         sibling_files: &sibling_refs,
       },
       &inflows,
+      &[],
       &|ty| self.declared_members(ty),
       false,
     );
@@ -143,14 +153,45 @@ impl<'a> ModuleChecker<'a> {
       .filter(|(_, fault)| matches!(fault, Some((crate::shadow::InflowFault::NotInt, _))))
       .map(|(index, _)| index)
       .collect();
-    if !retry.is_empty() {
+    // Outflow: the same branded pass also judges candidate call
+    // arguments (see `outflow`); a module with neither pays once.
+    let mut outflow_diagnostics: Vec<(TextRange, Diagnostic)> = Vec::new();
+    if !retry.is_empty() || !self.outflow_candidates.is_empty() {
       self.branded = true;
       let (shadow2, blocks2, probe_names2, probe_origins2, _) = self.emit_shadow();
       self.branded = false;
       let boundaries2 = self.boundary_inflows(&blocks2);
       let inflows2: Vec<Inflow> = boundaries2.into_iter().map(|(_, inflow)| inflow).collect();
       let owned: Vec<Inflow> = retry.iter().map(|&index| inflows2[index].clone()).collect();
-      let (_, branded_faults) = check_shadow_inflows(
+      let shadow_ranges = |togi_range: TextRange| -> Vec<(usize, usize)> {
+        blocks2
+          .iter()
+          .flat_map(|(range, block)| {
+            block
+              .spans
+              .iter()
+              .filter(|&&(_, _, span_range)| span_range == togi_range)
+              .map(move |&(start, end, _)| (range.start + start, range.start + end))
+          })
+          .collect()
+      };
+      let mut outflows: Vec<Outflow> = Vec::new();
+      let mut outflow_args: Vec<TextRange> = Vec::new();
+      for candidate in &self.outflow_candidates {
+        let ctx = &self.contexts[candidate.ctx];
+        let call_ranges = shadow_ranges(ctx.range(candidate.call));
+        let arg_ranges = shadow_ranges(ctx.range(candidate.arg));
+        if call_ranges.is_empty() || arg_ranges.is_empty() {
+          continue;
+        }
+        outflows.push(Outflow {
+          call_at: InflowAt::Expression(call_ranges),
+          arg_at: InflowAt::Expression(arg_ranges),
+          position: candidate.position,
+        });
+        outflow_args.push(ctx.range(candidate.arg));
+      }
+      let (_, branded_faults, outflow_faults) = check_shadow_inflows(
         &ShadowCheckRequest {
           project_root: &self.effective_root,
           virtual_file_name,
@@ -160,6 +201,7 @@ impl<'a> ModuleChecker<'a> {
           sibling_files: &sibling_refs,
         },
         &owned,
+        &outflows,
         &|ty| self.declared_members(ty),
         true,
       );
@@ -168,8 +210,38 @@ impl<'a> ModuleChecker<'a> {
           faults[index] = None;
         }
       }
+      for (range, fault) in outflow_args.iter().zip(outflow_faults.iter()) {
+        if *fault {
+          outflow_diagnostics.push((
+            *range,
+            Diagnostic::new(
+              super::EXTERN_TYPE_ERROR_CODE,
+              "this value is a TypeScript `number`, which may have a fraction: it cannot \
+               be passed to an `Int` parameter. Pass an `Int`, round it with \
+               `Math.floor(...)`, or check it with `Int::from(n)`"
+                .to_owned(),
+              *range,
+            ),
+          ));
+        }
+      }
     }
     let mut diagnostics = map_diagnostics(&result.diagnostics, &spans);
+    // An outflow fault already reported by the first pass at the
+    // same argument is not reported twice.
+    let reported: FxHashSet<(u32, u32)> = diagnostics
+      .iter()
+      .filter_map(togi_db::Diagnostic::range)
+      .map(|range| (u32::from(range.start()), u32::from(range.end())))
+      .collect();
+    diagnostics.extend(
+      outflow_diagnostics
+        .into_iter()
+        .filter(|(range, _)| {
+          !reported.contains(&(u32::from(range.start()), u32::from(range.end())))
+        })
+        .map(|(_, diagnostic)| diagnostic),
+    );
     diagnostics.extend(self.projection_diagnostics(&result.probe_types));
     diagnostics.extend(self.boundary_probe_diagnostics(&result.probe_types));
     let untyped = self.untyped_imports(&result.diagnostics);

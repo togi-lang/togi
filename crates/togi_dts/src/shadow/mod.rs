@@ -38,7 +38,7 @@ mod tsconfig;
 
 use host::OverlayFs;
 use inflow::Walk;
-pub(crate) use inflow::{Inflow, InflowAt, InflowFault, Member, Members};
+pub(crate) use inflow::{Inflow, InflowAt, InflowFault, Member, Members, Outflow};
 pub use jsdoc::{JsdocLookup, export_jsdoc, export_jsdoc_lookup};
 use project::{collect_probes, join_virtual, normalized_root, project_type, shadow_diagnostic};
 use tsconfig::{TsconfigOptions, load_tsconfig};
@@ -171,7 +171,7 @@ pub struct ShadowCheckResult {
 /// between calls in this slice.
 #[must_use]
 pub fn check_shadow_ts(req: &ShadowCheckRequest<'_>) -> ShadowCheckResult {
-  check_shadow_inflows(req, &[], &|_| Vec::new(), false).0
+  check_shadow_inflows(req, &[], &[], &|_| Vec::new(), false).0
 }
 
 // How many shadow TypeScript programs this thread has built
@@ -195,12 +195,21 @@ pub(crate) fn shadow_runs() -> usize {
 /// `branded` selects the branded second pass: a `NotInt` fault is
 /// reported only where the value's type does not carry the brand
 /// (see `inflow::Walk::node_fault`).
+#[allow(
+  clippy::type_complexity,
+  reason = "the check result plus one fault or verdict per inflow/outflow, in request order"
+)]
 pub(crate) fn check_shadow_inflows(
   req: &ShadowCheckRequest<'_>,
   inflows: &[Inflow],
+  outflows: &[Outflow],
   members: &Members<'_>,
   branded: bool,
-) -> (ShadowCheckResult, Vec<Option<(InflowFault, Type)>>) {
+) -> (
+  ShadowCheckResult,
+  Vec<Option<(InflowFault, Type)>>,
+  Vec<bool>,
+) {
   #[cfg(test)]
   SHADOW_RUNS.with(|runs| runs.set(runs.get() + 1));
   let root = normalized_root(req.project_root);
@@ -210,7 +219,7 @@ pub(crate) fn check_shadow_inflows(
   let (program, file) =
     match build_shadow_program(&ctx, &root, &shadow_path, req.source, req.sibling_files) {
       Ok(pair) => pair,
-      Err(message) => return (failed(&message), Vec::new()),
+      Err(message) => return (failed(&message), Vec::new(), Vec::new()),
     };
 
   // Syntactic diagnostics first (#53): a shadow source tsrs
@@ -247,20 +256,37 @@ pub(crate) fn check_shadow_inflows(
       });
     probe_types.push((probe.clone(), projected));
   }
+  let locate = |at: &InflowAt| -> Option<P<tsrs_ast::Node>> {
+    match at {
+      InflowAt::Probe(name) => probe_nodes.get(name.as_str()).copied(),
+      InflowAt::Expression(ranges) => ranges.iter().find_map(|&(start, end)| {
+        file
+          .statements()
+          .nodes()
+          .iter()
+          .find_map(|&statement| inflow::expression_at(file, statement, start, end))
+      }),
+    }
+  };
   let faults = inflows
     .iter()
     .map(|inflow| {
-      let node = match &inflow.at {
-        InflowAt::Probe(name) => *probe_nodes.get(name.as_str())?,
-        InflowAt::Expression(ranges) => ranges.iter().find_map(|&(start, end)| {
-          file
-            .statements()
-            .nodes()
-            .iter()
-            .find_map(|&statement| inflow::expression_at(file, statement, start, end))
-        })?,
-      };
+      let node = locate(&inflow.at)?;
       Walk::new(&mut checker, program, members, branded).node_fault(node, &inflow.into)
+    })
+    .collect();
+  let outflow_faults = outflows
+    .iter()
+    .map(|outflow| {
+      let (Some(call_node), Some(arg_node)) = (locate(&outflow.call_at), locate(&outflow.arg_at))
+      else {
+        return false;
+      };
+      Walk::new(&mut checker, program, members, branded).outflow_fault(
+        call_node,
+        arg_node,
+        outflow.position,
+      )
     })
     .collect();
   drop(checker);
@@ -269,7 +295,7 @@ pub(crate) fn check_shadow_inflows(
     diagnostics,
     probe_types,
   };
-  (result, faults)
+  (result, faults, outflow_faults)
 }
 
 /// The default shadow libraries when no tsconfig sets `lib` (the

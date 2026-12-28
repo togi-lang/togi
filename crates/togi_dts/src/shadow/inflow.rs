@@ -21,7 +21,7 @@
 
 use togi_types::{Type, TypeData};
 use tsrs_ast::{Node, SourceFile};
-use tsrs_checker::{Checker, LiteralValue, SignatureKind, Type as TsType, TypeFlags};
+use tsrs_checker::{Checker, LiteralValue, ObjectFlags, SignatureKind, Type as TsType, TypeFlags};
 use tsrs_compiler::Program;
 use tsrs_core::P;
 
@@ -52,6 +52,20 @@ pub enum InflowAt {
   /// The expression that has exactly one of these byte ranges. It
   /// has the type control flow gives it there.
   Expression(Vec<(usize, usize)>),
+}
+
+/// One argument of a call in the shadow file, judged outflow: does
+/// the resolved signature's parameter at `position` stem from a
+/// branded `Int` (only the branded shadow knows), and does the
+/// argument at `arg_at` nevertheless may have a fraction?
+#[derive(Clone)]
+pub struct Outflow {
+  /// The call expression.
+  pub call_at: InflowAt,
+  /// The argument expression.
+  pub arg_at: InflowAt,
+  /// Positional index of the argument.
+  pub position: usize,
 }
 
 /// A mismatch TypeScript does not report.
@@ -289,7 +303,11 @@ impl<'a> Walk<'a> {
   /// `get_type_arguments` panics on other shapes (a bare
   /// `number`, an anonymous object type), which have none here.
   fn safe_type_arguments(&mut self, ty: P<TsType>) -> Vec<P<TsType>> {
-    if ty.try_as_type_reference().is_some() {
+    // `get_type_arguments` unwraps the reference target, which an
+    // anonymous object type has none of (it panics); named,
+    // aliased and tuple references always carry one.
+    let has_target = ty.object_flags().intersects(ObjectFlags::Reference) && ty.target().is_some();
+    if has_target && ty.try_as_type_reference().is_some() {
       self.checker.get_type_arguments(ty).to_vec()
     } else {
       Vec::new()
@@ -724,6 +742,335 @@ impl<'a> Walk<'a> {
     self.is_integerish(arg, depth + 1)
   }
 
+  // ----- the outflow direction (branded pass only) -----
+
+  /// Whether the argument of the call `call_node` at `position`
+  /// may have a fraction although the resolved signature's
+  /// parameter stems from a branded `Int`. A parameter with no
+  /// brand anywhere (declared `number`, `unknown`, `any`, ...)
+  /// accepts everything, as does anything the walk cannot decide.
+  pub(super) fn outflow_fault(
+    &mut self,
+    call_node: P<Node>,
+    arg_node: P<Node>,
+    position: usize,
+  ) -> bool {
+    self.fuel = FUEL;
+    let call_node = unwrap_node(call_node);
+    if !matches!(
+      call_node.kind(),
+      tsrs_ast::Kind::CallExpression | tsrs_ast::Kind::NewExpression
+    ) {
+      return false;
+    }
+    let signature = self.checker.get_resolved_signature_exported(call_node);
+    let parameters = signature.parameters().to_vec();
+    let parameter = if let Some(parameter) = parameters.get(position) {
+      *parameter
+    } else if signature.has_rest_parameter()
+      && let Some(parameter) = parameters.last()
+    {
+      *parameter
+    } else {
+      return false;
+    };
+    let param_ty = self.checker.get_type_of_symbol(parameter);
+    if param_ty.flags().intersects(TypeFlags::Any) {
+      return false;
+    }
+    if !self.contains_brand(param_ty, 0) {
+      return false;
+    }
+    !self.arg_holds(param_ty, arg_node, 0)
+  }
+
+  /// Whether `ty` mentions the brand anywhere inside it: as a
+  /// branded scalar, in a union/intersection member, in type
+  /// arguments, in a signature, or in an anonymous record's
+  /// properties.
+  fn contains_brand(&mut self, ty: P<TsType>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || self.fuel == 0 {
+      return false;
+    }
+    self.fuel -= 1;
+    if self.carries_brand(ty) {
+      return true;
+    }
+    let flags = ty.flags();
+    if flags.intersects(TypeFlags::Union | TypeFlags::Intersection) {
+      return ty
+        .types()
+        .to_vec()
+        .into_iter()
+        .any(|member| self.contains_brand(member, depth + 1));
+    }
+    if flags.intersects(TypeFlags::Any) {
+      return false;
+    }
+    let arguments = self.safe_type_arguments(ty);
+    if arguments
+      .iter()
+      .any(|&argument| self.contains_brand(argument, depth + 1))
+    {
+      return true;
+    }
+    let signatures = self
+      .checker
+      .get_signatures_of_type(ty, SignatureKind::Call)
+      .to_vec();
+    for signature in &signatures {
+      let params = signature.parameters().to_vec();
+      for param in &params {
+        let param_ty = self.checker.get_type_of_symbol(*param);
+        if self.contains_brand(param_ty, depth + 1) {
+          return true;
+        }
+      }
+      let ret = self.checker.get_return_type_of_signature(*signature);
+      if self.contains_brand(ret, depth + 1) {
+        return true;
+      }
+    }
+    if !signatures.is_empty() || !arguments.is_empty() || type_symbol_name(ty).is_some() {
+      return false;
+    }
+    // An anonymous record: look at its properties.
+    self
+      .checker
+      .get_properties_of_type(ty)
+      .to_vec()
+      .into_iter()
+      .any(|property| {
+        let property_ty = self.checker.get_type_of_symbol(property);
+        self.contains_brand(property_ty, depth + 1)
+      })
+  }
+
+  /// Whether the value `node` satisfies every branded `Int` part
+  /// of `param_ty`. Anything undecidable holds.
+  fn arg_holds(&mut self, param_ty: P<TsType>, node: P<Node>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || self.fuel == 0 {
+      return true;
+    }
+    self.fuel -= 1;
+    if !self.contains_brand(param_ty, depth + 1) {
+      return true;
+    }
+    let flags = param_ty.flags();
+    if flags.intersects(TypeFlags::Any) {
+      return true;
+    }
+    if self.carries_brand(param_ty) {
+      return self.is_integerish(node, depth + 1);
+    }
+    if flags.intersects(TypeFlags::Union) {
+      return param_ty
+        .types()
+        .to_vec()
+        .into_iter()
+        .any(|member| self.arg_holds(member, node, depth + 1));
+    }
+    if flags.intersects(TypeFlags::Intersection) {
+      for member in param_ty.types().to_vec() {
+        if self.contains_brand(member, depth + 1) && !self.arg_holds(member, node, depth + 1) {
+          return false;
+        }
+      }
+      return true;
+    }
+    let node = unwrap_node(node);
+    if matches!(
+      node.kind(),
+      tsrs_ast::Kind::ArrowFunction | tsrs_ast::Kind::FunctionExpression
+    ) {
+      return self.closure_holds(param_ty, node, depth + 1);
+    }
+    // A function-typed parameter with a non-closure argument:
+    // TypeScript already checked the shape; the brand in its
+    // signature is not judged here.
+    let signatures = self
+      .checker
+      .get_signatures_of_type(param_ty, SignatureKind::Call);
+    if !signatures.is_empty() {
+      return true;
+    }
+    if node.kind() == tsrs_ast::Kind::ArrayLiteralExpression {
+      return self.array_holds(param_ty, node, depth + 1);
+    }
+    if node.kind() == tsrs_ast::Kind::ObjectLiteralExpression {
+      return self.object_arg_holds(param_ty, node, depth + 1);
+    }
+    let actual = self.checker.get_type_at_location(node);
+    self.type_pair_holds(param_ty, actual, depth + 1)
+  }
+
+  /// Whether a closure's returned value satisfies the `Int`
+  /// parts of the expected function's return type.
+  fn closure_holds(&mut self, param_ty: P<TsType>, node: P<Node>, depth: usize) -> bool {
+    let Some(signature) = self
+      .checker
+      .get_signatures_of_type(param_ty, SignatureKind::Call)
+      .first()
+      .copied()
+    else {
+      return true;
+    };
+    let ret = self.checker.get_return_type_of_signature(signature);
+    if !self.contains_brand(ret, depth + 1) {
+      return true;
+    }
+    let Some(body) = closure_tail(node) else {
+      return true;
+    };
+    self.arg_holds(ret, body, depth + 1)
+  }
+
+  /// Whether each element of the array literal `node` satisfies
+  /// the element (or tuple position) type of `param_ty`.
+  fn array_holds(&mut self, param_ty: P<TsType>, node: P<Node>, depth: usize) -> bool {
+    let arguments = self.safe_type_arguments(param_ty);
+    if arguments.is_empty() {
+      return true;
+    }
+    let elements = node
+      .as_array_literal_expression()
+      .elements()
+      .nodes()
+      .to_vec();
+    elements.iter().enumerate().all(|(index, &element)| {
+      let elem_ty = if arguments.len() == 1 {
+        arguments[0]
+      } else if let Some(elem_ty) = arguments.get(index) {
+        *elem_ty
+      } else {
+        return true;
+      };
+      if element.kind() == tsrs_ast::Kind::SpreadElement {
+        let operand = element.as_spread_element().expression();
+        let operand_ty = self.checker.get_type_at_location(operand);
+        return self
+          .safe_type_arguments(operand_ty)
+          .first()
+          .is_none_or(|&inner| self.type_pair_holds(elem_ty, inner, depth + 1));
+      }
+      self.arg_holds(elem_ty, element, depth + 1)
+    })
+  }
+
+  /// Whether each branded property of the object literal `node`
+  /// satisfies the corresponding property type of `param_ty`.
+  /// Unspelled properties fall back to a spread base, else hold.
+  fn object_arg_holds(&mut self, param_ty: P<TsType>, node: P<Node>, depth: usize) -> bool {
+    let properties = node
+      .as_object_literal_expression()
+      .properties()
+      .nodes()
+      .to_vec();
+    let expected: Vec<(String, P<TsType>)> = self
+      .checker
+      .get_properties_of_type(param_ty)
+      .to_vec()
+      .into_iter()
+      .filter_map(|property| {
+        let property_ty = self.checker.get_type_of_symbol(property);
+        self
+          .contains_brand(property_ty, depth + 1)
+          .then(|| (property.name().to_owned(), property_ty))
+      })
+      .collect();
+    let mut spread = None;
+    for property in &properties {
+      if property.kind() == tsrs_ast::Kind::SpreadAssignment {
+        spread = Some(property.as_spread_assignment().expression());
+      }
+    }
+    expected.iter().all(|(key, field_ty)| {
+      for property in &properties {
+        match property.kind() {
+          tsrs_ast::Kind::PropertyAssignment => {
+            let assignment = property.as_property_assignment();
+            if tsrs_ast::get_text_of_property_name(assignment.name()) == *key {
+              return self.arg_holds(*field_ty, assignment.initializer(), depth + 1);
+            }
+          },
+          tsrs_ast::Kind::ShorthandPropertyAssignment => {
+            let shorthand = property.as_shorthand_property_assignment();
+            if tsrs_ast::get_text_of_property_name(shorthand.name()) == *key {
+              return self.arg_holds(*field_ty, shorthand.name(), depth + 1);
+            }
+          },
+          _ => {},
+        }
+      }
+      spread.is_none_or(|base| self.arg_holds(*field_ty, base, depth + 1))
+    })
+  }
+
+  /// Type-only counterpart of [`Self::arg_holds`]: does `actual`
+  /// satisfy every branded part of `param_ty`? Anything
+  /// undecidable holds.
+  fn type_pair_holds(&mut self, param_ty: P<TsType>, actual: P<TsType>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || self.fuel == 0 {
+      return true;
+    }
+    self.fuel -= 1;
+    if actual.flags().intersects(TypeFlags::Any) || !self.contains_brand(param_ty, depth + 1) {
+      return true;
+    }
+    if self.carries_brand(param_ty) {
+      return self.carries_brand(actual) || is_integer_literal(actual);
+    }
+    let flags = param_ty.flags();
+    if flags.intersects(TypeFlags::Union) {
+      return param_ty
+        .types()
+        .to_vec()
+        .into_iter()
+        .any(|member| self.type_pair_holds(member, actual, depth + 1));
+    }
+    if flags.intersects(TypeFlags::Intersection) {
+      for member in param_ty.types().to_vec() {
+        if self.contains_brand(member, depth + 1)
+          && !self.type_pair_holds(member, actual, depth + 1)
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+    let param_arguments = self.safe_type_arguments(param_ty);
+    let actual_arguments = self.safe_type_arguments(actual);
+    if !param_arguments.is_empty() {
+      if actual_arguments.len() < param_arguments.len() {
+        return true;
+      }
+      return param_arguments.iter().zip(actual_arguments.iter()).all(
+        |(&param_argument, &actual_argument)| {
+          self.type_pair_holds(param_argument, actual_argument, depth + 1)
+        },
+      );
+    }
+    let param_signatures = self
+      .checker
+      .get_signatures_of_type(param_ty, SignatureKind::Call)
+      .to_vec();
+    if param_signatures.is_empty() {
+      return true;
+    }
+    let actual_signatures = self
+      .checker
+      .get_signatures_of_type(actual, SignatureKind::Call)
+      .to_vec();
+    let Some((param_signature, actual_signature)) =
+      param_signatures.first().zip(actual_signatures.first())
+    else {
+      return true;
+    };
+    let param_ret = self.checker.get_return_type_of_signature(*param_signature);
+    let actual_ret = self.checker.get_return_type_of_signature(*actual_signature);
+    self.type_pair_holds(param_ret, actual_ret, depth + 1)
+  }
+
   /// Whether `access` reads one of `names` from a library declaration.
   /// A property of the same name in a package may hold any number.
   fn is_library_integer(&mut self, access: P<Node>, names: &[&str]) -> bool {
@@ -808,6 +1155,25 @@ const INTEGER_METHODS: [&str; 42] = [
 /// Standard library functions that return integers exactly when
 /// every argument is one.
 const INTEGER_PRESERVING_METHODS: [&str; 3] = ["abs", "max", "min"];
+
+/// The expression a closure body evaluates last: its expression
+/// body, or the tail of a block body.
+fn closure_tail(node: P<Node>) -> Option<P<Node>> {
+  let body = match node.kind() {
+    tsrs_ast::Kind::ArrowFunction => node.as_arrow_function().body()?,
+    tsrs_ast::Kind::FunctionExpression => node.as_function_expression().body()?,
+    _ => return None,
+  };
+  if body.kind() != tsrs_ast::Kind::Block {
+    return Some(body);
+  }
+  let last = body.as_block().statements().nodes().last().copied()?;
+  Some(match last.kind() {
+    tsrs_ast::Kind::ReturnStatement => last.as_return_statement().expression().unwrap_or(last),
+    tsrs_ast::Kind::ExpressionStatement => last.as_expression_statement().expression(),
+    _ => last,
+  })
+}
 
 fn call_arguments(node: P<Node>) -> Vec<P<Node>> {
   match node.kind() {

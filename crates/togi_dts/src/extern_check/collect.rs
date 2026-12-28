@@ -707,6 +707,67 @@ pub(super) fn pattern_contains(
   }
 }
 
+/// One step from a destructuring pattern's subject to the binding
+/// inside it (`[1]`, `.name`), for shadow reconstruction.
+#[derive(Clone, Debug)]
+pub(super) enum PathSeg {
+  Index(usize),
+  Key(String),
+}
+
+/// The accessor path from `pattern`'s subject to the binding of
+/// `name` inside it, empty for a plain name binding. Unlike
+/// [`pattern_origin_expr`] this traces composite patterns over a
+/// computed initializer, which the shadow can only spell by
+/// re-evaluating that initializer and indexing into it.
+pub(super) fn pattern_path(
+  body: &Body,
+  pattern: PatternId,
+  name: &str,
+  depth: usize,
+) -> Option<Vec<PathSeg>> {
+  if depth > 32 {
+    return None;
+  }
+  match body.patterns.get(pattern.index())? {
+    Pattern::Bind { name: bound, .. } | Pattern::Identifier { name: bound, .. }
+      if bound == name =>
+      Some(Vec::new()),
+    Pattern::Tuple(elems) => elems.iter().enumerate().find_map(|(position, elem)| {
+      pattern_path(body, *elem, name, depth + 1).map(|mut path| {
+        path.insert(0, PathSeg::Index(position));
+        path
+      })
+    }),
+    Pattern::Array(elems) => {
+      let mut position = 0_usize;
+      for elem in elems {
+        match elem {
+          ArrayPatternElement::Pattern(elem_pattern) => {
+            if let Some(mut path) = pattern_path(body, *elem_pattern, name, depth + 1) {
+              path.insert(0, PathSeg::Index(position));
+              return Some(path);
+            }
+            position += 1;
+          },
+          ArrayPatternElement::Rest(_) => return None,
+        }
+      }
+      None
+    },
+    Pattern::Or(alts) => alts
+      .iter()
+      .find_map(|alt| pattern_path(body, *alt, name, depth + 1)),
+    Pattern::Record { fields, .. } => fields.iter().find_map(|field| {
+      pattern_path(body, field.pattern, name, depth + 1).map(|mut path| {
+        path.insert(0, PathSeg::Key(field.key.clone()));
+        path
+      })
+    }),
+    _ => None,
+  }
+}
+
 /// The sub-expression of `init` that `name`'s binding in `pattern`
 /// originates from, tracing tuple/array/record destructuring over a
 /// literal tuple/array/record initializer elementwise. `None` when

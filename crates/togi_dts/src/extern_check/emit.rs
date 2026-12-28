@@ -15,7 +15,7 @@ use super::{
   InteractionKind,
   ModuleChecker,
   StaleVar,
-  collect::{pattern_contains, pattern_origin_expr},
+  collect::{PathSeg, pattern_contains, pattern_origin_expr, pattern_path},
   packages::{is_checkable, is_spellable},
   paths::is_ident,
 };
@@ -695,9 +695,19 @@ impl Builder<'_> {
         self.rollback(cp);
         // `rollback` dropped the dependency names; this name stays
         // inserted as the cycle guard for the fallback below.
-      } else if self.declare_from_other_ctx(name, init_ctx, init) {
+      } else if self.declare_from_other_ctx(name, init_ctx, init, "") {
         return;
       }
+    }
+    // Destructured bindings over a computed extern initializer
+    // (`let (n, setN) = useState(0)`): in the branded pass, and
+    // inside an outflow candidate call in the first pass, declare
+    // from the initializer indexed along the pattern path, so the
+    // binding keeps the type shadow inference gives it (a generic
+    // setter's parameter stems from the branded argument; a
+    // callback argument is contextually typed).
+    if self.declare_composite(name, use_id, ty) {
+      return;
     }
     // A genuine `Unknown` (annotation or known-subject pattern,
     // see `annotated_binding`) declares `unknown`, so the value
@@ -778,6 +788,7 @@ impl Builder<'_> {
     name: &str,
     init_ctx: usize,
     init: ExprId,
+    suffix: &str,
   ) -> bool {
     let shadow = self
       .decl_shadow
@@ -814,7 +825,74 @@ impl Builder<'_> {
     }
     self.decls.push(Decl {
       name: name.to_owned(),
-      line: format!("let {shadow} = {};", sub.text),
+      line: format!("let {shadow} = ({}){suffix};", sub.text),
+      function_ty: None,
+      spans: init_spans,
+    });
+    true
+  }
+
+  /// Declares a destructured binding from its computed extern
+  /// initializer, indexed along its pattern path (see the call
+  /// site in [`Self::declare`]). `false` leaves the placeholder.
+  fn declare_composite(&mut self, name: &str, use_id: ExprId, ty: &Type) -> bool {
+    if is_spellable(ty) && !matches!(ty.data(), togi_types::TypeData::Unknown) {
+      return false;
+    }
+    if !self.branded && !self.checker.in_outflow_call(self.ctx_index, use_id) {
+      return false;
+    }
+    let Some((init_ctx, pattern, init)) = self.checker.find_binding(self.ctx_index, name, use_id)
+    else {
+      return false;
+    };
+    let Some(path) = pattern_path(&self.checker.contexts[init_ctx].body, pattern, name, 0) else {
+      return false;
+    };
+    if path.is_empty()
+      || !self.checker.contexts[init_ctx]
+        .expr_type(init)
+        .is_some_and(|init_ty| init_ty.is_extern())
+    {
+      return false;
+    }
+    let suffix: String = path
+      .iter()
+      .map(|seg| match seg {
+        PathSeg::Index(position) => format!("[{position}]"),
+        PathSeg::Key(key) if is_ident(key) => format!(".{key}"),
+        PathSeg::Key(key) => format!("[{key:?}]"),
+      })
+      .collect();
+    let shadow = self
+      .decl_shadow
+      .get(name)
+      .cloned()
+      .unwrap_or_else(|| togi_hir::js_binding_base(name));
+    if init_ctx != self.ctx_index {
+      return self.declare_from_other_ctx(name, init_ctx, init, &suffix);
+    }
+    let cp = self.checkpoint();
+    let scopes = std::mem::take(&mut self.scopes);
+    let ok = self.emit_expr(init);
+    self.scopes = scopes;
+    if !ok {
+      self.rollback(cp);
+      return false;
+    }
+    let prefix_len = format!("let {shadow} = (").len();
+    let init_text = self.text[cp.0 ..].to_owned();
+    let init_spans: Vec<(usize, usize, TextRange)> = self.spans[cp.1 ..]
+      .iter()
+      .map(|&(start, end, range)| (start - cp.0 + prefix_len, end - cp.0 + prefix_len, range))
+      .collect();
+    let dep_decls: Vec<Decl> = self.decls.drain(cp.2 ..).collect();
+    self.text.truncate(cp.0);
+    self.spans.truncate(cp.1);
+    self.decls.extend(dep_decls);
+    self.decls.push(Decl {
+      name: name.to_owned(),
+      line: format!("let {shadow} = ({init_text}){suffix};"),
       function_ty: None,
       spans: init_spans,
     });

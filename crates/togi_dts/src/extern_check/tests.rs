@@ -29,6 +29,198 @@ fn check(source: &str) -> Vec<togi_db::Diagnostic> {
 }
 
 #[test]
+fn outflow_number_into_int_setter_reports() {
+  // The outflow direction: a value that may have a fraction into
+  // a setter whose parameter type stems from the `Int` given to
+  // the generic `useState`.
+  let dts = "export declare function useState<S>(s: S): [S, (next: S) => void];\n\
+             export declare function num(): number;\n";
+  let bad = "import { useState, num } from 'libpkg'\n\
+             export fn f() -> Int with Js {\n\
+             \x20 let (n, setN) = useState(0)\n\
+             \x20 setN(num())\n\
+             \x20 n\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+  assert!(
+    diagnostics[0].message().contains("may have a fraction"),
+    "expected the fraction message, got {}",
+    diagnostics[0].message()
+  );
+  assert_eq!(
+    u32::from(diagnostics[0].range().expect("range").start()),
+    offset_of(bad, "num()"),
+    "diagnostic must point at the fractionable argument: {diagnostics:?}"
+  );
+
+  // A togi `Number` variable is fractionable too.
+  let bad_number = bad
+    .replace("setN(num())", "setN(m)")
+    .replace("setN(m)", "let m: Number = num()\n\x20 setN(m)");
+  let diagnostics = check_with_libpkg_dts(&bad_number, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("may have a fraction"),
+    "expected the fraction message, got {}",
+    diagnostics[0].message()
+  );
+  assert_eq!(
+    u32::from(diagnostics[0].range().expect("range").start()),
+    offset_of(&bad_number, "setN(m)") + u32::try_from("setN(".len()).expect("prefix length fits"),
+    "diagnostic must point at the Number argument: {diagnostics:?}"
+  );
+
+  for source in [
+    // The state value itself, incremented: an `Int` throughout.
+    "import { useState } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let (n, setN) = useState(0)\n\
+     \x20 setN(n + 1)\n\
+     \x20 n\n\
+     }\n",
+    // `Math.floor` always returns an integer.
+    "import { useState, num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let (n, setN) = useState(0)\n\
+     \x20 setN(Math.floor(num()))\n\
+     \x20 n\n\
+     }\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "integer source must pass: {source} got {diagnostics:?}"
+    );
+  }
+
+  // The updater-callback overload: `x` is the `Int` state.
+  let dts_cb =
+    "export declare function useState<S>(s: S): [S, (next: S | ((s: S) => S)) => void];\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { useState } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 let (n, setN) = useState(0)\n\
+     \x20 setN(x => x + 1)\n\
+     \x20 n\n\
+     }\n",
+    false,
+    dts_cb,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "updater callback must pass, got {diagnostics:?}"
+  );
+}
+
+/// A parameter declared `number` in the `.d.ts` accepts everything
+/// in one shadow check; a setter candidate pays for the branded
+/// second check.
+#[test]
+fn outflow_declared_number_param_runs_one_check() {
+  // A parameter declared `number` in the `.d.ts` accepts
+  // everything, and its module runs one shadow check only.
+  crate::shadow::shadow_runs_reset();
+  let dts_num = "export declare function takeNum(x: number): void;\n\
+                 export declare function num(): number;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { takeNum, num } from 'libpkg'\n\
+     export fn f() -> Int with Js {\n\
+     \x20 takeNum(num())\n\
+     \x20 0\n\
+     }\n",
+    false,
+    dts_num,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "declared number parameter must accept all, got {diagnostics:?}"
+  );
+  assert_eq!(
+    crate::shadow::shadow_runs(),
+    1,
+    "a declared-number call must not pay for the branded pass"
+  );
+
+  // The rejected setter call pays for the branded pass.
+  let dts = "export declare function useState<S>(s: S): [S, (next: S) => void];\n\
+             export declare function num(): number;\n";
+  let bad = "import { useState, num } from 'libpkg'\n\
+             export fn f() -> Int with Js {\n\
+             \x20 let (n, setN) = useState(0)\n\
+             \x20 setN(num())\n\
+             \x20 n\n\
+             }\n";
+  crate::shadow::shadow_runs_reset();
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(
+    crate::shadow::shadow_runs(),
+    2,
+    "an outflow candidate must run the branded second check"
+  );
+}
+
+/// Fifteen ordinary interop programs (Array/Map/Set/Promise,
+/// callbacks, an `node:fs`-shaped read, generics) that were
+/// accepted before outflow checking and must stay accepted.
+#[test]
+fn ordinary_interop_programs_pass() {
+  let dts = "export declare function num(): number;\n\
+             export declare function text(): string;\n\
+             export declare const xs: number[];\n\
+             export declare const strs: string[];\n\
+             export declare const m: Map<string, number>;\n\
+             export declare const s: Set<number>;\n\
+             export declare function prom(): Promise<number>;\n\
+             export declare function readFile(path: string): string;\n\
+             export declare function onEvent(cb: (v: number) => void): void;\n\
+             export declare function takeStrs(v: string[]): void;\n\
+             export declare function takeObj(o: { n: number }): void;\n";
+  for source in [
+    // 1. Array push of an extern number (declared `number[]`).
+    "import { xs, num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 xs.push(num())\n\x20 xs.length\n}\n",
+    // 2. Array map with a contextually typed callback.
+    "import { xs } from 'libpkg'\nexport fn f() -> Int with Js = xs.map(x => x + 1).length\n",
+    // 3. Map set + size.
+    "import { m, num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 m.set('a', num())\n\x20 m.size\n}\n",
+    // 4. Map has into a branch.
+    "import { m } from 'libpkg'\nexport fn f() -> Int with Js = if m.has('a') { 1 } else { 0 }\n",
+    // 5. Set add + size.
+    "import { s, num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 s.add(num())\n\x20 s.size\n}\n",
+    // 6. Promise then-callback, awaited.
+    "import { num } from 'libpkg'\nexport fn f() -> Number with Async + Js = Promise.resolve(num()).then(v => v + 1).await\n",
+    // 7. Promise.all over an extern promise.
+    "import { prom } from 'libpkg'\nexport fn f() -> Int with Async + Js = Promise.all([prom(), prom()]).await.length\n",
+    // 8. setTimeout callback body.
+    "import { num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 setTimeout(() => num(), 10)\n\x20 0\n}\n",
+    // 9. Event callback with a contextual parameter.
+    "import { onEvent, num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 onEvent(v => { num() + v })\n\x20 0\n}\n",
+    // 10. node:fs-shaped read returning a string.
+    "import { readFile } from 'libpkg'\nexport fn f() -> Int with Js = readFile('/tmp/x').length\n",
+    // 11. JSON.parse (`any`) taken as `Unknown`.
+    "export fn f() -> Int with Js {\n\x20 let u: Unknown = JSON.parse('{}')\n\x20 0\n}\n",
+    // 12. Object.values over a literal record.
+    "export fn f() -> Int with Js = Object.values({ a: 1, b: 2 }).length\n",
+    // 13. Generic identity (`structuredClone`) over an extern array.
+    "import { xs } from 'libpkg'\nexport fn f() -> Int with Js = structuredClone(xs).length\n",
+    // 14. A togi `Array<String>` into a declared `string[]` parameter.
+    "import { takeStrs } from 'libpkg'\nexport fn f(v: Array<String>) -> Int with Js {\n\x20 takeStrs(v)\n\x20 v.length\n}\n",
+    // 15. An object literal into a declared `{ n: number }` parameter.
+    "import { takeObj, num } from 'libpkg'\nexport fn f() -> Int with Js {\n\x20 takeObj({ n: num() })\n\x20 0\n}\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "ordinary interop must pass: {source} got {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
 fn promise_then_callback_param_is_contextually_typed() {
   // `x` is inferred `number` from `Promise<number>.then`, so
   // `x.toUpperCase()` is a TS2339 extern-type-error, mapped once.
