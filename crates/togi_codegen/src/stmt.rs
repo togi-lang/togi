@@ -650,14 +650,20 @@ impl<'a> Emitter<'a> {
             let lowered = self.lower_expr(body, map, value, sink);
             self.maybe_clone_collection(body, span_of(map.expr_range(value)), value, lowered)
           });
-          self.emit_return_into(SPAN, argument, body, map, sink);
+          if value.is_some_and(|value| self.value_is_tail_resume(body, value)) {
+            // `return resume(…)`: a tail resume, leaving the
+            // clause with the marker the driver loop feeds back.
+            self.emit_return_into(SPAN, argument, body, map, sink);
+          } else {
+            self.emit_exit_return_into(SPAN, argument, body, map, sink);
+          }
         }
       },
       HirStatement::Break => {
-        sink.push(Statement::new_break_statement(SPAN, None, &self.builder));
+        self.emit_exit_loop(SPAN, "break", sink);
       },
       HirStatement::Continue => {
-        sink.push(Statement::new_continue_statement(SPAN, None, &self.builder));
+        self.emit_exit_loop(SPAN, "continue", sink);
       },
       HirStatement::For {
         pattern,

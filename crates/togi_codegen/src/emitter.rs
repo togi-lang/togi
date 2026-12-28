@@ -407,6 +407,72 @@ pub struct Emitter<'a> {
   /// Local names a variant import may not take (every user name in
   /// the module plus registered locals).
   pub variant_import_taken: BTreeSet<String>,
+  /// The `ctl` exit region being lowered (ADR-0016): a real
+  /// function boundary (plain `return`/`break` are legal) or a
+  /// synthetic one (a `ctl` wrapper generator or handler clause,
+  /// where they become a branded completion). `fn_target` names
+  /// the enclosing real function; `serial` separates loops of
+  /// this region from loops of enclosing regions.
+  pub exit_region: ExitRegion,
+  /// Loops enclosing the code being lowered, innermost last:
+  /// `(loop id, region serial)` pairs. Cleared at real function
+  /// boundaries, preserved across synthetic ones.
+  pub exit_loops: Vec<ExitLoop>,
+  /// Counter for exit-region serials and loop ids (literals in
+  /// the emitted branded completions).
+  pub exit_next: u32,
+  /// Active `switch` break traps (see `emit_match_switch`): a
+  /// user `break` targeting the loop enclosing a `switch` match
+  /// sets the trap flag and breaks to the switch's label instead
+  /// of breaking the switch itself.
+  pub match_break_traps: Vec<MatchBreakTrap>,
+  /// Expression ids of `resume(…)` calls in tail position of the `ctl`
+  /// clause currently being lowered: they lower to the branded
+  /// tail-resume marker the driver loop feeds back itself.
+  pub tail_resume_calls: BTreeSet<u32>,
+  /// The `resume` parameter of the generator `ctl` clause
+  /// currently being lowered, if any (its JS name and scope
+  /// depth): own-level calls lower as `yield* resume(…)` when
+  /// the clause is driven by a generator helper, like
+  /// `async_resume` for plain async helpers.
+  pub gen_resume: Option<(String, usize)>,
+}
+
+/// One `ctl` exit region (see [`Emitter::exit_region`]).
+#[derive(Clone, Copy)]
+pub struct ExitRegion {
+  pub fn_target: u32,
+  pub synthetic: bool,
+  pub serial: u32,
+}
+
+/// One loop enclosing the lowered code (see
+/// [`Emitter::exit_loops`]).
+#[derive(Clone, Copy)]
+pub struct ExitLoop {
+  pub id: u32,
+  pub serial: u32,
+}
+
+/// One active `switch` break trap (see
+/// [`Emitter::match_break_traps`]): `flag` is the temp a trapped
+/// `break` sets, `label` the switch's label it breaks to, and
+/// `loop_depth` the `exit_loops` length at the `switch` — a
+/// `break` is trapped only at exactly that depth (deeper breaks
+/// target loops inside the arm).
+#[derive(Clone)]
+pub struct MatchBreakTrap {
+  pub flag: String,
+  pub label: String,
+  pub loop_depth: usize,
+}
+
+impl ExitRegion {
+  pub const TOP: Self = Self {
+    fn_target: 0,
+    synthetic: false,
+    serial: 0,
+  };
 }
 
 pub const fn binary_operator(op: BinaryOp) -> BinaryOperator {

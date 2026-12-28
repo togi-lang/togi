@@ -1590,16 +1590,21 @@ impl<'a> Emitter<'a> {
     let span = span_of(map.expr_range(id));
     match body.expr(id).clone() {
       Expr::Return(value) => {
+        let is_tail_resume = value.is_some_and(|value| self.value_is_tail_resume(body, value));
         let argument = value.map(|value| self.lower_expr(body, map, value, sink));
-        self.emit_return_into(span, argument, body, map, sink);
+        if is_tail_resume {
+          self.emit_return_into(span, argument, body, map, sink);
+        } else {
+          self.emit_exit_return_into(span, argument, body, map, sink);
+        }
         self.undefined_expr(span)
       },
       Expr::Break => {
-        sink.push(Statement::new_break_statement(span, None, &self.builder));
+        self.emit_exit_loop(span, "break", sink);
         self.undefined_expr(span)
       },
       Expr::Continue => {
-        sink.push(Statement::new_continue_statement(span, None, &self.builder));
+        self.emit_exit_loop(span, "continue", sink);
         self.undefined_expr(span)
       },
       _ => self.undefined_expr(span),

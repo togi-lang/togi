@@ -114,13 +114,6 @@ impl Checker<'_> {
     {
       return false;
     }
-    if self
-      .expr_types
-      .get(&id)
-      .is_some_and(|ty| self.resolve(ty).is_never())
-    {
-      return true;
-    }
     match self.body.exprs.get(id.index()) {
       Some(Expr::Return(_) | Expr::Break | Expr::Continue) => true,
       Some(Expr::Block { statements, tail }) =>
@@ -134,6 +127,10 @@ impl Checker<'_> {
         ..
       }) =>
         self.expr_diverges(*then_branch, depth + 1) && self.expr_diverges(*else_branch, depth + 1),
+      // An `if` without `else` falls through when the condition is
+      // false even though its type is the then-branch's (`Never`
+      // when that branch diverges), so it never diverges here.
+      Some(Expr::If { .. }) => false,
       // A non-exhaustive match falls through (or throws at runtime
       // via codegen's guard), so only a proven-exhaustive match
       // whose arms all diverge itself diverges.
@@ -143,7 +140,16 @@ impl Checker<'_> {
           && arms
             .iter()
             .all(|arm| self.expr_diverges(arm.body, depth + 1)),
-      _ => false,
+      // Structural forms are settled above; any other expression
+      // diverges exactly when it was typed `Never` (a `panic`-shaped
+      // call, a `throw`, …). The type alone must not decide the
+      // structural forms: an `if` without `else` typing as `Never`
+      // does not diverge, and trusting it would type a following
+      // tail unreachable.
+      _ => self
+        .expr_types
+        .get(&id)
+        .is_some_and(|ty| self.resolve(ty).is_never()),
     }
   }
 

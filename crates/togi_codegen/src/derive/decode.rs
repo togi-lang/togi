@@ -500,6 +500,12 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     variant_imports: Vec::new(),
     variant_import_locals: BTreeMap::new(),
     variant_import_taken: BTreeSet::new(),
+    exit_region: crate::emitter::ExitRegion::TOP,
+    exit_loops: Vec::new(),
+    exit_next: 1,
+    match_break_traps: Vec::new(),
+    tail_resume_calls: BTreeSet::new(),
+    gen_resume: None,
   };
   let span = Span::new(0, 0);
   emitter.push_inline_scope();

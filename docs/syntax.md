@@ -1705,7 +1705,11 @@ the outer one for the effects it handles. A `ctl` operation's clause instead
 receives a one-shot `resume`: calling `resume(value)` continues
 the handled computation with `value` as the operation's result
 and yields the `handle`'s final result, while returning without
-calling it aborts the `handle` with the clause's value. Such
+calling it aborts the `handle` with the clause's value. A `ctl`
+clause — the `return` clause included — is code of the enclosing
+function: it may perform that function's outer `ctl` effects, and
+`return`, `?`, `break` and `continue` in it, or in the handled
+expression, act on that function or loop. Such
 functions emit as JavaScript generators (`function*`), driven
 step by step by a local trampoline inside the `handle`; a
 function that only handles `ctl` internally stays plain.

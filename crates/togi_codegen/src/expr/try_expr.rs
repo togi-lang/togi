@@ -101,7 +101,7 @@ impl<'a> Emitter<'a> {
     match kind {
       togi_types::PropagateKind::Option => {
         let mut block = Vec::new();
-        self.emit_return_into(span, None, body, map, &mut block);
+        self.emit_exit_return_into(span, None, body, map, &mut block);
         let return_none_block = self.block_statement(span, block);
         let is_null = Expression::new_binary_expression(
           span,
@@ -134,7 +134,7 @@ impl<'a> Emitter<'a> {
           &self.builder,
         );
         let mut block = Vec::new();
-        self.emit_return_into(
+        self.emit_exit_return_into(
           span,
           Some(self.ident_expr(span, &temp)),
           body,
@@ -171,7 +171,7 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) {
     let mut none_block = Vec::new();
-    self.emit_return_into(span, None, body, map, &mut none_block);
+    self.emit_exit_return_into(span, None, body, map, &mut none_block);
     let is_null = Expression::new_binary_expression(
       span,
       self.ident_expr(span, temp),
@@ -188,7 +188,7 @@ impl<'a> Emitter<'a> {
     ));
     let is_err = self.result_test(span, temp, Some(false));
     let mut err_block = Vec::new();
-    self.emit_return_into(
+    self.emit_exit_return_into(
       span,
       Some(self.ident_expr(span, temp)),
       body,
@@ -302,7 +302,25 @@ impl<'a> Emitter<'a> {
       ]),
     ));
     let error_name = self.fresh_temp();
-    let catch_sink = vec![self.assign_to(
+    let mut catch_sink = Vec::new();
+    if self.exit_region.synthetic {
+      // A branded completion thrown through the clause (a
+      // non-tail `resume` whose continuation exits the enclosing
+      // function) must pass on untouched: a user `.try` never
+      // sees it (ADR-0016).
+      catch_sink.push(Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &error_name),
+        self.block_statement(span, vec![Statement::new_throw_statement(
+          span,
+          self.ident_expr(span, &error_name),
+          &self.builder,
+        )]),
+        None,
+        &self.builder,
+      ));
+    }
+    catch_sink.push(self.assign_to(
       span,
       target,
       self.make_object(span, vec![
@@ -312,7 +330,7 @@ impl<'a> Emitter<'a> {
         ),
         ("error".to_owned(), self.ident_expr(span, &error_name)),
       ]),
-    )];
+    ));
     let block_boxed = |emitter: &Self, statements: Vec<Statement<'a>>| {
       let mut arena = ArenaVec::new_in(&emitter.builder);
       for statement in statements {

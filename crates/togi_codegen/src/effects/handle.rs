@@ -84,6 +84,8 @@ impl<'a> Emitter<'a> {
         with_resume,
         ctl_async,
         false,
+        false,
+        false,
       );
       let group_index = groups
         .iter()
@@ -207,8 +209,18 @@ impl<'a> Emitter<'a> {
     }
     sink.push(self.block_statement(span, block));
     if let (Some((params, clause_body)), Some(temp)) = (return_clause, temp) {
-      let arrow =
-        self.lower_clause_arrow(body, map, span, &params, clause_body, false, false, false);
+      let arrow = self.lower_clause_arrow(
+        body,
+        map,
+        span,
+        &params,
+        clause_body,
+        false,
+        false,
+        false,
+        true,
+        false,
+      );
       let mut arguments = ArenaVec::new_in(&self.builder);
       arguments.push(Argument::from(self.ident_expr(span, &temp)));
       let applied =

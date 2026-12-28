@@ -334,6 +334,9 @@ impl Checker<'_> {
         });
       }
       let _ = self.infer(clause.body, Some(&body_expected));
+      if track_clause {
+        self.check_fn_clause_exits(&clause.operation, clause.body);
+      }
       if track_clause && let Some(tracker) = self.fn_clause_trackers.pop() {
         self.fn_clause_checks.insert(clause.body, FnClauseCheck {
           tracker,
@@ -373,6 +376,16 @@ impl Checker<'_> {
           }
         }
         let body_ty = self.infer(*body, Some(&ret_ty));
+        // A `return` clause of a handle with no `ctl` operation is
+        // an ordinary arrow applied when the handled expression
+        // completes: `break`, `continue` and `?` in it would leave
+        // the loop or function enclosing the `handle`, which the
+        // arrow cannot do (it would emit a plain `break` outside
+        // any loop). Reject them like `fn` clause exits; a plain
+        // `return` stays the arrow's own return value.
+        if !resolved.iter().any(|clause| clause.operation.ctl) {
+          self.check_fn_return_clause_exits(*body);
+        }
         clause_ends.push(self.facts_snapshot());
         self.pop_tracked_scope();
         let _ = self.assignable(&ret_ty, &body_ty);
@@ -407,6 +420,277 @@ impl Checker<'_> {
       ),
       IssueAt::Expr(clause.body),
     ));
+  }
+
+  /// ADR-0016: `return`, `?`, `break` and `continue` in an `fn`
+  /// clause are errors — the clause returns to the operation's
+  /// caller, and leaving the `handle` is what `ctl` is for. A
+  /// `break`/`continue` whose loop is inside the clause is an
+  /// ordinary one, and exits inside a nested closure are that
+  /// closure's own. Each offending kind is reported once per
+  /// clause, with help toward `ctl`.
+  pub(super) fn check_fn_clause_exits(
+    &mut self,
+    operation: &crate::signatures::OperationSig,
+    clause_body: ExprId,
+  ) {
+    let mut found: BTreeSet<&'static str> = BTreeSet::new();
+    self.scan_fn_clause_exits(clause_body, 0, 0, &mut found);
+    let name = &operation.name;
+    for kind in found {
+      let what = match kind {
+        "return" => "`return` tries to leave the enclosing function".to_owned(),
+        "propagate" => "`?` tries to return from the enclosing function".to_owned(),
+        other => format!("`{other}` tries to leave the loop enclosing the `handle`"),
+      };
+      self.issues.push(TypeIssue::new(
+        EFFECT_MISMATCH_CODE,
+        format!(
+          "{what} from the `fn` clause for operation `{name}`, but an `fn` clause returns to the operation's caller; help: make operation `{name}` a `ctl` operation so its clause runs as code of the enclosing function"
+        ),
+        IssueAt::Expr(clause_body),
+      ));
+    }
+  }
+
+  /// `break`, `continue` and `?` in the `return` clause of a
+  /// handle with no `ctl` operation: the clause is an ordinary
+  /// arrow, so leaving the enclosing loop or function from it is
+  /// an error (see the call site). A plain `return` is the arrow's
+  /// own return value and stays legal.
+  pub(super) fn check_fn_return_clause_exits(&mut self, clause_body: ExprId) {
+    let mut found: BTreeSet<&'static str> = BTreeSet::new();
+    self.scan_fn_clause_exits(clause_body, 0, 0, &mut found);
+    found.remove("return");
+    for kind in found {
+      let what = match kind {
+        "propagate" => "`?` tries to return a failure from the enclosing function".to_owned(),
+        other => format!("`{other}` tries to leave the loop enclosing the `handle`"),
+      };
+      self.issues.push(TypeIssue::new(
+        EFFECT_MISMATCH_CODE,
+        format!(
+          "{what} from the `return` clause of a handle with no `ctl` operation, but the clause runs as an ordinary function when the handled expression completes; help: make an operation of the handle a `ctl` operation so its clauses run as code of the enclosing function"
+        ),
+        IssueAt::Expr(clause_body),
+      ));
+    }
+  }
+
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind, like the other analysis walks"
+  )]
+  fn scan_fn_clause_exits(
+    &self,
+    id: ExprId,
+    loop_depth: usize,
+    depth: usize,
+    found: &mut BTreeSet<&'static str>,
+  ) {
+    if depth > 512 {
+      return;
+    }
+    let Some(expr) = self.body.exprs.get(id.index()).cloned() else {
+      return;
+    };
+    match expr {
+      Expr::Closure { .. }
+      | Expr::Name(_)
+      | Expr::Path(_)
+      | Expr::StringLiteral(_)
+      | Expr::NumberLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::Unsupported { .. } => {},
+      Expr::Return(value) => {
+        found.insert("return");
+        if let Some(value) = value {
+          self.scan_fn_clause_exits(value, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::Propagate(arg) => {
+        found.insert("propagate");
+        self.scan_fn_clause_exits(arg, loop_depth, depth + 1, found);
+      },
+      Expr::Break =>
+        if loop_depth == 0 {
+          found.insert("break");
+        },
+      Expr::Continue =>
+        if loop_depth == 0 {
+          found.insert("continue");
+        },
+      Expr::Block { statements, tail } => {
+        for stmt in &statements {
+          self.scan_fn_clause_stmt(stmt, loop_depth, depth + 1, found);
+        }
+        if let Some(tail) = tail {
+          self.scan_fn_clause_exits(tail, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::If {
+        condition,
+        then_branch,
+        else_branch,
+      } => {
+        match condition {
+          super::IfCondition::Expr(c) => {
+            self.scan_fn_clause_exits(c, loop_depth, depth + 1, found);
+          },
+          super::IfCondition::Let { value, .. } => {
+            self.scan_fn_clause_exits(value, loop_depth, depth + 1, found);
+          },
+        }
+        self.scan_fn_clause_exits(then_branch, loop_depth, depth + 1, found);
+        if let Some(else_branch) = else_branch {
+          self.scan_fn_clause_exits(else_branch, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::Match { subject, arms } => {
+        self.scan_fn_clause_exits(subject, loop_depth, depth + 1, found);
+        for arm in &arms {
+          if let Some(guard) = arm.guard {
+            self.scan_fn_clause_exits(guard, loop_depth, depth + 1, found);
+          }
+          self.scan_fn_clause_exits(arm.body, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::Handle { expr, clauses } => {
+        self.scan_fn_clause_exits(expr, loop_depth, depth + 1, found);
+        for clause in &clauses {
+          let inner = match clause {
+            HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+          };
+          self.scan_fn_clause_exits(inner, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::Unsafe(inner) => self.scan_fn_clause_exits(inner, loop_depth, depth + 1, found),
+      Expr::Binary { left, right, .. } | Expr::Pipe { left, right } => {
+        self.scan_fn_clause_exits(left, loop_depth, depth + 1, found);
+        self.scan_fn_clause_exits(right, loop_depth, depth + 1, found);
+      },
+      Expr::Unary { arg, .. } | Expr::Try(arg) | Expr::Await(arg) | Expr::Spread(arg) => {
+        self.scan_fn_clause_exits(arg, loop_depth, depth + 1, found);
+      },
+      Expr::Array(elements) | Expr::Tuple(elements) =>
+        for e in &elements {
+          self.scan_fn_clause_exits(*e, loop_depth, depth + 1, found);
+        },
+      Expr::Record { fields } =>
+        for f in &fields {
+          self.scan_fn_clause_exits(f.value(), loop_depth, depth + 1, found);
+        },
+      Expr::Call { callee, args, .. } => {
+        self.scan_fn_clause_exits(callee, loop_depth, depth + 1, found);
+        for arg in args {
+          match arg {
+            CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } => {
+              self.scan_fn_clause_exits(value, loop_depth, depth + 1, found);
+            },
+          }
+        }
+      },
+      Expr::New { callee, args } => {
+        self.scan_fn_clause_exits(callee, loop_depth, depth + 1, found);
+        for arg in &args {
+          self.scan_fn_clause_exits(*arg, loop_depth, depth + 1, found);
+        }
+      },
+      Expr::Index { object, index } => {
+        self.scan_fn_clause_exits(object, loop_depth, depth + 1, found);
+        self.scan_fn_clause_exits(index, loop_depth, depth + 1, found);
+      },
+      Expr::Member { object, .. } => {
+        self.scan_fn_clause_exits(object, loop_depth, depth + 1, found);
+      },
+      Expr::Template { exprs, .. } =>
+        for e in &exprs {
+          self.scan_fn_clause_exits(*e, loop_depth, depth + 1, found);
+        },
+      Expr::Range { start, end, .. } => {
+        self.scan_fn_clause_exits(start, loop_depth, depth + 1, found);
+        self.scan_fn_clause_exits(end, loop_depth, depth + 1, found);
+      },
+      Expr::Jsx {
+        tag,
+        attributes,
+        children,
+      } => {
+        if let togi_hir::JsxTag::Component(component) = tag {
+          self.scan_fn_clause_exits(component, loop_depth, depth + 1, found);
+        }
+        for a in &attributes {
+          self.scan_fn_clause_exits(a.value(), loop_depth, depth + 1, found);
+        }
+        for c in &children {
+          self.scan_fn_clause_exits(*c, loop_depth, depth + 1, found);
+        }
+      },
+    }
+  }
+
+  fn scan_fn_clause_stmt(
+    &self,
+    stmt: &togi_hir::Statement,
+    loop_depth: usize,
+    depth: usize,
+    found: &mut BTreeSet<&'static str>,
+  ) {
+    match stmt {
+      togi_hir::Statement::Let {
+        init, else_block, ..
+      } => {
+        self.scan_fn_clause_exits(*init, loop_depth, depth + 1, found);
+        if let Some(id) = else_block {
+          self.scan_fn_clause_exits(*id, loop_depth, depth + 1, found);
+        }
+      },
+      togi_hir::Statement::Assign { target, value, .. } => {
+        self.scan_fn_clause_exits(*target, loop_depth, depth + 1, found);
+        self.scan_fn_clause_exits(*value, loop_depth, depth + 1, found);
+      },
+      togi_hir::Statement::Expr(expr) => {
+        self.scan_fn_clause_exits(*expr, loop_depth, depth + 1, found);
+      },
+      togi_hir::Statement::Return(value) => {
+        found.insert("return");
+        if let Some(value) = value {
+          self.scan_fn_clause_exits(*value, loop_depth, depth + 1, found);
+        }
+      },
+      togi_hir::Statement::Break =>
+        if loop_depth == 0 {
+          found.insert("break");
+        },
+      togi_hir::Statement::Continue =>
+        if loop_depth == 0 {
+          found.insert("continue");
+        },
+      togi_hir::Statement::For { iterable, body, .. } => {
+        match iterable {
+          super::ForIterable::Expr(id) => {
+            self.scan_fn_clause_exits(*id, loop_depth, depth + 1, found);
+          },
+          super::ForIterable::Range { start, end, .. } => {
+            self.scan_fn_clause_exits(*start, loop_depth, depth + 1, found);
+            self.scan_fn_clause_exits(*end, loop_depth, depth + 1, found);
+          },
+        }
+        self.scan_fn_clause_exits(*body, loop_depth + 1, depth + 1, found);
+      },
+      togi_hir::Statement::While { condition, body } => {
+        match condition {
+          super::IfCondition::Expr(id) => {
+            self.scan_fn_clause_exits(*id, loop_depth, depth + 1, found);
+          },
+          super::IfCondition::Let { value, .. } => {
+            self.scan_fn_clause_exits(*value, loop_depth, depth + 1, found);
+          },
+        }
+        self.scan_fn_clause_exits(*body, loop_depth + 1, depth + 1, found);
+      },
+      togi_hir::Statement::LocalFn { .. } | togi_hir::Statement::Unsupported { .. } => {},
+    }
   }
 
   /// ADR-0016 clause check for an `fn` operation clause, run once the

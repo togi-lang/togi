@@ -1208,6 +1208,9 @@ impl<'a> Emitter<'a> {
     let saved_gen = self.in_gen;
     let saved_variant = self.variant;
     let saved_async_gen = self.in_async_gen;
+    let saved_exit = self.push_real_exit_region();
+    let saved_gen_resume = self.gen_resume.take();
+    let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
     self.in_gen = is_gen;
     self.in_async_gen = mode == togi_types::ConcreteMode::AsyncGen;
     self.variant = mode;
@@ -1245,6 +1248,9 @@ impl<'a> Emitter<'a> {
     self.ensures = saved_ensures;
     self.refinement_returns = saved_refinements;
     self.contract_fn_name = saved_fn_name;
+    self.gen_resume = saved_gen_resume;
+    self.tail_resume_calls = saved_tail_resume;
+    self.restore_exit_region(saved_exit);
     self.pop_scope();
     let statements = if tco_ctx.is_some() {
       vec![self.wrap_tco_loop(span, statements)]

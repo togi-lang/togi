@@ -4,6 +4,7 @@ use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, CallArg, ExprId, ResolvedExpr};
 pub mod ctl;
 pub mod ctl_drive;
+pub mod exit;
 pub mod handle;
 
 use crate::emitter::{Emitter, row_needs_evidence};
@@ -171,6 +172,26 @@ impl<'a> Emitter<'a> {
     callee: ExprId,
     call: Expression<'a>,
   ) -> Expression<'a> {
+    if self.tail_resume_calls.contains(&call_id.0) {
+      // A tail `resume(…)` in a `ctl` clause: return the branded
+      // marker instead of recursing; the driver loop feeds the
+      // value into the handled generator itself (ADR-0016).
+      let value = match call {
+        Expression::CallExpression(mut call_expr) => {
+          let arguments =
+            std::mem::replace(&mut call_expr.arguments, ArenaVec::new_in(&self.builder));
+          arguments
+            .into_iter()
+            .next()
+            .map_or_else(|| self.undefined_expr(span), Argument::into_expression)
+        },
+        _ => unreachable!("a tail resume call lowers as a call expression"),
+      };
+      return self.ctl_resume_marker_object(span, value);
+    }
+    if self.is_gen_resume_call(&call) {
+      return self.yield_expr(span, true, call);
+    }
     if self.is_async_resume_call(&call) {
       return Expression::new_await_expression(span, call, &self.builder);
     }
@@ -507,6 +528,28 @@ impl<'a> Emitter<'a> {
   /// scope rebinds `resume`), and no scope past the clause's own
   /// rebinds it either. Nested functions clear `async_resume`, so a
   /// captured `resume` called inside one is not awaited.
+  /// Like [`Self::is_async_resume_call`], for the generator
+  /// `resume` of a `ctl` clause driven by a generator helper:
+  /// own-level calls lower as `yield* resume(…)`.
+  fn is_gen_resume_call(&self, call: &Expression<'a>) -> bool {
+    let Some((js, depth)) = &self.gen_resume else {
+      return false;
+    };
+    if self.scopes.len() < *depth || self.lookup("resume") != *js {
+      return false;
+    }
+    if self
+      .scopes
+      .iter()
+      .skip(*depth)
+      .any(|scope| scope.map.contains_key("resume"))
+    {
+      return false;
+    }
+    matches!(call, Expression::CallExpression(call_expr)
+      if matches!(&call_expr.callee, Expression::Identifier(reference) if reference.name.as_str() == js.as_str()))
+  }
+
   fn is_async_resume_call(&self, call: &Expression<'a>) -> bool {
     let Some((js, depth)) = &self.async_resume else {
       return false;

@@ -14,7 +14,7 @@ use oxc_ast::ast::{
   VariableDeclarationKind,
 };
 use oxc_span::{SPAN, Span};
-use togi_hir::{Body, BodySourceMap, ExprId};
+use togi_hir::{Body, BodySourceMap, ExprId, NeverKind};
 
 use crate::emitter::Emitter;
 
@@ -72,28 +72,42 @@ impl<'a> Emitter<'a> {
     )
   }
 
-  /// `$onReturn ? $onReturn(value) : value` (awaited when async):
-  /// applies the optional `return` clause (the helper's `$onReturn`
-  /// parameter, `null` when the handle has no `return` clause).
-  pub fn ctl_apply_return(
-    &self,
+  /// Applies the optional `return` clause to `value` in a plain
+  /// (non-generator) helper, driving its generator by hand like an
+  /// operation clause: `$onReturn ? <manual drive of
+  /// $onReturn(value)> : value`, the outcome landing in `out_var`
+  /// (the helper's `$onReturn` parameter is `null` when the handle
+  /// has no `return` clause). A branded exit the clause returns
+  /// becomes `out_var` unchanged, for the handle site to resolve.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "the trampoline temporaries bundled like the other lowering helpers"
+  )]
+  pub fn ctl_apply_return_manual(
+    &mut self,
     span: Span,
     ret_var: &str,
-    value: impl Fn() -> Expression<'a>,
+    value_var: &str,
+    out_var: &str,
+    evidence: &str,
+    handled_var: &str,
     is_async: bool,
-  ) -> Expression<'a> {
-    let applied = self.ctl_maybe_await(
-      span,
-      self.call_expr(span, self.ident_expr(span, ret_var), vec![value()]),
-      is_async,
-    );
-    Expression::new_conditional_expression(
+  ) -> Vec<Statement<'a>> {
+    let call = self.call_expr(span, self.ident_expr(span, ret_var), vec![
+      self.ident_expr(span, value_var),
+    ]);
+    let manual = self.ctl_manual_clause_drive(span, call, out_var, evidence, handled_var, is_async);
+    vec![Statement::new_if_statement(
       span,
       self.ident_expr(span, ret_var),
-      applied,
-      value(),
+      self.block_statement(span, manual),
+      Some(self.else_statement(span, vec![self.assign_to(
+        span,
+        out_var,
+        self.ident_expr(span, value_var),
+      )])),
       &self.builder,
-    )
+    )]
   }
 
   fn ctl_bool(&self, span: Span, value: bool) -> Expression<'a> {
@@ -115,7 +129,7 @@ impl<'a> Emitter<'a> {
   }
 
   /// `base[Symbol.for(key)]` as a computed member expression.
-  fn ctl_branded_member(&self, span: Span, base: Expression<'a>, key: &str) -> Expression<'a> {
+  pub fn ctl_branded_member(&self, span: Span, base: Expression<'a>, key: &str) -> Expression<'a> {
     Expression::new_computed_member_expression(
       span,
       base,
@@ -128,7 +142,7 @@ impl<'a> Emitter<'a> {
   /// `{ [Symbol.for(key)]: value }`: a `ctl` protocol object
   /// branded so user objects with colliding string keys can never
   /// be mistaken for it.
-  fn ctl_branded_object(&self, span: Span, key: &str, value: Expression<'a>) -> Expression<'a> {
+  pub fn ctl_branded_object(&self, span: Span, key: &str, value: Expression<'a>) -> Expression<'a> {
     let mut properties = ArenaVec::new_in(&self.builder);
     let property_key = PropertyKey::from(self.ctl_symbol_for(span, key));
     properties.push(ObjectPropertyKind::ObjectProperty(
@@ -181,18 +195,31 @@ impl<'a> Emitter<'a> {
     self.ctl_branded_member(span, value, "togi.ctl.asyncGen")
   }
 
-  /// `(x) => x`: the identity `onReturn` for driving an inner
-  /// async generator — the outer handle's `return` clause applies
-  /// only to the outer generator's own result.
+  /// `function* (x) { return x }`: the identity generator
+  /// `onReturn` for driving an inner async generator — the outer
+  /// handle's `return` clause applies only to the outer
+  /// generator's own result. A generator so every helper flavour
+  /// drives `$onReturn` uniformly (manual drive in the plain
+  /// helpers, `yield*` in the generator helpers).
   fn ctl_identity_arrow(&mut self, span: Span) -> Expression<'a> {
     let param = self.fresh_temp();
-    Expression::new_arrow_function_expression(
+    let body = vec![Statement::new_return_statement(
       span,
+      Some(self.ident_expr(span, &param)),
+      &self.builder,
+    )];
+    Expression::new_function_expression(
+      span,
+      oxc_ast::ast::FunctionType::FunctionExpression,
+      None,
+      true,
       false,
+      false,
+      None,
       None,
       self.formal_params(std::slice::from_ref(&param), &[], span),
       None,
-      ArrowFunctionBody::from(self.ident_expr(span, &param)),
+      Some(self.function_body_boxed(span, body)),
       &self.builder,
     )
   }
@@ -310,6 +337,9 @@ impl<'a> Emitter<'a> {
     wrapper_body.push(self.declare_temp(span, &wrapper_temp));
     let saved_evidence = self.evidence.clone();
     let saved_async_resume = self.async_resume.take();
+    let saved_gen_resume = self.gen_resume.take();
+    let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    let saved_exit = self.push_synthetic_exit_region();
     let saved_gen = self.in_gen;
     self.evidence = Some(evidence.to_owned());
     self.in_gen = true;
@@ -320,6 +350,9 @@ impl<'a> Emitter<'a> {
     self.assign_expr_to(expr, &wrapper_temp, body, map, &mut wrapper_body);
     self.pop_scope();
     self.async_resume = saved_async_resume;
+    self.gen_resume = saved_gen_resume;
+    self.tail_resume_calls = saved_tail_resume;
+    self.exit_region = saved_exit;
     self.in_gen = saved_gen;
     self.evidence = saved_evidence;
     wrapper_body.push(Statement::new_return_statement(
@@ -343,12 +376,157 @@ impl<'a> Emitter<'a> {
     )
   }
 
+  /// A `catch` clause converting a branded exit thrown through
+  /// a handler into `assign_var`, optionally converting a
+  /// branded forward into the unhandled-effect error (the plain
+  /// helpers, which have no enclosing generator to forward to);
+  /// anything else is rethrown.
+  pub fn ctl_exit_catch(
+    &mut self,
+    span: Span,
+    assign_var: &str,
+    plain_unhandled: bool,
+  ) -> oxc_allocator::ArenaBox<'a, oxc_ast::ast::CatchClause<'a>> {
+    let error_var = self.fresh_temp();
+    let bad_var = self.fresh_temp();
+    let mut else_body: Vec<Statement<'a>> = Vec::new();
+    if plain_unhandled {
+      else_body.push(Statement::new_if_statement(
+        span,
+        Expression::new_logical_expression(
+          span,
+          self.ident_expr(span, &error_var),
+          LogicalOperator::And,
+          self.ctl_forward_value(span, self.ident_expr(span, &error_var)),
+          &self.builder,
+        ),
+        self.block_statement(span, vec![
+          self.variable_statement(
+            span,
+            VariableDeclarationKind::Const,
+            &bad_var,
+            Some(self.ctl_forward_value(span, self.ident_expr(span, &error_var))),
+          ),
+          self.ctl_unhandled_throw(span, &bad_var),
+        ]),
+        None,
+        &self.builder,
+      ));
+    }
+    else_body.push(Statement::new_throw_statement(
+      span,
+      self.ident_expr(span, &error_var),
+      &self.builder,
+    ));
+    let catch_body: Vec<Statement<'a>> = vec![Statement::new_if_statement(
+      span,
+      self.ctl_exit_check(span, &error_var),
+      self.block_statement(span, vec![self.assign_to(
+        span,
+        assign_var,
+        self.ident_expr(span, &error_var),
+      )]),
+      Some(self.else_statement(span, else_body)),
+      &self.builder,
+    )];
+    let catch_param = oxc_ast::ast::CatchParameter::new(
+      span,
+      BindingPattern::new_binding_identifier(span, self.ident(&error_var), &self.builder),
+      None,
+      &self.builder,
+    );
+    oxc_ast::ast::CatchClause::boxed(
+      span,
+      Some(catch_param),
+      self.block_boxed(span, catch_body),
+      &self.builder,
+    )
+  }
+
+  /// Drives a handler clause generator by hand (the plain
+  /// helpers, which cannot `yield*`): steps it to completion,
+  /// driving any async-generator marker it yields with this
+  /// handle's handlers, and throws the unhandled-effect error
+  /// for any request it yields (a plain helper has no enclosing
+  /// generator to delegate to). The clause call is
+  /// `handler_call`; its final value lands in `out_var`.
+  pub fn ctl_manual_clause_drive(
+    &mut self,
+    span: Span,
+    handler_call: Expression<'a>,
+    out_var: &str,
+    evidence: &str,
+    handled_var: &str,
+    is_async: bool,
+  ) -> Vec<Statement<'a>> {
+    let clause_gen = self.fresh_temp();
+    let clause_step = self.fresh_temp();
+    let clause_req = self.fresh_temp();
+    let mut body: Vec<Statement<'a>> = vec![
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Const,
+        &clause_gen,
+        Some(handler_call),
+      ),
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Let,
+        &clause_step,
+        Some(self.ctl_next_call(span, &clause_gen, None, is_async)),
+      ),
+    ];
+    let mut loop_body: Vec<Statement<'a>> = Vec::new();
+    if is_async {
+      let marker_branch = self.ctl_marker_branch(
+        span,
+        &clause_gen,
+        &clause_step,
+        evidence,
+        handled_var,
+        true,
+        false,
+        false,
+      );
+      loop_body.push(Statement::new_if_statement(
+        span,
+        self.ctl_async_gen_check(span, &clause_step),
+        self.block_statement(span, marker_branch),
+        None,
+        &self.builder,
+      ));
+    }
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &clause_req,
+      Some(self.member_expr(span, self.ident_expr(span, &clause_step), "value")),
+    ));
+    loop_body.push(self.ctl_unhandled_throw(span, &clause_req));
+    body.push(Statement::new_while_statement(
+      span,
+      self.ctl_not(
+        span,
+        self.member_expr(span, self.ident_expr(span, &clause_step), "done"),
+      ),
+      self.block_statement(span, loop_body),
+      &self.builder,
+    ));
+    body.push(self.assign_to(
+      span,
+      out_var,
+      self.member_expr(span, self.ident_expr(span, &clause_step), "value"),
+    ));
+    body
+  }
+
   /// One `$drive` iteration: dispatch the yielded request to its
   /// handler and return the handler's result (or throw the branded
   /// `{ [Symbol.for('togi.ctl.forward')]: req }` for an unhandled
   /// effect).
   #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the trampoline temporaries bundled like the other lowering helpers"
   )]
   fn ctl_drive_loop(
@@ -430,40 +608,72 @@ impl<'a> Emitter<'a> {
       drive_live,
       Some(self.ctl_bool(span, true)),
     ));
+    let resume_arrow = self.ctl_resume_arrow(
+      span,
+      drive_var,
+      drive_used,
+      drive_live,
+      drive_resume_param,
+      is_async,
+    );
     drive_loop.push(self.variable_statement(
       span,
       VariableDeclarationKind::Const,
       drive_resume,
-      Some(self.ctl_resume_arrow(
-        span,
-        drive_var,
-        drive_used,
-        drive_live,
-        drive_resume_param,
-        is_async,
-      )),
+      Some(resume_arrow),
     ));
-    // The handler runs inside `try`/`finally` so a throwing or
-    // rejecting handler still ends the one-shot `resume`'s
-    // liveness before the exception propagates.
+    // The handler (a generator clause) runs inside
+    // `try`/`catch`/`finally`: a branded exit thrown through it
+    // becomes the completion value, a forward becomes the
+    // unhandled-effect error, and liveness ends on every exit.
     drive_loop.push(self.declare_temp(span, drive_out));
+    let manual = self.ctl_manual_clause_drive(
+      span,
+      self.ctl_handler_call(span, drive_handler, drive_req, drive_resume),
+      drive_out,
+      evidence,
+      handled_var,
+      is_async,
+    );
     drive_loop.push(Statement::new_try_statement(
       span,
-      self.block_boxed(span, vec![self.assign_to(
-        span,
-        drive_out,
-        self.ctl_maybe_await(
-          span,
-          self.ctl_handler_call(span, drive_handler, drive_req, drive_resume),
-          is_async,
-        ),
-      )]),
-      None,
+      self.block_boxed(span, manual),
+      Some(self.ctl_exit_catch(span, drive_out, true)),
       Some(self.block_boxed(span, vec![self.assign_to(
         span,
         drive_live,
         self.ctl_bool(span, false),
       )])),
+      &self.builder,
+    ));
+    drive_loop.push(Statement::new_if_statement(
+      span,
+      self.ctl_exit_check(span, drive_out),
+      self.block_statement(span, vec![Statement::new_return_statement(
+        span,
+        Some(self.ident_expr(span, drive_out)),
+        &self.builder,
+      )]),
+      None,
+      &self.builder,
+    ));
+    drive_loop.push(Statement::new_if_statement(
+      span,
+      self.ctl_resume_marker_check(span, drive_out),
+      self.block_statement(span, vec![
+        self.assign_to(
+          span,
+          drive_step,
+          self.ctl_next_call(
+            span,
+            gen_var,
+            Some(self.ctl_resume_marker_value(span, drive_out)),
+            is_async,
+          ),
+        ),
+        Statement::new_continue_statement(SPAN, None, &self.builder),
+      ]),
+      None,
       &self.builder,
     ));
     drive_loop.push(Statement::new_return_statement(
@@ -520,7 +730,10 @@ impl<'a> Emitter<'a> {
       outer_gen,
     );
     let step_name = drive_step.clone();
-    let drive_body: Vec<Statement<'a>> = vec![
+    let drive_done = self.fresh_temp();
+    let done_name = drive_done.clone();
+    let drive_ret_out = self.fresh_temp();
+    let mut drive_body: Vec<Statement<'a>> = vec![
       self.variable_statement(
         span,
         VariableDeclarationKind::Let,
@@ -541,17 +754,39 @@ impl<'a> Emitter<'a> {
         self.block_statement(span, drive_loop),
         &self.builder,
       ),
-      Statement::new_return_statement(
+      self.variable_statement(
         span,
-        Some(self.ctl_apply_return(
+        VariableDeclarationKind::Const,
+        &drive_done,
+        Some(self.member_expr(span, self.ident_expr(span, &step_name), "value")),
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &done_name),
+        self.block_statement(span, vec![Statement::new_return_statement(
           span,
-          ret_var,
-          || self.member_expr(span, self.ident_expr(span, &step_name), "value"),
-          is_async,
-        )),
+          Some(self.ident_expr(span, &done_name)),
+          &self.builder,
+        )]),
+        None,
         &self.builder,
       ),
     ];
+    drive_body.push(self.declare_temp(span, &drive_ret_out));
+    drive_body.extend(self.ctl_apply_return_manual(
+      span,
+      ret_var,
+      &done_name,
+      &drive_ret_out,
+      evidence,
+      handled_var,
+      is_async,
+    ));
+    drive_body.push(Statement::new_return_statement(
+      span,
+      Some(self.ident_expr(span, &drive_ret_out)),
+      &self.builder,
+    ));
     Expression::new_arrow_function_expression(
       span,
       is_async,
@@ -563,165 +798,49 @@ impl<'a> Emitter<'a> {
     )
   }
 
-  /// The trampoline retry loop's `catch` clause: a forwarded
-  /// request is yielded back to the enclosing generator and fed
-  /// into `$drive` on retry; anything else is rethrown (or, with
-  /// no enclosing generator, reported as unhandled).
-  fn ctl_catch_clause(
-    &mut self,
-    span: Span,
-    outer_gen: bool,
-    feed_var: &str,
-    has_feed_var: &str,
-  ) -> oxc_allocator::ArenaBox<'a, oxc_ast::ast::CatchClause<'a>> {
-    let error_var = self.fresh_temp();
-    let bad_var = self.fresh_temp();
-    // The forward gate reads the branded symbol key only, so a
-    // user-thrown plain `{ forward: … }` object propagates untouched
-    // instead of being mistaken for an unhandled request.
-    let catch_forward: Vec<Statement<'a>> = if outer_gen {
-      vec![
-        self.assign_to(
-          span,
-          feed_var,
-          self.yield_expr(
-            span,
-            false,
-            self.ctl_forward_value(span, self.ident_expr(span, &error_var)),
-          ),
-        ),
-        self.assign_to(span, has_feed_var, self.ctl_bool(span, true)),
-      ]
-    } else {
-      vec![
-        self.variable_statement(
-          span,
-          VariableDeclarationKind::Const,
-          &bad_var,
-          Some(self.ctl_forward_value(span, self.ident_expr(span, &error_var))),
-        ),
-        self.ctl_unhandled_throw(span, &bad_var),
-      ]
-    };
-    let catch_body: Vec<Statement<'a>> = vec![Statement::new_if_statement(
-      span,
-      Expression::new_logical_expression(
-        span,
-        self.ident_expr(span, &error_var),
-        LogicalOperator::And,
-        self.ctl_forward_value(span, self.ident_expr(span, &error_var)),
-        &self.builder,
-      ),
-      self.block_statement(span, catch_forward),
-      Some(
-        self.else_statement(span, vec![Statement::new_throw_statement(
-          span,
-          self.ident_expr(span, &error_var),
-          &self.builder,
-        )]),
-      ),
-      &self.builder,
-    )];
-    let catch_param = oxc_ast::ast::CatchParameter::new(
-      span,
-      BindingPattern::new_binding_identifier(span, self.ident(&error_var), &self.builder),
-      None,
-      &self.builder,
-    );
-    oxc_ast::ast::CatchClause::boxed(
-      span,
-      Some(catch_param),
-      self.block_boxed(span, catch_body),
-      &self.builder,
-    )
-  }
-
-  /// The handled-request branch: look up the handler, call it with
-  /// a one-shot `resume`, and retry after a forwarded request is
-  /// fed back through `$drive`.
+  /// The handled-request branch of the plain helpers' inline
+  /// loop: look up the handler, drive its clause generator by
+  /// hand with a one-shot `resume`, then act on the outcome — a
+  /// branded exit becomes the result, a tail-resume marker feeds
+  /// the handled generator and continues the loop, anything else
+  /// is the result.
   #[allow(
     clippy::too_many_arguments,
     reason = "the trampoline variables bundled like the other lowering helpers"
   )]
   fn ctl_handled_branch(
-    &self,
+    &mut self,
     span: Span,
     result_var: &str,
     drive_var: &str,
+    gen_var: &str,
+    step_var: &str,
     evidence: &str,
+    handled_var: &str,
     step_req: &str,
-    handler_var: &str,
+    op_var: &str,
     used_var: &str,
     live_var: &str,
     resume_var: &str,
     resume_param: &str,
-    settled_var: &str,
-    feed_var: &str,
-    has_feed_var: &str,
-    catch_clause: oxc_allocator::ArenaBox<'a, oxc_ast::ast::CatchClause<'a>>,
     is_async: bool,
   ) -> Vec<Statement<'a>> {
-    let invoke = Expression::new_conditional_expression(
+    let out_var = self.fresh_temp();
+    let manual = self.ctl_manual_clause_drive(
       span,
-      self.ident_expr(span, has_feed_var),
-      self.ctl_maybe_await(
-        span,
-        self.call_expr(span, self.ident_expr(span, drive_var), vec![
-          self.ident_expr(span, feed_var),
-        ]),
-        is_async,
-      ),
-      self.ctl_maybe_await(
-        span,
-        self.ctl_handler_call(span, handler_var, step_req, resume_var),
-        is_async,
-      ),
-      &self.builder,
+      self.ctl_handler_call(span, op_var, step_req, resume_var),
+      &out_var,
+      evidence,
+      handled_var,
+      is_async,
     );
-    let try_block: Vec<Statement<'a>> = vec![
-      self.assign_to(span, result_var, invoke),
-      self.assign_to(span, settled_var, self.ctl_bool(span, true)),
-    ];
-    let retry_loop: Vec<Statement<'a>> = vec![
-      self.variable_statement(
-        span,
-        VariableDeclarationKind::Let,
-        settled_var,
-        Some(self.ctl_bool(span, false)),
-      ),
-      self.declare_temp(span, feed_var),
-      self.variable_statement(
-        span,
-        VariableDeclarationKind::Let,
-        has_feed_var,
-        Some(self.ctl_bool(span, false)),
-      ),
-      // The `finally` ends the one-shot `resume`'s liveness on
-      // every exit — return, forward retry, or a handler throw
-      // the `catch` rethrows — so a captured `resume` is dead the
-      // moment its handler leaves, however it leaves.
-      Statement::new_while_statement(
-        span,
-        self.ctl_not(span, self.ident_expr(span, settled_var)),
-        self.block_statement(span, vec![Statement::new_try_statement(
-          span,
-          self.block_boxed(span, try_block),
-          Some(catch_clause),
-          Some(self.block_boxed(span, vec![self.assign_to(
-            span,
-            live_var,
-            self.ctl_bool(span, false),
-          )])),
-          &self.builder,
-        )]),
-        &self.builder,
-      ),
-    ];
+    let resume_arrow =
+      self.ctl_resume_arrow(span, drive_var, used_var, live_var, resume_param, is_async);
     vec![
       self.variable_statement(
         span,
         VariableDeclarationKind::Const,
-        handler_var,
+        op_var,
         Some(self.ctl_handler_lookup(span, evidence, step_req)),
       ),
       self.variable_statement(
@@ -740,13 +859,52 @@ impl<'a> Emitter<'a> {
         span,
         VariableDeclarationKind::Const,
         resume_var,
-        Some(self.ctl_resume_arrow(span, drive_var, used_var, live_var, resume_param, is_async)),
+        Some(resume_arrow),
       ),
+      self.declare_temp(span, &out_var),
+      Statement::new_try_statement(
+        span,
+        self.block_boxed(span, manual),
+        Some(self.ctl_exit_catch(span, &out_var, true)),
+        Some(self.block_boxed(span, vec![self.assign_to(
+          span,
+          live_var,
+          self.ctl_bool(span, false),
+        )])),
+        &self.builder,
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &out_var),
+        self.block_statement(span, vec![
+          self.assign_to(span, result_var, self.ident_expr(span, &out_var)),
+          Statement::new_break_statement(SPAN, None, &self.builder),
+        ]),
+        None,
+        &self.builder,
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_resume_marker_check(span, &out_var),
+        self.block_statement(span, vec![
+          self.assign_to(
+            span,
+            step_var,
+            self.ctl_next_call(
+              span,
+              gen_var,
+              Some(self.ctl_resume_marker_value(span, &out_var)),
+              is_async,
+            ),
+          ),
+          Statement::new_continue_statement(SPAN, None, &self.builder),
+        ]),
+        None,
+        &self.builder,
+      ),
+      self.assign_to(span, result_var, self.ident_expr(span, &out_var)),
+      Statement::new_break_statement(SPAN, None, &self.builder),
     ]
-    .into_iter()
-    .chain(retry_loop)
-    .chain([Statement::new_break_statement(SPAN, None, &self.builder)])
-    .collect()
   }
 
   /// The `while (true)` inline loop driving the generator from the
@@ -783,9 +941,7 @@ impl<'a> Emitter<'a> {
     let resume_var = self.fresh_temp();
     let resume_param = self.fresh_temp();
     let fwd_var = self.fresh_temp();
-    let settled_var = self.fresh_temp();
-    let feed_var = self.fresh_temp();
-    let has_feed_var = self.fresh_temp();
+    let done_var = self.fresh_temp();
     let forward: Vec<Statement<'a>> = if outer_gen {
       vec![
         self.variable_statement(
@@ -808,22 +964,20 @@ impl<'a> Emitter<'a> {
     } else {
       vec![self.ctl_unhandled_throw(span, &step_req)]
     };
-    let catch_clause = self.ctl_catch_clause(span, outer_gen, &feed_var, &has_feed_var);
     let handled_branch = self.ctl_handled_branch(
       span,
       result_var,
       drive_var,
+      gen_var,
+      step_var,
       evidence,
+      handled_var,
       &step_req,
       &op_var,
       &used_var,
       &live_var,
       &resume_var,
       &resume_param,
-      &settled_var,
-      &feed_var,
-      &has_feed_var,
-      catch_clause,
       is_async,
     );
     // A marker step (an async generator handed up by the sync
@@ -844,26 +998,39 @@ impl<'a> Emitter<'a> {
     } else {
       Vec::new()
     };
+    let mut done_stmts: Vec<Statement<'a>> = vec![
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Const,
+        &done_var,
+        Some(self.member_expr(span, self.ident_expr(span, step_var), "value")),
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &done_var),
+        self.block_statement(span, vec![
+          self.assign_to(span, result_var, self.ident_expr(span, &done_var)),
+          Statement::new_break_statement(SPAN, None, &self.builder),
+        ]),
+        None,
+        &self.builder,
+      ),
+    ];
+    done_stmts.extend(self.ctl_apply_return_manual(
+      span,
+      ret_var,
+      &done_var,
+      result_var,
+      evidence,
+      handled_var,
+      is_async,
+    ));
+    done_stmts.push(Statement::new_break_statement(SPAN, None, &self.builder));
     let mut inline_loop: Vec<Statement<'a>> = vec![
       Statement::new_if_statement(
         span,
         self.member_expr(span, self.ident_expr(span, step_var), "done"),
-        self.block_statement(span, vec![
-          {
-            let step_name = step_var.to_owned();
-            self.assign_to(
-              span,
-              result_var,
-              self.ctl_apply_return(
-                span,
-                ret_var,
-                || self.member_expr(span, self.ident_expr(span, &step_name), "value"),
-                is_async,
-              ),
-            )
-          },
-          Statement::new_break_statement(SPAN, None, &self.builder),
-        ]),
+        self.block_statement(span, done_stmts),
         None,
         &self.builder,
       ),
@@ -901,6 +1068,348 @@ impl<'a> Emitter<'a> {
     )
   }
 
+  /// The generator trampoline's `$drive` function: like the
+  /// plain `$drive` arrow, but a generator (or async generator)
+  /// so handler clauses delegate with `yield*` and unhandled
+  /// requests yield straight to the enclosing generator. Its
+  /// `resume` is likewise a generator function, which clauses
+  /// drive with `yield* resume(…)`; a branded exit coming back
+  /// from the continuation is thrown through the clause and
+  /// converted back to the completion value here.
+  #[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the trampoline temporaries bundled like the other lowering helpers"
+  )]
+  pub fn ctl_drive_gen_arrow(
+    &mut self,
+    span: Span,
+    gen_var: &str,
+    drive_var: &str,
+    ret_var: &str,
+    evidence: &str,
+    handled_var: &str,
+    is_async: bool,
+  ) -> Expression<'a> {
+    let step_var = self.fresh_temp();
+    let request_var = self.fresh_temp();
+    let op_var = self.fresh_temp();
+    let used_var = self.fresh_temp();
+    let live_var = self.fresh_temp();
+    let param_var = self.fresh_temp();
+    let resume_var = self.fresh_temp();
+    let resume_param = self.fresh_temp();
+    let resume_result = self.fresh_temp();
+    let out_var = self.fresh_temp();
+    let feed_var = self.fresh_temp();
+    let done_var = self.fresh_temp();
+    // The generator `resume` handed to clauses.
+    let resume_body: Vec<Statement<'a>> = vec![
+      Statement::new_if_statement(
+        span,
+        Expression::new_logical_expression(
+          span,
+          self.ident_expr(span, &used_var),
+          LogicalOperator::Or,
+          self.ctl_not(span, self.ident_expr(span, &live_var)),
+          &self.builder,
+        ),
+        self.block_statement(span, vec![self.throw_statement(
+          span,
+          NeverKind::Panic,
+          Some(Expression::new_string_literal(
+            span,
+            self.alloc("togi: resume called more than once"),
+            None,
+            &self.builder,
+          )),
+        )]),
+        None,
+        &self.builder,
+      ),
+      self.assign_to(
+        span,
+        &used_var,
+        Expression::new_boolean_literal(span, true, &self.builder),
+      ),
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Const,
+        &resume_result,
+        Some(self.yield_expr(
+          span,
+          true,
+          self.call_expr(span, self.ident_expr(span, drive_var), vec![
+            self.ident_expr(span, &resume_param),
+          ]),
+        )),
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &resume_result),
+        self.block_statement(span, vec![Statement::new_throw_statement(
+          span,
+          self.ident_expr(span, &resume_result),
+          &self.builder,
+        )]),
+        None,
+        &self.builder,
+      ),
+      Statement::new_return_statement(
+        span,
+        Some(self.ident_expr(span, &resume_result)),
+        &self.builder,
+      ),
+    ];
+    let resume_arrow = Expression::new_function_expression(
+      span,
+      FunctionType::FunctionExpression,
+      None,
+      true,
+      is_async,
+      false,
+      None,
+      None,
+      self.formal_params(std::slice::from_ref(&resume_param), &[], span),
+      None,
+      Some(self.function_body_boxed(span, resume_body)),
+      &self.builder,
+    );
+    let mut loop_body: Vec<Statement<'a>> = Vec::new();
+    if is_async {
+      let marker_branch = self.ctl_marker_branch(
+        span,
+        gen_var,
+        &step_var,
+        evidence,
+        handled_var,
+        true,
+        true,
+        false,
+      );
+      loop_body.push(Statement::new_if_statement(
+        span,
+        self.ctl_async_gen_check(span, &step_var),
+        self.block_statement(span, marker_branch),
+        None,
+        &self.builder,
+      ));
+    } else {
+      loop_body.push(Statement::new_if_statement(
+        span,
+        self.ctl_async_gen_check(span, &step_var),
+        self.block_statement(span, vec![
+          self.variable_statement(
+            span,
+            VariableDeclarationKind::Const,
+            &feed_var,
+            Some(self.yield_expr(
+              span,
+              false,
+              self.member_expr(span, self.ident_expr(span, &step_var), "value"),
+            )),
+          ),
+          self.assign_to(
+            span,
+            &step_var,
+            self.ctl_next_call(span, gen_var, Some(self.ident_expr(span, &feed_var)), false),
+          ),
+          Statement::new_continue_statement(SPAN, None, &self.builder),
+        ]),
+        None,
+        &self.builder,
+      ));
+    }
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &request_var,
+      Some(self.member_expr(span, self.ident_expr(span, &step_var), "value")),
+    ));
+    loop_body.push(Statement::new_if_statement(
+      span,
+      self.ctl_not(
+        span,
+        self.ctl_handled_check(span, handled_var, &request_var),
+      ),
+      self.block_statement(span, vec![
+        self.variable_statement(
+          span,
+          VariableDeclarationKind::Const,
+          &feed_var,
+          Some(self.yield_expr(span, false, self.ident_expr(span, &request_var))),
+        ),
+        self.assign_to(
+          span,
+          &step_var,
+          self.ctl_next_call(
+            span,
+            gen_var,
+            Some(self.ident_expr(span, &feed_var)),
+            is_async,
+          ),
+        ),
+        Statement::new_continue_statement(SPAN, None, &self.builder),
+      ]),
+      None,
+      &self.builder,
+    ));
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &op_var,
+      Some(self.ctl_handler_lookup(span, evidence, &request_var)),
+    ));
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Let,
+      &used_var,
+      Some(self.ctl_bool(span, false)),
+    ));
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Let,
+      &live_var,
+      Some(self.ctl_bool(span, true)),
+    ));
+    loop_body.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &resume_var,
+      Some(resume_arrow),
+    ));
+    loop_body.push(self.declare_temp(span, &out_var));
+    loop_body.push(Statement::new_try_statement(
+      span,
+      self.block_boxed(span, vec![self.assign_to(
+        span,
+        &out_var,
+        self.yield_expr(
+          span,
+          true,
+          self.ctl_handler_call(span, &op_var, &request_var, &resume_var),
+        ),
+      )]),
+      Some(self.ctl_exit_catch(span, &out_var, false)),
+      Some(self.block_boxed(span, vec![self.assign_to(
+        span,
+        &live_var,
+        self.ctl_bool(span, false),
+      )])),
+      &self.builder,
+    ));
+    loop_body.push(Statement::new_if_statement(
+      span,
+      self.ctl_exit_check(span, &out_var),
+      self.block_statement(span, vec![Statement::new_return_statement(
+        span,
+        Some(self.ident_expr(span, &out_var)),
+        &self.builder,
+      )]),
+      None,
+      &self.builder,
+    ));
+    loop_body.push(Statement::new_if_statement(
+      span,
+      self.ctl_resume_marker_check(span, &out_var),
+      self.block_statement(span, vec![
+        self.assign_to(
+          span,
+          &step_var,
+          self.ctl_next_call(
+            span,
+            gen_var,
+            Some(self.ctl_resume_marker_value(span, &out_var)),
+            is_async,
+          ),
+        ),
+        Statement::new_continue_statement(SPAN, None, &self.builder),
+      ]),
+      None,
+      &self.builder,
+    ));
+    loop_body.push(Statement::new_return_statement(
+      span,
+      Some(self.ident_expr(span, &out_var)),
+      &self.builder,
+    ));
+    let done_name = done_var.clone();
+    let body: Vec<Statement<'a>> = vec![
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Let,
+        &step_var,
+        Some(self.ctl_next_call(
+          span,
+          gen_var,
+          Some(self.ident_expr(span, &param_var)),
+          is_async,
+        )),
+      ),
+      Statement::new_while_statement(
+        span,
+        self.ctl_not(
+          span,
+          self.member_expr(span, self.ident_expr(span, &step_var), "done"),
+        ),
+        self.block_statement(span, loop_body),
+        &self.builder,
+      ),
+      self.variable_statement(
+        span,
+        VariableDeclarationKind::Const,
+        &done_var,
+        Some(self.member_expr(span, self.ident_expr(span, &step_var), "value")),
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &done_name),
+        self.block_statement(span, vec![Statement::new_return_statement(
+          span,
+          Some(self.ident_expr(span, &done_name)),
+          &self.builder,
+        )]),
+        None,
+        &self.builder,
+      ),
+      // The `return` clause is a generator (the identity generator
+      // when absent): delegate to it so its outer requests yield
+      // straight to the enclosing generator and a branded exit it
+      // returns becomes this helper's result unchanged.
+      Statement::new_return_statement(
+        span,
+        Some(Expression::new_conditional_expression(
+          span,
+          self.ident_expr(span, ret_var),
+          self.yield_expr(
+            span,
+            true,
+            self.call_expr(span, self.ident_expr(span, ret_var), vec![
+              self.ident_expr(span, &done_name),
+            ]),
+          ),
+          self.ident_expr(span, &done_name),
+          &self.builder,
+        )),
+        &self.builder,
+      ),
+    ];
+    Expression::new_function_expression(
+      span,
+      FunctionType::FunctionExpression,
+      None,
+      true,
+      is_async,
+      false,
+      None,
+      None,
+      self.formal_params(std::slice::from_ref(&param_var), &[], span),
+      None,
+      Some(self.function_body_boxed(span, body)),
+      &self.builder,
+    )
+  }
+
   /// One module-level `ctl` trampoline helper for this
   /// (async × generator) flavour: drives `$gen` with `$handlers`,
   /// dispatching only `$handled` effects and applying `$onReturn`
@@ -919,43 +1428,69 @@ impl<'a> Emitter<'a> {
     const HANDLED: &str = "$handled";
     const ON_RETURN: &str = "$onReturn";
     let drive_var = self.fresh_temp();
-    let result_var = self.fresh_temp();
-    let step_var = self.fresh_temp();
-    let drive_arrow = self.ctl_drive_arrow(
-      span, GEN, &drive_var, ON_RETURN, HANDLERS, HANDLED, is_async, outer_gen,
-    );
-    let body: Vec<Statement<'a>> = vec![
-      self.variable_statement(
-        span,
-        VariableDeclarationKind::Const,
-        &drive_var,
-        Some(drive_arrow),
-      ),
-      self.declare_temp(span, &result_var),
-      self.variable_statement(
-        span,
-        VariableDeclarationKind::Let,
-        &step_var,
-        Some(self.ctl_next_call(span, GEN, None, is_async)),
-      ),
-      self.ctl_inline_loop(
-        span,
-        GEN,
-        &result_var,
-        &drive_var,
-        &step_var,
-        HANDLERS,
-        HANDLED,
-        ON_RETURN,
-        outer_gen,
-        is_async,
-      ),
-      Statement::new_return_statement(
-        span,
-        Some(self.ident_expr(span, &result_var)),
-        &self.builder,
-      ),
-    ];
+    let body: Vec<Statement<'a>> = if outer_gen {
+      // The generator helpers delegate the whole drive with
+      // `yield*`: forwards and handler yields reach the enclosing
+      // generator directly, with no throw-and-retry loop.
+      let drive_arrow = self.ctl_drive_gen_arrow(
+        span, GEN, &drive_var, ON_RETURN, HANDLERS, HANDLED, is_async,
+      );
+      vec![
+        self.variable_statement(
+          span,
+          VariableDeclarationKind::Const,
+          &drive_var,
+          Some(drive_arrow),
+        ),
+        Statement::new_return_statement(
+          span,
+          Some(self.yield_expr(
+            span,
+            true,
+            self.call_expr(span, self.ident_expr(span, &drive_var), Vec::new()),
+          )),
+          &self.builder,
+        ),
+      ]
+    } else {
+      let result_var = self.fresh_temp();
+      let step_var = self.fresh_temp();
+      let drive_arrow = self.ctl_drive_arrow(
+        span, GEN, &drive_var, ON_RETURN, HANDLERS, HANDLED, is_async, outer_gen,
+      );
+      vec![
+        self.variable_statement(
+          span,
+          VariableDeclarationKind::Const,
+          &drive_var,
+          Some(drive_arrow),
+        ),
+        self.declare_temp(span, &result_var),
+        self.variable_statement(
+          span,
+          VariableDeclarationKind::Let,
+          &step_var,
+          Some(self.ctl_next_call(span, GEN, None, is_async)),
+        ),
+        self.ctl_inline_loop(
+          span,
+          GEN,
+          &result_var,
+          &drive_var,
+          &step_var,
+          HANDLERS,
+          HANDLED,
+          ON_RETURN,
+          outer_gen,
+          is_async,
+        ),
+        Statement::new_return_statement(
+          span,
+          Some(self.ident_expr(span, &result_var)),
+          &self.builder,
+        ),
+      ]
+    };
     let name = self.ctl_helper_name(is_async, outer_gen);
     let id = oxc_ast::ast::BindingIdentifier::new(span, self.ident(&name), &self.builder);
     let params = self.formal_params(

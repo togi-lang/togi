@@ -182,6 +182,9 @@ impl<'a> Emitter<'a> {
     self.tco.clone_from(&tco_ctx);
     let saved_ensures = std::mem::take(&mut self.ensures);
     let saved_async_resume = self.async_resume.take();
+    let saved_gen_resume = self.gen_resume.take();
+    let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    let saved_exit = self.push_real_exit_region();
     let saved_gen = self.in_gen;
     let saved_variant = self.variant;
     let saved_async_gen = self.in_async_gen;
@@ -217,6 +220,9 @@ impl<'a> Emitter<'a> {
     self.tco = saved_tco;
     self.ensures = saved_ensures;
     self.async_resume = saved_async_resume;
+    self.gen_resume = saved_gen_resume;
+    self.tail_resume_calls = saved_tail_resume;
+    self.restore_exit_region(saved_exit);
     self.pop_scope();
     let inner = if tco_ctx.is_some() {
       vec![self.wrap_tco_loop(span, inner)]
@@ -249,6 +255,7 @@ impl<'a> Emitter<'a> {
   /// any) is captured lexically.
   #[allow(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "the arrow parts bundled like the other lowering helpers"
   )]
   #[allow(
@@ -268,6 +275,9 @@ impl<'a> Emitter<'a> {
     force_async: bool,
     await_resume: bool,
     param_tys: Option<&[togi_types::Type]>,
+    exit_synthetic: bool,
+    yield_resume: bool,
+    tail_resume_calls: BTreeSet<u32>,
   ) -> Expression<'a> {
     let ret_id = match body.expr(closure_body) {
       Expr::Block { tail, .. } => *tail,
@@ -303,6 +313,19 @@ impl<'a> Emitter<'a> {
       let depth = self.scopes.len();
       self.async_resume = Some((resume_js, depth));
     }
+    let saved_gen_resume = self.gen_resume.take();
+    if yield_resume {
+      let resume_js = self.lookup("resume");
+      let depth = self.scopes.len();
+      self.gen_resume = Some((resume_js, depth));
+    }
+    let saved_tail_resume = std::mem::replace(&mut self.tail_resume_calls, tail_resume_calls);
+    let saved_exit = if exit_synthetic {
+      let region = self.push_synthetic_exit_region();
+      (region, Vec::new())
+    } else {
+      self.push_real_exit_region()
+    };
     let saved_evidence = self.evidence.clone();
     if let Some(evidence) = evidence_param {
       self.evidence = Some(evidence.to_owned());
@@ -375,6 +398,15 @@ impl<'a> Emitter<'a> {
     self.normalize_option_return = saved_normalize;
     self.ensures = saved_ensures;
     self.async_resume = saved_async_resume;
+    self.gen_resume = saved_gen_resume;
+    self.tail_resume_calls = saved_tail_resume;
+    if exit_synthetic {
+      self.exit_region = saved_exit.0;
+      // Loops pushed inside the clause are balanced by their own
+      // lowering; the enclosing stack is untouched.
+    } else {
+      self.restore_exit_region(saved_exit);
+    }
     self.pop_scope();
     if mode.is_ctl() {
       let function_body = match arrow_body {
@@ -453,6 +485,9 @@ impl<'a> Emitter<'a> {
       false,
       false,
       param_tys.as_deref(),
+      false,
+      false,
+      BTreeSet::new(),
     )
   }
 
@@ -461,6 +496,7 @@ impl<'a> Emitter<'a> {
   /// the `handle` (the outer evidence), captured lexically.
   #[allow(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "the clause parts bundled like the other lowering helpers"
   )]
   pub fn lower_clause_arrow(
@@ -473,6 +509,8 @@ impl<'a> Emitter<'a> {
     with_resume: bool,
     ctl_async: bool,
     force_async: bool,
+    is_return_clause: bool,
+    ctl_return_clause: bool,
   ) -> Expression<'a> {
     let owned_params;
     let params = if with_resume && !params.iter().any(|param| param.name == "resume") {
@@ -495,6 +533,33 @@ impl<'a> Emitter<'a> {
     // operation clauses are async arrows awaiting `resume(…)`;
     // a sync handle's clauses stay sync.
     let await_resume = with_resume && ctl_async;
+    // A `ctl` operation clause is code of the enclosing function
+    // (ADR-0016): it emits as a generator so an outer `ctl`
+    // operation it performs delegates to the enclosing generator
+    // (driven by the trampoline), and its exits become branded
+    // completions. `resume` calls yield* the driver's generator
+    // resume when the driver is a generator helper; tail resumes
+    // return the marker the driver loop feeds back itself.
+    // A `ctl` handle's `return` clause is code of the enclosing
+    // function too (ADR-0016): it runs in the enclosing convention
+    // as a generator, so an outer `ctl` effect it performs
+    // delegates to the enclosing generator and its exits become
+    // branded completions, exactly as in a `ctl` operation clause.
+    let mode = if with_resume || ctl_return_clause {
+      if ctl_async {
+        togi_types::ConcreteMode::AsyncGen
+      } else {
+        togi_types::ConcreteMode::Gen
+      }
+    } else {
+      togi_types::ConcreteMode::Direct
+    };
+    let yield_resume = with_resume && self.in_gen;
+    let tail_resume_calls = if with_resume {
+      self.collect_tail_resume_calls(body, clause_body)
+    } else {
+      BTreeSet::new()
+    };
     self.lower_arrow(
       body,
       map,
@@ -503,10 +568,13 @@ impl<'a> Emitter<'a> {
       clause_body,
       &[],
       None,
-      togi_types::ConcreteMode::Direct,
+      mode,
       await_resume || force_async,
-      await_resume,
+      await_resume && !yield_resume,
       None,
+      !is_return_clause || ctl_return_clause,
+      yield_resume,
+      tail_resume_calls,
     )
   }
 }

@@ -723,7 +723,13 @@ An effect row does not match the handled/declared row. Also on operation
 rows: an operation declaring anything but the native effects `Async` and
 `Js`; an `fn` handler clause performing `Async` its operation does not
 declare (add `with Async` to the operation); an `fn` clause performing an
-outer `ctl` effect (make the operation `ctl`). Also when an `Async` or
+outer `ctl` effect (make the operation `ctl`); a `return`, `?`, `break`
+or `continue` in an `fn` clause that tries to leave the enclosing
+function or loop (make the operation `ctl`, so its clause runs as code
+of the enclosing function); a `break`, `continue` or `?` in the
+`return` clause of a handle with no `ctl` operation (the clause is an
+ordinary function applied when the handled expression completes, so
+it cannot leave the enclosing loop or function). Also when an `Async` or
 `ctl` closure is handed to a call that would pass it to JavaScript or
 store its promise/generator as a value: a `sort` comparator, a
 `Map`/`Set` `forEach` callback, or an `Option`/`Result` combinator

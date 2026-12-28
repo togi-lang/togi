@@ -89,7 +89,7 @@ impl<'a> Emitter<'a> {
   /// called more than once'); used = true; return $drive(val); }`.
   /// In an async trampoline the arrow is `async` and awaits `$drive`.
   pub fn ctl_resume_arrow(
-    &self,
+    &mut self,
     span: Span,
     drive: &str,
     used: &str,
@@ -109,6 +109,12 @@ impl<'a> Emitter<'a> {
       ),
       &self.builder,
     );
+    // A branded exit the driven continuation came back with is
+    // thrown through the clause instead of returned: the exit
+    // abandons the clause (and any `.try` around the `resume`
+    // rethrows it, see `lower_try_to`), and the driver converts
+    // it back to the completion value at the handler boundary.
+    let result_temp = self.fresh_temp();
     let body = vec![
       Statement::new_if_statement(
         span,
@@ -131,8 +137,10 @@ impl<'a> Emitter<'a> {
         used,
         Expression::new_boolean_literal(span, true, &self.builder),
       ),
-      Statement::new_return_statement(
+      self.variable_statement(
         span,
+        VariableDeclarationKind::Const,
+        &result_temp,
         Some(self.ctl_maybe_await(
           span,
           self.call_expr(span, self.ident_expr(span, drive), vec![
@@ -140,6 +148,21 @@ impl<'a> Emitter<'a> {
           ]),
           is_async,
         )),
+      ),
+      Statement::new_if_statement(
+        span,
+        self.ctl_exit_check(span, &result_temp),
+        self.block_statement(span, vec![Statement::new_throw_statement(
+          span,
+          self.ident_expr(span, &result_temp),
+          &self.builder,
+        )]),
+        None,
+        &self.builder,
+      ),
+      Statement::new_return_statement(
+        span,
+        Some(self.ident_expr(span, &result_temp)),
         &self.builder,
       ),
     ];
@@ -362,7 +385,7 @@ impl<'a> Emitter<'a> {
           togi_hir::HandlerClause::Operation { body, .. }
           | togi_hir::HandlerClause::Return { body, .. } => *body,
         };
-        expr_contains_await(body, clause_body, 0)
+        expr_contains_await(body, clause_body, 0) || self.expr_calls_async_gen(body, clause_body, 0)
       })
   }
 
@@ -419,10 +442,11 @@ impl<'a> Emitter<'a> {
       map,
     );
     let return_arrow = return_clause.map(|(params, clause_body)| {
-      // The trampoline `await`s the return arrow's result whenever
-      // the handle is async (`ctl_apply_return`), so the arrow must
-      // be `async` in lockstep — not only when its own body happens
-      // to contain a syntactic `.await` (`lower_arrow`'s detection).
+      // The trampoline drives the return arrow as a generator
+      // (awaiting its steps whenever the handle is async), so the
+      // arrow must be an async generator in lockstep — not only
+      // when its own body happens to contain a syntactic `.await`
+      // (`lower_arrow`'s detection).
       self.lower_clause_arrow(
         body,
         map,
@@ -432,6 +456,8 @@ impl<'a> Emitter<'a> {
         false,
         is_async,
         is_async,
+        true,
+        true,
       )
     });
     let new_evidence = self.evidence_name_after(outer_evidence.as_deref());
@@ -464,6 +490,7 @@ impl<'a> Emitter<'a> {
     ));
     block.push(self.declare_temp(span, &result_var));
     block.push(self.assign_to(span, &result_var, driven));
+    self.emit_handle_exit_checks(span, &result_var, body, map, &mut block);
     match target {
       ValueTarget::Assign(name) => {
         let name = name.clone();

@@ -255,8 +255,9 @@ console.log(main().await)
 
 /// Regression (audit P0#6): a `return` clause that awaits over a
 /// *synchronous* handled expression makes the whole handle async,
-/// and its arrow must be emitted `async` (the trampoline `await`s
-/// `$onReturn(…)`), never an `await` inside a sync arrow. Covers
+/// and its arrow must be emitted `async function*` (the trampoline
+/// drives `$onReturn(…)` as a generator), never an `await` inside
+/// a sync arrow. Covers
 /// both the expression form (`return(x) => delayed(x).await`) and
 /// the block form, plus a sync return clause over an async handled
 /// expression (the arrow is forced `async` in lockstep with the
@@ -294,8 +295,8 @@ console.log(handle get() {{
     "return clause awaited over sync handled"
   );
   assert!(
-    code.contains("async (x) => await delayed(x)"),
-    "the return arrow must be async, got:\n{code}"
+    code.contains("async function* (x)"),
+    "the return arrow must be an async generator, got:\n{code}"
   );
 
   let async_handled = format!(
@@ -329,12 +330,12 @@ console.log(main().await)
   let (code, stdout) = compile_and_run("async-return-async-handled", &async_handled);
   assert_eq!(stdout, "10\n110\n120\n", "return clause over async handled");
   assert!(
-    code.contains("async (x) => await delayed(x)"),
-    "the return arrow must be async, got:\n{code}"
+    code.contains("async function* (x)"),
+    "the return arrow must be an async generator, got:\n{code}"
   );
   assert!(
-    code.contains("async (x) => x + 100"),
-    "a sync return body over an async handle must still emit an async arrow, got:\n{code}"
+    code.contains("async function* (x)"),
+    "a sync return body over an async handle must still emit an async generator, got:\n{code}"
   );
 }
 

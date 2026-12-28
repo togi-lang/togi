@@ -1,5 +1,11 @@
 use oxc_allocator::ArenaVec;
-use oxc_ast::ast::{Expression, Statement, UnaryOperator, VariableDeclarationKind};
+use oxc_ast::ast::{
+  Expression,
+  LabelIdentifier,
+  Statement,
+  UnaryOperator,
+  VariableDeclarationKind,
+};
 use togi_hir::{
   self,
   Body,
@@ -7,13 +13,14 @@ use togi_hir::{
   ConstructorKind,
   Expr,
   ExprId,
+  HandlerClause,
   MatchArm,
   Pattern,
   ResolvedPattern,
 };
 
 use crate::{
-  emitter::{Emitter, PatternUseCtx, span_of},
+  emitter::{Emitter, MatchBreakTrap, PatternUseCtx, span_of},
   expr::{match_expr::MatchCtx, value::ValueTarget},
   patterns::PathSeg,
 };
@@ -116,6 +123,28 @@ impl<'a> Emitter<'a> {
       || self.ident_expr(span, ctx.subject_temp),
       |key| self.path_expr(span, ctx.subject_temp, &[PathSeg::Key(key.clone())]),
     );
+    // A user `break` in an arm targeting the loop enclosing this
+    // `switch` would break the switch instead of the loop: trap
+    // it (flag + labeled break) and re-emit it after the switch.
+    let trap = arms
+      .iter()
+      .any(|arm| self.arm_has_own_break(body, arm.body, 0, 0))
+      .then(|| {
+        let flag = self.fresh_temp();
+        let label = self.fresh_temp();
+        sink.push(self.variable_statement(
+          span,
+          VariableDeclarationKind::Let,
+          &flag,
+          Some(Expression::new_boolean_literal(span, false, &self.builder)),
+        ));
+        self.match_break_traps.push(MatchBreakTrap {
+          flag: flag.clone(),
+          label: label.clone(),
+          loop_depth: self.exit_loops.len(),
+        });
+        (flag, label)
+      });
     let mut switch_cases = ArenaVec::new_in(&self.builder);
     for (arm, case_test) in arms.iter().zip(cases) {
       let arm_span = span_of(map.pattern_range(arm.pattern));
@@ -162,13 +191,195 @@ impl<'a> Emitter<'a> {
         &self.builder,
       ));
     }
-    sink.push(Statement::new_switch_statement(
-      span,
-      discriminant,
-      switch_cases,
-      &self.builder,
-    ));
+    let switch_statement =
+      Statement::new_switch_statement(span, discriminant, switch_cases, &self.builder);
+    match trap {
+      Some((flag, label)) => {
+        self.match_break_traps.pop();
+        sink.push(Statement::new_labeled_statement(
+          span,
+          LabelIdentifier::new(span, self.ident(&label), &self.builder),
+          switch_statement,
+          &self.builder,
+        ));
+        let mut after = Vec::new();
+        self.emit_exit_loop(span, "break", &mut after);
+        sink.push(Statement::new_if_statement(
+          span,
+          self.ident_expr(span, &flag),
+          self.block_statement(span, after),
+          None,
+          &self.builder,
+        ));
+      },
+      None => sink.push(switch_statement),
+    }
     true
+  }
+
+  /// Whether `id` contains a `break` at its own level (not inside
+  /// a nested loop or closure) targeting a loop outside it.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind, like the other analysis walks"
+  )]
+  fn arm_has_own_break(&self, body: &Body, id: ExprId, loop_depth: usize, depth: usize) -> bool {
+    if depth > 512 {
+      return false;
+    }
+    let Some(expr) = body.exprs.get(id.index()).cloned() else {
+      return false;
+    };
+    match expr {
+      Expr::Break => loop_depth == 0,
+      Expr::Block { statements, tail } =>
+        statements
+          .iter()
+          .any(|stmt| self.arm_stmt_has_own_break(body, stmt, loop_depth, depth + 1))
+          || tail.is_some_and(|tail| self.arm_has_own_break(body, tail, loop_depth, depth + 1)),
+      Expr::If {
+        condition,
+        then_branch,
+        else_branch,
+      } => {
+        let in_condition = match condition {
+          togi_hir::IfCondition::Expr(c) => self.arm_has_own_break(body, c, loop_depth, depth + 1),
+          togi_hir::IfCondition::Let { value, .. } =>
+            self.arm_has_own_break(body, value, loop_depth, depth + 1),
+        };
+        in_condition
+          || self.arm_has_own_break(body, then_branch, loop_depth, depth + 1)
+          || else_branch.is_some_and(|id| self.arm_has_own_break(body, id, loop_depth, depth + 1))
+      },
+      Expr::Match { subject, arms } =>
+        self.arm_has_own_break(body, subject, loop_depth, depth + 1)
+          || arms.iter().any(|arm| {
+            arm
+              .guard
+              .is_some_and(|guard| self.arm_has_own_break(body, guard, loop_depth, depth + 1))
+              || self.arm_has_own_break(body, arm.body, loop_depth, depth + 1)
+          }),
+      Expr::Handle { expr, clauses } =>
+        self.arm_has_own_break(body, expr, loop_depth, depth + 1)
+          || clauses.iter().any(|clause| {
+            let inner = match clause {
+              HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+            };
+            self.arm_has_own_break(body, inner, loop_depth, depth + 1)
+          }),
+      Expr::Unsafe(inner) => self.arm_has_own_break(body, inner, loop_depth, depth + 1),
+      Expr::Binary { left, right, .. } | Expr::Pipe { left, right } =>
+        self.arm_has_own_break(body, left, loop_depth, depth + 1)
+          || self.arm_has_own_break(body, right, loop_depth, depth + 1),
+      Expr::Unary { arg, .. }
+      | Expr::Try(arg)
+      | Expr::Propagate(arg)
+      | Expr::Await(arg)
+      | Expr::Spread(arg) => self.arm_has_own_break(body, arg, loop_depth, depth + 1),
+      Expr::Return(value) =>
+        value.is_some_and(|value| self.arm_has_own_break(body, value, loop_depth, depth + 1)),
+      Expr::Array(elements) | Expr::Tuple(elements) => elements
+        .iter()
+        .any(|e| self.arm_has_own_break(body, *e, loop_depth, depth + 1)),
+      Expr::Record { fields } => fields
+        .iter()
+        .any(|f| self.arm_has_own_break(body, f.value(), loop_depth, depth + 1)),
+      Expr::Call { callee, args, .. } =>
+        self.arm_has_own_break(body, callee, loop_depth, depth + 1)
+          || args.iter().any(|arg| match arg {
+            togi_hir::CallArg::Positional(value)
+            | togi_hir::CallArg::Spread(value)
+            | togi_hir::CallArg::Named { value, .. } =>
+              self.arm_has_own_break(body, *value, loop_depth, depth + 1),
+          }),
+      Expr::New { callee, args } =>
+        self.arm_has_own_break(body, callee, loop_depth, depth + 1)
+          || args
+            .iter()
+            .any(|arg| self.arm_has_own_break(body, *arg, loop_depth, depth + 1)),
+      Expr::Index { object, index } =>
+        self.arm_has_own_break(body, object, loop_depth, depth + 1)
+          || self.arm_has_own_break(body, index, loop_depth, depth + 1),
+      Expr::Member { object, .. } => self.arm_has_own_break(body, object, loop_depth, depth + 1),
+      Expr::Template { exprs, .. } => exprs
+        .iter()
+        .any(|e| self.arm_has_own_break(body, *e, loop_depth, depth + 1)),
+      Expr::Range { start, end, .. } =>
+        self.arm_has_own_break(body, start, loop_depth, depth + 1)
+          || self.arm_has_own_break(body, end, loop_depth, depth + 1),
+      Expr::Jsx {
+        tag,
+        attributes,
+        children,
+      } =>
+        matches!(tag, togi_hir::JsxTag::Component(component) if self.arm_has_own_break(body, component, loop_depth, depth + 1))
+          || attributes
+            .iter()
+            .any(|a| self.arm_has_own_break(body, a.value(), loop_depth, depth + 1))
+          || children
+            .iter()
+            .any(|e| self.arm_has_own_break(body, *e, loop_depth, depth + 1)),
+      Expr::Closure { .. }
+      | Expr::Name(_)
+      | Expr::Path(_)
+      | Expr::StringLiteral(_)
+      | Expr::NumberLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::Continue
+      | Expr::Unsupported { .. } => false,
+    }
+  }
+
+  fn arm_stmt_has_own_break(
+    &self,
+    body: &Body,
+    stmt: &togi_hir::Statement,
+    loop_depth: usize,
+    depth: usize,
+  ) -> bool {
+    match stmt {
+      togi_hir::Statement::Let {
+        init, else_block, ..
+      } =>
+        self.arm_has_own_break(body, *init, loop_depth, depth + 1)
+          || else_block.is_some_and(|id| self.arm_has_own_break(body, id, loop_depth, depth + 1)),
+      togi_hir::Statement::Assign { target, value, .. } =>
+        self.arm_has_own_break(body, *target, loop_depth, depth + 1)
+          || self.arm_has_own_break(body, *value, loop_depth, depth + 1),
+      togi_hir::Statement::Expr(expr) => self.arm_has_own_break(body, *expr, loop_depth, depth + 1),
+      togi_hir::Statement::Return(value) =>
+        value.is_some_and(|value| self.arm_has_own_break(body, value, loop_depth, depth + 1)),
+      togi_hir::Statement::Break => loop_depth == 0,
+      togi_hir::Statement::For {
+        iterable,
+        body: loop_body,
+        ..
+      } => {
+        let in_iterable = match iterable {
+          togi_hir::ForIterable::Expr(id) =>
+            self.arm_has_own_break(body, *id, loop_depth, depth + 1),
+          togi_hir::ForIterable::Range { start, end, .. } =>
+            self.arm_has_own_break(body, *start, loop_depth, depth + 1)
+              || self.arm_has_own_break(body, *end, loop_depth, depth + 1),
+        };
+        in_iterable || self.arm_has_own_break(body, *loop_body, loop_depth + 1, depth + 1)
+      },
+      togi_hir::Statement::While {
+        condition,
+        body: loop_body,
+      } => {
+        let in_condition = match condition {
+          togi_hir::IfCondition::Expr(id) =>
+            self.arm_has_own_break(body, *id, loop_depth, depth + 1),
+          togi_hir::IfCondition::Let { value, .. } =>
+            self.arm_has_own_break(body, *value, loop_depth, depth + 1),
+        };
+        in_condition || self.arm_has_own_break(body, *loop_body, loop_depth + 1, depth + 1)
+      },
+      togi_hir::Statement::Continue
+      | togi_hir::Statement::LocalFn { .. }
+      | togi_hir::Statement::Unsupported { .. } => false,
+    }
   }
 
   /// Arms form a plain `if`/`else if`/`else` chain; a foldable guard

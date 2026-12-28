@@ -18,7 +18,7 @@ use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, ExprId, ForIterable, IfCondition, Pattern, PatternId};
 
 use crate::{
-  emitter::{Emitter, PatternUseCtx, span_of},
+  emitter::{Emitter, ExitLoop, PatternUseCtx, span_of},
   expr::value::ValueTarget,
 };
 
@@ -63,6 +63,10 @@ impl<'a> Emitter<'a> {
     ));
   }
 
+  #[allow(
+    clippy::too_many_lines,
+    reason = "both loop shapes (plain bind and pattern) in one lowering"
+  )]
   pub fn lower_for_into(
     &mut self,
     pattern: PatternId,
@@ -83,7 +87,13 @@ impl<'a> Emitter<'a> {
       && !Self::body_assigns_to(body, loop_body, &name, 0)
       && let ForIterable::Expr(iterable_expr) = iterable
     {
+      let loop_id = self.fresh_exit_id();
+      self.exit_loops.push(ExitLoop {
+        id: loop_id,
+        serial: self.exit_region.serial,
+      });
       self.lower_for_plain_into(pattern, *iterable_expr, loop_body, body, map, sink);
+      self.exit_loops.pop();
       return;
     }
     let loop_var = self.fresh_temp();
@@ -143,7 +153,13 @@ impl<'a> Emitter<'a> {
     let saved_use_ctx = self.pattern_use_ctx.replace(PatternUseCtx::Body(loop_body));
     self.emit_pattern_bindings(body, map, pattern, &loop_var, &mut path, &mut body_sink);
     self.pattern_use_ctx = saved_use_ctx;
+    let loop_id = self.fresh_exit_id();
+    self.exit_loops.push(ExitLoop {
+      id: loop_id,
+      serial: self.exit_region.serial,
+    });
     self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
+    self.exit_loops.pop();
     self.decode_temps = saved_decode_temps;
     self.pop_scope();
     let js_body = self.block_statement(pattern_span, body_sink);
@@ -299,7 +315,13 @@ impl<'a> Emitter<'a> {
         let mut cond_sink: Vec<Statement<'a>> = Vec::new();
         let test = self.lower_expr(body, map, condition, &mut cond_sink);
         self.push_scope();
+        let loop_id = self.fresh_exit_id();
+        self.exit_loops.push(ExitLoop {
+          id: loop_id,
+          serial: self.exit_region.serial,
+        });
         self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
+        self.exit_loops.pop();
         self.pop_scope();
         if cond_sink.is_empty() && head_sink.is_empty() {
           sink.push(Statement::new_while_statement(
@@ -377,7 +399,13 @@ impl<'a> Emitter<'a> {
         let saved_use_ctx = self.pattern_use_ctx.replace(PatternUseCtx::Body(loop_body));
         self.emit_pattern_bindings(body, map, pattern, &subject, &mut path, &mut body_sink);
         self.pattern_use_ctx = saved_use_ctx;
+        let loop_id = self.fresh_exit_id();
+        self.exit_loops.push(ExitLoop {
+          id: loop_id,
+          serial: self.exit_region.serial,
+        });
         self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
+        self.exit_loops.pop();
         self.decode_temps = saved_decode_temps;
         self.pop_scope();
         let assign = Expression::new_assignment_expression(

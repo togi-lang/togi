@@ -296,6 +296,12 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     variant_imports: Vec::new(),
     variant_import_locals: BTreeMap::new(),
     variant_import_taken: all_user_names_for_variants,
+    exit_region: crate::emitter::ExitRegion::TOP,
+    exit_loops: Vec::new(),
+    exit_next: 1,
+    match_break_traps: Vec::new(),
+    tail_resume_calls: BTreeSet::new(),
+    gen_resume: None,
   };
   // This module's own derived helpers (`Type$eq`, …) claim their
   // names before any body lowers, so a same-named helper imported
