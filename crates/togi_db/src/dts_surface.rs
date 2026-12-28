@@ -491,6 +491,24 @@ pub fn is_promise_name_start(text: &str) -> bool {
   false
 }
 
+fn flatten_union_parts<'a>(ret: &'a str, out: &mut Vec<&'a str>) {
+  let trimmed = strip_outer_parens(ret.trim().trim_end_matches(';'));
+  let parts = split_top_level(trimmed, '|');
+  if parts.len() == 1 {
+    out.push(trimmed);
+    return;
+  }
+  for part in parts {
+    let part = part.trim().trim_end_matches(';');
+    let stripped = strip_outer_parens(part);
+    if stripped.len() < part.len() {
+      flatten_union_parts(stripped, out);
+    } else {
+      out.push(stripped);
+    }
+  }
+}
+
 /// The `Promise`-acceptance verdict for a declared return type text.
 ///
 /// `Some(true)` when any top-level union member is a
@@ -499,18 +517,16 @@ pub fn is_promise_name_start(text: &str) -> bool {
 /// anything else (aliases, generics, `any`/`unknown`).
 #[must_use]
 pub fn return_accepts_promise(ret: &str, mode: PromiseUnionMode) -> Option<bool> {
+  let mut parts = Vec::new();
+  flatten_union_parts(ret, &mut parts);
   match mode {
     PromiseUnionMode::AnyPromiseFirst => {
-      let ret = ret.trim();
-      let parts = split_top_level(ret, '|');
       for part in &parts {
-        let part = strip_outer_parens(part.trim().trim_end_matches(';'));
         if is_promise_name_start(part) {
           return Some(true);
         }
       }
-      let single = parts.first().map_or(ret, |part| part.trim());
-      let single = strip_outer_parens(single.trim_end_matches(';'));
+      let single = parts.first().copied().unwrap_or(ret);
       match single {
         "void" | "undefined" | "null" | "never" | "number" | "string" | "boolean" | "bigint"
         | "symbol" | "object" => Some(false),
@@ -518,11 +534,9 @@ pub fn return_accepts_promise(ret: &str, mode: PromiseUnionMode) -> Option<bool>
       }
     },
     PromiseUnionMode::AllVoid => {
-      let parts = split_top_level(ret.trim().trim_end_matches(';'), '|');
       let mut saw = false;
       let mut all_concrete = true;
-      for part in &parts {
-        let part = strip_outer_parens(part.trim());
+      for part in parts {
         if part.is_empty() {
           continue;
         }
@@ -829,6 +843,44 @@ mod tests {
     assert!(has_togi_tags(
       "/**\n * @togi #[derive(Eq)] struct S { x: Int }\n */"
     ));
+  }
+
+  #[test]
+  fn parenthesized_callback_union_accepts_promise_in_both_modes() {
+    for text in [
+      "export declare function onClick(h: () => (void | Promise<void>)): void;",
+      "export declare function onClick(h: () => ((void | Promise<void>))): void;",
+      "export declare function onClick(h: () => (void | Promise<void>) | undefined): void;",
+      "export declare function onClick(h: () => void | (number | PromiseLike<void>)): void;",
+    ] {
+      for mode in [PromiseUnionMode::AllVoid, PromiseUnionMode::AnyPromiseFirst] {
+        assert_eq!(
+          param_accepts_promise_in_text(text, "onClick", None, 0, mode),
+          Some(true),
+          "{mode:?} for {text}"
+        );
+      }
+    }
+    // Concrete parenthesized union still rejects `Promise` in both modes.
+    for mode in [PromiseUnionMode::AllVoid, PromiseUnionMode::AnyPromiseFirst] {
+      assert_eq!(
+        return_accepts_promise("(void | undefined)", mode),
+        Some(false),
+        "{mode:?}"
+      );
+    }
+    // Nested parenthesized unknown member stays undecided under `AllVoid`.
+    assert_eq!(
+      return_accepts_promise("(void | Custom) | number", PromiseUnionMode::AllVoid),
+      None
+    );
+    assert_eq!(
+      return_accepts_promise(
+        "(void | Custom) | number",
+        PromiseUnionMode::AnyPromiseFirst
+      ),
+      Some(false)
+    );
   }
 
   #[test]

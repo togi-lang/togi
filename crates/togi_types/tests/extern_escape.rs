@@ -934,3 +934,31 @@ fn traced_closure_new_and_spread_calls_are_escape_checked() {
     assert_no_async_rejected(&check_with_bare_dep(dts, main));
   }
 }
+
+#[test]
+fn parenthesized_promise_return_union_allows_async_callbacks() {
+  let main_member = "import { api } from './lib.d.ts'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js = api.register(() => later().await)\n";
+  for dts in [
+    "export declare const api: { register: (h: () => (void | Promise<void>)) => void };\n",
+    "export declare const api: { register: (h: () => (void | Promise<void>) | undefined) => void };\n",
+    "export declare const api: { register: (h: () => (void | Custom) | number) => void };\n",
+  ] {
+    let diagnostics = check_with_lib_dts(dts, main_member);
+    assert!(diagnostics.is_empty(), "{diagnostics:?} for {dts}");
+  }
+  // Parenthesized void-only union still rejects `Async` callbacks.
+  assert_async_rejected(&check_with_lib_dts(
+    "export declare const api: { register: (h: () => (void | undefined)) => void };\n",
+    main_member,
+  ));
+  // Bare package direct function call (`AnyPromiseFirst` path) also accepts.
+  let main_bare = "import { onClick } from 'dep-togi'\n\
+     fn later() -> Int with Async = 1\n\
+     export fn go() -> () with Js = onClick(() => later().await)\n";
+  assert_no_async_rejected(&check_with_bare_dep(
+    "export declare function onClick(h: () => (void | Promise<void>)): void;\n",
+    main_bare,
+  ));
+}
