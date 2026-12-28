@@ -25,6 +25,26 @@ export {
   type MemoryConsoleEntry,
 }
 export {
+  type CtlAsyncClause,
+  type CtlAsyncGenClause,
+  type CtlAsyncGenResume,
+  type CtlAsyncOnReturn,
+  type CtlAsyncResume,
+  type CtlClause,
+  CtlExit,
+  type CtlExitKind,
+  type CtlGenClause,
+  type CtlGenResume,
+  type CtlHandlers,
+  type CtlOnReturn,
+  type CtlRequest,
+  type CtlResume,
+  handleCtl,
+  handleCtlAsync,
+  handleCtlAsyncGen,
+  handleCtlGen,
+} from './ctl'
+export {
   exploreInterleavings,
   exploreModel,
   type InterleavingSpec,
