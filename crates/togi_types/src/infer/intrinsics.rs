@@ -44,47 +44,28 @@ impl Checker<'_> {
 
   /// G3g: the declared `Option<T>` payload `T` for a plain-name
   /// receiver currently refined to `T` by a G3f guard, else `None`.
-  /// The refinement is the topmost scope entry for the name; the
-  /// declared type is the first entry below it (or the live
-  /// binding's own type, for a post-exit refinement sharing the
-  /// subject `let`'s frame, or a cached module `let`). A genuine
-  /// binding at the payload type (an inner `let` shadowing the
-  /// subject) decides against refinement.
   pub(super) fn refined_declared_inner(&self, callee: ExprId) -> Option<Type> {
-    let Expr::Member { object, .. } = self.body.exprs.get(callee.index()).cloned()? else {
+    let Expr::Member { object, .. } = self.body.exprs.get(callee.index())? else {
       return None;
     };
+    self.declared_option_inner(*object)
+  }
+
+  /// The payload `T` of the `Option<T>` the plain name `object` was
+  /// declared with, where a guard has refined it to `T`. A binding of
+  /// the same name inside the guard is not the refined one.
+  pub(super) fn declared_option_inner(&self, object: ExprId) -> Option<Type> {
     let name = match self.body.exprs.get(object.index()) {
-      Some(Expr::Name(name)) => name.clone(),
-      Some(Expr::Path(segments)) if segments.len() == 1 => segments.first()?.clone(),
+      Some(Expr::Name(name)) => name,
+      Some(Expr::Path(segments)) if segments.len() == 1 => segments.first()?,
       _ => return None,
     };
-    let (frame, entry) = self
+    let scope = self
       .scopes
       .iter()
-      .enumerate()
       .rev()
-      .find_map(|(index, scope)| scope.get(&name).map(|ty| (index, ty.clone())))?;
-    let entry = self.resolve(&entry);
-    if let Some(index) = self.live_binding_index(&name) {
-      let bound = self.resolve(&self.bindings[index].1.clone());
-      if let Some(inner) = bound.option_inner() {
-        let inner = self.resolve(&inner);
-        if inner == entry {
-          return Some(inner);
-        }
-      } else if bound == entry {
-        return None;
-      }
-    }
-    let declared = self.scopes[.. frame]
-      .iter()
-      .rev()
-      .find_map(|scope| scope.get(&name).cloned())
-      .or_else(|| self.module_lets.get(&name).cloned())?;
-    let inner = self.resolve(&declared).option_inner()?;
-    let inner = self.resolve(&inner);
-    (inner == entry).then_some(inner)
+      .find(|scope| scope.contains_key(name))?;
+    scope.present(name).map(|inner| self.resolve(inner))
   }
 
   /// Types a call to an `Option`/`Result` intrinsic method

@@ -72,6 +72,11 @@ impl<'a> Checker<'a> {
       exhaustive_matches: BTreeSet::new(),
       propagates: BTreeMap::new(),
       propagate_checks: Vec::new(),
+      deferred: Vec::new(),
+      param_var_locations: BTreeMap::new(),
+      invalid_spreads_reported: FxHashSet::default(),
+      extern_vars: FxHashSet::default(),
+      pattern_nesting: 0,
       intrinsic_calls: BTreeMap::new(),
       some_payloads: BTreeMap::new(),
       decode_calls: BTreeMap::new(),
@@ -153,6 +158,11 @@ impl<'a> Checker<'a> {
       exhaustive_matches: BTreeSet::new(),
       propagates: BTreeMap::new(),
       propagate_checks: Vec::new(),
+      deferred: Vec::new(),
+      param_var_locations: BTreeMap::new(),
+      invalid_spreads_reported: FxHashSet::default(),
+      extern_vars: FxHashSet::default(),
+      pattern_nesting: 0,
       intrinsic_calls: BTreeMap::new(),
       some_payloads: BTreeMap::new(),
       decode_calls: BTreeMap::new(),
@@ -215,8 +225,22 @@ impl<'a> Checker<'a> {
   /// order (their pruned types feed the `togi/missing-annotation` fix).
   pub(super) fn seed_function_params(&mut self) -> Vec<Type> {
     let mut param_vars: Vec<Type> = Vec::new();
-    for param in self.signature.params.clone() {
+    for (index, param) in self.signature.params.clone().into_iter().enumerate() {
+      let unannotated = param.ty.is_none();
       let ty = param.ty.unwrap_or_else(|| self.fresh());
+      // As for closures (`closures.rs`): a deferred check still
+      // waiting on this variable at the body's end is reported at
+      // the parameter as `togi/needs-type-annotation`.
+      if unannotated && let TypeData::Var(var) = ty.data() {
+        let var = *var;
+        self.param_var_locations.insert(
+          var,
+          (
+            IssueAt::Param(u16::try_from(index).unwrap_or(u16::MAX)),
+            param.name.clone(),
+          ),
+        );
+      }
       if let Some(scope) = self.scopes.first_mut() {
         scope.insert(param.name, ty.clone());
       }
@@ -1173,6 +1197,7 @@ impl<'a> Checker<'a> {
     // Deferred `?` checks run now that inferred return variables
     // have settled, and before anything is pruned for the result.
     self.check_propagates();
+    self.run_deferred_checks();
     self.check_casts();
     self.check_writes();
     // Effects: every definitely-async call not awaited is reported,

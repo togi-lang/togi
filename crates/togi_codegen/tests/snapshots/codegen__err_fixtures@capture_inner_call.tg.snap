@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-assertion_line: 947
+assertion_line: 1002
 description: "// A `_` lifts only the innermost call argument, so `_.price`\n// becomes `x => x.price` passed to `addTax`'s `price: Number`\n// parameter. The diagnostic names the trap and the spellings that\n// mean what the writer most likely meant: an explicit arrow\n// `item => addTax(0.2, item.price)`, or composition\n// `_.price >> addTax(0.2, _)`.\nstruct Item { name: String, price: Number }\nfn addTax(rate: Number, price: Number) -> Number = price + price * rate\nlet items = [Item { name: 'pen', price: 10 }]\nlet taxes: Array<Number> = items.map(addTax(0.2, _.price))\nconsole.log(taxes)\n"
 input_file: crates/togi_codegen/tests/fixtures/err/capture_inner_call.tg
 ---
@@ -11,6 +11,18 @@ togi/type-mismatch
   9 │ let items = [Item { name: 'pen', price: 10 }]
  10 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
     ·                                      ────────────────────
+ 11 │ console.log(taxes)
+    ╰────
+togi/needs-type-annotation
+
+  × parameter `$capture` needs a type annotation: its type is still unknown
+  │ where this field access `.price` uses it, so the operation was never
+  │ checked; annotate the parameter (or annotate it `Unknown`/`Extern` for a
+  │ deliberately dynamic value)
+    ╭─[capture_inner_call.tg:10:50]
+  9 │ let items = [Item { name: 'pen', price: 10 }]
+ 10 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
+    ·                                                  ───────
  11 │ console.log(taxes)
     ╰────
 togi/type-mismatch

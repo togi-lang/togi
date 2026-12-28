@@ -547,9 +547,9 @@ Rust writes `{ ..base }` here. togi rejects it and suggests `...`.
 Spread also updates a struct value in its construction: one leading
 spread copies the other fields, and later named fields replace them.
 `Point { ...p, x: 5 }` emits `{ ...p, x: 5 }`, and `p` is unchanged.
-There is at most one spread, and it must be first. The spread
-base is not checked against the struct yet: a spread of any
-record still emits the same update. A
+There is at most one spread, and it must be first. The spread value
+is a struct or a record that has every field not written after it,
+each with a fitting type; a missing or ill-typed one is an error. A
 spread in an enum-variant or single-field constructor is an error,
 because a variant update would copy its tag.
 
@@ -718,7 +718,8 @@ Pattern forms:
 - A type-test pattern: `String(s)`, `Number(n)`, `Bool(b)`,
   `Array(xs)`. These test the runtime type of a value, as when
   decoding an `Unknown` (an untrusted value whose type is not
-  known).
+  known). A JavaScript class in scope works too, such as `Date(d)`
+  or an imported one; any other name is an error.
 - A numeric constant: `Number::NaN` and `Number::Infinity`. A bare
   `NaN` would bind a new name and match every value, so the
   qualified `::` form is required.
@@ -1224,6 +1225,12 @@ console.log(firstOrZero(None))
 console.log(doubled(Some(21)).unwrapOr(0))
 ```
 
+The field `result.ok` says which one a `Result` is. Its `value` can
+be read only after a check with `isOk()` or `.ok`, and its `error`
+only after `isErr()`, unless the payload type is `Unknown`. A field
+of an enum value can be read without `match` when every variant has
+it with the same type.
+
 `isSome()` and `isNone()` are the guard idiom for an `Option`:
 inside `if opt.isSome() { ... }` (or after an
 `if opt.isNone() { return ... }` early exit) the value is present,
@@ -1272,7 +1279,9 @@ compile errors (ADR-0003). The rules in short:
   fits where a `Number` is expected, `/` produces a `Number`,
   and an index or range bound must be `Int`
   (`togi/int-expected`). `==` needs both sides to have the same
-  type (ADR-0025).
+  type (ADR-0025), and a `struct` or `enum` in it, also inside a
+  container, needs `#[derive(Eq)]`. `<`, `<=`, `>` and `>=` compare
+  two `Number`s, two `BigInt`s or two `String`s.
 - `?` is typed by its operand and checked against the enclosing
   function's return type (see Postfix below).
 

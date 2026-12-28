@@ -374,6 +374,14 @@ pub(super) struct EffectFrame {
   pub(super) closures: BTreeMap<ExprId, Vec<PendingEdge>>,
 }
 
+/// What a guard establishes about one name.
+pub(super) enum Refinement {
+  /// An `Option` is present: the name has its payload's type.
+  Present(String, Type),
+  /// A `Result` is `Ok` (`true`) or `Err` (`false`).
+  Checked(String, bool),
+}
+
 /// One lexical scope: the type of each name bound in it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Scope {
@@ -381,18 +389,50 @@ pub(super) struct Scope {
   /// The names bound to a closure written at the binding, for explain
   /// mode.
   closures: BTreeMap<String, ExprId>,
+  /// What a guard showed the `Result` under a name to be: `true` for
+  /// `Ok`, `false` for `Err`.
+  results: BTreeMap<String, bool>,
+  /// The names bound here to the payload of an `Option` that a guard
+  /// showed to be present.
+  present: BTreeSet<String>,
 }
 
 impl Scope {
-  /// Binds `name`, which forgets the closure of an earlier binding.
+  /// Binds `name`, which forgets what was known of an earlier binding.
   pub(super) fn insert(&mut self, name: String, ty: Type) {
     self.closures.remove(&name);
+    self.results.remove(&name);
+    self.present.remove(&name);
     self.types.insert(name, ty);
   }
 
   /// Marks the binding of `name` in this scope as the closure `id`.
   pub(super) fn bind_closure(&mut self, name: &str, id: ExprId) {
     self.closures.insert(name.to_owned(), id);
+  }
+
+  /// Refines the `Option` under `name` to its payload type.
+  pub(super) fn set_present(&mut self, name: String, payload: Type) {
+    self.insert(name.clone(), payload);
+    self.present.insert(name);
+  }
+
+  /// The payload type of `name` when it is a present `Option` here.
+  pub(super) fn present(&self, name: &str) -> Option<&Type> {
+    self
+      .present
+      .contains(name)
+      .then(|| self.types.get(name))
+      .flatten()
+  }
+
+  /// Records that the `Result` under `name` is `Ok` (or `Err`) here.
+  pub(super) fn set_known_result(&mut self, name: String, ok: bool) {
+    self.results.insert(name, ok);
+  }
+
+  pub(super) fn known_result(&self, name: &str) -> Option<bool> {
+    self.results.get(name).copied()
   }
 
   pub(super) fn closure(&self, name: &str) -> Option<ExprId> {
@@ -405,6 +445,8 @@ impl From<BTreeMap<String, Type>> for Scope {
     Self {
       types,
       closures: BTreeMap::new(),
+      results: BTreeMap::new(),
+      present: BTreeSet::new(),
     }
   }
 }

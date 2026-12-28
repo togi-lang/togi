@@ -42,7 +42,7 @@ console.log(JSON.stringify(Rect { width: 2, height: 3 }))
 console.log(JSON.stringify(Asset::Image { type: 'image/png', src: 'a.png' }))
 
 let circle = Shape::Circle { radius: 9 }
-console.log(circle.radius)
+console.log(match circle { Circle { radius } => radius, _ => 0 })
 console.log(circle.type)
 
 let ids = ['a', 'b'].map(UserId)

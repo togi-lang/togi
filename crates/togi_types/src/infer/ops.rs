@@ -1,7 +1,9 @@
 use super::{
   BinaryOp,
   Checker,
+  DeferredCheck,
   ExprId,
+  FxHashSet,
   IssueAt,
   TYPE_MISMATCH_CODE,
   Type,
@@ -65,7 +67,11 @@ impl Checker<'_> {
       | BinaryOp::LessOrEqual
       | BinaryOp::GreaterOrEqual => {
         if diagnose {
-          self.check_comparable(left, right, right_id);
+          self.check_solved(DeferredCheck::Ordering {
+            at: right_id,
+            left: left.clone(),
+            right: right.clone(),
+          });
         }
         Type::bool_()
       },
@@ -115,6 +121,11 @@ impl Checker<'_> {
     {
       let (left_pruned, right_pruned) = (left_pruned.clone(), right_pruned.clone());
       let _ = self.assignable(&left_pruned, &right_pruned);
+      self.check_solved(DeferredCheck::Equality {
+        at: right_id,
+        left: left_pruned,
+        right: right_pruned,
+      });
       return;
     }
     // ADR-0004: an undecoded `Unknown` cannot be compared to a
@@ -141,26 +152,6 @@ impl Checker<'_> {
       return;
     }
     if left_pruned == right_pruned || Self::equality_compatible(&left_pruned, &right_pruned, 0) {
-      // A user nominal type compares structurally only with
-      // `#[derive(Eq)]` (ADR-0009); without it `==` would be
-      // reference equality, which togi does not offer. Core
-      // `Option`/`Result`/`Array`/`Tuple`/record values compare
-      // structurally by construction in codegen.
-      let nominal = match (left_pruned.data(), right_pruned.data()) {
-        (TypeData::Nominal { decl, name, .. }, _) | (_, TypeData::Nominal { decl, name, .. }) =>
-          Some((decl, name)),
-        _ => None,
-      };
-      if let Some((decl, name)) = nominal
-        && decl.module != "core"
-        && !self.nominal_derives_eq(decl)
-      {
-        self.issues.push(TypeIssue::new(
-          TYPE_MISMATCH_CODE,
-          format!("`==` on `{name}` requires `#[derive(Eq)]` on its declaration"),
-          IssueAt::Expr(right_id),
-        ));
-      }
       if left_pruned != right_pruned {
         // Bind inference variables nested inside composite types
         // (e.g. `Option<x>` against `Option<Int>`) where they line up.
@@ -169,6 +160,11 @@ impl Checker<'_> {
           let _ = self.assignable_snapshot(&right, &left);
         }
       }
+      self.check_solved(DeferredCheck::Equality {
+        at: right_id,
+        left: left_pruned,
+        right: right_pruned,
+      });
       return;
     }
     if Self::literal_kind(&left_pruned).is_some() || Self::literal_kind(&right_pruned).is_some() {
@@ -321,57 +317,117 @@ impl Checker<'_> {
     joined
   }
 
-  pub(super) fn check_comparable(&mut self, left: &Type, right: &Type, right_id: ExprId) {
-    let left_pruned = self.resolve(left);
-    let right_pruned = self.resolve(right);
-    let numeric = |ty: &Type| {
-      matches!(
-        ty.data(),
-        TypeData::Int | TypeData::Number | TypeData::BigInt
-      )
-    };
-    if left_pruned.is_extern() || right_pruned.is_extern() {
-      return;
-    }
-    if numeric(&left_pruned) && numeric(&right_pruned) {
-      return;
-    }
-    if matches!(left_pruned.data(), TypeData::Str) && matches!(right_pruned.data(), TypeData::Str) {
-      return;
-    }
-    if matches!(left_pruned.data(), TypeData::Var(_))
-      || matches!(right_pruned.data(), TypeData::Var(_))
-    {
-      return;
+  /// Checks the operands of `<`, `<=`, `>` and `>=`: two `Number`s,
+  /// two `BigInt`s or two `String`s. JavaScript turns anything else
+  /// into a string or number first, which orders nothing useful.
+  /// `false` when an operand's type is not solved yet.
+  pub(super) fn check_ordering(&mut self, left: &Type, right: &Type, right_id: ExprId) -> bool {
+    let left = self.resolve(left);
+    let right = self.resolve(right);
+    if left.is_extern() || right.is_extern() || left.is_never() || right.is_never() {
+      return true;
     }
     // ADR-0004: an undecoded `Unknown` is not comparable.
-    if left_pruned.is_unknown() || right_pruned.is_unknown() {
-      let bad = if left_pruned.is_unknown() {
-        &left_pruned
-      } else {
-        &right_pruned
-      };
-      let expected = if left_pruned.is_unknown() {
-        &right_pruned
-      } else {
-        &left_pruned
-      };
-      self.mismatch(IssueAt::Expr(right_id), expected, bad);
-      return;
+    if left.is_unknown() {
+      self.mismatch(IssueAt::Expr(right_id), &right, &left);
+      return true;
     }
-    // #46: ordering a rigid generic parameter is unchecked by the
-    // same-type shortcut below (`T < T` has equal operand types).
-    for side in [&left_pruned, &right_pruned] {
+    if right.is_unknown() {
+      self.mismatch(IssueAt::Expr(right_id), &left, &right);
+      return true;
+    }
+    for side in [&left, &right] {
+      // #46: nothing is known about how a generic parameter orders.
       if matches!(side.data(), TypeData::Param { .. }) {
         let number_ty = Type::number();
         self.mismatch(IssueAt::Expr(right_id), &number_ty, side);
-        return;
+        return true;
+      }
+      if !matches!(side.data(), TypeData::Var(_)) && Self::ordering_class(side).is_none() {
+        let found = self.prune(side).print_abbreviated();
+        self.issues.push(TypeIssue::new(
+          TYPE_MISMATCH_CODE,
+          format!(
+            "expected Number, BigInt or String, found {found}; ordering compares two values of one of these types"
+          ),
+          IssueAt::Expr(right_id),
+        ));
+        return true;
       }
     }
-    if left_pruned.data() == right_pruned.data() {
-      return;
+    match (Self::ordering_class(&left), Self::ordering_class(&right)) {
+      (Some(left_class), Some(right_class)) => {
+        if left_class != right_class {
+          self.mismatch(IssueAt::Expr(right_id), &left, &right);
+        }
+        true
+      },
+      _ => false,
     }
-    self.mismatch(IssueAt::Expr(right_id), &left_pruned, &right_pruned);
+  }
+
+  /// The type `ty` orders as (`Number`, `BigInt` or `String`), with a
+  /// literal type or a union of them counting as its base type.
+  pub(super) fn ordering_class(ty: &Type) -> Option<&'static str> {
+    match ty.data() {
+      TypeData::Int | TypeData::Number => Some("Number"),
+      TypeData::BigInt => Some("BigInt"),
+      TypeData::Str => Some("String"),
+      TypeData::Literal(_) => match Self::literal_kind(ty) {
+        Some("String") => Some("String"),
+        Some("number") => Some("Number"),
+        _ => None,
+      },
+      TypeData::Union(members) => {
+        let first = Self::ordering_class(members.first()?)?;
+        members
+          .iter()
+          .all(|member| Self::ordering_class(member) == Some(first))
+          .then_some(first)
+      },
+      _ => None,
+    }
+  }
+
+  /// Why values of the resolved type `ty` have no structural equality,
+  /// if they do not: a `struct` or `enum` in it, at any depth, without
+  /// `#[derive(Eq)]` (ADR-0009), or a generic parameter (ADR-0025).
+  /// Without this `==` would compare such a part by reference.
+  pub(super) fn equality_gap(&mut self, ty: &Type, seen: &mut FxHashSet<Type>) -> Option<String> {
+    let parts: Vec<Type> = match ty.data() {
+      TypeData::Param { name, .. } => {
+        return Some(format!(
+          "`==` cannot compare values of generic type `{name}`"
+        ));
+      },
+      TypeData::Array(elem) | TypeData::Set(elem) => vec![(**elem).clone()],
+      TypeData::Map(key, value) => vec![(**key).clone(), (**value).clone()],
+      TypeData::Tuple(parts) | TypeData::Union(parts) => parts.clone(),
+      TypeData::Record { fields, .. } => fields.iter().map(|(_, field)| field.clone()).collect(),
+      TypeData::Nominal { decl, name, args } => {
+        if decl.module == "core" {
+          // `Ref`, `JsArray` and `JsMap` are references.
+          if ty.option_inner().is_none() && ty.result_args().is_none() {
+            return None;
+          }
+          args.clone()
+        } else if self.nominal_derives_eq(decl) {
+          if !seen.insert(ty.clone()) || seen.len() > 64 {
+            return None;
+          }
+          self.nominal_field_types(ty)
+        } else {
+          return Some(format!(
+            "`==` on `{name}` requires `#[derive(Eq)]` on its declaration"
+          ));
+        }
+      },
+      _ => return None,
+    };
+    parts.iter().find_map(|part| {
+      let part = self.resolve(part);
+      self.equality_gap(&part, seen)
+    })
   }
 
   pub(super) fn type_class(ty: &Type) -> &'static str {

@@ -11,6 +11,7 @@ use super::{
   Pat,
   PatternId,
   REFUTABLE_PARAMETER_CODE,
+  Refinement,
   Type,
   TypeData,
   TypeIssue,
@@ -192,23 +193,23 @@ impl Checker<'_> {
   }
 
   /// G3f: the subject refinements a predicate guard establishes
-  /// when it has the given polarity: `(name, refined type)` pairs
-  /// for `Option` subjects known present. An `Option<T>` encodes
+  /// when it has the given polarity: the payload type for `Option`
+  /// subjects known present, and which side a checked `Result` is. An `Option<T>` encodes
   /// presence by identity (`Some(v)` is `v`), so under a
   /// present-guard the subject variable itself has type `T`
   /// (ticket g3f). Recognized forms: `x.isSome()`/`x.isNone()`
   /// calls on a plain name, `!` flipping polarity, and `&&`/`||`
   /// composing the polarity that holds on every path through the
   /// guard. (`== None`/`!= None` guards are a syntax habit since
-  /// G3d, so no binary form is recognized here.) `Result`
-  /// predicates deliberately refine nothing: a `Result` value is
-  /// not its payload at runtime, so substituting the payload type
-  /// for the subject would be unsound. `Extern` receivers refine
+  /// G3d, so no binary form is recognized here.) A `Result` value is
+  /// not its payload at runtime, so `isOk()`, `isErr()` and `.ok`
+  /// keep its type and only allow reading `value` or `error`
+  /// ([`Self::member_problem`]). `Extern` receivers refine
   /// to themselves (identity), which needs no entry. Refinement
   /// is purely type-side: it lives in ordinary scope frames (see
   /// [`Self::push_guard_refinements`]) and never touches
   /// `BindingFacts` snapshots/merges.
-  pub(super) fn guard_refinements(&mut self, cond: ExprId, when_true: bool) -> Vec<(String, Type)> {
+  pub(super) fn guard_refinements(&mut self, cond: ExprId, when_true: bool) -> Vec<Refinement> {
     let Some(expr) = self.body.exprs.get(cond.index()).cloned() else {
       return Vec::new();
     };
@@ -246,6 +247,8 @@ impl Checker<'_> {
         let present_when_true = match name.as_str() {
           "isSome" => true,
           "isNone" => false,
+          "isOk" => return self.result_refinement(object, when_true),
+          "isErr" => return self.result_refinement(object, !when_true),
           _ => return Vec::new(),
         };
         if when_true != present_when_true {
@@ -257,7 +260,27 @@ impl Checker<'_> {
           .into_iter()
           .collect()
       },
+      Expr::Member { object, name } if name == "ok" => self.result_refinement(*object, when_true),
       _ => Vec::new(),
+    }
+  }
+
+  /// The refinement of a `Result` checked by a guard. Like
+  /// [`Self::present_refinement`], only for an immutable plain name.
+  fn result_refinement(&mut self, object: ExprId, ok: bool) -> Vec<Refinement> {
+    let Some(name) = self.subject_name(object) else {
+      return Vec::new();
+    };
+    if self.subject_binding_mutable(&name) {
+      return Vec::new();
+    }
+    let is_result = self
+      .lookup(&name)
+      .is_some_and(|ty| self.resolve(&ty).result_args().is_some());
+    if is_result {
+      vec![Refinement::Checked(name, ok)]
+    } else {
+      Vec::new()
     }
   }
 
@@ -266,13 +289,13 @@ impl Checker<'_> {
   /// (a `let mut` subject could be reassigned to `None` after the
   /// guard, invalidating the refinement; parameters carry no
   /// recorded binding and cannot be assigned).
-  fn present_refinement(&mut self, name: &str) -> Option<(String, Type)> {
+  fn present_refinement(&mut self, name: &str) -> Option<Refinement> {
     if self.subject_binding_mutable(name) {
       return None;
     }
     let declared = self.lookup(name)?;
     let inner = self.resolve(&declared).option_inner()?;
-    Some((name.to_owned(), inner))
+    Some(Refinement::Present(name.to_owned(), inner))
   }
 
   /// Whether `name`'s live recorded binding is `mut`.
@@ -303,7 +326,7 @@ impl Checker<'_> {
   /// subject types until [`Self::pop_guard_refinements`]. The
   /// refinements ride ordinary scopes, so inner `let`s shadow
   /// them naturally and popping restores the declared types.
-  pub(super) fn push_guard_refinements(&mut self, refs: &[(String, Type)]) {
+  pub(super) fn push_guard_refinements(&mut self, refs: &[Refinement]) {
     self.push_tracked_scope();
     self.insert_refinements(refs);
   }
@@ -317,14 +340,17 @@ impl Checker<'_> {
   /// early-exit shape (`if x.isNone() { return }`): the frame
   /// dies with its enclosing block, so the refinement lasts
   /// exactly to the end of that block.
-  pub(super) fn apply_post_exit_refinements(&mut self, refs: &[(String, Type)]) {
+  pub(super) fn apply_post_exit_refinements(&mut self, refs: &[Refinement]) {
     self.insert_refinements(refs);
   }
 
-  fn insert_refinements(&mut self, refs: &[(String, Type)]) {
+  fn insert_refinements(&mut self, refs: &[Refinement]) {
     if let Some(scope) = self.scopes.last_mut() {
-      for (name, ty) in refs {
-        scope.insert(name.clone(), ty.clone());
+      for refinement in refs {
+        match refinement {
+          Refinement::Present(name, ty) => scope.set_present(name.clone(), ty.clone()),
+          Refinement::Checked(name, ok) => scope.set_known_result(name.clone(), *ok),
+        }
       }
     }
   }

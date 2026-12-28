@@ -1,4 +1,44 @@
-use super::{Checker, EffectRow, ExprId, RowTail, Type, TypeData, local_decl, struct_fields};
+use super::{
+  Checker,
+  EffectRow,
+  ExprId,
+  FxHashSet,
+  RowTail,
+  Type,
+  TypeData,
+  local_decl,
+  struct_fields,
+};
+
+/// Records every inference variable in `ty` (already resolved).
+fn record_vars(ty: &Type, out: &mut FxHashSet<u32>) {
+  match ty.data() {
+    TypeData::Var(id) => {
+      out.insert(*id);
+    },
+    TypeData::Array(inner) | TypeData::Set(inner) | TypeData::Promise(inner) =>
+      record_vars(inner, out),
+    TypeData::Map(key, value) => {
+      record_vars(key, out);
+      record_vars(value, out);
+    },
+    TypeData::Tuple(types) | TypeData::Union(types) | TypeData::Nominal { args: types, .. } =>
+      for ty in types {
+        record_vars(ty, out);
+      },
+    TypeData::Record { fields, .. } =>
+      for (_, field) in fields {
+        record_vars(field, out);
+      },
+    TypeData::Function { params, ret, .. } => {
+      for param in params {
+        record_vars(param, out);
+      }
+      record_vars(ret, out);
+    },
+    _ => {},
+  }
+}
 
 impl Checker<'_> {
   /// Whether `found` fits `expected`, binding inference variables as
@@ -11,6 +51,12 @@ impl Checker<'_> {
     let expected = self.resolve(expected);
     let found = self.resolve(found);
     if expected.is_extern() || found.is_extern() {
+      // `Extern` fits a variable without binding it, but the value
+      // at this use really is `Extern`: remember the variables
+      // involved so a deferred check waiting on them is not
+      // reported as an annotation escape (`deferred.rs`).
+      record_vars(&expected, &mut self.extern_vars);
+      record_vars(&found, &mut self.extern_vars);
       return true;
     }
     if found.is_never() {
@@ -211,6 +257,7 @@ impl Checker<'_> {
     let saved_next_row = self.next_row_var;
     let saved_cache = self.instantiate_row_vars.clone();
     let saved_extra = self.effect_mismatch_extra.clone();
+    let saved_extern_vars = self.extern_vars.clone();
     let ok = self.assignable(expected, found);
     if !ok {
       self.subs = saved;
@@ -219,6 +266,7 @@ impl Checker<'_> {
       self.next_row_var = saved_next_row;
       self.instantiate_row_vars = saved_cache;
       self.effect_mismatch_extra = saved_extra;
+      self.extern_vars = saved_extern_vars;
     }
     ok
   }

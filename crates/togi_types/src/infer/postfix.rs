@@ -380,10 +380,7 @@ impl Checker<'_> {
     for elem_id in elems {
       let elem = self.body.exprs.get(elem_id.index()).cloned();
       let elem_ty = match &elem {
-        Some(Expr::Spread(inner)) => {
-          let spread_ty = self.infer(*inner, None);
-          self.iter_elem_type_at(&spread_ty, Some(*inner))
-        },
+        Some(Expr::Spread(inner)) => self.infer_array_spread(*inner, expected_elem.as_ref()),
         _ => self.infer(*elem_id, expected_elem.as_ref()),
       };
       // Heterogeneous elements join to `Unknown` rather than error:
@@ -487,6 +484,7 @@ impl Checker<'_> {
       },
       IfCondition::Let { pattern, value } => {
         let subject = self.infer(*value, None);
+        let subject = self.pattern_subject(*value, subject, [*pattern]);
         self.check_int_pattern_literal(*pattern, &subject);
         // Pattern bindings are a transfer site: they inherit
         // the subject's taint/alias/genuineness (shared helper),
@@ -498,7 +496,7 @@ impl Checker<'_> {
         let before = self.facts_snapshot();
         self.push_tracked_scope();
         let bind_before = self.bindings.len();
-        self.bind_pattern(*pattern, subject);
+        self.bind_pattern(*pattern, &subject);
         self.apply_pattern_facts(
           *pattern,
           &entries,
@@ -537,6 +535,7 @@ impl Checker<'_> {
     expected: Option<&Type>,
   ) -> (Type, bool) {
     let subject_ty = self.infer(subject, None);
+    let subject_ty = self.pattern_subject(subject, subject_ty, arms.iter().map(|arm| arm.pattern));
     // Branch disagreement is an error only for a concrete subject:
     // matching an `Unknown` is dynamic dispatch, whose arms may
     // legitimately produce different shapes (they join to `Unknown`).
@@ -561,7 +560,7 @@ impl Checker<'_> {
       let provenances = self.pattern_provenances(subject, arm.pattern);
       self.push_tracked_scope();
       let bind_before = self.bindings.len();
-      self.bind_pattern(arm.pattern, subject_ty.clone());
+      self.bind_pattern(arm.pattern, &subject_ty);
       self.apply_pattern_facts(
         arm.pattern,
         &entries,

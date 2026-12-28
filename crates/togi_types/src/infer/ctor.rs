@@ -5,6 +5,7 @@ use super::{
   Checker,
   ConstructorKind,
   ConstructorTarget,
+  DeferredCheck,
   Expr,
   ExprId,
   FieldSig,
@@ -15,6 +16,7 @@ use super::{
   TypeIssue,
   decl_key_of,
   method_suggestion,
+  spread::{FieldSource, SpreadCheck, SpreadOwner},
 };
 
 impl Checker<'_> {
@@ -90,6 +92,10 @@ impl Checker<'_> {
   /// infers each argument against its field's type, reports a named
   /// argument naming no field, and reports fields no argument
   /// provides at the whole call.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the constructor arguments and their fields"
+  )]
   pub(super) fn check_constructor_args(
     &mut self,
     call_id: ExprId,
@@ -102,7 +108,8 @@ impl Checker<'_> {
     // arguments only, ADR-0021): a named argument naming no field
     // is `togi/no-field` (not a positional fill), and a field no
     // argument provides is missing-field, reported at the whole
-    // call. A spread supplies the rest, so it silences both.
+    // call. A spread supplies the rest, and must have each of them
+    // with a fitting type.
     let all_named = !fields.is_empty() && fields.iter().all(|field| field.name.is_some());
     let field_names: Vec<String> = fields
       .iter()
@@ -114,12 +121,38 @@ impl Checker<'_> {
       target.name.clone()
     };
     let mut provided: BTreeSet<String> = BTreeSet::new();
-    let mut has_spread = false;
+    let mut spreads: Vec<FieldSource> = Vec::new();
+    let expected: Vec<(String, Type)> = fields
+      .iter()
+      .filter_map(|field| field.name.clone().map(|name| (name, field.ty.clone())))
+      .collect();
+    let written: BTreeSet<&String> = args
+      .iter()
+      .filter(|arg| !arg.spread)
+      .filter_map(
+        |arg| match (&arg.named, self.body.exprs.get(arg.expr.index())) {
+          (Some(name), _) | (None, Some(Expr::Name(name))) => Some(name),
+          _ => None,
+        },
+      )
+      .collect();
+    let unwritten: Vec<(String, Type)> = expected
+      .iter()
+      .filter(|(name, _)| !written.contains(name))
+      .cloned()
+      .collect();
+    let has_spread = args.iter().any(|arg| arg.spread);
     let mut positional = 0_usize;
     for arg in args {
       if arg.spread {
-        has_spread = true;
-        let _ = self.infer(arg.expr, None);
+        // Any other constructor takes no spread, which resolution
+        // reports.
+        if is_variant || !all_named {
+          let _ = self.infer(arg.expr, None);
+          continue;
+        }
+        let ty = self.infer_field_spread(arg.expr, &unwritten);
+        spreads.push(FieldSource::Spread(arg.expr, ty));
         continue;
       }
       if let Some(key) = &arg.named {
@@ -208,8 +241,20 @@ impl Checker<'_> {
       }
       positional += 1;
     }
-    if all_named && !has_spread {
+    if !all_named || is_variant && has_spread {
+      return;
+    }
+    if spreads.is_empty() {
       self.report_missing_fields(call_id, &display, &field_names, &provided);
+    } else {
+      let mut sources = spreads;
+      sources.extend(provided.into_iter().map(FieldSource::Field));
+      self.check_solved(DeferredCheck::Spread(SpreadCheck {
+        at: call_id,
+        sources,
+        expected,
+        owner: SpreadOwner::Struct(display),
+      }));
     }
   }
 

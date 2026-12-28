@@ -1,7 +1,7 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
 assertion_line: 205
-description: "struct Item(name: String, price: Number)\nstruct Order(items: Array<Item>, total: Number)\nstruct UserId(String)\nstruct Marker()\n\nenum Shape {\n  Circle(radius: Number),\n  Rect(width: Number, height: Number),\n  Empty,\n}\n\n#[tag('kind')]\nenum Asset {\n  Image(type: String, src: String),\n  Font(family: String),\n}\n\nenum LoadError {\n  Network(cause: Unknown),\n  Shape(cause: String),\n}\n\nlet order = Order(items: [Item(name: 'pen', price: 2), Item(name: 'book', price: 5)], total: 7)\nconsole.log(JSON.stringify(order))\n\nlet Order(items, total) = order\nconsole.log(items.length)\nconsole.log(total)\n\nlet uid = UserId('u-1')\nconsole.log(uid)\nconsole.log(JSON.stringify(UserId('x')))\n\nlet UserId(raw) = uid\nconsole.log(raw)\n\nconsole.log(JSON.stringify(Marker()))\nconsole.log(JSON.stringify(Shape::Circle(radius: 3)))\nconsole.log(JSON.stringify(Circle(4)))\nconsole.log(JSON.stringify(Shape::Empty))\nconsole.log(JSON.stringify(Rect(width: 2, height: 3)))\nconsole.log(JSON.stringify(Asset::Image(type: 'image/png', src: 'a.png')))\n\nlet circle = Shape::Circle(radius: 9)\nconsole.log(circle.radius)\nconsole.log(circle.type)\n\nlet ids = ['a', 'b'].map(UserId)\nconsole.log(JSON.stringify(ids))\n\nlet circles = [1, 2].map(Shape::Circle)\nconsole.log(JSON.stringify(circles))\n\nlet failures = ['down'].map(LoadError::Network)\nconsole.log(JSON.stringify(failures))\n\nconsole.log(JSON.stringify(5 |> Shape::Circle))\n\nfn bumpEach(xs: Array<Int>) {\n  for mut x in xs {\n    x = x + 1\n    console.log(x)\n  }\n}\n\nbumpEach([10, 20])\n\nfn shifted() {\n  for mut i in 0..3 {\n    i = i + 10\n    console.log(i)\n  }\n}\n\nshifted()\n"
+description: "struct Item { name: String, price: Number }\nstruct Order { items: Array<Item>, total: Number }\nstruct UserId(String)\nstruct Marker()\n\nenum Shape {\n  Circle { radius: Number },\n  Rect { width: Number, height: Number },\n  Empty,\n}\n\n#[tag('kind')]\nenum Asset {\n  Image { type: String, src: String },\n  Font { family: String },\n}\n\nenum LoadError {\n  Network { cause: Unknown },\n  Shape { cause: String },\n}\n\nlet order = Order { items: [Item { name: 'pen', price: 2 }, Item { name: 'book', price: 5 }], total: 7 }\nconsole.log(JSON.stringify(order))\n\nlet Order { items, total } = order\nconsole.log(items.length)\nconsole.log(total)\n\nlet uid = UserId('u-1')\nconsole.log(uid)\nconsole.log(JSON.stringify(UserId('x')))\n\nlet UserId(raw) = uid\nconsole.log(raw)\n\nconsole.log(JSON.stringify(Marker()))\nconsole.log(JSON.stringify(Shape::Circle { radius: 3 }))\nconsole.log(JSON.stringify(Circle { radius: 4 }))\nconsole.log(JSON.stringify(Shape::Empty))\nconsole.log(JSON.stringify(Rect { width: 2, height: 3 }))\nconsole.log(JSON.stringify(Asset::Image { type: 'image/png', src: 'a.png' }))\n\nlet circle = Shape::Circle { radius: 9 }\nconsole.log(match circle { Circle { radius } => radius, _ => 0 })\nconsole.log(circle.type)\n\nlet ids = ['a', 'b'].map(UserId)\nconsole.log(JSON.stringify(ids))\n\nlet circles = [1, 2].map(Shape::Circle)\nconsole.log(JSON.stringify(circles))\n\nlet failures = ['down'].map(LoadError::Network)\nconsole.log(JSON.stringify(failures))\n\nconsole.log(JSON.stringify(5 |> Shape::Circle))\n\nfn bumpEach(xs: Array<Int>) {\n  for mut x in xs {\n    x = x + 1\n    console.log(x)\n  }\n}\n\nbumpEach([10, 20])\n\nfn shifted() {\n  for mut i in 0..3 {\n    i = i + 10\n    console.log(i)\n  }\n}\n\nshifted()\n"
 input_file: crates/togi_codegen/tests/fixtures/run/data_types.tg
 ---
 ## JavaScript
@@ -50,7 +50,14 @@ const circle = {
   type: 'Circle',
   radius: 9
 };
-console.log(circle.radius);
+let _t0;
+if (circle.type === 'Circle') {
+  const radius = circle.radius;
+  _t0 = radius;
+} else {
+  _t0 = 0;
+}
+console.log(_t0);
 console.log(circle.type);
 const ids = ['a', 'b'].map((_p0) => _p0);
 console.log(JSON.stringify(ids));
@@ -69,17 +76,17 @@ console.log(JSON.stringify(((radius) => ({
   radius
 }))(5)));
 function bumpEach(xs) {
-  for (const _t0 of xs) {
-    let x = _t0;
+  for (const _t1 of xs) {
+    let x = _t1;
     x = x + 1;
     console.log(x);
   }
 }
 bumpEach([10, 20]);
 function shifted() {
-  const _t2 = 3;
-  for (let _t1 = 0; _t1 < _t2; _t1++) {
-    let i = _t1;
+  const _t3 = 3;
+  for (let _t2 = 0; _t2 < _t3; _t2++) {
+    let i = _t2;
     i = i + 10;
     console.log(i);
   }

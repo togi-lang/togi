@@ -15,6 +15,7 @@ use super::{
   Package,
   RowTail,
   SourceFile,
+  TYPE_MISMATCH_CODE,
   Type,
   TypeAliasItem,
   TypeData,
@@ -43,6 +44,12 @@ pub struct LowerCtx<'a> {
   root_at: IssueAt,
   pub(super) visited: Vec<DeclKey>,
   depth: usize,
+  /// How many aliases are being expanded: a mistake inside an alias is
+  /// reported where the alias is declared, not at every use.
+  expanding: usize,
+  /// Whether a missing type argument list is allowed, for a method
+  /// receiver (`fn Pair::swap(self)`).
+  pub(super) receiver: bool,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -65,6 +72,8 @@ impl<'a> LowerCtx<'a> {
       root_at: IssueAt::Item,
       visited: Vec::new(),
       depth: 0,
+      expanding: 0,
+      receiver: false,
     }
   }
 
@@ -87,6 +96,8 @@ impl<'a> LowerCtx<'a> {
       root_at,
       visited: Vec::new(),
       depth: 0,
+      expanding: 0,
+      receiver: false,
     }
   }
 
@@ -193,11 +204,14 @@ impl<'a> LowerCtx<'a> {
     {
       return ty.clone();
     }
-    let lowered_args: Vec<Type> = args
+    let mut lowered_args: Vec<Type> = args
       .iter()
       .map(|arg| self.lower(tree, file, *arg, false))
       .collect();
     if let Some(origin) = resolve_type_path(self.db, self.package, tree, file, names) {
+      if let Some(params) = self.declared_type_params(origin) {
+        self.check_type_args(&names.join("."), &params, &mut lowered_args);
+      }
       return match origin.kind {
         DeclKind::Struct | DeclKind::Enum =>
           Type::nominal(decl_key_of(self.db, origin), lowered_args),
@@ -233,18 +247,24 @@ impl<'a> LowerCtx<'a> {
         };
         if let Some(source) = import.source.as_deref()
           && let Some(module) = crate::pkg_interface::bare_pkg_module_key(source)
-          && crate::pkg_interface::bare_pkg_type_decl(
+          && let Some(decl) = crate::pkg_interface::bare_pkg_type_decl(
             self.db,
             self.package,
             source,
             &binding.imported,
           )
-          .is_some()
         {
+          let (crate::pkg_interface::BarePkgTypeDecl::Struct { generics, .. }
+          | crate::pkg_interface::BarePkgTypeDecl::Enum { generics, .. }) = decl;
+          self.check_type_args(&names[0], &generics, &mut lowered_args);
           return Type::nominal(DeclKey::new(module, binding.imported.clone()), lowered_args);
         }
         return Type::extern_();
       }
+    }
+    if let Some(params) = builtin_type_params(&names[0]) {
+      let params: Vec<String> = params.iter().map(|param| (*param).to_owned()).collect();
+      self.check_type_args(&names[0], &params, &mut lowered_args);
     }
     let arg = |index: usize| {
       lowered_args
@@ -279,6 +299,44 @@ impl<'a> LowerCtx<'a> {
       // Any other built-in name without a togi meaning yet.
       _ => Type::extern_(),
     }
+  }
+
+  /// The type parameter names of a `struct`, `enum` or alias.
+  fn declared_type_params(&self, origin: DeclOrigin) -> Option<Vec<String>> {
+    let tree = togi_hir::module_item_tree(self.db, origin.file);
+    match origin.item.get(&tree)? {
+      Item::Struct(item) => Some(item.generic_params.clone()),
+      Item::Enum(item) => Some(item.generic_params.clone()),
+      Item::TypeAlias(item) => Some(item.generic_params.clone()),
+      _ => None,
+    }
+  }
+
+  /// Reports a type written with the wrong number of type arguments and
+  /// makes the count right, with `Extern` for a missing one so that it
+  /// causes no second error.
+  fn check_type_args(&mut self, name: &str, params: &[String], args: &mut Vec<Type>) {
+    if args.len() == params.len() || self.receiver && args.is_empty() {
+      return;
+    }
+    if self.expanding == 0 {
+      let written = if params.is_empty() {
+        name.to_owned()
+      } else {
+        format!("{name}<{}>", params.join(", "))
+      };
+      self.issues.push(TypeIssue::new(
+        TYPE_MISMATCH_CODE,
+        format!(
+          "`{name}` takes {} type argument{}, found {}; write `{written}`",
+          params.len(),
+          if params.len() == 1 { "" } else { "s" },
+          args.len()
+        ),
+        self.root_at,
+      ));
+    }
+    args.resize(params.len(), Type::extern_());
   }
 
   /// Lowers an effect row as written (`with …` terms, in `tree`'s
@@ -436,10 +494,24 @@ impl<'a> LowerCtx<'a> {
     let saved_file = self.file;
     self.file = origin.file;
     self.visited.push(key);
+    self.expanding += 1;
     let lowered = self.lower(&tree, origin.file, alias_item.ty, false);
+    self.expanding -= 1;
     self.visited.pop();
     self.file = saved_file;
     self.generics = saved;
     lowered
   }
+}
+
+/// The type parameters of a built-in type, or `None` for a name that is
+/// not one (a JavaScript class has no known parameters).
+fn builtin_type_params(name: &str) -> Option<&'static [&'static str]> {
+  Some(match name {
+    "Number" | "Int" | "BigInt" | "Bool" | "String" | "Never" | "Unknown" | "Jsx" => &[],
+    "Array" | "JsArray" | "Set" | "Promise" | "Ref" | "Option" => &["T"],
+    "Map" | "JsMap" => &["K", "V"],
+    "Result" => &["T", "E"],
+    _ => return None,
+  })
 }

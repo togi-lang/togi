@@ -67,4 +67,4 @@ let sumOrZero: Int
 let unique: Int
 let wider: { name: String, age: Int }
 let greetingName: String
-let renamed: { name: String }
+let renamed: { name: String, age: Int }

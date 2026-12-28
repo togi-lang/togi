@@ -395,7 +395,7 @@ let genFn: fn(Int) -> Int = eval(r'(function* (x) {{ yield x + 100; return x + 2
 
 let r: Result<Array<Int>, Unknown> = mapEff([1], genFn).try
 console.log(r.ok)
-console.log(JSON.stringify(r.value))
+if r.isOk() {{ console.log(JSON.stringify(r.value)) }}
 
 console.log(JSON.stringify(mapEff([1, 2], x => x * 2)))
 "

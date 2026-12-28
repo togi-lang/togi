@@ -78,6 +78,24 @@ impl Checker<'_> {
       } else {
         self.fresh()
       };
+      // An unannotated parameter whose type is still a variable is
+      // where a deferred check that never solves is reported
+      // (`togi/needs-type-annotation`, see `deferred.rs`).
+      if param.ty.is_none()
+        && let TypeData::Var(var) = self.resolve(&ty).data()
+      {
+        let var = *var;
+        self.param_var_locations.insert(
+          var,
+          (
+            IssueAt::ClosureParam {
+              expr: id,
+              index: u16::try_from(index).unwrap_or(u16::MAX),
+            },
+            param.name.clone(),
+          ),
+        );
+      }
       // #43: an annotated parameter must fit the expected parameter
       // contravariantly, and the closure may not declare more
       // parameters than the expected type has (fewer is fine, as in

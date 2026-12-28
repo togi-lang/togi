@@ -832,6 +832,7 @@ fn extern_is_some_is_a_bool_predicate_guard() {
 mod calls;
 mod collections;
 mod effects;
+mod fits;
 mod incrementality;
 mod inference;
 mod origins;

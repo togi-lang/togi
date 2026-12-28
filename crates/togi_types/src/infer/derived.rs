@@ -15,6 +15,8 @@ use super::{
   TypeData,
   TypeIssue,
   UNSUPPORTED_DERIVE_CODE,
+  enum_variants,
+  struct_fields,
   validate_codec_ty,
   visible_methods_of_decl,
 };
@@ -57,6 +59,35 @@ impl Checker<'_> {
       togi_hir::Item::Enum(item) => item.name == decl.name && item.derives.eq,
       _ => false,
     })
+  }
+
+  /// The types of every field of the user type `ty`, in all variants
+  /// for an enum, with its type arguments in place.
+  pub(super) fn nominal_field_types(&mut self, ty: &Type) -> Vec<Type> {
+    let (Some(origin), TypeData::Nominal { args, .. }) = (self.nominal_origin(ty), ty.data())
+    else {
+      return Vec::new();
+    };
+    let (owner, generics, fields): (String, Vec<String>, Vec<Type>) =
+      if origin.kind == crate::signatures::DeclKind::Enum {
+        let decl = enum_variants(self.db, self.package, origin.file, origin.item);
+        let fields = decl
+          .variants
+          .into_iter()
+          .flat_map(|variant| variant.fields)
+          .map(|field| field.ty)
+          .collect();
+        (decl.owner, decl.generic_params, fields)
+      } else {
+        let decl = struct_fields(self.db, self.package, origin.file, origin.item);
+        let fields = decl.fields.into_iter().map(|field| field.ty).collect();
+        (decl.owner, decl.generic_params, fields)
+      };
+    let map = self.instantiate_fields(&owner, &generics, args);
+    fields
+      .iter()
+      .map(|field| Self::subst_params(&map, field))
+      .collect()
   }
 
   /// The function type of a derived associated function (ADR-0009):
@@ -268,8 +299,8 @@ impl Checker<'_> {
 
   /// Applies a built-in collection member's function type: arguments
   /// are checked positionally when a parameter type is known, extra
-  /// arguments are inferred unchecked, and missing trailing
-  /// (optional in JavaScript) arguments are not an error.
+  /// arguments are inferred unchecked, and only arguments that are
+  /// optional in JavaScript may be missing.
   pub(super) fn apply_builtin_member(
     &mut self,
     call_id: ExprId,
@@ -312,14 +343,23 @@ impl Checker<'_> {
     }
     let storing = self.storing_member_call(call_id);
     let expanded = self.expand_builtin_args(arg_refs);
+    self.check_builtin_arity(call_id, &params, &ret, &expanded);
+    // `push`, `unshift`, `splice` and `concat` repeat their last parameter.
+    let member = self.builtin_member_name(call_id).unwrap_or_default();
+    let rest = matches!(member.as_str(), "push" | "unshift" | "splice" | "concat")
+      .then(|| params.last())
+      .flatten();
     for (expr, param_index, opaque_spread) in &expanded {
       let expr = *expr;
       if *opaque_spread {
-        let arg_ty = self.infer(expr, None);
+        let elements = rest
+          .filter(|_| member != "splice")
+          .map(|param| Type::array(param.clone()));
+        let arg_ty = self.infer(expr, elements.as_ref());
         // Fail closed: the whole spread container escapes, so any
         // function element (ctl at least) is diagnosed.
         self.check_function_escapes_to_js(expr, &arg_ty, None);
-      } else if let Some(expected) = param_index.and_then(|index| params.get(index)) {
+      } else if let Some(expected) = param_index.and_then(|index| params.get(index).or(rest)) {
         let expected = expected.clone();
         let arg_ty = self.infer(expr, Some(&expected));
         // A built-in member is called in JavaScript, so a callback
@@ -353,19 +393,82 @@ impl Checker<'_> {
   /// element argument (`xs.push(…)`, `m.set(…)`, `s.add(…)`,
   /// `xs.fill(…)`, `xs.concat(…)`, …) rather than invoking it.
   fn storing_member_call(&self, call_id: ExprId) -> bool {
-    matches!(
-      self.body.exprs.get(call_id.index()),
-      Some(togi_hir::Expr::Call { callee, .. })
-        if matches!(
-          self.body.exprs.get(callee.index()),
-          Some(togi_hir::Expr::Member { name, .. })
-            if matches!(
-              name.as_str(),
-              "push" | "unshift" | "splice" | "fill" | "concat" | "set" | "add" | "insert"
-                | "append" | "extend"
-            )
-        )
-    )
+    self.builtin_member_name(call_id).is_some_and(|name| {
+      matches!(
+        name.as_str(),
+        "push"
+          | "unshift"
+          | "splice"
+          | "fill"
+          | "concat"
+          | "set"
+          | "add"
+          | "insert"
+          | "append"
+          | "extend"
+      )
+    })
+  }
+
+  /// The member name a built-in member call uses.
+  fn builtin_member_name(&self, call_id: ExprId) -> Option<String> {
+    let Some(togi_hir::Expr::Call { callee, .. }) = self.body.exprs.get(call_id.index()) else {
+      return None;
+    };
+    match self.body.exprs.get(callee.index()) {
+      Some(togi_hir::Expr::Member { name, .. }) => Some(name.clone()),
+      _ => None,
+    }
+  }
+
+  /// Reports a built-in member called with fewer arguments than it
+  /// needs. A spread may supply any number of them.
+  fn check_builtin_arity(
+    &mut self,
+    call_id: ExprId,
+    params: &[Type],
+    ret: &Type,
+    expanded: &[(ExprId, Option<usize>, bool)],
+  ) {
+    let Some(name) = self.builtin_member_name(call_id) else {
+      return;
+    };
+    let required = match name.as_str() {
+      "concat" | "join" | "slice" | "sort" | "toSorted" => 0,
+      "padEnd" | "padStart" | "reduce" | "reduceRight" | "splice" | "substring" => 1,
+      // Reported with their own exact arity in the caller.
+      "div" | "ieeeEquals" => return,
+      _ => params.len(),
+    };
+    if expanded.iter().any(|(_, _, opaque_spread)| *opaque_spread) {
+      return;
+    }
+    if expanded.len() < required {
+      let listing = params
+        .iter()
+        .map(|param| self.prune(param).print_abbreviated())
+        .collect::<Vec<_>>()
+        .join(", ");
+      self.issues.push(TypeIssue::new(
+        TYPE_MISMATCH_CODE,
+        format!(
+          "expected {required} argument{}, found {}; `{name}` takes ({listing})",
+          if required == 1 { "" } else { "s" },
+          expanded.len()
+        ),
+        IssueAt::Expr(call_id),
+      ));
+    } else if expanded.len() < params.len()
+      && matches!(name.as_str(), "reduce" | "reduceRight")
+      && let Some(TypeData::Function {
+        params: callback, ..
+      }) = params.first().map(Type::data)
+      && let Some(elem) = callback.get(1)
+    {
+      // Without a start value the first element is the accumulator.
+      let elem = elem.clone();
+      let _ = self.assignable(ret, &elem);
+    }
   }
 
   /// Expand call arguments for a built-in member: a literal

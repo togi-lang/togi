@@ -255,6 +255,7 @@ impl Checker<'_> {
     let before_clauses = self.facts_snapshot();
     let mut clause_ends: Vec<super::FactsMap> = Vec::new();
     for clause in &resolved {
+      self.check_clause_arity(clause);
       self.restore_facts(before_clauses.clone());
       self.instantiate_row_vars.clear();
       let map = self.instantiate_params(&clause.decl.owner, &clause.decl.generic_params, &[]);
@@ -308,7 +309,7 @@ impl Checker<'_> {
       }
       // A clause written for fewer parameters than the operation has
       // still binds the rest (by position in the signature there are
-      // none to name); extra written parameters are fresh above. An
+      // none to name); extra written parameters are an error. An
       // `fn` clause body's type is the operation's return type; a
       // `ctl` clause body's type is the `handle` result `R`.
       let body_expected = if clause.operation.ctl {
@@ -382,6 +383,30 @@ impl Checker<'_> {
     clause_ends.push(before_clauses);
     self.restore_merged_facts(&clause_ends);
     (result, false)
+  }
+
+  /// Reports a clause that names more parameters than its operation
+  /// passes: the extra ones would be `undefined`.
+  fn check_clause_arity(&mut self, clause: &ResolvedClause) {
+    let (written, passed) = (clause.params.len(), clause.operation.params.len());
+    if written <= passed {
+      return;
+    }
+    let name = &clause.operation.name;
+    let types = clause
+      .operation
+      .params
+      .iter()
+      .map(Type::print_abbreviated)
+      .collect::<Vec<_>>()
+      .join(", ");
+    self.issues.push(TypeIssue::new(
+      TYPE_MISMATCH_CODE,
+      format!(
+        "handler clause `{name}` has {written} parameters, but the operation `{name}({types})` passes {passed}"
+      ),
+      IssueAt::Expr(clause.body),
+    ));
   }
 
   /// ADR-0016 clause check for an `fn` operation clause, run once the

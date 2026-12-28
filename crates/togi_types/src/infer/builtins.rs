@@ -1,16 +1,15 @@
 use super::{
   Checker,
+  DeferredCheck,
   Expr,
   ExprId,
   IssueAt,
   Item,
-  NO_FIELD_CODE,
   Type,
   TypeData,
   TypeIssue,
   enum_variants,
   local_decl,
-  method_suggestion,
   struct_fields,
 };
 
@@ -99,7 +98,11 @@ impl Checker<'_> {
   /// The full spec-table function type, mutating rows included:
   /// `member_result` reads it so a mutating call still types its
   /// arguments and result after the gate in `apply_function`.
-  fn builtin_member_function_type(&mut self, receiver: &Type, name: &str) -> Option<Type> {
+  pub(super) fn builtin_member_function_type(
+    &mut self,
+    receiver: &Type,
+    name: &str,
+  ) -> Option<Type> {
     let pruned = self.resolve(receiver);
     let function = |params: Vec<Type>, ret: Type| Some(Type::function(params, ret));
     match pruned.data().clone() {
@@ -378,10 +381,6 @@ impl Checker<'_> {
     }
   }
 
-  /// Reports `togi/no-field` (with a did-you-mean over the known
-  /// fields) when a member access or call names no field of a
-  /// receiver whose fields are known — the misspelling a newcomer
-  /// meets as a silent `undefined` at runtime today.
   /// Whether the member access at `id` reads a field of a `.try`
   /// error slot: `<result>.error.<field>` where the result's error
   /// type is the deliberate dynamic `Unknown` of ADR-0013 (S6b).
@@ -412,6 +411,10 @@ impl Checker<'_> {
     }
   }
 
+  /// Reports `togi/no-field` when a member access or call names no
+  /// member the receiver is known to have (see
+  /// [`Self::member_problem`]): the misspelling a newcomer would
+  /// otherwise meet as a silent `undefined` at runtime.
   pub(super) fn check_no_field(&mut self, id: ExprId, object_ty: &Type, name: &str) {
     if matches!(self.resolve(object_ty).data(), TypeData::Unknown)
       && !self.is_try_error_slot_access(id)
@@ -423,32 +426,16 @@ impl Checker<'_> {
       ));
       return;
     }
-    let Some((display, fields)) = self.known_field_names(object_ty) else {
-      return;
+    let known = match self.body.exprs.get(id.index()) {
+      Some(Expr::Member { object, .. }) => self.known_result(*object),
+      _ => None,
     };
-    if fields.iter().any(|field| field == name) {
-      return;
-    }
-    let suggestion = method_suggestion(name, &fields);
-    let suffix = match suggestion {
-      Some(suggestion) => format!("; did you mean `{suggestion}`?"),
-      // No close field: name the fields that do exist, when the
-      // list is short enough to read at a glance.
-      None if fields.len() <= 8 => format!(
-        "; its fields are {}",
-        fields
-          .iter()
-          .map(|field| format!("`{field}`"))
-          .collect::<Vec<_>>()
-          .join(", ")
-      ),
-      None => String::new(),
-    };
-    self.issues.push(TypeIssue::new(
-      NO_FIELD_CODE,
-      format!("{display} has no field `{name}`{suffix}"),
-      IssueAt::Expr(id),
-    ));
+    self.check_solved(DeferredCheck::Member {
+      at: id,
+      object: object_ty.clone(),
+      name: name.to_owned(),
+      known,
+    });
   }
 
   /// Whether `local` is introduced by an import whose source is a
@@ -709,17 +696,9 @@ impl Checker<'_> {
         }
         if decl.module == "core" && decl.name == "Result" {
           return match name {
-            "isOk" | "isErr" => Type::bool_(),
-            "ok" => Type::option(args.first().cloned().unwrap_or_else(Type::unknown)),
-            "err" => Type::option(args.get(1).cloned().unwrap_or_else(Type::unknown)),
+            "ok" => Type::bool_(),
             "value" => args.first().cloned().unwrap_or_else(Type::unknown),
             "error" => args.get(1).cloned().unwrap_or_else(Type::unknown),
-            _ => Type::extern_(),
-          };
-        }
-        if decl.module == "core" && decl.name == "Option" {
-          return match name {
-            "isSome" | "isNone" => Type::bool_(),
             _ => Type::extern_(),
           };
         }

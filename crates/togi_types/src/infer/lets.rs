@@ -55,15 +55,15 @@ impl Checker<'_> {
         self.mismatch(IssueAt::Expr(else_id), &Type::never(), &else_ty);
       }
     }
-    let subject = match &annotation {
-      Some(ann) => {
-        self.infer(init, Some(ann));
-        ann.clone()
-      },
-      None => self.infer(init, None),
+    let subject = if let Some(ann) = &annotation {
+      self.infer(init, Some(ann));
+      ann.clone()
+    } else {
+      let subject = self.infer(init, None);
+      self.pattern_subject(init, subject, [pattern])
     };
     let before = self.bindings.len();
-    self.bind_pattern(pattern, subject.clone());
+    self.bind_pattern(pattern, &subject);
     if self.explain {
       self.mark_closure_binding(pattern, init);
     }

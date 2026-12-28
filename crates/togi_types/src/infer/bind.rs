@@ -5,10 +5,10 @@ use super::{
   DEPTH_EXCEEDED_CODE,
   IssueAt,
   MAX_DEPTH,
+  NO_FIELD_CODE,
   Pattern,
   PatternId,
   ResolvedPattern,
-  RowTail,
   Type,
   TypeData,
   TypeIssue,
@@ -25,7 +25,16 @@ impl Checker<'_> {
     }
   }
 
-  pub(super) fn bind_pattern(&mut self, id: PatternId, subject: Type) {
+  /// Binds `id`, tracking pattern nesting for
+  /// [`Self::fitted_subject`]'s `nested` (1 at the outermost
+  /// pattern, more inside sub-patterns).
+  pub(super) fn bind_pattern(&mut self, id: PatternId, subject: &Type) {
+    self.pattern_nesting += 1;
+    self.bind_pattern_inner(id, subject);
+    self.pattern_nesting -= 1;
+  }
+
+  fn bind_pattern_inner(&mut self, id: PatternId, subject: &Type) {
     if self.depth > MAX_DEPTH {
       // Same fail-closed rule as `infer`: report once per body
       // instead of silently leaving the deep bindings unbound.
@@ -49,10 +58,12 @@ impl Checker<'_> {
       return;
     };
     if let Some(resolved) = self.resolved_patterns.get(&id).cloned() {
-      self.bind_resolved_pattern(id, &pattern, &resolved, &subject);
+      let nested = self.pattern_nesting > 1;
+      self.bind_resolved_pattern(id, &pattern, &resolved, subject, nested);
       self.depth -= 1;
       return;
     }
+    let subject = self.fitted_subject(id, subject, self.pattern_nesting > 1);
     match &pattern {
       Pattern::Bind { name, .. } | Pattern::Identifier { name, .. } => {
         self.record_binding(name, subject, id);
@@ -61,7 +72,7 @@ impl Checker<'_> {
       Pattern::Tuple(subs) => {
         let elems = self.tuple_elem_types(&subject, subs.len());
         for (sub, elem_ty) in subs.iter().zip(elems) {
-          self.bind_pattern(*sub, elem_ty);
+          self.bind_pattern(*sub, &elem_ty);
         }
       },
       Pattern::Array(elems) => {
@@ -69,11 +80,11 @@ impl Checker<'_> {
         for elem in elems {
           match elem {
             togi_hir::ArrayPatternElement::Pattern(sub) => {
-              self.bind_pattern(*sub, elem_ty.clone());
+              self.bind_pattern(*sub, &elem_ty);
             },
             togi_hir::ArrayPatternElement::Rest(Some(sub)) => {
               let array_ty = Type::array(elem_ty.clone());
-              self.bind_pattern(*sub, array_ty);
+              self.bind_pattern(*sub, &array_ty);
             },
             togi_hir::ArrayPatternElement::Rest(None) => {},
           }
@@ -81,17 +92,20 @@ impl Checker<'_> {
       },
       Pattern::Or(alts) => self.bind_or_pattern(id, alts, &subject),
       Pattern::Range { start, end, .. } => {
-        self.bind_pattern(*start, subject.clone());
-        self.bind_pattern(*end, subject);
+        self.bind_pattern(*start, &subject);
+        self.bind_pattern(*end, &subject);
       },
-      Pattern::Record { fields, .. } =>
+      Pattern::Record { fields, .. } => {
+        let keys: Vec<String> = fields.iter().map(|field| field.key.clone()).collect();
+        self.open_record_subject(&subject, &keys);
         for field in fields {
-          let field_ty = self.record_field_type(&subject, &field.key);
-          self.bind_pattern(field.pattern, field_ty);
-        },
+          let field_ty = self.record_field_type(&subject, &field.key, field.pattern);
+          self.bind_pattern(field.pattern, &field_ty);
+        }
+      },
       Pattern::PathVariant { fields, .. } =>
         for field in fields {
-          self.bind_pattern(field.pattern, Type::extern_());
+          self.bind_pattern(field.pattern, &Type::extern_());
         },
     }
     self.depth -= 1;
@@ -108,7 +122,7 @@ impl Checker<'_> {
     let mut alt_bindings: Vec<Vec<(String, Type)>> = Vec::new();
     for alt in alts {
       let start = self.bindings.len();
-      self.bind_pattern(*alt, subject.clone());
+      self.bind_pattern(*alt, subject);
       alt_bindings.push(
         self.bindings[start ..]
           .iter()
@@ -197,12 +211,14 @@ impl Checker<'_> {
     fields
   }
 
+  #[allow(clippy::too_many_lines, reason = "one arm per resolved pattern kind")]
   pub(super) fn bind_resolved_pattern(
     &mut self,
     id: PatternId,
     pattern: &Pattern,
     resolved: &ResolvedPattern,
     subject: &Type,
+    nested: bool,
   ) {
     match resolved {
       ResolvedPattern::Constructor(info) => {
@@ -225,6 +241,7 @@ impl Checker<'_> {
         };
         let info = &effective;
         let target = &info.target;
+        let subject = &self.fitted_subject(id, subject, nested);
         // Core `Option`/`Result` patterns bind the payload type
         // directly (there is no declaration to look fields up in).
         let resolved_subject = self.resolve(subject);
@@ -236,7 +253,7 @@ impl Checker<'_> {
         };
         if let Some(payload) = core_payload {
           for field in &info.fields {
-            self.bind_pattern(field.pattern, payload.clone());
+            self.bind_pattern(field.pattern, &payload);
           }
           return;
         }
@@ -283,15 +300,20 @@ impl Checker<'_> {
                 )
             },
           );
-          self.bind_pattern(field.pattern, field_ty);
+          self.bind_pattern(field.pattern, &field_ty);
         }
       },
       ResolvedPattern::TypeTest => {
         if let Pattern::PathVariant {
           segments, fields, ..
         } = pattern
-          && let Some(first) = fields.first()
         {
+          if let Some(name) = segments.first() {
+            self.check_type_test(id, name);
+          }
+          let Some(first) = fields.first() else {
+            return;
+          };
           let bound = match segments.first().map(String::as_str) {
             Some("String") => Type::string(),
             Some("Number") => Type::number(),
@@ -303,15 +325,20 @@ impl Checker<'_> {
             Some("Set") => Type::set(self.fresh()),
             _ => Type::extern_(),
           };
-          self.bind_pattern(first.pattern, bound);
+          self.bind_pattern(first.pattern, &bound);
         }
       },
-      ResolvedPattern::NumberConstant(_) => {},
+      ResolvedPattern::NumberConstant(_) => {
+        let _ = self.fitted_subject(id, subject, nested);
+      },
     }
   }
 
   pub(super) fn tuple_elem_types(&mut self, subject: &Type, count: usize) -> Vec<Type> {
     let pruned = self.resolve(subject);
+    if let Some(elem) = pruned.js_array_elem() {
+      return vec![elem; count];
+    }
     match pruned.data() {
       TypeData::Tuple(elems) => (0 .. count)
         .map(|index| elems.get(index).cloned().unwrap_or_else(Type::extern_))
@@ -328,42 +355,46 @@ impl Checker<'_> {
     }
   }
 
-  pub(super) fn record_field_type(&mut self, subject: &Type, key: &str) -> Type {
+  /// The type the record pattern field `key: at` binds from, reporting
+  /// a field the subject does not have.
+  pub(super) fn record_field_type(&mut self, subject: &Type, key: &str, at: PatternId) -> Type {
     let pruned = self.resolve(subject);
-    match pruned.data() {
-      TypeData::Record { fields, .. } => fields
-        .iter()
-        .find(|(name, _)| name == key)
-        .map_or_else(Type::extern_, |(_, ty)| ty.clone()),
-      TypeData::Nominal { .. } => self
-        .nominal_field(&pruned, key)
-        .or_else(|| {
-          self
-            .nominal_as_record(&pruned)
-            .and_then(|record| match record.data() {
-              TypeData::Record { fields, .. } => fields
-                .iter()
-                .find(|(name, _)| name == key)
-                .map(|(_, ty)| ty.clone()),
-              _ => None,
-            })
-        })
-        .unwrap_or_else(Type::extern_),
-      TypeData::Var(id) => {
-        let id = *id;
-        let field_ty = self.fresh();
-        let row = self.fresh();
-        let record_ty = Type::new(TypeData::Record {
-          fields: vec![(key.to_owned(), field_ty.clone())],
-          tail: match row.data() {
-            TypeData::Var(row_id) => RowTail::Var(*row_id),
-            _ => RowTail::Open,
-          },
-        });
-        let _ = self.bind_var(id, &record_ty);
-        field_ty
-      },
-      _ => Type::extern_(),
+    // A method is not a field, and a union provides the field only
+    // when every member does (`{length}` on `Array`/`String` is a
+    // field on both and stays valid).
+    if let Some(message) = self.pattern_field_problem(&pruned, key, at) {
+      self
+        .issues
+        .push(TypeIssue::new(NO_FIELD_CODE, message, IssueAt::Pattern(at)));
+      return Type::extern_();
     }
+    if let Some(message) = self.member_problem(&pruned, key, None) {
+      self
+        .issues
+        .push(TypeIssue::new(NO_FIELD_CODE, message, IssueAt::Pattern(at)));
+      return Type::extern_();
+    }
+    let ty = self.member_result(&pruned, key, IssueAt::Pattern(at));
+    // A pattern on a collection has no shadow check to catch a member
+    // outside the built-in table.
+    if ty.is_extern()
+      && matches!(
+        pruned.data(),
+        TypeData::Array(_)
+          | TypeData::Str
+          | TypeData::Map(..)
+          | TypeData::Set(_)
+          | TypeData::Tuple(_)
+          | TypeData::Promise(_)
+      )
+    {
+      let found = self.prune(&pruned).print_abbreviated();
+      self.issues.push(TypeIssue::new(
+        NO_FIELD_CODE,
+        format!("{found} has no field `{key}`"),
+        IssueAt::Pattern(at),
+      ));
+    }
+    ty
   }
 }

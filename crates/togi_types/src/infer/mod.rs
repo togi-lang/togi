@@ -197,6 +197,7 @@ mod calls;
 mod closures;
 mod contracts;
 mod ctor;
+mod deferred;
 mod derived;
 mod diag;
 mod diagnostics;
@@ -204,6 +205,7 @@ mod domain;
 mod dump;
 mod exhaust;
 mod expr;
+mod fits;
 mod handle;
 mod helpers;
 mod instantiate;
@@ -229,6 +231,7 @@ mod rows;
 mod runner;
 mod selectors;
 mod slot_flow;
+mod spread;
 mod stmts;
 mod termination;
 mod types;
@@ -242,9 +245,18 @@ mod writes;
 pub use builtins::MUTATING_COLLECTION_METHODS;
 pub use callgraph::call_graph_sccs;
 pub use contracts::UNSUPPORTED_DERIVE_CODE;
+use deferred::DeferredCheck;
 pub use diag::{infer_body_diagnostics, signature_diagnostics};
 pub use dump::dump_types;
-use helpers::{CapturedOpArg, EffectFrame, FnClauseCheck, FnClauseTracker, PropagateCheck, Scope};
+use helpers::{
+  CapturedOpArg,
+  EffectFrame,
+  FnClauseCheck,
+  FnClauseTracker,
+  PropagateCheck,
+  Refinement,
+  Scope,
+};
 pub use intrinsic_kind::IntrinsicCallKind;
 pub use module_diag::{module_diagnostics, module_type_diagnostics};
 use pat::UsefulState;
@@ -355,6 +367,27 @@ struct Checker<'a> {
   /// type is known (an inferred return is a variable while the
   /// body is checked, and only later settles to `Option`/`Result`).
   propagate_checks: Vec<PropagateCheck>,
+  /// Checks waiting for a type that was still a variable where they
+  /// were met, run once the body is inferred.
+  deferred: Vec<DeferredCheck>,
+  /// Inference variables that are an unannotated parameter's type,
+  /// to where that parameter is written: a deferred check still
+  /// waiting on one at the body's end is reported there as
+  /// `togi/needs-type-annotation` instead of being dropped.
+  param_var_locations: BTreeMap<u32, (IssueAt, String)>,
+  /// Spread expressions whose invalid-spread error was already
+  /// reported, so the deferred spread check does not repeat it.
+  invalid_spreads_reported: FxHashSet<ExprId>,
+  /// Inference variables checked against `Extern` (which fits
+  /// everything without binding): the value really is `Extern` at
+  /// that use, so a deferred check waiting on such a variable is
+  /// not an annotation escape (`deferred.rs`).
+  extern_vars: FxHashSet<u32>,
+  /// Pattern nesting depth of the pattern currently being bound
+  /// (see `bind.rs`): a literal pattern nested inside another
+  /// pattern is lenient about container subjects, whose element
+  /// types may hide `Extern` values (see `fits.rs`).
+  pattern_nesting: usize,
   /// Intrinsic method calls settled by inference.
   intrinsic_calls: BTreeMap<ExprId, IntrinsicCall>,
   /// Payload types of `Some(…)` constructions, by expression.

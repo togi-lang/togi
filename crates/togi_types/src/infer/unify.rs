@@ -108,38 +108,38 @@ impl Checker<'_> {
         )
       })
       .collect();
-    let pruned_tail = match tail {
-      RowTail::Closed | RowTail::Open => tail,
-      RowTail::Var(id) => self.subs.get(&id).map_or(
+    // A row may have been extended more than once: follow the chain.
+    let mut pruned_tail = tail;
+    let mut rows: BTreeSet<u32> = BTreeSet::new();
+    while let RowTail::Var(id) = pruned_tail {
+      let Some(bound) = self.subs.get(&id) else {
         if finished {
-          RowTail::Open
-        } else {
-          RowTail::Var(id)
-        },
-        |bound| {
-          if let TypeData::Record {
-            fields: bound_fields,
-            tail: bound_tail,
-          } = bound.data()
-          {
-            for (name, field_ty) in bound_fields {
-              if !merged.iter().any(|(existing, _)| existing == name) {
-                merged.push((
-                  name.clone(),
-                  self.prune_seen(field_ty, seen, finished, keep_row_vars),
-                ));
-              }
-            }
-            match bound_tail {
-              RowTail::Var(inner) => RowTail::Var(*inner),
-              other => *other,
-            }
-          } else {
-            RowTail::Open
-          }
-        },
-      ),
-    };
+          pruned_tail = RowTail::Open;
+        }
+        break;
+      };
+      let TypeData::Record {
+        fields: bound_fields,
+        tail: bound_tail,
+      } = bound.data()
+      else {
+        pruned_tail = RowTail::Open;
+        break;
+      };
+      if !rows.insert(id) {
+        pruned_tail = RowTail::Open;
+        break;
+      }
+      for (name, field_ty) in bound_fields {
+        if !merged.iter().any(|(existing, _)| existing == name) {
+          merged.push((
+            name.clone(),
+            self.prune_seen(field_ty, seen, finished, keep_row_vars),
+          ));
+        }
+      }
+      pruned_tail = *bound_tail;
+    }
     Type::new(TypeData::Record {
       fields: merged,
       tail: pruned_tail,

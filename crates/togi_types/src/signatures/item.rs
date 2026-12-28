@@ -293,7 +293,9 @@ pub(super) fn self_pattern(
   type_generic_params: &[String],
 ) -> Option<Type> {
   let receiver = receiver?;
+  ctx.receiver = true;
   let lowered = ctx.lower(tree, file, receiver.ty, false);
+  ctx.receiver = false;
   let TypeData::Nominal { decl, name, args } = lowered.data().clone() else {
     return Some(lowered);
   };

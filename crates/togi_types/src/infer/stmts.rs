@@ -331,12 +331,13 @@ impl Checker<'_> {
           },
           IfCondition::Let { pattern, value } => {
             let subject = self.infer(*value, None);
+            let subject = self.pattern_subject(*value, subject, [*pattern]);
             let entries = self.value_taint_entries(*value);
             let alias_entries = self.fn_alias_entries(*value);
             let genuines = self.pattern_genuines(*value, *pattern, false);
             let provenances = self.pattern_provenances(*value, *pattern);
             let bind_before = self.bindings.len();
-            self.bind_pattern(*pattern, subject);
+            self.bind_pattern(*pattern, &subject);
             self.apply_pattern_facts(
               *pattern,
               &entries,
@@ -397,7 +398,7 @@ impl Checker<'_> {
     let before_loop = self.facts_snapshot();
     self.push_tracked_scope();
     let bind_before = self.bindings.len();
-    self.bind_pattern(pattern, elem.clone());
+    self.bind_pattern(pattern, &elem);
     // #47: an element that does not match a *constructor* pattern
     // would bind garbage (`for Some(x) in [Some(1), None]` prints
     // `NaN` for the `None` element). Array/tuple destructuring

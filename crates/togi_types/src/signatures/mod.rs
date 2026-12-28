@@ -27,6 +27,7 @@ use togi_db::{
   MISSING_RETURN_TYPE_CODE,
   Package,
   SourceFile,
+  TYPE_MISMATCH_CODE,
 };
 use togi_hir::{
   self,
