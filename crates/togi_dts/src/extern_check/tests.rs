@@ -115,6 +115,269 @@ fn outflow_number_into_int_setter_reports() {
   );
 }
 
+/// The setter programs against React's real declaration shapes:
+/// `useState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>]`
+/// with `SetStateAction<S> = S | ((prev: S) => S)` behind the
+/// `Dispatch` alias. A non-function argument must be judged
+/// against the `S` member of that union, not discharged by the
+/// updater member.
+fn react_setter_fixtures() -> (&'static str, &'static str) {
+  let dts = "export type Dispatch<A> = (value: A) => void;\n\
+             export type SetStateAction<S> = S | ((prev: S) => S);\n\
+             export declare function useState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>];\n\
+             export declare function useRef<T>(v: T): { current: T };\n\
+             export declare function useReducer<S, A>(r: (s: S, a: A) => S, s: S): [S, Dispatch<A>];\n\
+             export declare function useMemo<T>(f: () => T, deps: readonly unknown[]): T;\n\
+             export declare function useCallback<T extends (...a: any[]) => any>(f: T, deps: readonly unknown[]): T;\n\
+             export declare function useEffect(f: () => void, deps?: readonly unknown[]): void;\n\
+             export declare function num(): number;\n\
+             export declare class Box<T> { constructor(v: T); set(v: T): void; get(): T }\n\
+             export declare function on(name: string, cb: (x: number) => void): void;\n";
+  let preamble = "import { Box, on, num, useReducer, useState } from 'libpkg'\n\
+                  struct Item { id: Int, w: Number }\n\
+                  fn t() -> () with Js {\n\
+                  \x20 let (n, setN) = useState(0)\n\
+                  \x20 let (w, setW) = useState(1.5)\n\
+                  \x20 let (xs, setXs) = useState([1, 2])\n\
+                  \x20 let (it, setIt) = useState(Item { id: 1, w: 2.5 })\n\
+                  \x20 let (o, dispatch) = useReducer((s: Int, a: Int) => s + a, 0)\n\
+                  \x20 let b = new Box(1)\n";
+  (dts, preamble)
+}
+
+#[test]
+fn outflow_react_setter_programs_rejected() {
+  let (dts, preamble) = react_setter_fixtures();
+  // `(bad line, argument needle, argument offset within the line prefix)`
+  // The diagnostic must point at the argument; for the two
+  // whole-argument needles the offset is the needle's own start.
+  for (line, needle, prefix) in [
+    ("setN(num())", "num()", 0_u32),
+    ("setN(1.5)", "setN(", 5),
+    ("setN(w)", "setN(", 5),
+    ("setN(n / 2)", "n / 2", 0),
+    ("dispatch(num())", "dispatch(", 9),
+    ("b.set(num())", "b.set(", 6),
+    ("setXs([num()])", "[num()]", 0),
+    ("setN(x => x / 2)", "x => x / 2", 0),
+    ("on('x', x => setN(x))", "setN(", 5),
+  ] {
+    let source = format!("{preamble}\x20 {line}\n}}\n");
+    let diagnostics = check_with_libpkg_dts(&source, false, dts, &[]);
+    assert_eq!(diagnostics.len(), 1, "{line}: {diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE, "{line}");
+    assert!(
+      diagnostics[0].message().contains("may have a fraction"),
+      "{line}: {}",
+      diagnostics[0].message()
+    );
+    assert_eq!(
+      u32::from(diagnostics[0].range().expect("range").start()),
+      offset_of(&source, needle) + prefix,
+      "{line} must point at the argument: {diagnostics:?}"
+    );
+  }
+  // A togi `Number` value is named as such, not as a TypeScript
+  // `number`; a value from JavaScript keeps the other message.
+  let togi_number =
+    check_with_libpkg_dts(&format!("{preamble}\x20 setN(w)\n}}\n"), false, dts, &[]);
+  assert!(
+    togi_number[0].message().contains("togi `Number`")
+      && !togi_number[0].message().contains("TypeScript"),
+    "togi Number message: {}",
+    togi_number[0].message()
+  );
+  let ts_number =
+    check_with_libpkg_dts(&format!("{preamble}\x20 setN(num())\n}}\n"), false, dts, &[
+    ]);
+  assert!(
+    ts_number[0].message().contains("TypeScript `number`"),
+    "TypeScript number message: {}",
+    ts_number[0].message()
+  );
+}
+
+#[test]
+fn outflow_react_setter_programs_accepted() {
+  let (dts, preamble) = react_setter_fixtures();
+  // `Item { id: 1, w: 1 }` into `setIt`: the `Int` field holds an
+  // integer literal and the `Number` field accepts `1`. Passes.
+  let diagnostics = check_with_libpkg_dts(
+    &format!("{preamble}\x20 setIt(Item {{ id: 1, w: 1 }})\n}}\n"),
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "correct setIt call must pass, got {diagnostics:?}"
+  );
+  // The whole correct program passes without a diagnostic.
+  let ok = "import { Box, on, num, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'libpkg'\n\
+            struct Item { id: Int, w: Number }\n\
+            fn ok() -> () with Js {\n\
+            \x20 let (n, setN) = useState(0)\n\
+            \x20 let (w, setW) = useState(1.5)\n\
+            \x20 let (s, setS) = useState('a')\n\
+            \x20 let (it, setIt) = useState(Item { id: 1, w: 2.5 })\n\
+            \x20 let (xs, setXs) = useState([1, 2])\n\
+            \x20 let (o, dispatch) = useReducer((s: Int, a: Int) => s + a, 0)\n\
+            \x20 setN(n + 1)\n\
+            \x20 setN(x => x + 1)\n\
+            \x20 setN(xs.length)\n\
+            \x20 setN(Math.max(n, 3))\n\
+            \x20 setN(Math.round(num()))\n\
+            \x20 setN(if n > 3 { 0 } else { n })\n\
+            \x20 setW(num())\n\
+            \x20 setW(w * 2.5)\n\
+            \x20 setW(n)\n\
+            \x20 setS(s + 'b')\n\
+            \x20 setIt(Item { ...it, w: num() })\n\
+            \x20 setXs([...xs, 3])\n\
+            \x20 setXs(xs.map(x => x + 1))\n\
+            \x20 dispatch(2)\n\
+            \x20 let r = useRef(0)\n\
+            \x20 let m = useMemo(() => n * 2, [n])\n\
+            \x20 setN(m)\n\
+            \x20 let b = new Box(1)\n\
+            \x20 b.set(4)\n\
+            \x20 on('x', x => setW(x))\n\
+            \x20 useEffect(() => { setN(5) }, [n])\n\
+            \x20 let cb = useCallback((k: Int) => setN(k), [])\n\
+            \x20 cb(4)\n\
+            \x20 console.log(Math.max(num(), 1), [1, 2].indexOf(2), r, String(num()))\n\
+            }\n";
+  let diagnostics = check_with_libpkg_dts(ok, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "ok program must pass without a diagnostic, got {diagnostics:?}"
+  );
+}
+
+/// Soundness regressions in the branded outflow walk: a
+/// non-branded union member must not discharge the brand for a
+/// value that does not fit it, a mutable binding's initializer
+/// must not vouch for its later value, a generic call must
+/// forward the integerish closure it is judged by, and an
+/// untyped spread must not supply a branded field.
+#[test]
+fn outflow_soundness_regressions_rejected() {
+  let (dts, _preamble) = react_setter_fixtures();
+  // `Option<Int>` setter: `undefined` must not discharge the
+  // brand for `num()`, while `None` and an integer still pass.
+  let option_preamble = "import { num, useState } from 'libpkg'\n\
+                         fn t(init: Option<Int>) -> () with Js {\n\
+                         \x20 let (o, setO) = useState(init)\n";
+  let source = format!("{option_preamble}\x20 setO(num())\n}}\n");
+  let diagnostics = check_with_libpkg_dts(&source, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "setO(num()): {diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("may have a fraction"),
+    "setO(num()): {}",
+    diagnostics[0].message()
+  );
+  for line in ["setO(1)", "setO(None)", "setO(Some(1))"] {
+    let source = format!("{option_preamble}\x20 {line}\n}}\n");
+    let diagnostics = check_with_libpkg_dts(&source, false, dts, &[]);
+    assert!(
+      diagnostics.is_empty(),
+      "{line} into Option<Int> setter must pass, got {diagnostics:?}"
+    );
+  }
+
+  // A reassigned mutable binding: its integer initializer does
+  // not vouch for the fraction assigned later.
+  let reassigned = "import { num, useState } from 'libpkg'\n\
+                    fn t() -> () with Js {\n\
+                    \x20 let (n, setN) = useState(0)\n\
+                    \x20 let mut m: Number = 0\n\
+                    \x20 m = 1.5\n\
+                    \x20 setN(m)\n\
+                    }\n";
+  let diagnostics = check_with_libpkg_dts(reassigned, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "reassigned let mut: {diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("may have a fraction"),
+    "reassigned let mut: {}",
+    diagnostics[0].message()
+  );
+  // The same laundering through a mutable binding whose
+  // initializer is a tracked integer (`useMemo`): the later
+  // assignment of a fraction voids the initializer.
+  let reassigned_memo = "import { num, useMemo, useState } from 'libpkg'\n\
+                         fn t() -> () with Js {\n\
+                         \x20 let (n, setN) = useState(0)\n\
+                         \x20 let mut m = useMemo(() => n * 2, [n])\n\
+                         \x20 m = num()\n\
+                         \x20 setN(m)\n\
+                         }\n";
+  let diagnostics = check_with_libpkg_dts(reassigned_memo, false, dts, &[]);
+  assert_eq!(
+    diagnostics.len(),
+    1,
+    "reassigned useMemo binding: {diagnostics:?}"
+  );
+  assert!(
+    diagnostics[0].message().contains("may have a fraction"),
+    "reassigned useMemo binding: {}",
+    diagnostics[0].message()
+  );
+
+  // Generic calls: only the closure the return type is inferred
+  // from counts, and the call must return a number.
+  let generic_dts = format!(
+    "{dts}export declare function pick<T, U>(a: () => T, b: () => U): U;\n\
+     export declare function measure<T>(f: () => T): number;\n"
+  );
+  let generic_preamble = "import { measure, num, pick, useCallback, useMemo, useState } from 'libpkg'\n\
+                          fn t() -> () with Js {\n\
+                          \x20 let (n, setN) = useState(0)\n";
+  for line in [
+    "useCallback(() => n * 2, [])",
+    "pick(() => n * 2, () => num())",
+    "measure(() => n * 2)",
+  ] {
+    let source = format!("{generic_preamble}\x20 let m = {line}\n\x20 setN(m)\n}}\n");
+    let diagnostics = check_with_libpkg_dts(&source, false, &generic_dts, &[]);
+    assert_eq!(
+      diagnostics.len(),
+      1,
+      "{line} into Int setter: {diagnostics:?}"
+    );
+    assert!(
+      diagnostics[0].message().contains("may have a fraction"),
+      "{line}: {}",
+      diagnostics[0].message()
+    );
+  }
+  let source =
+    format!("{generic_preamble}\x20 let m = useMemo(() => n * 2, [n])\n\x20 setN(m)\n}}\n");
+  let diagnostics = check_with_libpkg_dts(&source, false, &generic_dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "useMemo integer closure must pass, got {diagnostics:?}"
+  );
+
+  // An `any` value cannot supply the branded `id` field, here
+  // overriding the branded spread of the current state record:
+  // the later property wins, and `a` proves nothing.
+  let spread_dts = format!("{dts}export declare function anyObj(): any;\n");
+  let source = "import { anyObj, useState } from 'libpkg'\n\
+                fn t() -> () with Js {\n\
+                \x20 let (it, setIt) = useState({ id: 1, w: 2.5 })\n\
+                \x20 let a = anyObj()\n\
+                \x20 setIt({ ...it, id: a })\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, &spread_dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "any spread: {diagnostics:?}");
+  assert_eq!(
+    diagnostics[0].code(),
+    EXTERN_TYPE_ERROR_CODE,
+    "any spread: {}",
+    diagnostics[0].message()
+  );
+}
+
 /// A parameter declared `number` in the `.d.ts` accepts everything
 /// in one shadow check; a setter candidate pays for the branded
 /// second check.

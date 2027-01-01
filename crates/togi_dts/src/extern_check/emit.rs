@@ -377,6 +377,26 @@ impl Builder<'_> {
     }
   }
 
+  /// Whether `name` is declared `mut` by any pattern in context
+  /// `ctx_index`: the shadow spells such bindings `let` and
+  /// immutable ones `const`, so the branded walk can tell a
+  /// binding whose initializer still vouches for its value from
+  /// one a later assignment may have replaced.
+  fn pattern_is_mutable(&self, ctx_index: usize, name: &str) -> bool {
+    self.checker.contexts[ctx_index]
+      .body
+      .patterns
+      .iter()
+      .any(|pattern| {
+        matches!(
+          pattern,
+          togi_hir::Pattern::Bind { name: bound, mutable: true }
+            | togi_hir::Pattern::Identifier { name: bound, mutable: true }
+          if bound == name
+        )
+      })
+  }
+
   /// Binds `name` in the innermost scope and returns its shadow name.
   /// A binding that shadows another gets a name of its own, so it has
   /// neither the other's type nor its narrowing. Call it after the
@@ -648,6 +668,14 @@ impl Builder<'_> {
     any_known_pattern(self.checker)
   }
 
+  fn binding_keyword(&self, ctx_index: usize, name: &str) -> &'static str {
+    if self.pattern_is_mutable(ctx_index, name) {
+      "let"
+    } else {
+      "const"
+    }
+  }
+
   pub(super) fn declare(&mut self, name: &str, ty: &Type, use_id: ExprId) {
     if self.decl_names.contains(name) || !is_ident(name) || self.scoped_name(name).is_some() {
       return;
@@ -674,7 +702,8 @@ impl Builder<'_> {
         let ok = self.emit_expr(init);
         self.scopes = scopes;
         if ok {
-          let prefix_len = format!("let {shadow} = ").len();
+          let keyword = self.binding_keyword(self.ctx_index, name);
+          let prefix_len = format!("{keyword} {shadow} = ").len();
           let init_text = self.text[cp.0 ..].to_owned();
           let init_spans: Vec<(usize, usize, TextRange)> = self.spans[cp.1 ..]
             .iter()
@@ -686,7 +715,7 @@ impl Builder<'_> {
           self.decls.extend(dep_decls);
           self.decls.push(Decl {
             name: name.to_owned(),
-            line: format!("let {shadow} = {init_text};"),
+            line: format!("{keyword} {shadow} = {init_text};"),
             function_ty: None,
             spans: init_spans,
           });
@@ -806,7 +835,12 @@ impl Builder<'_> {
       return false;
     }
     self.imports_used.extend(sub.imports_used);
-    let prefix_len = format!("let {shadow} = ").len();
+    let keyword = if self.pattern_is_mutable(init_ctx, name) {
+      "let"
+    } else {
+      "const"
+    };
+    let prefix_len = format!("{keyword} {shadow} = ").len();
     let init_spans: Vec<(usize, usize, TextRange)> = sub
       .spans
       .iter()
@@ -825,7 +859,7 @@ impl Builder<'_> {
     }
     self.decls.push(Decl {
       name: name.to_owned(),
-      line: format!("let {shadow} = ({}){suffix};", sub.text),
+      line: format!("{keyword} {shadow} = ({}){suffix};", sub.text),
       function_ty: None,
       spans: init_spans,
     });
@@ -880,7 +914,12 @@ impl Builder<'_> {
       self.rollback(cp);
       return false;
     }
-    let prefix_len = format!("let {shadow} = (").len();
+    let keyword = if self.pattern_is_mutable(init_ctx, name) {
+      "let"
+    } else {
+      "const"
+    };
+    let prefix_len = format!("{keyword} {shadow} = (").len();
     let init_text = self.text[cp.0 ..].to_owned();
     let init_spans: Vec<(usize, usize, TextRange)> = self.spans[cp.1 ..]
       .iter()
@@ -892,7 +931,7 @@ impl Builder<'_> {
     self.decls.extend(dep_decls);
     self.decls.push(Decl {
       name: name.to_owned(),
-      line: format!("let {shadow} = ({init_text}){suffix};"),
+      line: format!("{keyword} {shadow} = ({init_text}){suffix};"),
       function_ty: None,
       spans: init_spans,
     });
@@ -1416,10 +1455,10 @@ impl Builder<'_> {
     if has_else {
       return false;
     }
-    let name = match self.ctx.body.patterns.get(pattern.index()) {
-      Some(togi_hir::Pattern::Bind { name, .. } | togi_hir::Pattern::Identifier { name, .. })
-        if is_ident(name) && !name.starts_with('$') =>
-        name.clone(),
+    let (name, mutable) = match self.ctx.body.patterns.get(pattern.index()) {
+      Some(
+        togi_hir::Pattern::Bind { name, mutable } | togi_hir::Pattern::Identifier { name, mutable },
+      ) if is_ident(name) && !name.starts_with('$') => (name.clone(), *mutable),
       _ => {
         self.emit_arg(init);
         self.text.push_str(";\n");
@@ -1450,7 +1489,10 @@ impl Builder<'_> {
     let (init_text, init_spans) = self.capture(|this| this.emit_arg(init));
     let shadow_name = self.bind(&name);
     let start = self.text.len();
-    self.text.push_str("let ");
+    // Immutable bindings spell `const` (a mutable `let` keeps
+    // `let` so its assignments stay legal), matching the
+    // mutability the branded walk reads back from the shadow.
+    self.text.push_str(if mutable { "let " } else { "const " });
     self.text.push_str(&shadow_name);
     if let Some(annotation) = &annotation {
       self.text.push_str(": ");
@@ -1501,7 +1543,12 @@ impl Builder<'_> {
     }
     for (name, (text, spans)) in declared {
       let shadow_name = self.bind(&name);
-      let _ = write!(self.text, "let {shadow_name} = ");
+      let keyword = if self.pattern_is_mutable(self.ctx_index, &name) {
+        "let"
+      } else {
+        "const"
+      };
+      let _ = write!(self.text, "{keyword} {shadow_name} = ");
       self.append(&text, spans);
       self.text.push_str(";\n");
     }

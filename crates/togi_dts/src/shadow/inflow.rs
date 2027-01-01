@@ -20,7 +20,7 @@
 //! beside the branded type.
 
 use togi_types::{Type, TypeData};
-use tsrs_ast::{Node, SourceFile};
+use tsrs_ast::{Node, NodeFlags, SourceFile};
 use tsrs_checker::{Checker, LiteralValue, ObjectFlags, SignatureKind, Type as TsType, TypeFlags};
 use tsrs_compiler::Program;
 use tsrs_core::P;
@@ -189,7 +189,7 @@ impl<'a> Walk<'a> {
         let actual = self.checker.get_return_type_of_signature(signature);
         self.fault(actual, ret, depth + 1)
       },
-      TypeData::Nominal { decl, args, .. } if decl.module == "core" =>
+      TypeData::Nominal { decl, args, .. } if decl.module == "core" => {
         match (decl.name.as_str(), args.as_slice()) {
           ("Option", [inner]) => self.fault(ty, inner, depth + 1),
           ("Ref", [inner]) => self.property_fault(ty, "value", inner, depth),
@@ -201,7 +201,8 @@ impl<'a> Walk<'a> {
           ("JsMap", [key, value]) =>
             self.argument_fault(ty, &["Map", "ReadonlyMap"], &[key, value], depth),
           _ => None,
-        },
+        }
+      },
       TypeData::Nominal { .. } => (self.members)(into).iter().find_map(|member| {
         if let Some((tag, variant)) = &member.variant
           && !self.has_variant(ty, tag, variant)
@@ -269,7 +270,7 @@ impl<'a> Walk<'a> {
           .iter()
           .find_map(|param| self.any_part(param, depth + 1))
       }),
-      TypeData::Nominal { decl, args, .. } if decl.module == "core" =>
+      TypeData::Nominal { decl, args, .. } if decl.module == "core" => {
         match (decl.name.as_str(), args.as_slice()) {
           ("Option" | "Ref" | "JsArray", [inner]) => self.any_part(inner, depth + 1),
           ("Result", [ok, error]) => self
@@ -279,7 +280,8 @@ impl<'a> Walk<'a> {
             .any_part(key, depth + 1)
             .or_else(|| self.any_part(value, depth + 1)),
           _ => Some(into.clone()),
-        },
+        }
+      },
       TypeData::Nominal { .. } => {
         let members = (self.members)(into);
         if members.is_empty() {
@@ -418,7 +420,7 @@ impl<'a> Walk<'a> {
           let actual = self.checker.get_return_type_of_signature(signature);
           self.type_holds(actual, ret, depth + 1)
         }),
-      TypeData::Nominal { decl, args, .. } if decl.module == "core" =>
+      TypeData::Nominal { decl, args, .. } if decl.module == "core" => {
         match (decl.name.as_str(), args.as_slice()) {
           ("Option", [inner]) => self.type_holds(ty, inner, depth + 1),
           ("Ref", [inner]) => self
@@ -448,7 +450,8 @@ impl<'a> Walk<'a> {
           ("JsMap", [key, value]) =>
             self.arguments_hold(ty, &["Map", "ReadonlyMap"], &[key, value], depth),
           _ => true,
-        },
+        }
+      },
       TypeData::Nominal { .. } => {
         let members = (self.members)(into);
         members.iter().all(|member| {
@@ -489,6 +492,11 @@ impl<'a> Walk<'a> {
   /// Whether `ty` is (or is aliased as) the branded `Int`:
   /// `number & { readonly __togi_int_brand: true }`.
   fn carries_brand(&mut self, ty: P<TsType>) -> bool {
+    // `any` fabricates every property in TypeScript, the brand
+    // included; it never actually carries it.
+    if ty.flags().intersects(TypeFlags::Any) {
+      return false;
+    }
     // The alias itself (unexpanded) and its expansion both
     // carry the brand; a plain `number` has neither the alias
     // nor the brand property (the name is ours alone).
@@ -503,6 +511,31 @@ impl<'a> Walk<'a> {
       .checker
       .get_property_of_type(ty, BRAND_PROPERTY)
       .is_some()
+  }
+
+  /// Whether `ty` is a numeric type (a plain or literal
+  /// `number`, possibly behind a union or intersection).
+  fn is_numeric_type(ty: P<TsType>, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+      return false;
+    }
+    let flags = ty.flags();
+    if flags.intersects(TypeFlags::NumberLike) {
+      return true;
+    }
+    if flags.intersects(TypeFlags::Union) {
+      return ty
+        .types()
+        .iter()
+        .all(|&member| Self::is_numeric_type(member, depth + 1));
+    }
+    if flags.intersects(TypeFlags::Intersection) {
+      return ty
+        .types()
+        .iter()
+        .any(|&member| Self::is_numeric_type(member, depth + 1));
+    }
+    false
   }
 
   /// The spelling-level branded walk, for parts the inferred
@@ -704,11 +737,41 @@ impl<'a> Walk<'a> {
       },
       tsrs_ast::Kind::PropertyAccessExpression =>
         self.is_library_integer(node, &INTEGER_PROPERTIES),
+      tsrs_ast::Kind::Identifier => {
+        // A variable spelled by an integerish initializer
+        // (`let m = useMemo(() => n * 2, …)`): judge the
+        // initializer, whose inferred type may have widened the
+        // brand away through arithmetic. Only a `const`
+        // declaration may be followed (the shadow spells
+        // immutable bindings `const`): a mutable `let` may have
+        // been reassigned a fraction since its initializer. As
+        // a backstop, a variable assigned anywhere in the shadow
+        // file is not followed either.
+        let Some(symbol) = self.checker.get_symbol_at_location_exported(node) else {
+          return false;
+        };
+        let Some(&declaration) = symbol.declarations().first() else {
+          return false;
+        };
+        if !tsrs_ast::generated::is_variable_declaration(declaration) {
+          return false;
+        }
+        let is_const = declaration
+          .parent()
+          .is_some_and(|list| list.flags().contains(NodeFlags::Const));
+        if !is_const || self.symbol_is_reassigned(symbol, node) {
+          return false;
+        }
+        let Some(init) = declaration.as_variable_declaration().initializer() else {
+          return false;
+        };
+        self.is_integerish(init, depth + 1)
+      },
       tsrs_ast::Kind::CallExpression => {
         let call = node.as_call_expression();
         let callee = call.expression;
         if callee.kind() != tsrs_ast::Kind::PropertyAccessExpression {
-          return false;
+          return self.is_generic_call_integerish(node, depth);
         }
         if self.is_library_integer(callee, &INTEGER_METHODS) {
           return true;
@@ -722,6 +785,120 @@ impl<'a> Walk<'a> {
       tsrs_ast::Kind::SpreadElement => self.arg_integerish(node, depth + 1),
       _ => false,
     }
+  }
+
+  /// Whether a non-method generic call's numeric result is inferred
+  /// from an integerish closure argument (`useMemo(() => n * 2, …)`).
+  fn is_generic_call_integerish(&mut self, node: P<Node>, depth: usize) -> bool {
+    let call = node.as_call_expression();
+    let signature = self.checker.get_resolved_signature_exported(node);
+    // The resolved signature is instantiated: its generic
+    // original is the target.
+    let generic = !signature.type_parameters().is_empty()
+      || signature
+        .target()
+        .is_some_and(|target| !target.type_parameters().is_empty());
+    if !generic {
+      return false;
+    }
+    // The closure must be the one the generic return type is
+    // inferred from, and the call must actually return a number:
+    // `useCallback(() => n * 2, …)` returns the closure itself,
+    // `pick<T, U>(…): U` returns whatever the *other* closure
+    // produced, and `measure<T>(…): number` never forwards the
+    // closure's result at all.
+    let generic_signature = signature.target().unwrap_or(signature);
+    let generic_return = self.checker.get_return_type_of_signature(generic_signature);
+    if !generic_return.flags().intersects(TypeFlags::TypeParameter) {
+      return false;
+    }
+    let resolved_return = self.checker.get_return_type_of_signature(signature);
+    if !Self::is_numeric_type(resolved_return, 0) {
+      return false;
+    }
+    let parameters = generic_signature.parameters().to_vec();
+    call
+      .arguments()
+      .nodes()
+      .iter()
+      .enumerate()
+      .any(|(index, &arg)| {
+        if !matches!(
+          unwrap_node(arg).kind(),
+          tsrs_ast::Kind::ArrowFunction | tsrs_ast::Kind::FunctionExpression
+        ) {
+          return false;
+        }
+        let Some(&parameter) = parameters.get(index) else {
+          return false;
+        };
+        let parameter_ty = self.checker.get_type_of_symbol(parameter);
+        let Some(&parameter_signature) = self
+          .checker
+          .get_signatures_of_type(parameter_ty, SignatureKind::Call)
+          .first()
+        else {
+          return false;
+        };
+        let parameter_return = self
+          .checker
+          .get_return_type_of_signature(parameter_signature);
+        same_type_parameter(parameter_return, generic_return)
+          && closure_tail(arg).is_some_and(|tail| self.is_integerish(tail, depth + 1))
+      })
+  }
+
+  /// Whether `symbol` is assigned anywhere in the shadow file
+  /// of `node` (a plain or compound assignment, or `++`/`--`):
+  /// its initializer then says nothing about its current value.
+  fn symbol_is_reassigned(&mut self, symbol: P<tsrs_ast::Symbol>, node: P<Node>) -> bool {
+    let mut root = node;
+    while let Some(parent) = root.parent() {
+      root = parent;
+    }
+    let mut stack = vec![root];
+    while let Some(current) = stack.pop() {
+      let assigned = match current.kind() {
+        tsrs_ast::Kind::BinaryExpression => {
+          let binary = current.as_binary_expression();
+          is_assignment_operator(binary.operator_token.kind())
+            && self.identifier_is_symbol(binary.left(), symbol)
+        },
+        tsrs_ast::Kind::PrefixUnaryExpression => {
+          let unary = current.as_prefix_unary_expression();
+          matches!(
+            unary.operator(),
+            tsrs_ast::Kind::PlusPlusToken | tsrs_ast::Kind::MinusMinusToken
+          ) && self.identifier_is_symbol(unary.operand(), symbol)
+        },
+        tsrs_ast::Kind::PostfixUnaryExpression => {
+          let unary = current.as_postfix_unary_expression();
+          matches!(
+            unary.operator(),
+            tsrs_ast::Kind::PlusPlusToken | tsrs_ast::Kind::MinusMinusToken
+          ) && self.identifier_is_symbol(unary.operand(), symbol)
+        },
+        _ => false,
+      };
+      if assigned {
+        return true;
+      }
+      current.for_each_child(&mut |child| {
+        stack.push(child);
+        false
+      });
+    }
+    false
+  }
+
+  /// Whether `node` is a use of `symbol`.
+  fn identifier_is_symbol(&mut self, node: P<Node>, symbol: P<tsrs_ast::Symbol>) -> bool {
+    let node = unwrap_node(node);
+    node.kind() == tsrs_ast::Kind::Identifier
+      && self
+        .checker
+        .get_symbol_at_location_exported(node)
+        .is_some_and(|found| found == symbol)
   }
 
   /// One argument of a preserving call (`Math.max(...xs)`): a
@@ -831,10 +1008,23 @@ impl<'a> Walk<'a> {
         return true;
       }
     }
-    if !signatures.is_empty() || !arguments.is_empty() || type_symbol_name(ty).is_some() {
+    // A named type's brand can only arrive through its type
+    // arguments (checked above), unless it is an alias: an
+    // aliased record (a shadow struct type) carries its brand
+    // in its properties. TypeScript's generated name for an
+    // anonymous object type (`\x7ftype`) is not a declaration
+    // name either. Both are judged by their properties, below.
+    let named =
+      ty.alias().is_none() && type_symbol_name(ty).is_some_and(|name| !name.starts_with('\u{7f}'));
+    if !signatures.is_empty() || !arguments.is_empty() || named {
       return false;
     }
-    // An anonymous record: look at its properties.
+    // An anonymous record: look at its properties. Only object
+    // types have record properties worth judging; a primitive's
+    // interface members would drain the fuel budget.
+    if !flags.intersects(TypeFlags::Object) {
+      return false;
+    }
     self
       .checker
       .get_properties_of_type(ty)
@@ -844,6 +1034,41 @@ impl<'a> Walk<'a> {
         let property_ty = self.checker.get_type_of_symbol(property);
         self.contains_brand(property_ty, depth + 1)
       })
+  }
+
+  /// Whether `ty` has any call signature.
+  fn has_call_signature(&mut self, ty: P<TsType>) -> bool {
+    !self
+      .checker
+      .get_signatures_of_type(ty, SignatureKind::Call)
+      .is_empty()
+  }
+
+  /// Whether `node` denotes a function value: a closure literal,
+  /// or an expression whose type has call signatures (a named
+  /// function variable passed as an updater).
+  fn node_is_function(&mut self, node: P<Node>) -> bool {
+    let node = unwrap_node(node);
+    if matches!(
+      node.kind(),
+      tsrs_ast::Kind::ArrowFunction | tsrs_ast::Kind::FunctionExpression
+    ) {
+      return true;
+    }
+    let ty = self.checker.get_type_at_location(node);
+    self.has_call_signature(ty)
+  }
+
+  /// Whether a value of type `actual` may discharge the brand
+  /// through the non-branded union member `member`: only when it
+  /// is actually assignable to that member. A `number` does not
+  /// fit `undefined` (nor `null`, nor `string`), so a non-branded
+  /// member of `Option<Int>` cannot launder a fractional
+  /// `number`. `any` fits everything in TypeScript, so it never
+  /// discharges here.
+  fn actual_fits_member(&mut self, actual: P<TsType>, member: P<TsType>) -> bool {
+    !actual.flags().intersects(TypeFlags::Any)
+      && self.checker.is_type_assignable_to_exported(actual, member)
   }
 
   /// Whether the value `node` satisfies every branded `Int` part
@@ -864,11 +1089,40 @@ impl<'a> Walk<'a> {
       return self.is_integerish(node, depth + 1);
     }
     if flags.intersects(TypeFlags::Union) {
-      return param_ty
-        .types()
-        .to_vec()
+      // Only members matching the argument's shape can discharge
+      // the brand: a non-function argument passes vacuously
+      // against a `(prev: S) => S` updater member (its signature
+      // check holds any non-closure), and a closure passes
+      // vacuously against a branded scalar in the other direction.
+      // `SetStateAction<S>` is exactly such a union behind the
+      // `Dispatch` alias, so judge the argument against the
+      // members of its own shape; none matching means undecided.
+      let members = param_ty.types().to_vec();
+      let fn_arg = self.node_is_function(node);
+      let relevant: Vec<P<TsType>> = members
         .into_iter()
-        .any(|member| self.arg_holds(member, node, depth + 1));
+        .filter(|&member| self.has_call_signature(member) == fn_arg)
+        .collect();
+      if relevant.is_empty() {
+        return true;
+      }
+      let node = unwrap_node(node);
+      let named_fn = fn_arg
+        && !matches!(
+          node.kind(),
+          tsrs_ast::Kind::ArrowFunction | tsrs_ast::Kind::FunctionExpression
+        );
+      let actual = self.checker.get_type_at_location(node);
+      return relevant.iter().any(|&member| {
+        if !self.contains_brand(member, depth + 1) {
+          return self.actual_fits_member(actual, member);
+        }
+        if named_fn {
+          self.type_pair_holds(member, actual, depth + 1)
+        } else {
+          self.arg_holds(member, node, depth + 1)
+        }
+      });
     }
     if flags.intersects(TypeFlags::Intersection) {
       for member in param_ty.types().to_vec() {
@@ -978,14 +1232,20 @@ impl<'a> Walk<'a> {
           .then(|| (property.name().to_owned(), property_ty))
       })
       .collect();
-    let mut spread = None;
-    for property in &properties {
-      if property.kind() == tsrs_ast::Kind::SpreadAssignment {
-        spread = Some(property.as_spread_assignment().expression());
-      }
-    }
     expected.iter().all(|(key, field_ty)| {
-      for property in &properties {
+      // Later properties win, as in JavaScript: walk backwards
+      // and take the first decisive entry. An explicit property
+      // is judged on its initializer; a spread is judged on the
+      // base's property of that name, not the base object itself
+      // (`{ ...it, w: … }` against `{ id: __TogiInt, … }` needs
+      // `it.id`, not `it`). A spread whose base may carry the
+      // property but proves nothing (`any`/`unknown`, or a type
+      // with no such property) does not hold: the brand cannot
+      // be laundered through an untyped spread. A spread of a
+      // typed base that simply lacks the property overrides
+      // nothing, so earlier entries still count.
+      let mut saw_spread = false;
+      for property in properties.iter().rev() {
         match property.kind() {
           tsrs_ast::Kind::PropertyAssignment => {
             let assignment = property.as_property_assignment();
@@ -999,10 +1259,28 @@ impl<'a> Walk<'a> {
               return self.arg_holds(*field_ty, shorthand.name(), depth + 1);
             }
           },
+          tsrs_ast::Kind::SpreadAssignment => {
+            saw_spread = true;
+            let base = property.as_spread_assignment().expression();
+            let base_ty = self.checker.get_type_at_location(base);
+            if base_ty
+              .flags()
+              .intersects(TypeFlags::Any | TypeFlags::Unknown)
+            {
+              return false;
+            }
+            if let Some(property_ty) = self.property_ty(base_ty, key) {
+              return self.type_pair_holds(*field_ty, property_ty, depth + 1);
+            }
+          },
           _ => {},
         }
       }
-      spread.is_none_or(|base| self.arg_holds(*field_ty, base, depth + 1))
+      // No decisive entry: a spread was present but none of its
+      // bases supplied (or could be judged on) this field, so it
+      // does not hold. With no spread at all, TypeScript has
+      // already reported the missing property.
+      !saw_spread
     })
   }
 
@@ -1022,11 +1300,24 @@ impl<'a> Walk<'a> {
     }
     let flags = param_ty.flags();
     if flags.intersects(TypeFlags::Union) {
-      return param_ty
+      // As in `arg_holds`: only members of the actual value's
+      // shape (function or not) can discharge the brand.
+      let actual_fn = self.has_call_signature(actual);
+      let relevant: Vec<P<TsType>> = param_ty
         .types()
         .to_vec()
         .into_iter()
-        .any(|member| self.type_pair_holds(member, actual, depth + 1));
+        .filter(|&member| self.has_call_signature(member) == actual_fn)
+        .collect();
+      if relevant.is_empty() {
+        return true;
+      }
+      return relevant.iter().any(|&member| {
+        if !self.contains_brand(member, depth + 1) {
+          return self.actual_fits_member(actual, member);
+        }
+        self.type_pair_holds(member, actual, depth + 1)
+      });
     }
     if flags.intersects(TypeFlags::Intersection) {
       for member in param_ty.types().to_vec() {
@@ -1159,6 +1450,7 @@ const INTEGER_PRESERVING_METHODS: [&str; 3] = ["abs", "max", "min"];
 /// The expression a closure body evaluates last: its expression
 /// body, or the tail of a block body.
 fn closure_tail(node: P<Node>) -> Option<P<Node>> {
+  let node = unwrap_node(node);
   let body = match node.kind() {
     tsrs_ast::Kind::ArrowFunction => node.as_arrow_function().body()?,
     tsrs_ast::Kind::FunctionExpression => node.as_function_expression().body()?,
@@ -1210,6 +1502,39 @@ fn initializer(name: P<Node>) -> Option<P<Node>> {
   (declaration.name == name)
     .then(|| declaration.initializer())
     .flatten()
+}
+
+/// Whether two type-parameter types denote the same parameter.
+fn same_type_parameter(left: P<TsType>, right: P<TsType>) -> bool {
+  left == right
+    || left
+      .symbol()
+      .zip(right.symbol())
+      .is_some_and(|(left, right)| left == right)
+}
+
+/// Whether `kind` is an assignment operator (`=`, `+=`, …).
+const fn is_assignment_operator(kind: tsrs_ast::Kind) -> bool {
+  use tsrs_ast::Kind;
+  matches!(
+    kind,
+    Kind::EqualsToken
+      | Kind::PlusEqualsToken
+      | Kind::MinusEqualsToken
+      | Kind::AsteriskEqualsToken
+      | Kind::SlashEqualsToken
+      | Kind::PercentEqualsToken
+      | Kind::AsteriskAsteriskEqualsToken
+      | Kind::LessThanLessThanEqualsToken
+      | Kind::GreaterThanGreaterThanEqualsToken
+      | Kind::GreaterThanGreaterThanGreaterThanEqualsToken
+      | Kind::AmpersandEqualsToken
+      | Kind::BarEqualsToken
+      | Kind::CaretEqualsToken
+      | Kind::AmpersandAmpersandEqualsToken
+      | Kind::BarBarEqualsToken
+      | Kind::QuestionQuestionEqualsToken
+  )
 }
 
 fn is_integer_literal(ty: P<TsType>) -> bool {

@@ -18,6 +18,11 @@ pub(super) struct OutflowCandidate {
   pub(super) call: ExprId,
   pub(super) arg: ExprId,
   pub(super) position: usize,
+  /// Whether the argument is a togi `Number` value (its togi type
+  /// mentions a fractionable type and no extern call reaches it),
+  /// as opposed to a TypeScript `number` coming from JavaScript:
+  /// the two get different diagnostic messages.
+  pub(super) togi_number: bool,
 }
 
 impl ModuleChecker<'_> {
@@ -58,6 +63,7 @@ impl ModuleChecker<'_> {
               call: call_id,
               arg: *value,
               position,
+              togi_number: self.is_togi_number_arg(index, *value),
             });
           }
           position += 1;
@@ -140,6 +146,93 @@ impl ModuleChecker<'_> {
     self.contexts[index]
       .expr_type(id)
       .is_some_and(|ty| mentions_fractionable(&ty))
+  }
+
+  /// Whether the argument at `id` is a togi `Number` value: its
+  /// togi type mentions a fractionable type (`Number`, `Extern`
+  /// or `Unknown`, anywhere inside it) and the value is spelled
+  /// by togi code (a literal, a local variable, arithmetic over
+  /// those), as opposed to supplied by JavaScript (a `num()`
+  /// call, an unannotated callback parameter typed by the
+  /// `.d.ts`). The togi type of a destructured state value is
+  /// `Unknown`/`Extern`, so the spelling decides, not the type.
+  fn is_togi_number_arg(&self, index: usize, id: ExprId) -> bool {
+    self.contexts[index]
+      .expr_type(id)
+      .is_some_and(|ty| mentions_fractionable(&ty))
+      && self.togi_sourced(index, id, 0)
+  }
+
+  /// Whether the value at `id` is spelled by togi code rather
+  /// than supplied by an extern call, import or contextual
+  /// callback parameter.
+  fn togi_sourced(&self, index: usize, id: ExprId, depth: usize) -> bool {
+    if depth > 32 {
+      return false;
+    }
+    let ctx = &self.contexts[index];
+    let rec = |this: &Self, next: ExprId| this.togi_sourced(index, next, depth + 1);
+    match ctx.body.exprs.get(id.index()).cloned() {
+      Some(Expr::NumberLiteral(_)) => true,
+      Some(Expr::Name(name)) => self.name_is_togi(index, &name, id),
+      Some(Expr::Path(segments)) =>
+        segments.first().is_some_and(|first| first == "Number")
+          || (segments.len() == 1 && self.name_is_togi(index, &segments[0], id)),
+      Some(Expr::Binary { left, right, .. }) => rec(self, left) && rec(self, right),
+      Some(Expr::Unary { arg, .. }) => rec(self, arg),
+      Some(Expr::Array(elems) | Expr::Tuple(elems)) => elems.iter().all(|&elem| rec(self, elem)),
+      Some(Expr::Record { fields }) => fields.iter().all(|field| rec(self, field.value())),
+      Some(Expr::If {
+        then_branch,
+        else_branch,
+        ..
+      }) => rec(self, then_branch) && else_branch.is_none_or(|branch| rec(self, branch)),
+      Some(Expr::Block { tail, .. }) => tail.is_none_or(|tail| rec(self, tail)),
+      Some(Expr::Member { object, .. } | Expr::Index { object, .. }) => rec(self, object),
+      Some(Expr::Call { callee, .. } | Expr::New { callee, .. }) => rec(self, callee),
+      Some(Expr::Pipe { left, .. }) => rec(self, left),
+      Some(
+        Expr::Spread(inner)
+        | Expr::Await(inner)
+        | Expr::Try(inner)
+        | Expr::Unsafe(inner)
+        | Expr::Propagate(inner),
+      ) => rec(self, inner),
+      Some(Expr::Match { arms, .. }) => arms.iter().all(|arm| rec(self, arm.body)),
+      _ => false,
+    }
+  }
+
+  /// Whether the use of `name` at `use_id` is a togi variable or
+  /// an annotated parameter, rather than an import, a global, or
+  /// an unannotated closure parameter typed by JavaScript.
+  fn name_is_togi(&self, index: usize, name: &str, use_id: ExprId) -> bool {
+    if self.imported_locals.contains(name) {
+      return false;
+    }
+    let ctx = &self.contexts[index];
+    let arg_range = ctx.range(use_id);
+    let contextual_param = ctx.body.exprs.iter().enumerate().any(|(position, expr)| {
+      let Expr::Closure { params, .. } = expr else {
+        return false;
+      };
+      let closure_id = ExprId(u32::try_from(position).unwrap_or(u32::MAX));
+      ctx.range(closure_id).contains_range(arg_range)
+        && params
+          .iter()
+          .any(|param| param.name == name && param.ty.is_none())
+    });
+    if contextual_param {
+      return false;
+    }
+    if self.find_binding(index, name, use_id).is_some() {
+      return true;
+    }
+    ctx
+      .body
+      .params
+      .iter()
+      .any(|param| param.name == name && param.ty.is_some())
   }
 }
 

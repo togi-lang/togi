@@ -176,7 +176,7 @@ impl<'a> ModuleChecker<'a> {
           .collect()
       };
       let mut outflows: Vec<Outflow> = Vec::new();
-      let mut outflow_args: Vec<TextRange> = Vec::new();
+      let mut outflow_args: Vec<(TextRange, bool)> = Vec::new();
       for candidate in &self.outflow_candidates {
         let ctx = &self.contexts[candidate.ctx];
         let call_ranges = shadow_ranges(ctx.range(candidate.call));
@@ -189,7 +189,7 @@ impl<'a> ModuleChecker<'a> {
           arg_at: InflowAt::Expression(arg_ranges),
           position: candidate.position,
         });
-        outflow_args.push(ctx.range(candidate.arg));
+        outflow_args.push((ctx.range(candidate.arg), candidate.togi_number));
       }
       let (_, branded_faults, outflow_faults) = check_shadow_inflows(
         &ShadowCheckRequest {
@@ -210,18 +210,22 @@ impl<'a> ModuleChecker<'a> {
           faults[index] = None;
         }
       }
-      for (range, fault) in outflow_args.iter().zip(outflow_faults.iter()) {
+      for ((range, togi_number), fault) in outflow_args.iter().zip(outflow_faults.iter()) {
         if *fault {
+          // A togi `Number` value is named as such; a value that
+          // came from JavaScript is a TypeScript `number`.
+          let message = if *togi_number {
+            "this value is a togi `Number`, which may have a fraction: it cannot \
+             be passed to an `Int` parameter. Pass an `Int`, round it with \
+             `Math.floor(...)`, or check it with `Int::from(n)`"
+          } else {
+            "this value is a TypeScript `number`, which may have a fraction: it cannot \
+             be passed to an `Int` parameter. Pass an `Int`, round it with \
+             `Math.floor(...)`, or check it with `Int::from(n)`"
+          };
           outflow_diagnostics.push((
             *range,
-            Diagnostic::new(
-              super::EXTERN_TYPE_ERROR_CODE,
-              "this value is a TypeScript `number`, which may have a fraction: it cannot \
-               be passed to an `Int` parameter. Pass an `Int`, round it with \
-               `Math.floor(...)`, or check it with `Int::from(n)`"
-                .to_owned(),
-              *range,
-            ),
+            Diagnostic::new(super::EXTERN_TYPE_ERROR_CODE, message.to_owned(), *range),
           ));
         }
       }
