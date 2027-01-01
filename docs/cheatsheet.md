@@ -68,7 +68,7 @@ console.log(out, score)
 > Note: exported functions returning `()` still require an explicit `-> ()` return type annotation (`togi/missing-return-type` otherwise); only private functions may omit it and have `()` inferred.
 | Pipe into match | `switch (compute(x)) { ... }` | `compute(x) \|> match { ... }` |
 | Optional / default param | `fn(a: number, b = 2)` | `fn f(a: Int, b: Option<Int>)` (pass `None`) |
-| Generic bound | `<T extends object>` | `<T: Eq>`, `<T: Eq + Ord>`, `<T: Hash>`, `<T: Inspect>` (built-in bounds; unsatisfied is `togi/unsatisfied-bound`) |
+| Generic bound | `<T extends object>` | `<T: Eq>`, `<T: Eq + Ord>`, `<T: Hash>`, `<T: Inspect>` (built-in bounds; unsatisfied is `togi/unsatisfied-bound`). On a method the bound goes on the receiver: `fn Bag<T: Inspect>::describe(self)` — a method's own `<U>` only adds new parameters and cannot shadow a receiver parameter (`togi/invalid-method-receiver`) |
 
 ---
 
@@ -113,6 +113,7 @@ let id = UserId('u_1')                     // single-field newtype uses ()
 | Structural type alias | `type Pair = { a: number; b: string }` | `type Pair = { a: Int, b: String }` (commas) |
 | Ordering | — | `#[derive(Ord)]` gives `Type::cmp(a, b)` and `<`/`<=`/`>`/`>=` (fields in order; enum variants in declaration order) |
 | Mutable receiver copy | `this.x = 1` (mutates the object) | `fn Type::moved(mut self) -> Type` — `mut self` writes a local copy; the caller's value is unchanged |
+| Bound on a receiver parameter | `impl<T: Bound> Bag<T> { … }` (Rust) / generic method | `fn Bag<T: Inspect>::describe(self) -> String` (same shape as `fn Bag<T>::empty()`); `fn Pair<A: Eq + Ord, B: Hash>::check(self)`; a method's own `<...>` may only add new parameters (`fn Bag<T>::map<U>(self, f: fn(T) -> U)`), never shadow one (`togi/invalid-method-receiver`); specialized receivers (`fn Bag<Int>::sum(self)`) keep plain types |
 | Custom enum tag key | `{ kind: 'Image', ... }` | `#[tag('kind')] enum Asset { ... }` |
 | Class instantiation (JS FFI) | `new URL('https://example.com')` | `new URL('https://example.com')` (`new` is extern-only) |
 
@@ -383,7 +384,7 @@ export fn Badge(props: Props) -> Jsx = <span>{props.title}</span>
 export fn App() -> Jsx = <Badge title="togi" />
 ```
 
-JS globals are recognized by their bare names — the MDN Web APIs (`CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket`, the typed arrays, etc.) and the runtime globals `Bun`/`Deno` included — with no `globalThis.` workaround. Unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes infer from the callback body when it pins them (`x => x + 1`) and otherwise bind to `Extern`, so no fake structural annotations are needed on JS/DOM/framework callbacks.
+JS globals are recognized by their bare names — the MDN Web APIs (`CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket`, the typed arrays, Web Audio (`AudioContext`, `GainNode`), Canvas2D/WebGL (`CanvasRenderingContext2D`, `WebGLRenderingContext`), WebRTC (`RTCPeerConnection`, `MediaStream`), and DOM event/element classes (`MouseEvent`, `HTMLCanvasElement`, `SVGElement`), etc.) and the runtime globals `Bun`/`Deno` included — with no `globalThis.` workaround. `import.meta` is an `Extern` expression performing `Js`, including in statement position: `new URL('./worker.mjs', import.meta.url)`. Unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes — or assigned to `Extern` members (`channel.onmessage = e => …`, `pc.onicecandidate = e => …`) — infer from the callback body when it pins them (`x => x + 1`) and otherwise bind to `Extern`, so no fake structural annotations are needed on JS/DOM/framework callbacks; untyped or absent-package JS callbacks do not trigger shadow TS7006, while `.d.ts` files, when installed, still contextually type them.
 
 ---
 

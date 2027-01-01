@@ -338,7 +338,16 @@ below), `Hash` (admits `T` as a `Set`/`Map` key type) and `Inspect`
 call that instantiates `T` with a type that does not satisfy a bound
 is `togi/unsatisfied-bound`; a bound name that is not one of the
 four is `togi/unknown-bound`. Bounds also work on the parameters of
-a generic `struct`/`enum` and of a method.
+a generic `struct`/`enum`. On a method, a bound on a receiver
+type's generic parameter goes directly on the receiver —
+`fn Bag<T: Inspect>::describe(self) -> String`,
+`fn Pair<A: Eq + Ord, B: Hash>::check(self)` — in the same uniform
+shape as `fn Bag<T>::empty()`; a specialized receiver (`Bag<Int>`,
+`Box<Array<Int>>`) keeps plain types. A method's own `<...>` list
+may only add new parameters (`fn Bag<T>::map<U>(self, f: fn(T) ->
+U)`); naming a receiver parameter there shadows it and is
+`togi/invalid-method-receiver`, which points at putting the bound
+on the receiver instead.
 
 ```togi build
 #[derive(Eq, Ord)]
@@ -352,6 +361,24 @@ console.log(larger(3, 9))
 console.log(show(42))
 console.log(uniq([1, 1, 2]).size)
 console.log(Point::cmp(Point { x: 1, y: 2 }, Point { x: 1, y: 3 }))
+```
+
+A bound written on a method receiver is in scope for the method
+body, exactly as a bound on the type itself would be:
+
+```togi build
+struct Bag<T> { items: Array<T> }
+fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`
+fn Bag<T: Eq>::contains(self, x: T) -> Bool = self.items.some(y => y == x)
+fn Bag<T>::map<U>(self, f: fn(T) -> U) -> Array<U> = self.items.map(f)
+console.log(Bag { items: [1, 2] }.describe())
+console.log(Bag { items: [1, 2] }.contains(2))
+console.log(Bag { items: [1, 2] }.map(n => n * 2))
+```
+
+```togi error
+struct Bag<T> { v: T }
+fn Bag::describe<T: Inspect>(self) -> String = 'x'
 ```
 
 `#[derive(Ord)]` on a `struct` or `enum` orders its values field by
@@ -1334,10 +1361,17 @@ There is no `impl` block and no `class`. The rules:
 - Generic types carry their parameters into their methods: with
   `struct Pair<T> { first: T, second: T }`, the declaration
   `fn Pair::swap(self) -> Pair<T>` sees `T` in scope; the receiver
-  may also be written `fn Pair<T>::swap(self)`. A method adds its
-  own parameters after the name, as in
-  `fn Pair::mapFirst<U>(self, f: fn(T) -> U)`. Annotating `self`
-  with a method parameter works too: `fn Pair::swap<T>(self: Pair<T>)`.
+  may also be written `fn Pair<T>::swap(self)` or specialized, as
+  in `fn Bag<Int>::sum(self)` and `fn Box<Array<Int>>::f(self)`. A
+  bound on a receiver parameter goes directly on the receiver:
+  `fn Bag<T: Inspect>::describe(self) -> String`,
+  `fn Pair<A: Eq + Ord, B: Hash>::check(self)` — the same shape as
+  `fn Bag<T>::empty()`. A method adds its own parameters after the
+  name only to introduce new ones, as in
+  `fn Bag<T>::map<U>(self, f: fn(T) -> U)`; its own `<...>` cannot
+  shadow a receiver parameter's name — that is
+  `togi/invalid-method-receiver`, which points at putting the
+  bound on the receiver instead.
 - In JavaScript a method is a module-level function named
   `Type$name` (for example `Shape$area`), and a call becomes
   `Shape$area(shape)`. The methods of an exported type are exported
@@ -1555,9 +1589,14 @@ every member, call, index, and `new` on an `Extern` value —
 JS globals such as `Math`, `JSON`, `URL`, `Headers`, `fetch`,
 `RegExp`, `Promise`, and `console`, the MDN Web APIs (`CSS`,
 `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket`, the
-typed arrays, and the rest of the standard library), and the
-runtime globals `Bun` and `Deno` — are recognized by their bare
-names, with no `globalThis.` workaround — plus npm and `node:`
+typed arrays, Web Audio (`AudioContext`, `GainNode`,
+`OscillatorNode`), Canvas2D/WebGL (`CanvasRenderingContext2D`,
+`WebGLRenderingContext`, `WebGL2RenderingContext`), WebRTC
+(`RTCPeerConnection`, `MediaStream`, `MediaRecorder`), and the
+DOM event/element classes (`MouseEvent`, `KeyboardEvent`,
+`HTMLCanvasElement`, `SVGElement`), and the rest of the standard
+library), and the runtime globals `Bun` and `Deno` — are recognized
+by their bare names, with no `globalThis.` workaround — plus npm and `node:`
 imports — is re-checked as shadow TypeScript against the
 bundled standard libraries and the installed `node_modules`
 (including `@types/*`). A mismatch is reported back at the
@@ -1570,7 +1609,10 @@ unions, `T | undefined`, literals), so overload selection sees
 what the JavaScript would. Packages that are not installed are
 not checked: an import of an absent package (`zod` with no
 `node_modules`) compiles without a "cannot find module" error
-until the package is installed. `undefined` is `Extern` too.
+until the package is installed. `undefined` is `Extern` too, and
+so is `import.meta` (see Modules): an `Extern` expression that
+performs `Js`, so `new URL('./worker.mjs', import.meta.url)` and
+its members (`url`, `dirname`) work wherever a JS value does.
 A member of an `Array`, `String`, `Map`, or `Set` outside the
 built-in table (the common JS members are typed, including
 `length`, `size`, `map`, `find`, `get`, `has`) is likewise
@@ -1580,17 +1622,31 @@ error from `.try` — stays strict: only patterns and type tests
 narrow it. The table at the end repeats this split.
 
 An unannotated callback parameter passed directly to an `Extern`
-call, a `new`, or an intrinsic/`Extern` JSX attribute is inferred
-from the callback body when the body pins it (`x => x + 1`) and
-binds to `Extern` when nothing pins it, so JS, DOM and framework
-callbacks need no fake structural annotations. The inference does
-not cross a nested togi call or component boundary, where parameters
-infer normally:
+call, a `new`, or an intrinsic/`Extern` JSX attribute — or assigned
+to an `Extern` member, as in `channel.onmessage = e => ...` or
+`pc.onicecandidate = e => ...` — is inferred from the callback
+body when the body pins it (`x => x + 1`) and binds to `Extern`
+when nothing pins it, so JS, DOM and framework callbacks need no
+fake structural annotations. A member assignment on a plain togi
+struct is not such a slot, and a concrete target type is still
+checked even on a JS value (`a.length = 1.5` on a `JsArray<Int>`
+mismatches). The inference does not cross a nested togi call or
+component boundary, where parameters infer normally. In the shadow
+check, an unannotated parameter in such a direct `Extern` callback
+slot does not trigger TS7006 (its implicit-`any` finding is
+dropped) when the callee's package or types are absent or untyped,
+so no fake annotation is owed; the parameter stays bare, so when
+`.d.ts` files are installed TypeScript still contextually types it
+and reports real errors inside the callback:
 
 ```togi build
 fn watch(el: HTMLElement) {
   el.addEventListener('click', e => console.log(e.type))
   requestAnimationFrame(t => console.log(t))
+}
+fn wire(channel: BroadcastChannel, pc: RTCPeerConnection) {
+  channel.onmessage = e => console.log(e.data)
+  pc.onicecandidate = e => console.log(e.type)
 }
 ```
 
@@ -1715,6 +1771,17 @@ export default handler
 when the target file is in the package; on its own it cannot link,
 so the block above is parse-only in this page. Import cycles
 between togi modules are errors.
+
+`import.meta` is the JS module metadata object: an expression,
+typed `Extern` and performing `Js` (so a function that reads it
+declares `with Js`; module top level may perform `Js`). It is not
+an import declaration, so it works in statement position as well
+as in an expression, and inside a block:
+
+```togi build
+console.log(new URL('./worker.mjs', import.meta.url).pathname)
+import.meta.url |> console.log
+```
 
 ## Attributes
 
@@ -2309,7 +2376,7 @@ the form (usually with a diagnostic that shows the togi form).
 |---|---|
 | Bindings (`let`, `let mut`, `_`, patterns in `let` — a plain `let` requires an irrefutable pattern; a refutable one is an error, use `let ... else`/`match`), assignment, shadowing | Compiles |
 | Functions (`fn name = expr`, block bodies), closures, recursion, generic `<T>` parameters on functions, structs, enums, and type aliases; `mut self` in methods (a mutable local copy); `()`-expected block, `if`/`match` branch and handler-clause tails discard a trailing value | Compiles |
-| Built-in type parameter bounds (`<T: Eq>`, `<T: Eq + Ord>`, `Hash`, `Inspect`) on functions, methods and generic types; `#[derive(Ord)]` (`Type::cmp`, ordering comparisons); comparator-free `Array.sort()`/`toSorted()` ordered by `Ord` (`[10, 9, 1].toSorted()` is `[1, 9, 10]`); `Inspect` bound on untagged `` `${x}` `` interpolation | Compiles — an unsatisfied bound is `togi/unsatisfied-bound`, an unknown bound name `togi/unknown-bound` |
+| Built-in type parameter bounds (`<T: Eq>`, `<T: Eq + Ord>`, `Hash`, `Inspect`) on functions, methods and generic types — on a method, a bound on a receiver type's parameter goes directly on the receiver (`fn Bag<T: Inspect>::describe(self)`, `fn Pair<A: Eq + Ord, B: Hash>::check(self)`, the same shape as `fn Bag<T>::empty()`), and a method's own `<...>` may only add new parameters (`fn Bag<T>::map<U>(self, f: fn(T) -> U)`), never shadow a receiver parameter; `#[derive(Ord)]` (`Type::cmp`, ordering comparisons); comparator-free `Array.sort()`/`toSorted()` ordered by `Ord` (`[10, 9, 1].toSorted()` is `[1, 9, 10]`); `Inspect` bound on untagged `` `${x}` `` interpolation | Compiles — an unsatisfied bound is `togi/unsatisfied-bound`, an unknown bound name `togi/unknown-bound`, a shadowed receiver parameter is `togi/invalid-method-receiver` pointing at the receiver bounds |
 | Strings (plain `'...'` with no interpolation, backtick templates with `${expr}`, tagged templates), escapes (`\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`, `\xNN`, `\uNNNN`, `\u{...}`) | Compiles |
 | Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN` (SameValueZero; `x == x`/`x != x` on a number warns `togi/nan-self-comparison` — use `Number.isNaN(x)`), `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values, `Int::from(n: Number) -> Option<Int>`, `Int::parse(s: String) -> Option<Int>` (strict base-10 safe-integer parsing) | Compiles (one warning) |
 | Records, arrays, tuples (tuples are arrays at runtime), spread (`...`) in records, arrays, calls, and struct construction (`Point { ...p, x: 5 }`) | Compiles |
@@ -2344,7 +2411,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Ranges as values (`let r = 1..3` is an `Array<Int>`; `1..=3` includes the end; in a `for` they stay counting loops) | Compiles |
 | Nested `None` (`Some(None)`, matching `Some(None)`, `Map<K, Option<V>>` lookups, a generic `wrap<T>(x: T) -> Option<T>`) | Compiles — a nested absence is stored as `Symbol.for('togi.none:n')` and wrapped/unwrapped inline (ADR-0015, see the `Option` section) |
 | Type checking of togi's own types: parameter annotations required, exported return types required (private returns inferred), mismatches (`togi/type-mismatch`, naming the parameter at a call), record excess/missing fields and unknown field access (`togi/excess-field`, `togi/no-field`), nominal `struct`/`enum` construction and patterns, generics and turbofish, `Int` rules, `==` same-type rule, compile-time `match` exhaustiveness, method resolution, `?` against the return type | Compiles — a violation is a compile error (see Type checking) |
-| Values from JavaScript: JS globals (MDN Web APIs such as `CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket` and the typed arrays, plus `Bun`/`Deno`, recognized bare with no `globalThis.` workaround), npm and `node:` imports, and members, calls, indexes, and `new` on such values; `Array`/`String`/`Map`/`Set` members outside the built-in table; `undefined`; direct field/index writes on `Extern`/`JsArray`/`JsMap` values need no `let mut`; unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes infer from the body or bind to `Extern` | Compiles — typed `Extern` inside togi, but every such interaction is shadow-checked by TypeScript (ADR-0019, `togi/extern-type-error`) against the bundled libraries and installed `node_modules`/`@types/*`; a package that is not installed is skipped until it is; `Unknown` is checked strictly (only patterns and type tests narrow it) |
+| Values from JavaScript: JS globals (MDN Web APIs such as `CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket` and the typed arrays, Web Audio (`AudioContext`, `GainNode`), Canvas2D/WebGL (`CanvasRenderingContext2D`, `WebGLRenderingContext`), WebRTC (`RTCPeerConnection`, `MediaStream`), and DOM event/element classes (`MouseEvent`, `HTMLCanvasElement`, `SVGElement`), plus `Bun`/`Deno`, recognized bare with no `globalThis.` workaround), npm and `node:` imports, `import.meta` (an `Extern` expression performing `Js`, including in statement position: `new URL('./worker.mjs', import.meta.url)`), and members, calls, indexes, and `new` on such values; `Array`/`String`/`Map`/`Set` members outside the built-in table; `undefined`; direct field/index writes on `Extern`/`JsArray`/`JsMap` values need no `let mut`; unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes, or assigned to `Extern` members (`channel.onmessage = e => ...`, `pc.onicecandidate = e => ...`), infer from the body or bind to `Extern` | Compiles — typed `Extern` inside togi, but every such interaction is shadow-checked by TypeScript (ADR-0019, `togi/extern-type-error`) against the bundled libraries and installed `node_modules`/`@types/*`; a package that is not installed is skipped until it is, and its untyped callbacks do not trigger shadow TS7006 (full contextual typing still applies once `.d.ts` files are installed); `Unknown` is checked strictly (only patterns and type tests narrow it) |
 | Optional or default parameters | Not syntax |
 | Irrefutable patterns as function parameters (`fn f((a, b): (Int, Int))`); a refutable one is `togi/refutable-parameter` | Compiles |
 | Local `fn` declarations inside a block (hoisted; `export` there is an error) | Compiles |
