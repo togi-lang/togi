@@ -4,7 +4,6 @@ use super::{
   Expr,
   ExprId,
   IssueAt,
-  Item,
   Type,
   TypeData,
   TypeIssue,
@@ -489,17 +488,12 @@ impl Checker<'_> {
   /// Aliased and namespace bindings count alike: the binding's
   /// local name is what the source names.
   fn import_is_js_dep(&self, local: &str) -> Option<bool> {
-    for item in &self.tree.items {
-      if let Item::Import(item) = item
-        && item.bindings.iter().any(|binding| binding.local == local)
-      {
-        return item
-          .source
-          .as_deref()
-          .map(|source| !togi_hir::is_togi_specifier(source));
-      }
-    }
-    None
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports.get(local).and_then(|bindings| bindings.first())?;
+    binding
+      .source
+      .as_deref()
+      .map(|source| !togi_hir::is_togi_specifier(source))
   }
 
   /// Whether `name` is bound by a scope frame this checker sees

@@ -133,6 +133,7 @@ use togi_hir::{
   ForIterable,
   HandlerClause,
   IfCondition,
+  ImportBindingKind,
   Item,
   ItemId,
   JsxAttribute,

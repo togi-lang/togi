@@ -8,6 +8,7 @@ use super::{
   EffectRow,
   ExternProvenance,
   FxHashSet,
+  ImportBindingKind,
   Item,
   ItemId,
   Package,
@@ -271,6 +272,52 @@ pub fn module_binding_candidates(
     }
   }
   Arc::new(candidates)
+}
+
+/// One import binding of a module, keyed by its local name in
+/// [`module_import_bindings`]: the import's source specifier, the
+/// exported name it imports, and which import form introduced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleImportBinding {
+  pub source: Option<String>,
+  pub imported: String,
+  pub kind: ImportBindingKind,
+}
+
+/// Every import binding of a module by local name, in source order,
+/// shared module-wide through salsa (like
+/// [`module_binding_candidates`]) so an import lookup is a map hit
+/// instead of a scan of every item in the file on every extern
+/// call — a JS global such as `console` misses in O(1). Repeated
+/// entries for one local name keep source order, so callers keep
+/// the first-match semantics of the scans this replaces (and the
+/// first entry carrying a source, where a scan skipped
+/// source-less imports). The index depends only on the module
+/// tree, never on inference, so it cannot form a salsa cycle
+/// through `infer_body`/`fn_return_type`.
+#[salsa::tracked(returns(clone))]
+pub fn module_import_bindings(
+  db: &dyn Db,
+  file: SourceFile,
+) -> Arc<BTreeMap<String, Vec<ModuleImportBinding>>> {
+  let tree = togi_hir::module_item_tree(db, file);
+  let mut bindings: BTreeMap<String, Vec<ModuleImportBinding>> = BTreeMap::new();
+  for item in &tree.items {
+    let Item::Import(import) = item else {
+      continue;
+    };
+    for binding in &import.bindings {
+      bindings
+        .entry(binding.local.clone())
+        .or_default()
+        .push(ModuleImportBinding {
+          source: import.source.clone(),
+          imported: binding.imported.clone(),
+          kind: binding.kind,
+        });
+    }
+  }
+  Arc::new(bindings)
 }
 
 /// The unchecked-conversion taint of the module-level binding

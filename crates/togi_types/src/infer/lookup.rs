@@ -910,36 +910,31 @@ impl Checker<'_> {
     &self,
     name: &str,
   ) -> Option<(crate::signatures::FnSignature, Option<(SourceFile, ItemId)>)> {
-    for item in &self.tree.items {
-      if let Item::Import(import) = item
-        && let Some(binding) = import.bindings.iter().find(|binding| binding.local == name)
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports.get(name).and_then(|bindings| bindings.first())?;
+    let source = binding.source.as_deref()?;
+    let target =
+      crate::signatures::target_module(self.db, self.package, self.file.path(self.db), source)?;
+    if binding.kind == togi_hir::ImportBindingKind::Namespace {
+      return None;
+    }
+    let (origin_file, origin_name) = crate::signatures::export_origin(
+      self.db,
+      self.package,
+      target,
+      &binding.imported,
+      &mut BTreeSet::new(),
+    )?;
+    let origin_tree = togi_hir::module_item_tree(self.db, origin_file);
+    for origin_item in &origin_tree.items {
+      if let Item::Function(fn_item) = origin_item
+        && fn_item.name == origin_name
+        && !fn_item.is_method()
       {
-        let source = import.source.as_deref()?;
-        let target =
-          crate::signatures::target_module(self.db, self.package, self.file.path(self.db), source)?;
-        if binding.kind == togi_hir::ImportBindingKind::Namespace {
-          return None;
-        }
-        let (origin_file, origin_name) = crate::signatures::export_origin(
-          self.db,
-          self.package,
-          target,
-          &binding.imported,
-          &mut BTreeSet::new(),
-        )?;
-        let origin_tree = togi_hir::module_item_tree(self.db, origin_file);
-        for origin_item in &origin_tree.items {
-          if let Item::Function(fn_item) = origin_item
-            && fn_item.name == origin_name
-            && !fn_item.is_method()
-          {
-            return Some((
-              item_signature(self.db, self.package, origin_file, fn_item.id).clone(),
-              Some((origin_file, fn_item.id)),
-            ));
-          }
-        }
-        return None;
+        return Some((
+          item_signature(self.db, self.package, origin_file, fn_item.id).clone(),
+          Some((origin_file, fn_item.id)),
+        ));
       }
     }
     None
@@ -988,50 +983,43 @@ impl Checker<'_> {
   /// The function type of an imported effect operation `name`, if the
   /// import names one (`import { log } from …`).
   pub(super) fn imported_operation_type(&mut self, name: &str) -> Option<Type> {
-    for item in &self.tree.items {
-      let Item::Import(import) = item else {
-        continue;
-      };
-      let Some(binding) = import.bindings.iter().find(|binding| binding.local == name) else {
-        continue;
-      };
-      if binding.kind != togi_hir::ImportBindingKind::Named {
-        return None;
-      }
-      let source = import.source.as_deref()?;
-      let target =
-        crate::signatures::target_module(self.db, self.package, self.file.path(self.db), source)?;
-      let (origin_file, origin_name) = crate::signatures::export_origin(
-        self.db,
-        self.package,
-        target,
-        &binding.imported,
-        &mut BTreeSet::new(),
-      )?;
-      let origin_tree = togi_hir::module_item_tree(self.db, origin_file);
-      for origin_item in &origin_tree.items {
-        if let Item::Effect(effect_item) = origin_item
-          && effect_item
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports.get(name).and_then(|bindings| bindings.first())?;
+    if binding.kind != togi_hir::ImportBindingKind::Named {
+      return None;
+    }
+    let source = binding.source.as_deref()?;
+    let target =
+      crate::signatures::target_module(self.db, self.package, self.file.path(self.db), source)?;
+    let (origin_file, origin_name) = crate::signatures::export_origin(
+      self.db,
+      self.package,
+      target,
+      &binding.imported,
+      &mut BTreeSet::new(),
+    )?;
+    let origin_tree = togi_hir::module_item_tree(self.db, origin_file);
+    for origin_item in &origin_tree.items {
+      if let Item::Effect(effect_item) = origin_item
+        && effect_item
+          .operations
+          .iter()
+          .any(|operation| operation.name == origin_name)
+      {
+        let target = OperationTarget {
+          effect: effect_item.name.clone(),
+          operation: origin_name.clone(),
+          module: origin_file.path(self.db).to_owned(),
+          item: u32::try_from(effect_item.id.index()).unwrap_or(u32::MAX),
+          exported: true,
+          ctl: effect_item
             .operations
             .iter()
-            .any(|operation| operation.name == origin_name)
-        {
-          let target = OperationTarget {
-            effect: effect_item.name.clone(),
-            operation: origin_name.clone(),
-            module: origin_file.path(self.db).to_owned(),
-            item: u32::try_from(effect_item.id.index()).unwrap_or(u32::MAX),
-            exported: true,
-            ctl: effect_item
-              .operations
-              .iter()
-              .find(|operation| operation.name == origin_name)
-              .is_some_and(|operation| operation.ctl),
-          };
-          return self.operation_type(&target);
-        }
+            .find(|operation| operation.name == origin_name)
+            .is_some_and(|operation| operation.ctl),
+        };
+        return self.operation_type(&target);
       }
-      return None;
     }
     None
   }
@@ -1046,12 +1034,8 @@ impl Checker<'_> {
     }
     // An import that names no origin function (a value, a namespace, a
     // JavaScript module) is the interim `Extern`.
-    for item in &self.tree.items {
-      if let Item::Import(import) = item
-        && import.bindings.iter().any(|binding| binding.local == name)
-      {
-        return Some(Type::extern_());
-      }
+    if super::queries::module_import_bindings(self.db, self.file).contains_key(name) {
+      return Some(Type::extern_());
     }
     None
   }
@@ -1082,48 +1066,42 @@ impl Checker<'_> {
     if self.module_level_binds(head) {
       return false;
     }
-    for item in self.tree.items.clone() {
-      let Item::Import(import) = &item else {
-        continue;
-      };
-      let Some(source) = import.source.as_deref() else {
-        continue;
-      };
-      let Some(binding) = import
-        .bindings
-        .iter()
-        .find(|binding| &binding.local == head)
-      else {
-        continue;
-      };
-      let imported = if binding.kind == togi_hir::ImportBindingKind::Namespace {
-        if segments.len() != 2 {
-          return false;
-        }
-        segments[1].clone()
-      } else {
-        if segments.len() != 1 {
-          return false;
-        }
-        binding.imported.clone()
-      };
-      if crate::pkg_interface::split_bare(source).is_some() {
-        return crate::pkg_interface::bare_pkg_fn_is_pure(self.db, self.package, source, &imported);
+    // The import index keeps the scan's first-match-with-a-source
+    // semantics: a source-less import of the same name is skipped.
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let found = imports
+      .get(head.as_str())
+      .and_then(|bindings| bindings.iter().find(|binding| binding.source.is_some()))
+      .map(|binding| {
+        (
+          binding.source.clone().unwrap_or_default(),
+          binding.kind == togi_hir::ImportBindingKind::Namespace,
+          binding.imported.clone(),
+        )
+      });
+    let Some((source, is_namespace, binding_imported)) = found else {
+      return false;
+    };
+    let imported = if is_namespace {
+      if segments.len() != 2 {
+        return false;
       }
-      let file_abs = std::path::Path::new(self.package.root(self.db)).join(self.file.path(self.db));
-      let from_dir = file_abs.parent().map_or_else(
-        || std::path::Path::new(".").to_path_buf(),
-        std::path::Path::to_path_buf,
-      );
-      return crate::pkg_interface::relative_fn_is_pure(
-        self.db,
-        self.package,
-        &from_dir,
-        source,
-        &imported,
-      );
+      segments[1].clone()
+    } else {
+      if segments.len() != 1 {
+        return false;
+      }
+      binding_imported
+    };
+    if crate::pkg_interface::split_bare(&source).is_some() {
+      return crate::pkg_interface::bare_pkg_fn_is_pure(self.db, self.package, &source, &imported);
     }
-    false
+    let file_abs = std::path::Path::new(self.package.root(self.db)).join(self.file.path(self.db));
+    let from_dir = file_abs.parent().map_or_else(
+      || std::path::Path::new(".").to_path_buf(),
+      std::path::Path::to_path_buf,
+    );
+    crate::pkg_interface::relative_fn_is_pure(self.db, self.package, &from_dir, &source, &imported)
   }
 
   /// Whether the declared return of the `arg_index`-th (or named
@@ -1179,94 +1157,85 @@ impl Checker<'_> {
     if self.scopes.iter().any(|scope| scope.contains_key(head)) || self.module_level_binds(head) {
       return None;
     }
-    for item in &self.tree.items {
-      let Item::Import(import) = item else {
-        continue;
-      };
-      let Some(binding) = import
-        .bindings
-        .iter()
-        .find(|binding| &binding.local == head)
-      else {
-        continue;
-      };
-      let source = import.source.as_deref()?;
-      if binding.kind != togi_hir::ImportBindingKind::Namespace && segments.len() > 1 {
-        // A member call on a named-import object (`api.register(cb)`,
-        // `api.sub.register(cb)`): resolve the root binding's type,
-        // then walk member → member… to the called member — that
-        // verdict is authoritative. Only when the walk is undecidable
-        // fall back to the member name as a top-level declaration
-        // (exactly as for a direct `register(cb)` import).
-        let chain: Vec<String> = segments[1 ..].to_vec();
-        if let Some(verdict) = self.dts_member_param_accepts_promise(
-          source,
-          &binding.imported.clone(),
-          &chain,
-          arg_name,
-          arg_index,
-        ) {
-          return Some(verdict);
-        }
-        let member = segments.last()?.clone();
-        return crate::pkg_interface::dts_param_accepts_promise(
-          self.db,
-          self.package,
-          self.file.path(self.db),
-          source,
-          &member,
-          arg_name,
-          arg_index,
-        );
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports
+      .get(head.as_str())
+      .and_then(|bindings| bindings.first())?;
+    let source = binding.source.as_deref()?;
+    if binding.kind != togi_hir::ImportBindingKind::Namespace && segments.len() > 1 {
+      // A member call on a named-import object (`api.register(cb)`,
+      // `api.sub.register(cb)`): resolve the root binding's type,
+      // then walk member → member… to the called member — that
+      // verdict is authoritative. Only when the walk is undecidable
+      // fall back to the member name as a top-level declaration
+      // (exactly as for a direct `register(cb)` import).
+      let chain: Vec<String> = segments[1 ..].to_vec();
+      if let Some(verdict) = self.dts_member_param_accepts_promise(
+        source,
+        &binding.imported.clone(),
+        &chain,
+        arg_name,
+        arg_index,
+      ) {
+        return Some(verdict);
       }
-      if binding.kind == togi_hir::ImportBindingKind::Namespace && segments.len() > 2 {
-        // A member-chain call through a namespace import
-        // (`dep.api.register(cb)`, `dep.a.b.register(cb)`): the
-        // first member is the exported root object, the rest of the
-        // chain walks its type member by member.
-        let chain: Vec<String> = segments[2 ..].to_vec();
-        if let Some(verdict) = self.dts_member_param_accepts_promise(
-          source,
-          &segments[1].clone(),
-          &chain,
-          arg_name,
-          arg_index,
-        ) {
-          return Some(verdict);
-        }
-        let member = segments.last()?.clone();
-        return crate::pkg_interface::dts_param_accepts_promise(
-          self.db,
-          self.package,
-          self.file.path(self.db),
-          source,
-          &member,
-          arg_name,
-          arg_index,
-        );
-      }
-      let imported = if binding.kind == togi_hir::ImportBindingKind::Namespace {
-        if segments.len() != 2 {
-          return None;
-        }
-        segments[1].clone()
-      } else {
-        if segments.len() != 1 {
-          return None;
-        }
-        binding.imported.clone()
-      };
+      let member = segments.last()?.clone();
       return crate::pkg_interface::dts_param_accepts_promise(
         self.db,
         self.package,
         self.file.path(self.db),
         source,
-        &imported,
+        &member,
         arg_name,
         arg_index,
       );
     }
-    None
+    if binding.kind == togi_hir::ImportBindingKind::Namespace && segments.len() > 2 {
+      // A member-chain call through a namespace import
+      // (`dep.api.register(cb)`, `dep.a.b.register(cb)`): the
+      // first member is the exported root object, the rest of the
+      // chain walks its type member by member.
+      let chain: Vec<String> = segments[2 ..].to_vec();
+      if let Some(verdict) = self.dts_member_param_accepts_promise(
+        source,
+        &segments[1].clone(),
+        &chain,
+        arg_name,
+        arg_index,
+      ) {
+        return Some(verdict);
+      }
+      let member = segments.last()?.clone();
+      return crate::pkg_interface::dts_param_accepts_promise(
+        self.db,
+        self.package,
+        self.file.path(self.db),
+        source,
+        &member,
+        arg_name,
+        arg_index,
+      );
+    }
+    let imported = if binding.kind == togi_hir::ImportBindingKind::Namespace {
+      if segments.len() != 2 {
+        return None;
+      }
+      segments[1].clone()
+    } else {
+      if segments.len() != 1 {
+        return None;
+      }
+      binding.imported.clone()
+    };
+    crate::pkg_interface::dts_param_accepts_promise(
+      self.db,
+      self.package,
+      self.file.path(self.db),
+      source,
+      &imported,
+      arg_name,
+      arg_index,
+    )
   }
 
   /// The `Promise` verdict for one constructor parameter of a
@@ -1298,33 +1267,24 @@ impl Checker<'_> {
     if self.scopes.iter().any(|scope| scope.contains_key(head)) || self.module_level_binds(head) {
       return None;
     }
-    for item in &self.tree.items {
-      let Item::Import(import) = item else {
-        continue;
-      };
-      let Some(binding) = import
-        .bindings
-        .iter()
-        .find(|binding| &binding.local == head)
-      else {
-        continue;
-      };
-      let source = import.source.as_deref()?;
-      let class_name = if binding.kind == togi_hir::ImportBindingKind::Namespace {
-        if segments.len() != 2 {
-          return None;
-        }
-        segments[1].clone()
-      } else {
-        if segments.len() != 1 {
-          return None;
-        }
-        binding.imported.clone()
-      };
-      let text = self.read_extern_dts_text(source)?;
-      return dts_ctor_verdict(&text, &class_name, arg_index);
-    }
-    None
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports
+      .get(head.as_str())
+      .and_then(|bindings| bindings.first())?;
+    let source = binding.source.as_deref()?;
+    let class_name = if binding.kind == togi_hir::ImportBindingKind::Namespace {
+      if segments.len() != 2 {
+        return None;
+      }
+      segments[1].clone()
+    } else {
+      if segments.len() != 1 {
+        return None;
+      }
+      binding.imported.clone()
+    };
+    let text = self.read_extern_dts_text(source)?;
+    dts_ctor_verdict(&text, &class_name, arg_index)
   }
 
   /// Whether the declared type of the member at `target` (an
@@ -1361,31 +1321,22 @@ impl Checker<'_> {
     if self.scopes.iter().any(|scope| scope.contains_key(head)) || self.module_level_binds(head) {
       return None;
     }
-    for item in &self.tree.items {
-      let Item::Import(import) = item else {
-        continue;
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports
+      .get(head.as_str())
+      .and_then(|bindings| bindings.first())?;
+    let source = binding.source.as_deref()?;
+    let (object_name, chain): (String, Vec<String>) =
+      if binding.kind == togi_hir::ImportBindingKind::Namespace {
+        if segments.len() < 3 {
+          return None;
+        }
+        (segments[1].clone(), segments[2 ..].to_vec())
+      } else {
+        (binding.imported.clone(), segments[1 ..].to_vec())
       };
-      let Some(binding) = import
-        .bindings
-        .iter()
-        .find(|binding| &binding.local == head)
-      else {
-        continue;
-      };
-      let source = import.source.as_deref()?;
-      let (object_name, chain): (String, Vec<String>) =
-        if binding.kind == togi_hir::ImportBindingKind::Namespace {
-          if segments.len() < 3 {
-            return None;
-          }
-          (segments[1].clone(), segments[2 ..].to_vec())
-        } else {
-          (binding.imported.clone(), segments[1 ..].to_vec())
-        };
-      let text = self.read_extern_dts_text(source)?;
-      return dts_member_value_accepts_promise(&text, &object_name, &chain, 0);
-    }
-    None
+    let text = self.read_extern_dts_text(source)?;
+    dts_member_value_accepts_promise(&text, &object_name, &chain, 0)
   }
 
   /// The dep provenance of the receiver binding `head`, when a
@@ -1633,27 +1584,20 @@ impl Checker<'_> {
   /// namespace, or the imported object itself, for any non-togi
   /// source (bare packages and relative `.js`/`.d.ts` alike).
   fn import_provenance(&self, local: &str) -> Option<ExternProvenance> {
-    for item in &self.tree.items {
-      let Item::Import(item) = item else {
-        continue;
-      };
-      let Some(binding) = item.bindings.iter().find(|binding| binding.local == local) else {
-        continue;
-      };
-      let source = item.source.as_deref()?;
-      if togi_hir::is_togi_specifier(source) {
-        return None;
-      }
-      return Some(match binding.kind {
-        togi_hir::ImportBindingKind::Namespace => ExternProvenance::Namespace(source.to_owned()),
-        _ => ExternProvenance::Object {
-          source: source.to_owned(),
-          object_name: binding.imported.clone(),
-          chain: Vec::new(),
-        },
-      });
+    let imports = super::queries::module_import_bindings(self.db, self.file);
+    let binding = imports.get(local).and_then(|bindings| bindings.first())?;
+    let source = binding.source.as_deref()?;
+    if togi_hir::is_togi_specifier(source) {
+      return None;
     }
-    None
+    Some(match binding.kind {
+      togi_hir::ImportBindingKind::Namespace => ExternProvenance::Namespace(source.to_owned()),
+      _ => ExternProvenance::Object {
+        source: source.to_owned(),
+        object_name: binding.imported.clone(),
+        chain: Vec::new(),
+      },
+    })
   }
 
   /// The type recorded for `id` during this body's inference, in
