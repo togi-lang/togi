@@ -133,7 +133,7 @@ impl Builder<'_> {
   /// Pattern parameters and other shapes the shadow cannot spell
   /// fall back (`false`) to the caller's `(undefined as any)`
   /// placeholder.
-  pub(super) fn emit_closure(&mut self, params: &[Param], body: ExprId) -> bool {
+  pub(super) fn emit_closure(&mut self, id: ExprId, params: &[Param], body: ExprId) -> bool {
     let cp = self.checkpoint();
     let mut names: Vec<&str> = Vec::new();
     for param in params {
@@ -195,7 +195,25 @@ impl Builder<'_> {
         )
       })
       .collect();
+    // Record each parameter name's shadow span against its togi
+    // range, so a TS7006 on a bare parameter maps to the parameter
+    // itself (the caller in `check` suppresses it only for
+    // unannotated `Extern`-typed parameters; see there).
+    let params_start = self.text.len();
     self.text.push_str(&param_texts.join(", "));
+    let mut offset = params_start;
+    for (index, (param_text, shadow)) in param_texts.iter().zip(&shadows).enumerate() {
+      if let Some(range) = self
+        .ctx
+        .source_map
+        .closure_param_ranges
+        .get(id.index())
+        .and_then(|ranges| ranges.get(index))
+      {
+        self.spans.push((offset, offset + shadow.len(), *range));
+      }
+      offset += param_text.len() + 2;
+    }
     self.text.push_str(") => ");
     let ok = match self.ctx.body.exprs.get(body.index()).cloned() {
       Some(Expr::Block { statements, tail }) => self.emit_arrow_block(&statements, tail),

@@ -3722,3 +3722,130 @@ fn result_unwrap_on_extern_initialized_binding_keeps_intrinsic() {
     "`Result.unwrap()` on an extern-initialized binding must pass, got {diagnostics:?}"
   );
 }
+
+/// ADR-0023: a bare name colliding with a JS global (`Error`)
+/// resolves to the JS global, not to an enum variant — codegen
+/// emits `status === Error` / `return Error`, so the shadow must
+/// NOT rewrite it to `'Error'` (that would validate a different
+/// program than codegen emits). Shadow TS therefore catches the
+/// mismatch against `ErrorConstructor`, matching runtime. A
+/// genuine non-global type-directed variant (`Idle`, chosen by
+/// inference from several enums providing it) still spells its
+/// quoted tag via the `expr_ctors` merge into `ctx.resolved`.
+#[test]
+fn bare_error_global_is_not_rewritten_and_genuine_variant_spells_tag() {
+  // Genuine type-directed variant: two enums provide `Idle`, the
+  // expected `QueryStatus` type picks `QueryStatus::Idle`.
+  let diagnostics = check(
+    "enum OtherStatus { Idle, Busy }\n\
+     enum QueryStatus { Loading, Idle, Success }\n\
+     export fn f(status: QueryStatus) -> QueryStatus with Js {\n\
+     \x20 console.log(status == Idle)\n\
+     \x20 Idle\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "genuine bare `Idle` variant must spell `'Idle'`, got {diagnostics:?}"
+  );
+
+  // Bare `Error` is the JS global in both togi and the shadow:
+  // comparing/returning it where a `QueryStatus` is expected is a
+  // real mismatch, not silently rewritten to `'Error'`.
+  let diagnostics = check(
+    "enum OtherStatus { Error, Idle }\n\
+     enum QueryStatus { Loading, Error, Success }\n\
+     export fn f(status: QueryStatus) -> QueryStatus with Js {\n\
+     \x20 console.log(status == Error)\n\
+     \x20 Error\n\
+     }\n",
+  );
+  assert!(
+    !diagnostics.is_empty(),
+    "bare `Error` global must not be silently rewritten to `'Error'`"
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.message().contains("ErrorConstructor")
+        || d.message().contains("TS2322")
+        || d.message().contains("TS2367")),
+    "expected shadow TS to catch the `ErrorConstructor` mismatch, got {diagnostics:?}"
+  );
+}
+
+/// Native `new Map`/`new Set` args are collections, not extern
+/// callback slots (mirroring `togi_types`' `global_collection`
+/// exclusion), so an unannotated closure inside them is not
+/// treated as an extern callback: its TS7006 is not suppressed.
+#[test]
+fn native_new_map_arg_is_not_extern_callback_slot() {
+  let diagnostics = check(
+    "export fn f() -> () with Js {\n\
+     \x20 console.log(new Map([['k', x => x + 1]]))\n\
+     }\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.message().contains("TS7006") || d.message().contains("implicitly has an 'any'")),
+    "closure in `new Map` must not be an extern slot (TS7006 not suppressed), got {diagnostics:?}"
+  );
+}
+
+/// A2: an unannotated extern-callback parameter (typed `Extern` in
+/// togi) must not read as TS7006 when the callee package has no types
+/// installed, and must keep contextual typing when `.d.ts` is present.
+#[test]
+fn unannotated_extern_callback_param_without_types_is_silent() {
+  let diagnostics = check(
+    "import { create } from 'untyped-store'\n\
+     export fn f() -> () with Js {\n\
+     \x20 create(set => set(1))\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "untyped `create` callback must pass, got {diagnostics:?}"
+  );
+
+  // Closures in `if`/`block` branches of an extern argument are
+  // still direct extern callback slots (matching inference).
+  let diagnostics = check(
+    "import { create } from 'untyped-store'\n\
+     export fn f(c: Bool) -> () with Js {\n\
+     \x20 create(if c { x => x + 1 } else { x => x * 2 })\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "untyped `create(if ...)` callbacks must pass, got {diagnostics:?}"
+  );
+
+  let diagnostics = check_tgx_plain(
+    "export fn V() -> Jsx with Js {\n\
+     \x20 <input onChange={e => console.log(e.target.value)} />\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "untyped JSX onChange must pass, got {diagnostics:?}"
+  );
+}
+
+#[test]
+fn unannotated_extern_callback_param_with_types_keeps_contextual_typing() {
+  let dts = "export declare function onClick(cb: (e: { x: number }) => void): void;\n";
+  let source = "import { onClick } from 'libpkg'\n\
+                export fn f() -> () with Js {\n\
+                \x20 onClick(e => console.log(e.missing))\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+  assert!(
+    diagnostics[0].message().contains("TS2339"),
+    "expected TS2339, got {}",
+    diagnostics[0].message()
+  );
+}

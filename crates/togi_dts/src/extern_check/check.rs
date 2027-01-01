@@ -229,7 +229,32 @@ impl<'a> ModuleChecker<'a> {
         }
       }
     }
-    let mut diagnostics = map_diagnostics(&result.diagnostics, &spans);
+    // TS7006 ("parameter implicitly has an `any` type") is
+    // suppressed for unannotated parameters in direct `Extern`
+    // callback slots (or typed exactly `Extern`): when the callee
+    // package or JSX types are absent/untyped, shadow TS has no
+    // contextual type for them, so the finding would force users
+    // to write fake annotations on parameters that are really
+    // typed by JavaScript. The parameter stays bare in the shadow
+    // program, so when real `.d.ts` types ARE installed TS still
+    // contextually types it and reports real errors inside the
+    // callback; only this implicit-`any` finding is dropped, and
+    // only for such params.
+    let extern_param_ranges = self.extern_closure_param_ranges();
+    let shadow_diagnostics: Vec<ShadowDiagnostic> = result
+      .diagnostics
+      .iter()
+      .filter(|diagnostic| {
+        diagnostic.code != 7006
+          || !super::map::mapped_range(diagnostic.start, diagnostic.end, &spans).is_some_and(
+            |range| {
+              extern_param_ranges.contains(&(u32::from(range.start()), u32::from(range.end())))
+            },
+          )
+      })
+      .cloned()
+      .collect();
+    let mut diagnostics = map_diagnostics(&shadow_diagnostics, &spans);
     // An outflow fault already reported by the first pass at the
     // same argument is not reported twice.
     let reported: FxHashSet<(u32, u32)> = diagnostics
@@ -339,6 +364,175 @@ impl<'a> ModuleChecker<'a> {
     untyped
   }
 
+  /// Collects the closure at `id` (descending through record/array
+  /// literals, transparent wrappers, and `if`/`block` branches —
+  /// matching inference, whose extern-arg depth spans them — only)
+  /// into `out`.
+  fn collect_extern_slot(
+    ctx: &BodyCtx,
+    id: togi_hir::ExprId,
+    out: &mut FxHashSet<togi_hir::ExprId>,
+    depth: usize,
+  ) {
+    if depth > 32 {
+      return;
+    }
+    match ctx.body.exprs.get(id.index()) {
+      Some(togi_hir::Expr::Closure { .. }) => {
+        out.insert(id);
+      },
+      Some(togi_hir::Expr::Record { fields }) =>
+        for field in fields {
+          match field {
+            togi_hir::RecordField::Field { value, .. } => {
+              Self::collect_extern_slot(ctx, *value, out, depth + 1);
+            },
+            togi_hir::RecordField::Spread(base) => {
+              Self::collect_extern_slot(ctx, *base, out, depth + 1);
+            },
+          }
+        },
+      Some(togi_hir::Expr::Array(elems) | togi_hir::Expr::Tuple(elems)) =>
+        for elem in elems {
+          Self::collect_extern_slot(ctx, *elem, out, depth + 1);
+        },
+      Some(togi_hir::Expr::Spread(inner) | togi_hir::Expr::Unsafe(inner)) => {
+        Self::collect_extern_slot(ctx, *inner, out, depth + 1);
+      },
+      Some(togi_hir::Expr::If {
+        then_branch,
+        else_branch,
+        ..
+      }) => {
+        Self::collect_extern_slot(ctx, *then_branch, out, depth + 1);
+        if let Some(else_branch) = else_branch {
+          Self::collect_extern_slot(ctx, *else_branch, out, depth + 1);
+        }
+      },
+      Some(togi_hir::Expr::Block {
+        tail: Some(tail), ..
+      }) => {
+        Self::collect_extern_slot(ctx, *tail, out, depth + 1);
+      },
+      _ => {},
+    }
+  }
+
+  /// Whether `callee` is the native JS `Map`/`Set` global (mirroring
+  /// `togi_types`' `global_collection`): its argument is a
+  /// collection, not a callback, so `new Map(...)`/`new Set(...)`
+  /// args are never extern callback slots. A togi binding named
+  /// `Map`/`Set` (a resolved constructor/method) is not the global.
+  fn is_native_global_collection(ctx: &BodyCtx, callee: togi_hir::ExprId) -> bool {
+    match ctx.body.exprs.get(callee.index()) {
+      Some(togi_hir::Expr::Name(name)) if name == "Map" || name == "Set" =>
+        ctx.expr_type(callee).is_some_and(|ty| ty.is_extern())
+          && !matches!(
+            ctx.resolved.get(&callee),
+            Some(togi_hir::ResolvedExpr::Constructor(_) | togi_hir::ResolvedExpr::Method(_))
+          ),
+      _ => false,
+    }
+  }
+
+  /// The closures in `ctx` sitting in a direct `Extern` callback
+  /// slot: arguments of `Extern`-typed calls/`new`s, and attribute
+  /// values on intrinsic/`Extern` JSX tags (`key` excluded, as in
+  /// inference; children are never callback slots).
+  fn extern_slot_closures(ctx: &BodyCtx) -> FxHashSet<togi_hir::ExprId> {
+    let mut slot_closures: FxHashSet<togi_hir::ExprId> = FxHashSet::default();
+    for expr in &ctx.body.exprs {
+      match expr {
+        togi_hir::Expr::Call { callee, args, .. }
+          if ctx.expr_type(*callee).is_some_and(|ty| ty.is_extern()) =>
+          for arg in args {
+            Self::collect_extern_slot(
+              ctx,
+              super::await_::call_arg_value(arg),
+              &mut slot_closures,
+              0,
+            );
+          },
+        togi_hir::Expr::New { callee, args }
+          if ctx.expr_type(*callee).is_some_and(|ty| ty.is_extern())
+            && !Self::is_native_global_collection(ctx, *callee) =>
+          for arg in args {
+            Self::collect_extern_slot(ctx, *arg, &mut slot_closures, 0);
+          },
+        togi_hir::Expr::Jsx {
+          tag, attributes, ..
+        } => {
+          let extern_tag = match tag {
+            togi_hir::JsxTag::Intrinsic(_) => true,
+            togi_hir::JsxTag::Component(tag_expr) =>
+              ctx.expr_type(*tag_expr).is_some_and(|ty| ty.is_extern()),
+            togi_hir::JsxTag::Fragment => false,
+          };
+          if extern_tag {
+            for attribute in attributes {
+              match attribute {
+                togi_hir::JsxAttribute::Spread(value) => {
+                  Self::collect_extern_slot(ctx, *value, &mut slot_closures, 0);
+                },
+                togi_hir::JsxAttribute::Field { key, value } if key != "key" => {
+                  Self::collect_extern_slot(ctx, *value, &mut slot_closures, 0);
+                },
+                togi_hir::JsxAttribute::Field { .. } => {},
+              }
+            }
+          }
+        },
+        _ => {},
+      }
+    }
+    slot_closures
+  }
+
+  /// Togi ranges of unannotated closure parameters that sit in a
+  /// direct `Extern` callback slot (Round 4): a direct argument of
+  /// an `Extern`-typed call/`new`, a direct field/element of a
+  /// record/array literal passed as one, or an attribute value on
+  /// an intrinsic/`Extern` JSX tag — or whose inferred (pruned)
+  /// type is exactly `Extern` (the still-unsolved parameter Round 4
+  /// binds to `Extern`; a body-pinned one like zustand's `set` has a
+  /// function type instead, which the slot check covers). A TS7006
+  /// landing on one of these ranges is suppressed (see `run`);
+  /// annotated params and ordinary togi closures (a concrete togi
+  /// callee, a local component's props) are never in this set.
+  fn extern_closure_param_ranges(&self) -> FxHashSet<(u32, u32)> {
+    let mut ranges = FxHashSet::default();
+    for ctx in &self.contexts {
+      let slot_closures = Self::extern_slot_closures(ctx);
+      for (position, expr) in ctx.body.exprs.iter().enumerate() {
+        let togi_hir::Expr::Closure { params, .. } = expr else {
+          continue;
+        };
+        let id = togi_hir::ExprId(u32::try_from(position).unwrap_or(u32::MAX));
+        let tys = match ctx.types.expr_type(id).map(|ty| ty.data().clone()) {
+          Some(togi_types::TypeData::Function { params: tys, .. }) => tys,
+          _ => Vec::new(),
+        };
+        let Some(param_ranges) = ctx.source_map.closure_param_ranges.get(position) else {
+          continue;
+        };
+        let in_slot = slot_closures.contains(&id);
+        for (index, param) in params.iter().enumerate() {
+          if param.ty.is_none()
+            && param.pattern.is_none()
+            && (in_slot
+              || tys
+                .get(index)
+                .is_some_and(|ty| matches!(ty.data(), togi_types::TypeData::Extern)))
+            && let Some(range) = param_ranges.get(index)
+          {
+            ranges.insert((u32::from(range.start()), u32::from(range.end())));
+          }
+        }
+      }
+    }
+    ranges
+  }
+
   /// Lowers and infers every body item of the module, once.
   pub(super) fn build_contexts(&mut self) {
     let items: Vec<ItemId> = self
@@ -360,6 +554,14 @@ impl<'a> ModuleChecker<'a> {
       let with = togi_hir::function_body_with_source_map(self.db, self.file, item_id);
       let types = togi_types::infer_body(self.db, self.package, self.file, item_id);
       let resolved = togi_hir::resolve_body(self.db, self.package, self.file, item_id);
+      // Mirror codegen (`set_resolved`): inference's chosen
+      // constructor for a bare variant name several enums provide
+      // (ADR-0023) replaces resolution's first (or absent) candidate.
+      let mut resolved_exprs: rustc_hash::FxHashMap<togi_hir::ExprId, togi_hir::ResolvedExpr> =
+        resolved.exprs.iter().cloned().collect();
+      for (id, target) in &types.expr_ctors {
+        resolved_exprs.insert(*id, togi_hir::ResolvedExpr::Constructor(target.clone()));
+      }
       let mut declared_names: FxHashSet<String> = with
         .body
         .params
@@ -382,7 +584,7 @@ impl<'a> ModuleChecker<'a> {
         body: with.body.clone(),
         source_map: with.source_map.clone(),
         types: types.clone(),
-        resolved: resolved.exprs.iter().cloned().collect(),
+        resolved: resolved_exprs,
         write_roots: resolved.write_roots.clone(),
         declared_names,
         top_level: matches!(

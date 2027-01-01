@@ -396,7 +396,7 @@ impl Builder<'_> {
       Expr::Binary { op, left, right } => self.emit_binary(*op, *left, *right),
       Expr::Unary { op, arg } => self.emit_unary(*op, *arg),
       Expr::Pipe { left, right } => self.emit_pipe(*left, *right),
-      Expr::Closure { params, body, .. } => self.emit_closure(params, *body),
+      Expr::Closure { params, body, .. } => self.emit_closure(id, params, *body),
       Expr::Jsx {
         tag,
         attributes,
