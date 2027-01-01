@@ -1,5 +1,6 @@
 use super::{
   BinaryOp,
+  BuiltinBound,
   Checker,
   DeferredCheck,
   ExprId,
@@ -93,7 +94,8 @@ impl Checker<'_> {
 
   /// ADR-0025: `==` needs two operands of the same type (modulo the
   /// `Int`/`Number` qualifier), and never works on a generic type
-  /// parameter — generic code must take a comparison function.
+  /// parameter without an `Eq` bound — generic code declares
+  /// `<T: Eq>` (or takes a comparison function).
   /// `Extern` (the interim JavaScript hole) and `Never` pass silently;
   /// inference variables bind to the other side.
   pub(super) fn check_equality(&mut self, left: &Type, right: &Type, right_id: ExprId) {
@@ -107,7 +109,9 @@ impl Checker<'_> {
       return;
     }
     for side in [&left_pruned, &right_pruned] {
-      if let TypeData::Param { name, .. } = side.data() {
+      if let TypeData::Param { owner, index, name } = side.data()
+        && !self.param_declares_bound(owner, *index, BuiltinBound::Eq)
+      {
         self.issues.push(TypeIssue::new(
           TYPE_MISMATCH_CODE,
           format!("`==` cannot compare values of generic type `{name}`"),
@@ -318,8 +322,10 @@ impl Checker<'_> {
   }
 
   /// Checks the operands of `<`, `<=`, `>` and `>=`: two `Number`s,
-  /// two `BigInt`s or two `String`s. JavaScript turns anything else
-  /// into a string or number first, which orders nothing useful.
+  /// two `BigInt`s or two `String`s, two values of a generic
+  /// parameter bounded `Ord`, or two values of a type deriving
+  /// `Ord`. JavaScript turns anything else into a string or number
+  /// first, which orders nothing useful.
   /// `false` when an operand's type is not solved yet.
   pub(super) fn check_ordering(&mut self, left: &Type, right: &Type, right_id: ExprId) -> bool {
     let left = self.resolve(left);
@@ -337,13 +343,19 @@ impl Checker<'_> {
       return true;
     }
     for side in [&left, &right] {
-      // #46: nothing is known about how a generic parameter orders.
-      if matches!(side.data(), TypeData::Param { .. }) {
+      // #46: nothing is known about how an unbounded generic
+      // parameter orders; `<T: Ord>` is the way to promise it.
+      if let TypeData::Param { owner, index, .. } = side.data()
+        && !self.param_declares_bound(owner, *index, BuiltinBound::Ord)
+      {
         let number_ty = Type::number();
         self.mismatch(IssueAt::Expr(right_id), &number_ty, side);
         return true;
       }
-      if !matches!(side.data(), TypeData::Var(_)) && Self::ordering_class(side).is_none() {
+      if !matches!(side.data(), TypeData::Var(_))
+        && Self::ordering_class(side).is_none()
+        && !self.ordering_via_ord(side)
+      {
         let found = self.prune(side).print_abbreviated();
         self.issues.push(TypeIssue::new(
           TYPE_MISMATCH_CODE,
@@ -355,13 +367,42 @@ impl Checker<'_> {
         return true;
       }
     }
-    match (Self::ordering_class(&left), Self::ordering_class(&right)) {
-      (Some(left_class), Some(right_class)) => {
-        if left_class != right_class {
-          self.mismatch(IssueAt::Expr(right_id), &left, &right);
-        }
-        true
-      },
+    if let (Some(left_class), Some(right_class)) =
+      (Self::ordering_class(&left), Self::ordering_class(&right))
+    {
+      if left_class != right_class {
+        self.mismatch(IssueAt::Expr(right_id), &left, &right);
+      }
+      return true;
+    }
+    let left_ord = self.ordering_via_ord(&left);
+    let right_ord = self.ordering_via_ord(&right);
+    if left_ord && right_ord {
+      if left != right {
+        self.mismatch(IssueAt::Expr(right_id), &left, &right);
+      }
+      true
+    } else if (left_ord || right_ord)
+      && (Self::ordering_class(&left).is_some() || Self::ordering_class(&right).is_some())
+    {
+      self.mismatch(IssueAt::Expr(right_id), &left, &right);
+      true
+    } else {
+      false
+    }
+  }
+
+  /// Whether ordering on `ty` is promised by an `Ord` bound or
+  /// derive rather than by the scalar classes: a generic parameter
+  /// declaring `Ord`, or a `struct`/`enum` deriving it (with field
+  /// types satisfying it).
+  fn ordering_via_ord(&mut self, ty: &Type) -> bool {
+    match ty.data() {
+      TypeData::Param { owner, index, .. } =>
+        self.param_declares_bound(owner, *index, BuiltinBound::Ord),
+      TypeData::Nominal { decl, .. } if decl.module != "core" =>
+        self.nominal_derives_bound(decl, BuiltinBound::Ord)
+          && self.satisfies_bound(ty, BuiltinBound::Ord),
       _ => false,
     }
   }
@@ -391,11 +432,15 @@ impl Checker<'_> {
 
   /// Why values of the resolved type `ty` have no structural equality,
   /// if they do not: a `struct` or `enum` in it, at any depth, without
-  /// `#[derive(Eq)]` (ADR-0009), or a generic parameter (ADR-0025).
+  /// `#[derive(Eq)]` (ADR-0009), or a generic parameter without an
+  /// `Eq` bound (ADR-0025).
   /// Without this `==` would compare such a part by reference.
   pub(super) fn equality_gap(&mut self, ty: &Type, seen: &mut FxHashSet<Type>) -> Option<String> {
     let parts: Vec<Type> = match ty.data() {
-      TypeData::Param { name, .. } => {
+      TypeData::Param { owner, index, name } => {
+        if self.param_declares_bound(owner, *index, BuiltinBound::Eq) {
+          return None;
+        }
         return Some(format!(
           "`==` cannot compare values of generic type `{name}`"
         ));

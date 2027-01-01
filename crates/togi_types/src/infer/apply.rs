@@ -101,7 +101,10 @@ impl Checker<'_> {
     let fn_ty = self.instantiate_signature(&sig, inferred_ret.as_ref(), row.as_ref(), Some(&given));
     self.expr_types.insert(callee, fn_ty.clone());
     let context = ArgContext::from_signature(&sig, sig.name.clone());
-    Some(self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context)))
+    let instantiated = self.instantiated_generics.clone();
+    let result = self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context));
+    self.check_call_bounds(call_id, &sig, &sig.name.clone(), &instantiated);
+    Some(result)
   }
 
   /// The signature a plain callee path names: a same-module function

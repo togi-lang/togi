@@ -23,6 +23,7 @@ fn Point::lengthSq(self: Point) -> Number = self.x * self.x + self.y * self.y
 
 fn Point::sum(self) = self.x + self.y
 
+#[derive(Inspect)]
 struct UserId(String)
 
 fn UserId::display(self) -> String = 'user {self}'

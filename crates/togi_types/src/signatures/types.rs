@@ -96,12 +96,19 @@ pub struct FnSignature {
   /// whole declaration (empty for plain functions and non-generic
   /// receiver types).
   pub type_generic_params: Vec<String>,
+  /// The built-in bounds declared on each of
+  /// [`FnSignature::type_generic_params`], parallel to it.
+  pub type_generic_bounds: Vec<Vec<togi_hir::BuiltinBound>>,
   /// The owner key the receiver type's generic parameters carry
   /// (`module path#type name`); empty for plain functions.
   pub type_owner: String,
   /// Generic parameter names, in order (the method's own `<…>`, for a
   /// method).
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to [`FnSignature::generic_params`] (empty for an unbounded
+  /// parameter).
+  pub generic_bounds: Vec<Vec<togi_hir::BuiltinBound>>,
   /// The owner key generic parameters of this function carry
   /// (`module path#function name`).
   pub owner: String,

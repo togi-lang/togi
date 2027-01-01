@@ -1,3 +1,5 @@
+use togi_hir::BuiltinBound;
+
 use super::{
   Checker,
   Expr,
@@ -43,6 +45,15 @@ pub(super) enum DeferredCheck {
   Ordering { at: ExprId, left: Type, right: Type },
   /// `==` or `!=` between two values of the same type.
   Equality { at: ExprId, left: Type, right: Type },
+  /// A type against the built-in bounds it must satisfy (a call's
+  /// instantiated generic, a `sort` element, a `Set` element), each
+  /// with the requirement that names it in the diagnostic.
+  Bounds {
+    /// Where the requirement was written.
+    at: ExprId,
+    /// `(type, bound, requirement)` triples.
+    checks: Vec<(Type, BuiltinBound, String)>,
+  },
   /// `object.name`, with what a guard established about a `Result`
   /// object (see [`Checker::known_result`]).
   Member {
@@ -55,8 +66,8 @@ pub(super) enum DeferredCheck {
 
 impl Checker<'_> {
   /// Runs `check` when its types are solved, else at the body's end.
-  pub(super) fn check_solved(&mut self, check: DeferredCheck) {
-    if !self.run_check(&check) {
+  pub(super) fn check_solved(&mut self, mut check: DeferredCheck) {
+    if !self.run_check(&mut check) {
       self.deferred.push(check);
     }
   }
@@ -68,8 +79,8 @@ impl Checker<'_> {
   /// never checked at all, which is not the same as unconstrained.
   pub(super) fn run_deferred_checks(&mut self) {
     let mut waiting = Vec::new();
-    for check in std::mem::take(&mut self.deferred) {
-      if !self.run_check(&check) {
+    for mut check in std::mem::take(&mut self.deferred) {
+      if !self.run_check(&mut check) {
         waiting.push(check);
       }
     }
@@ -127,6 +138,10 @@ impl Checker<'_> {
         name,
         ..
       } => (vec![object.clone()], format!("field access `.{name}`")),
+      DeferredCheck::Bounds { checks, .. } => (
+        checks.iter().map(|(ty, _, _)| ty.clone()).collect(),
+        "bound check".to_owned(),
+      ),
     };
     // The variables this check is still waiting on. Only a variable
     // that is (or solved into) an unannotated parameter's type is
@@ -311,7 +326,9 @@ impl Checker<'_> {
   }
 
   /// Runs one check; `false` when a type it needs is not solved.
-  fn run_check(&mut self, check: &DeferredCheck) -> bool {
+  /// A bound check drops its resolved entries as it runs them, so
+  /// a partially resolved check never reports an entry twice.
+  fn run_check(&mut self, check: &mut DeferredCheck) -> bool {
     match check {
       DeferredCheck::ArraySpread { at, spread, elem } =>
         self.check_array_spread(*at, spread, elem.as_ref()),
@@ -336,6 +353,7 @@ impl Checker<'_> {
         self.pattern_fits(*at, &subject, *nested);
         true
       },
+      DeferredCheck::Bounds { at, checks } => self.run_bounds_check(*at, checks),
       DeferredCheck::Ordering { at, left, right } => self.check_ordering(left, right, *at),
       DeferredCheck::Equality { at, left, right } => {
         let (left, right) = (self.resolve(left), self.resolve(right));
@@ -409,7 +427,7 @@ fn collect_vars(ty: &Type, out: &mut Vec<u32>) {
 
 /// Whether the resolved type `ty` still contains an inference variable
 /// outside a function type.
-fn mentions_var(ty: &Type) -> bool {
+pub(super) fn mentions_var(ty: &Type) -> bool {
   match ty.data() {
     TypeData::Var(_) => true,
     TypeData::Array(inner) | TypeData::Set(inner) | TypeData::Promise(inner) => mentions_var(inner),

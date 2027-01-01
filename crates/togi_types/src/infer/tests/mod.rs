@@ -895,6 +895,7 @@ fn extern_is_some_is_a_bool_predicate_guard() {
   );
 }
 
+mod bounds;
 mod calls;
 mod collections;
 mod effects;

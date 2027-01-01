@@ -847,6 +847,7 @@ impl Checker<'_> {
       .map_or_else(EffectRow::empty, |declared| {
         self.instantiate_effect_row(declared, &owners, &map)
       });
+    self.instantiated_generics = map;
     Type::function_with_effects(params, ret, row)
   }
 

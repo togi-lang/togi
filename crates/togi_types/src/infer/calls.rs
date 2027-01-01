@@ -83,6 +83,10 @@ impl Checker<'_> {
     Some(Type::extern_())
   }
 
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per callee kind (constructor, operation, method, member, plain)"
+  )]
   pub(super) fn apply_call(
     &mut self,
     call_id: ExprId,
@@ -169,7 +173,10 @@ impl Checker<'_> {
       if let Some((sig, fn_ty)) = self.namespace_function_binding(object, &name) {
         self.expr_types.insert(callee, fn_ty.clone());
         let context = ArgContext::from_signature(&sig, sig.name.clone());
-        return self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context));
+        let instantiated = self.instantiated_generics.clone();
+        let result = self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context));
+        self.check_call_bounds(call_id, &sig, &sig.name.clone(), &instantiated);
+        return result;
       }
       // The built-in `Ref<T>` methods are pure and allowed on an
       // immutable binding (that is the point of the cell): no
@@ -212,11 +219,19 @@ impl Checker<'_> {
     // A pipe reuses this with the left value already inferred; a plain
     // call infers the callee here.
     let segments = self.path_segments(callee);
-    let context = self
-      .resolve_callee_signature(&segments)
-      .map(|(sig, _)| ArgContext::from_signature(&sig, sig.name.clone()));
+    let resolved_sig = self.resolve_callee_signature(&segments);
+    let context = resolved_sig
+      .as_ref()
+      .map(|(sig, _)| ArgContext::from_signature(sig, sig.name.clone()));
+    self.instantiated_generics.clear();
     let callee_ty = self.infer(callee, None);
-    self.apply_function(call_id, callee, &callee_ty, arg_refs, context.as_ref())
+    let instantiated = self.instantiated_generics.clone();
+    let result = self.apply_function(call_id, callee, &callee_ty, arg_refs, context.as_ref());
+    if let Some((sig, _)) = resolved_sig.as_ref() {
+      let callee_name = sig.name.clone();
+      self.check_call_bounds(call_id, sig, &callee_name, &instantiated);
+    }
+    result
   }
 
   /// Applies a pure numeric global (`Number(x)`, `parseInt(s,

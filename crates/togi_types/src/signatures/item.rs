@@ -55,20 +55,21 @@ pub fn item_signature(
   );
   let owner = owner_key(&path, &display_name);
   let mut issues = Vec::new();
-  let (type_generic_params, type_owner, receiver_decl) = receiver.as_ref().map_or_else(
-    || (Vec::new(), String::new(), None),
-    |receiver| {
-      receiver_info(
-        db,
-        package,
-        file,
-        tree,
-        receiver,
-        &fn_item.name,
-        &mut issues,
-      )
-    },
-  );
+  let (type_generic_params, type_generic_bounds, type_owner, receiver_decl) =
+    receiver.as_ref().map_or_else(
+      || (Vec::new(), Vec::new(), String::new(), None),
+      |receiver| {
+        receiver_info(
+          db,
+          package,
+          file,
+          tree,
+          receiver,
+          &fn_item.name,
+          &mut issues,
+        )
+      },
+    );
   let has_self = receiver.is_some()
     && fn_item
       .params
@@ -177,8 +178,10 @@ pub fn item_signature(
     }),
     has_self,
     type_generic_params,
+    type_generic_bounds,
     type_owner,
-    generic_params: fn_item.generic_params,
+    generic_params: fn_item.generic_params.clone(),
+    generic_bounds: fn_item.generic_bounds,
     owner,
     params,
     return_type,
@@ -229,7 +232,12 @@ pub(super) fn receiver_info(
   receiver: &togi_hir::MethodReceiver,
   method_name: &str,
   issues: &mut Vec<TypeIssue>,
-) -> (Vec<String>, String, Option<DeclKey>) {
+) -> (
+  Vec<String>,
+  Vec<Vec<togi_hir::BuiltinBound>>,
+  String,
+  Option<DeclKey>,
+) {
   let base = receiver.base_name();
   let origin = resolve_type_path(db, package, tree, file, &receiver.names);
   match origin {
@@ -243,7 +251,7 @@ pub(super) fn receiver_info(
         ),
         IssueAt::Receiver,
       ));
-      (Vec::new(), String::new(), None)
+      (Vec::new(), Vec::new(), String::new(), None)
     },
     Some(origin) if origin.kind == DeclKind::Alias => {
       issues.push(TypeIssue::new(
@@ -251,7 +259,7 @@ pub(super) fn receiver_info(
         format!("methods attach only to `struct`/`enum` types, not to the type alias `{base}`"),
         IssueAt::Receiver,
       ));
-      (Vec::new(), String::new(), None)
+      (Vec::new(), Vec::new(), String::new(), None)
     },
     Some(origin) => {
       let decl = decl_key_of(db, origin);
@@ -266,7 +274,12 @@ pub(super) fn receiver_info(
         },
         DeclKind::Alias | DeclKind::Effect | DeclKind::EffectAlias => (Vec::new(), String::new()),
       };
-      (names, owner, Some(decl))
+      let type_bounds = match origin.item.get(tree) {
+        Some(Item::Struct(item)) => item.generic_bounds.clone(),
+        Some(Item::Enum(item)) => item.generic_bounds.clone(),
+        _ => Vec::new(),
+      };
+      (names, type_bounds, owner, Some(decl))
     },
     None if is_builtin_type_name(base) => {
       issues.push(TypeIssue::new(
@@ -274,9 +287,9 @@ pub(super) fn receiver_info(
         format!("methods attach only to `struct`/`enum` types, not to `{base}`"),
         IssueAt::Receiver,
       ));
-      (Vec::new(), String::new(), None)
+      (Vec::new(), Vec::new(), String::new(), None)
     },
-    None => (Vec::new(), String::new(), None),
+    None => (Vec::new(), Vec::new(), String::new(), None),
   }
 }
 

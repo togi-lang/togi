@@ -1,5 +1,6 @@
 use super::{
   ArgRef,
+  BuiltinBound,
   Checker,
   EffectOriginKind,
   EffectRow,
@@ -15,6 +16,7 @@ use super::{
   Type,
   TypeData,
   TypeIssue,
+  bounds::{SET_ELEM_REQUIREMENT, param_requirement, type_mentions_param},
   native_js_app,
 };
 
@@ -73,8 +75,55 @@ impl Checker<'_> {
           IssueAt::Expr(*expr_id),
         ));
       }
+      // Interpolating a value needs a scalar or an `Inspect`
+      // type: anything else prints as `[object Object]` in
+      // JavaScript. The `Extern` hole and undetermined types
+      // pass unchecked, as above.
+      let resolved = self.resolve(&ty);
+      if !resolved.is_unknown() && !resolved.is_extern() && !resolved.is_never() {
+        if super::deferred::mentions_var(&resolved) {
+          // The type is not pinned yet (a `None` payload filled in
+          // later): check `Inspect` once it settles instead of
+          // accepting the interpolation unchecked.
+          self.check_bounds_deferred(*expr_id, vec![(
+            ty,
+            BuiltinBound::Inspect,
+            "string interpolation".to_owned(),
+          )]);
+        } else if !self.satisfies_bound(&resolved, BuiltinBound::Inspect) {
+          self.report_unsatisfied_bound(
+            *expr_id,
+            &resolved,
+            BuiltinBound::Inspect,
+            "string interpolation",
+          );
+        }
+      }
     }
     Type::string()
+  }
+
+  /// A `Set` built on a generic element needs the element's `Hash`
+  /// bound (`fn uniq<T>(xs: Array<T>)` with a `Set<T>` inside
+  /// otherwise silently keeps duplicates for object elements).
+  /// Concrete element types keep their `togi/reference-key`
+  /// verdict, so only a parameter-built element is checked here.
+  fn check_set_elem_hash(&mut self, at: ExprId, elem: &Type) {
+    if super::deferred::mentions_var(&self.resolve(elem)) {
+      // An unsolved element (a bare `Set::new()`/`new Set([])`):
+      // defer until the variable settles, so it is checked against
+      // the type later uses pin (`Set<T>` in a generic body, an
+      // element added afterwards).
+      self.check_bounds_deferred(at, vec![(
+        elem.clone(),
+        BuiltinBound::Hash,
+        SET_ELEM_REQUIREMENT.to_owned(),
+      )]);
+    } else if type_mentions_param(elem) && !self.satisfies_bound(elem, BuiltinBound::Hash) {
+      let requirement = format!("{} of a `Set`", param_requirement(elem));
+      let resolved = self.resolve(elem);
+      self.report_unsatisfied_bound(at, &resolved, BuiltinBound::Hash, &requirement);
+    }
   }
 
   pub(super) fn infer_new(
@@ -157,6 +206,12 @@ impl Checker<'_> {
         _ => None,
       };
       if let Some(candidate) = candidate {
+        if name == "Set"
+          && let TypeData::Set(elem) = candidate.data()
+        {
+          let elem = (**elem).clone();
+          self.check_set_elem_hash(id, &elem);
+        }
         if let Some(expected_ty) = expected
           && !self.assignable(expected_ty, &candidate)
         {
@@ -176,6 +231,11 @@ impl Checker<'_> {
       let mut type_args = expected_args.unwrap_or_default();
       while type_args.len() < usize::from(name == "Map") + 1 {
         type_args.push(self.fresh());
+      }
+      if name == "Set"
+        && let Some(elem) = type_args.first().cloned()
+      {
+        self.check_set_elem_hash(id, &elem);
       }
       return if name == "Map" {
         Type::map(
@@ -281,6 +341,11 @@ impl Checker<'_> {
     }
     while given.len() < arity {
       given.push(self.fresh());
+    }
+    if name == "Set"
+      && let Some(elem) = given.first().cloned()
+    {
+      self.check_set_elem_hash(call_id, &elem);
     }
     let result = if name == "Map" {
       let mut given = given.into_iter();

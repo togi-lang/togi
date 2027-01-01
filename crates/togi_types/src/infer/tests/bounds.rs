@@ -1,0 +1,303 @@
+use super::check;
+
+fn accepts(source: &str) {
+  let diagnostics = check(source);
+  assert!(diagnostics.is_empty(), "{source:?}: {diagnostics:?}");
+}
+
+fn rejects_with(source: &str, needle: &str) {
+  let diagnostics = check(source);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsatisfied-bound") && d.contains(needle)),
+    "{source:?}: {diagnostics:?}"
+  );
+}
+
+#[test]
+fn eq_bound_admits_equality_on_generic() {
+  // `contains<T: Eq>` (the proposal's motivating example).
+  accepts(
+    "fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt() -> Bool = contains([1, 2], 2)\n",
+  );
+  // Unbounded `T` keeps the original error.
+  let diagnostics = check("fn contains<T>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("`==` cannot compare values of generic type `T`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn ord_bound_admits_ordering_on_generic() {
+  accepts(
+    "fn maxOf<T: Ord>(a: T, b: T) -> T = if a > b { a } else { b }\n\
+     fn useIt() -> Int = maxOf(1, 2)\n",
+  );
+  let diagnostics = check("fn maxOf<T>(a: T, b: T) -> T = if a > b { a } else { b }\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn call_sites_check_instantiated_bounds() {
+  // A struct without the bound, a function type and `Extern` all
+  // satisfy none of the bounds.
+  rejects_with(
+    "struct P { x: Int }\n\
+     fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt(ps: Array<P>, p: P) -> Bool = contains(ps, p)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `contains`",
+  );
+  rejects_with(
+    "fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt(f: fn(Int) -> Int) -> Bool = contains([f], f)\n",
+    "does not satisfy bound `Eq`",
+  );
+  rejects_with(
+    "fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt() -> Bool = contains::<Extern>([JSON.parse('1')], JSON.parse('2'))\n",
+    "does not satisfy bound `Eq`",
+  );
+  // A deriving struct satisfies the bound, also through a turbofish.
+  accepts(
+    "#[derive(Eq)]\nstruct P { x: Int }\n\
+     fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt(ps: Array<P>, p: P) -> Bool = contains::<P>(ps, p)\n",
+  );
+  rejects_with(
+    "struct P { x: Int }\n\
+     fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt(ps: Array<P>, p: P) -> Bool = contains::<P>(ps, p)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `contains`",
+  );
+  // Collections of satisfying types satisfy the bound.
+  accepts(
+    "fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)\n\
+     fn useIt() -> Bool = contains([[1]], [1])\n",
+  );
+}
+
+#[test]
+fn derive_ord_orders_concrete_and_validates_fields() {
+  accepts(
+    "#[derive(Ord)]\nstruct P { x: Int, y: String }\n\
+     fn f(a: P, b: P) -> Bool = a < b && a <= b && b > a && b >= a\n\
+     fn g(a: P, b: P) -> Int = P::cmp(a, b)\n",
+  );
+  // Without the derive, ordering is rejected.
+  let diagnostics = check("struct P { x: Int }\nfn f(a: P, b: P) -> Bool = a < b\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // A field whose type does not satisfy `Ord` is rejected at the
+  // declaration; a field through a bounded parameter is fine.
+  let diagnostics = check("struct Q { x: Int }\n#[derive(Ord)]\nstruct P { q: Q }\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsupported-derive") && d.contains("derives `Ord`")),
+    "{diagnostics:?}"
+  );
+  accepts("#[derive(Ord)]\nstruct W<T: Ord> { v: T }\n");
+  let diagnostics = check("#[derive(Ord)]\nstruct W<T> { v: T }\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsupported-derive") && d.contains("derives `Ord`")),
+    "{diagnostics:?}"
+  );
+  accepts(
+    "#[derive(Ord)]\nenum E { A, B(Int), C { items: Array<E> } }\n\
+     fn f(a: E, b: E) -> Bool = a < b\n",
+  );
+}
+
+#[test]
+fn sort_without_comparator_needs_ord() {
+  accepts("fn f(xs: Array<Int>) -> Array<Int> = xs.toSorted()\n");
+  accepts(
+    "#[derive(Ord)]\nstruct P { x: Int }\n\
+     fn f(mut xs: Array<P>) -> Array<P> = xs.sort()\n",
+  );
+  // With a comparator no bound is needed.
+  accepts(
+    "struct P { x: Int }\n\
+     fn f(mut xs: Array<P>) -> Array<P> = xs.sort((a, b) => a.x - b.x)\n",
+  );
+  rejects_with(
+    "struct P { x: Int }\nfn f(xs: Array<P>) -> Array<P> = xs.toSorted()\n",
+    "does not satisfy bound `Ord` required by `toSorted` without a comparator",
+  );
+  rejects_with(
+    "fn f<T>(xs: Array<T>) -> Array<T> = xs.toSorted()\n",
+    "does not satisfy bound `Ord` required by `toSorted` without a comparator",
+  );
+  accepts("fn f<T: Ord>(xs: Array<T>) -> Array<T> = xs.toSorted()\n");
+}
+
+#[test]
+fn interpolation_needs_inspect() {
+  accepts("fn f(x: Int) -> String = 'x={x}'\n");
+  accepts(
+    "#[derive(Inspect)]\nstruct P { x: Int }\n\
+     fn f(p: P) -> String = 'p={p}'\n",
+  );
+  rejects_with(
+    "struct P { x: Int }\nfn f(p: P) -> String = 'p={p}'\n",
+    "does not satisfy bound `Inspect` required by string interpolation",
+  );
+  accepts("fn f<T: Inspect>(x: T) -> String = '{x}'\n");
+  rejects_with(
+    "fn f<T>(x: T) -> String = '{x}'\n",
+    "does not satisfy bound `Inspect` required by string interpolation",
+  );
+}
+
+#[test]
+fn set_in_generic_body_needs_hash() {
+  rejects_with(
+    "fn uniq<T>(xs: Array<T>) -> Set<T> = new Set(xs)\n",
+    "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
+  );
+  accepts("fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)\n");
+  rejects_with(
+    "fn f<T>() -> Set<T> = Set::new::<T>()\n",
+    "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
+  );
+  accepts("fn f<T: Hash>() -> Set<T> = Set::new::<T>()\n");
+  // Concrete elements keep their existing (non-bound) verdicts.
+  accepts("fn f() -> Set<Int> = new Set([1, 2])\n");
+}
+
+#[test]
+fn same_named_methods_resolve_their_own_bounds() {
+  // `B::same` (unbounded, declared first) must not lend its
+  // (missing) bound to `A::same<T: Eq>` inside `A::same`'s body,
+  // and a call through `A` must still check `Eq`.
+  accepts(
+    "struct A { v: Int }\n\
+     struct B { v: Int }\n\
+     fn B::same<T>(self, x: T) -> Bool = true\n\
+     fn A::same<T: Eq>(self, x: T) -> Bool = x == x\n\
+     fn f(b: B, p: P) -> Bool = b.same(p)\n\
+     struct P { x: Int }\n",
+  );
+  rejects_with(
+    "struct P { x: Int }\n\
+     struct A { v: Int }\n\
+     struct B { v: Int }\n\
+     fn B::same<T>(self, x: T) -> Bool = true\n\
+     fn A::same<T: Eq>(self, x: T) -> Bool = x == x\n\
+     fn f(a: A, p: P) -> Bool = a.same(p)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `A::same`",
+  );
+}
+
+#[test]
+fn method_calls_check_receiver_type_bounds() {
+  rejects_with(
+    "struct P { x: Int }\n\
+     struct Box<T: Eq> { v: T }\n\
+     fn Box::get(self) -> T = self.v\n\
+     fn f(b: Box<P>) -> Int = b.get().x\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `Box::get`",
+  );
+  accepts(
+    "struct Box<T: Eq> { v: T }\n\
+     fn Box::get(self) -> T = self.v\n\
+     fn f(b: Box<Int>) -> Int = b.get()\n",
+  );
+}
+
+#[test]
+fn set_new_defers_hash_until_element_settles() {
+  rejects_with(
+    "fn f<T>() -> Set<T> = Set::new()\n",
+    "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
+  );
+  accepts("fn f<T: Hash>() -> Set<T> = Set::new()\n");
+  rejects_with(
+    "fn f<T>(t: T) -> Int {\n  let mut s = Set::new()\n  s.add(t)\n  1\n}\n",
+    "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
+  );
+}
+
+#[test]
+fn interpolation_defers_inspect_until_type_settles() {
+  rejects_with(
+    "struct P { x: Int }\n\
+     fn f(p: P) -> String {\n  let mut v = None\n  let s = 'v={v}'\n  v = Some(p)\n  s\n}\n",
+    "does not satisfy bound `Inspect` required by string interpolation",
+  );
+  accepts(
+    "#[derive(Inspect)]\nstruct P { x: Int }\n\
+     fn f(p: P) -> String {\n  let mut v = None\n  let s = 'v={v}'\n  v = Some(p)\n  s\n}\n",
+  );
+}
+
+#[test]
+fn resolved_bound_reports_despite_unresolved_sibling() {
+  rejects_with(
+    "struct P { x: Int }\n\
+     fn both<T: Eq, U: Eq>(a: T, b: U) -> Bool = a == a && b == b\n\
+     fn f(x) -> Bool = both(P { x: 1 }, x)\n",
+    "`P` does not satisfy bound `Eq` required by parameter `T` of `both`",
+  );
+}
+
+#[test]
+fn handles_and_bool_reject_ord() {
+  let ord = "fn ord<T: Ord>(a: T, b: T) -> Bool = a < b\n";
+  for (ty, param) in [
+    ("Promise<Int>", "p"),
+    ("Ref<Int>", "r"),
+    ("JsArray<Int>", "xs"),
+    ("Bool", "b"),
+  ] {
+    rejects_with(
+      &format!("{ord}fn f({param}: {ty}) -> Bool = ord({param}, {param})\n"),
+      "does not satisfy bound `Ord` required by parameter `T` of `ord`",
+    );
+  }
+  accepts("fn ord<T: Ord>(a: T, b: T) -> Bool = a < b\nfn f() -> Bool = ord(1, 2)\n");
+  // `Promise`/`Ref`/`JsArray` satisfy no bound at all; `Bool`
+  // still satisfies `Eq` (and `Inspect`).
+  rejects_with(
+    "fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f(p: Promise<Int>) -> Bool = eq(p, p)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `eq`",
+  );
+  rejects_with(
+    "fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f(r: Ref<Int>) -> Bool = eq(r, r)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `eq`",
+  );
+  rejects_with(
+    "fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f(xs: JsArray<Int>) -> Bool = eq(xs, xs)\n",
+    "does not satisfy bound `Eq` required by parameter `T` of `eq`",
+  );
+  accepts("fn f(b: Bool) -> String = '{b}'\n");
+  accepts("fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f() -> Bool = eq(true, false)\n");
+}
+
+#[test]
+fn method_calls_check_their_own_bounds() {
+  accepts(
+    "struct Box<T> { v: T }\n\
+     fn Box::hasEq<T: Eq>(self: Box<T>, other: T) -> Bool = self.v == other\n\
+     fn f(b: Box<Int>) -> Bool = b.hasEq(1)\n",
+  );
+  rejects_with(
+    "struct P { x: Int }\n\
+     struct Box<T> { v: T }\n\
+     fn Box::hasEq<U: Eq>(self: Box<T>, other: U) -> Bool = other == other\n\
+     fn f(b: Box<Int>, p: P) -> Bool = b.hasEq(p)\n",
+    "does not satisfy bound `Eq` required by parameter `U` of `Box::hasEq`",
+  );
+}

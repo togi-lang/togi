@@ -125,6 +125,7 @@ use togi_db::{
 use togi_hir::{
   BinaryOp,
   Body,
+  BuiltinBound,
   CallArg,
   ConstructorKind,
   ConstructorTarget,
@@ -192,6 +193,7 @@ mod arith;
 mod assign;
 mod bind;
 mod blocks;
+mod bounds;
 mod builtins;
 mod callgraph;
 mod calls;
@@ -292,7 +294,7 @@ use self::{
     pattern_names,
     union_rows,
   },
-  contracts::{derive_codec_diagnostics, validate_codec_ty},
+  contracts::{decl_derive_flags, derive_codec_diagnostics, validate_codec_ty},
   exhaust::{
     ctor_arg_mins,
     field_index_for_key,
@@ -411,6 +413,12 @@ struct Checker<'a> {
   /// instantiation in progress (cleared at each entry point so one
   /// parameter maps to one variable within an instantiation).
   instantiate_row_vars: BTreeMap<(String, u32), u32>,
+  /// The generic-parameter instantiation of the most recent
+  /// signature/method instantiation (`instantiate.rs`/`methods.rs`):
+  /// call sites snapshot it right after instantiating their callee
+  /// and check the captured types against the callee's declared
+  /// bounds once arguments have pinned them (`bounds.rs`).
+  instantiated_generics: BTreeMap<(String, u32), Type>,
   /// Per-function performed-effect frames (item body, then closures).
   effect_frames: Vec<EffectFrame>,
   /// Whether to record effect origin edges (see [`explain_effect`]).

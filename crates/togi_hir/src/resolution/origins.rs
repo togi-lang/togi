@@ -321,6 +321,7 @@ pub(super) fn find_derived_target(
     "inspect" => crate::DerivedKind::Inspect,
     "default" => crate::DerivedKind::Default,
     "hash" => crate::DerivedKind::Hash,
+    "cmp" => crate::DerivedKind::Ord,
     _ => return None,
   };
   let tree = module_item_tree(db, origin_file);
@@ -339,6 +340,7 @@ pub(super) fn find_derived_target(
       crate::DerivedKind::Inspect => derives.inspect,
       crate::DerivedKind::Default => derives.default,
       crate::DerivedKind::Hash => derives.hash,
+      crate::DerivedKind::Ord => derives.ord,
     };
     if !requested {
       return None;

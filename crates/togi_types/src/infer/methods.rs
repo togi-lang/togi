@@ -124,6 +124,7 @@ impl Checker<'_> {
     let row = row_source.map_or_else(EffectRow::empty, |declared| {
       self.instantiate_effect_row(&declared, &owners, &map)
     });
+    self.instantiated_generics = map;
     Type::function_with_effects(params, ret, row)
   }
 
@@ -241,7 +242,7 @@ impl Checker<'_> {
 
   /// Whether the type named `type_name` (resolved from this module)
   /// derives the trait `name` (`hash`/`encode`/`decode`/`inspect`/
-  /// `default`).
+  /// `default`/`cmp`).
   fn type_derives(&self, type_name: &str, name: &str) -> bool {
     let Some(origin) =
       resolve_decl_for_path(self.db, self.package, self.file, &[type_name.to_owned()])
@@ -260,6 +261,7 @@ impl Checker<'_> {
       "decode" => derives.decode,
       "inspect" => derives.inspect,
       "default" => derives.default,
+      "cmp" => derives.ord,
       _ => false,
     }
   }
@@ -283,7 +285,10 @@ impl Checker<'_> {
     // `c1.hash()` on a `Hash`-deriving `Counter` means
     // `Counter::hash(c1)`.
     if suffix.is_empty()
-      && matches!(name, "hash" | "encode" | "decode" | "inspect" | "default")
+      && matches!(
+        name,
+        "hash" | "encode" | "decode" | "inspect" | "default" | "cmp"
+      )
       && self.type_derives(type_name, name)
     {
       suffix = format!("; did you mean `{type_name}::{name}(...)`?");
@@ -337,6 +342,7 @@ impl Checker<'_> {
       return Some(Type::extern_());
     };
     let fn_ty = self.instantiate_method(&method, Some(object_ty), Some(&given));
+    let instantiated = self.instantiated_generics.clone();
     let TypeData::Function {
       params,
       ret,
@@ -391,6 +397,8 @@ impl Checker<'_> {
         let _ = self.infer(arg.expr, None);
       }
     }
+    let callee_name = format!("{type_name}::{name}");
+    self.check_call_bounds(call_id, &method.signature, &callee_name, &instantiated);
     self.trace_method_call(call_id, &method, &row, explicit, arg_refs);
     self.add_row(&row, call_id);
     self.call_rows.insert(call_id, row);

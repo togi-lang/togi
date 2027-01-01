@@ -155,12 +155,31 @@ fn each_key_taking_method_is_checked() {
 
 #[test]
 fn a_generic_key_is_checked_where_it_is_instantiated() {
-  let unique = "fn unique<T>(xs: Array<T>) -> Set<T> = new Set(xs)\n";
-  assert_accepted(unique);
+  // Bounds (Slice 2): the unbounded generic body itself is now
+  // rejected where it builds the `Set`; the bounded form below is
+  // the one whose instantiations this test checks.
+  let unbounded = "fn unique<T>(xs: Array<T>) -> Set<T> = new Set(xs)\n";
+  let diagnostics = check(unbounded);
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsatisfied-bound") && d.contains("`Hash`")),
+    "{diagnostics:?}"
+  );
+  let unique = "fn unique<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)\n";
   assert_accepted(&format!("{unique}fn f() = unique([1, 2])\n"));
-  assert_eq!(
-    reported_at(&format!("{unique}fn f(ps: Array<P>) = unique(ps)\n")),
-    ["unique(ps)"]
+  let diagnostics = check(&format!("{TYPES}{unique}fn f(ps: Array<P>) = unique(ps)\n"));
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/reference-key") && d.contains("cannot be a `Set` key")),
+    "{diagnostics:?}"
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsatisfied-bound")),
+    "{diagnostics:?}"
   );
 }
 

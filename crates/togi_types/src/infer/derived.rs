@@ -1,9 +1,11 @@
 use super::{
   ArgContext,
   ArgRef,
+  BuiltinBound,
   Checker,
   DeclKey,
   EffectRow,
+  Expr,
   ExprId,
   HirTypeId,
   IssueAt,
@@ -92,7 +94,8 @@ impl Checker<'_> {
 
   /// The function type of a derived associated function (ADR-0009):
   /// `encode: fn(Type) -> Unknown`, `decode: fn(Unknown) ->
-  /// Result<Type, String>`, `inspect: fn(Type) -> String`, all pure.
+  /// Result<Type, String>`, `inspect: fn(Type) -> String`,
+  /// `cmp: fn(Type, Type) -> Int`, all pure.
   /// A cross-module use of an unexported type's derived function is
   /// `togi/no-method`, like an unexported method.
   pub(super) fn derived_fn_type(&mut self, target: &togi_hir::DerivedTarget, at: ExprId) -> Type {
@@ -117,6 +120,7 @@ impl Checker<'_> {
       togi_hir::DerivedKind::Inspect => Type::function(vec![nominal], Type::string()),
       togi_hir::DerivedKind::Default => crate::signatures::derived_default_type(nominal),
       togi_hir::DerivedKind::Hash => crate::signatures::derived_hash_type(nominal),
+      togi_hir::DerivedKind::Ord => Type::function(vec![nominal.clone(), nominal], Type::int()),
     }
   }
 
@@ -246,6 +250,7 @@ impl Checker<'_> {
       return Type::extern_();
     };
     let fn_ty = self.instantiate_method(&method, None, Some(&given));
+    let instantiated = self.instantiated_generics.clone();
     let arity = match fn_ty.data() {
       TypeData::Function { params, .. } => params
         .len()
@@ -258,7 +263,10 @@ impl Checker<'_> {
       &method.signature,
       format!("{}::{}", target.type_name, target.method),
     );
-    self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context))
+    let result = self.apply_function(call_id, callee, &fn_ty, arg_refs, Some(&context));
+    let callee_name = format!("{}::{}", target.type_name, target.method);
+    self.check_call_bounds(call_id, &method.signature, &callee_name, &instantiated);
+    result
   }
 
   /// The type of a member used as a value naming a method (no field
@@ -297,6 +305,24 @@ impl Checker<'_> {
     Some(Type::function_with_effects(explicit, (*ret).clone(), row))
   }
 
+  /// The element type of the `Array`/`JsArray` receiver a
+  /// `sort`/`toSorted` call at `call_id` sorts.
+  fn sort_elem_type(&self, call_id: ExprId) -> Option<Type> {
+    let Some(Expr::Call { callee, .. }) = self.body.exprs.get(call_id.index()) else {
+      return None;
+    };
+    let Some(Expr::Member { object, .. }) = self.body.exprs.get(callee.index()) else {
+      return None;
+    };
+    let receiver = self.resolve(&self.expr_types.get(object)?.clone());
+    match receiver.data() {
+      TypeData::Array(elem) => Some((**elem).clone()),
+      TypeData::Nominal { decl, args, .. } if decl.module == "core" && decl.name == "JsArray" =>
+        args.first().cloned(),
+      _ => None,
+    }
+  }
+
   /// Applies a built-in collection member's function type: arguments
   /// are checked positionally when a parameter type is known, extra
   /// arguments are inferred unchecked, and only arguments that are
@@ -307,6 +333,22 @@ impl Checker<'_> {
     fn_ty: &Type,
     arg_refs: &[ArgRef],
   ) -> Type {
+    // `sort()`/`toSorted()` without a comparator order by the
+    // elements' `Ord` (JavaScript's string sort is the bug this
+    // replaces): the element type must satisfy `Ord`. With a
+    // comparator argument the comparator itself orders, and no
+    // bound is required.
+    let sort_name = self.builtin_member_name(call_id).unwrap_or_default();
+    if matches!(sort_name.as_str(), "sort" | "toSorted")
+      && arg_refs.is_empty()
+      && let Some(elem) = self.sort_elem_type(call_id)
+    {
+      self.check_bounds_deferred(call_id, vec![(
+        elem,
+        BuiltinBound::Ord,
+        format!("`{sort_name}` without a comparator"),
+      )]);
+    }
     let TypeData::Function { params, ret, .. } = self.resolve(fn_ty).data().clone() else {
       for arg in arg_refs {
         let _ = self.infer(arg.expr, None);

@@ -1,5 +1,6 @@
 use super::{
   BTreeMap,
+  BuiltinBound,
   Checker,
   Db,
   DeclKey,
@@ -163,7 +164,8 @@ pub(super) fn validate_codec_ty(
 /// Diagnostics for `#[derive(Encode)]` / `#[derive(Decode)]`
 /// declarations whose field shapes the derived codec cannot encode
 /// or decode soundly (ADR-0009), instead of silently passing values
-/// through unchecked.
+/// through unchecked, and for `#[derive(Ord)]` declarations whose
+/// field types do not satisfy `Ord`.
 pub(super) fn derive_codec_diagnostics(
   db: &dyn Db,
   package: Package,
@@ -202,7 +204,7 @@ pub(super) fn derive_codec_diagnostics(
       },
       _ => continue,
     };
-    if !derives.encode && !derives.decode {
+    if !derives.encode && !derives.decode && !derives.ord {
       continue;
     }
     let range = with
@@ -211,6 +213,25 @@ pub(super) fn derive_codec_diagnostics(
       .get(item.id().index())
       .and_then(|item_map| item_map.name)
       .unwrap_or_else(|| TextRange::empty(TextSize::from(0)));
+    if derives.ord {
+      // `#[derive(Ord)]` compares fields in order, so every field
+      // type must itself satisfy `Ord` (a generic field type only
+      // when the declaring item bounds its parameter `Ord`).
+      let mut scanner = Checker::module_scan(db, package, file);
+      let mut messages = Vec::new();
+      for ty in &field_tys {
+        if !scanner.satisfies_bound(ty, BuiltinBound::Ord) {
+          messages.push(format!(
+            "`{name}` derives `Ord` but its field type `{ty}` does not satisfy `Ord`"
+          ));
+        }
+      }
+      messages.sort();
+      messages.dedup();
+      for message in messages {
+        diagnostics.push(Diagnostic::new(UNSUPPORTED_DERIVE_CODE, message, range));
+      }
+    }
     for kind in ["Encode", "Decode"] {
       let active = if kind == "Encode" {
         derives.encode

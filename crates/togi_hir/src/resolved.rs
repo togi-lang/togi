@@ -188,7 +188,7 @@ pub enum ResolvedExpr {
   ),
   /// The expression names a derived associated function
   /// (`Type::encode(…)`, `Type::decode(…)`, `Type::inspect(…)`,
-  /// `Type::default(…)`, `Type::hash(…)`):
+  /// `Type::default(…)`, `Type::hash(…)`, `Type::cmp(…)`):
   /// synthesized by the compiler from the type's `#[derive(...)]`
   /// (ADR-0009), emitted as `Type$encode` etc.
   Derived(
@@ -213,6 +213,8 @@ pub enum DerivedKind {
   Default,
   /// `Type::hash(value: Type) -> Int`.
   Hash,
+  /// `Type::cmp(a: Type, b: Type) -> Int`.
+  Ord,
 }
 
 impl DerivedKind {
@@ -225,6 +227,7 @@ impl DerivedKind {
       Self::Inspect => "inspect",
       Self::Default => "default",
       Self::Hash => "hash",
+      Self::Ord => "cmp",
     }
   }
 }
