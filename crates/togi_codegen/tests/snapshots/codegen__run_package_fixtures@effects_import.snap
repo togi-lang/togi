@@ -20,7 +20,8 @@ function announce($h) {
 let _t0;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`imported: ${message}`);
+    console.log(`imported: ${message}`);
+    return;
   } } };
   _t0 = announce($h);
 }

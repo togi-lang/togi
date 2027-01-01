@@ -175,12 +175,37 @@ impl Checker<'_> {
     // provenance), while flow inside the body is straight-line.
     let before_body = self.facts_snapshot();
     let mut deferred_body_ty: Option<Type> = None;
+    // S5: a `()`-returning closure discards its body value.
+    let infer_body = |this: &mut Self, expected_ty: &Type| {
+      if this.is_unit_ty(expected_ty) {
+        let ty = this.infer_as_unit(body_id);
+        let unit = this.discard_to_unit(&ty);
+        if !unit.is_never() {
+          this.expr_types.insert(body_id, unit.clone());
+        }
+        unit
+      } else {
+        this.infer(body_id, Some(expected_ty))
+      }
+    };
     if let Some(inner) = &annotated_body_expected {
-      let _ = self.infer(body_id, Some(inner));
+      let _ = infer_body(self, inner);
     } else if annotated_ret.is_some() || expected_promise_inner.is_none() && expected_fn.is_some() {
-      let _ = self.infer(body_id, Some(&ret_ty));
+      let _ = infer_body(self, &ret_ty);
     } else if expected_promise_inner.is_some() {
-      deferred_body_ty = Some(self.infer(body_id, None));
+      let inner_is_unit = expected_promise_inner
+        .as_ref()
+        .is_some_and(|ty| self.is_unit_ty(ty));
+      deferred_body_ty = Some(if inner_is_unit {
+        let ty = self.infer_as_unit(body_id);
+        let unit = self.discard_to_unit(&ty);
+        if !unit.is_never() {
+          self.expr_types.insert(body_id, unit.clone());
+        }
+        unit
+      } else {
+        self.infer(body_id, None)
+      });
     } else {
       let body_ty = self.infer(body_id, None);
       let _ = self.assignable(&ret_ty, &body_ty);

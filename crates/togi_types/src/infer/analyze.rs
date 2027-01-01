@@ -17,6 +17,7 @@ use super::{
   TypeIssue,
   UNREACHABLE_ARM_CODE,
   UnaryOp,
+  field_index_for_key,
   pat_contains_opaque,
   print_pat,
 };
@@ -55,21 +56,196 @@ impl Checker<'_> {
       0,
     );
     if useful.is_some() {
-      let message = match kind {
-        "for" =>
-          "refutable `for` pattern: a `for` pattern must match every element of its iterable"
-            .to_owned(),
-        "let" => "refutable `let` pattern: a `let` pattern must match every value of its type; \
-           use `let … else` or `match` for a pattern that can fail"
-          .to_owned(),
-        _ => "refutable parameter pattern: a parameter pattern must match every value of its type"
-          .to_owned(),
-      };
-      self.issues.push(TypeIssue::new(
-        REFUTABLE_PARAMETER_CODE,
-        message,
-        IssueAt::Pattern(pattern),
-      ));
+      self.push_refutable_issue(pattern, kind);
+    }
+  }
+
+  fn push_refutable_issue(&mut self, pattern: PatternId, kind: &str) {
+    let message = match kind {
+      "for" => "refutable `for` pattern: a `for` pattern must match every element of its iterable"
+        .to_owned(),
+      "let" => "refutable `let` pattern: a `let` pattern must match every value of its type; \
+         use `let … else` or `match` for a pattern that can fail"
+        .to_owned(),
+      _ => "refutable parameter pattern: a parameter pattern must match every value of its type"
+        .to_owned(),
+    };
+    self.issues.push(TypeIssue::new(
+      REFUTABLE_PARAMETER_CODE,
+      message,
+      IssueAt::Pattern(pattern),
+    ));
+  }
+
+  /// Plain-`let` irrefutability (owner-approved soundness rule): the
+  /// exhaustiveness check above, plus the shapes it cannot read — a
+  /// type test (`Int(n)` on `Number`, any type test on
+  /// `Unknown`/`Extern`), a literal/range/number-constant pattern
+  /// on `Unknown`/`Extern`, and a tuple pattern over an `Array`
+  /// subject are runtime tests that can fail, and a constructor
+  /// pattern on an `Unknown` subject binds `undefined` on mismatch.
+  /// All are reported here; `let … else` never reaches this check.
+  pub(super) fn check_refutable_let(&mut self, pattern: PatternId, subject: &Type) {
+    let subject = self.resolve(subject);
+    if self.let_type_test_refutable(pattern, &subject, 0) {
+      self.push_refutable_issue(pattern, "let");
+      return;
+    }
+    if matches!(subject.data(), TypeData::Unknown)
+      && (self.pattern_has_constructor(pattern, 0) || self.pattern_is_variant(pattern, 0))
+    {
+      self.push_refutable_issue(pattern, "let");
+      return;
+    }
+    self.check_irrefutable(pattern, &subject, "let");
+  }
+
+  /// Whether `pattern` (against `subject`, tracked through the
+  /// `Some`/`Ok`/`Err`, struct/variant constructor, record, tuple
+  /// and array nestings) contains a shape that can fail at runtime
+  /// on this subject: a type test (or number constant, literal or
+  /// range on `Unknown`/`Extern`), or a tuple pattern over an
+  /// `Array` subject.
+  fn let_type_test_refutable(&mut self, pattern: PatternId, subject: &Type, depth: usize) -> bool {
+    if depth > 64 {
+      return false;
+    }
+    let subject = self.resolve(subject);
+    let Some(pat) = self.body.patterns.get(pattern.index()).cloned() else {
+      return false;
+    };
+    match &pat {
+      togi_hir::Pattern::PathVariant { segments, .. } => match self.resolved_patterns.get(&pattern)
+      {
+        Some(super::ResolvedPattern::TypeTest) => {
+          let test = segments.first().map_or_default(String::as_str);
+          matches!(subject.data(), TypeData::Unknown | TypeData::Extern)
+            || (test == "Int" && matches!(subject.data(), TypeData::Number))
+        },
+        Some(super::ResolvedPattern::NumberConstant(_)) => {
+          matches!(subject.data(), TypeData::Unknown | TypeData::Extern)
+        },
+        Some(super::ResolvedPattern::Constructor(_)) =>
+          self.let_constructor_refutable(pattern, &pat, &subject, depth),
+        _ => false,
+      },
+      togi_hir::Pattern::Record { fields, .. } => fields.iter().any(|field| {
+        let field_ty = match self.resolve(&subject).data().clone() {
+          TypeData::Record {
+            fields: rec_fields, ..
+          } => rec_fields
+            .iter()
+            .find(|(name, _)| name == &field.key)
+            .map_or_else(Type::unknown, |(_, ty)| ty.clone()),
+          TypeData::Param { .. } => Type::unknown(),
+          _ => self.member_result(&subject, &field.key, IssueAt::Pattern(field.pattern)),
+        };
+        self.let_type_test_refutable(field.pattern, &field_ty, depth + 1)
+      }),
+      togi_hir::Pattern::Or(alternatives) =>
+        !alternatives.is_empty()
+          && alternatives
+            .iter()
+            .all(|alt| self.let_type_test_refutable(*alt, &subject, depth + 1)),
+      togi_hir::Pattern::Tuple(elems) => {
+        if matches!(subject.data(), TypeData::Array(_)) {
+          return true;
+        }
+        let TypeData::Tuple(elem_tys) = subject.data().clone() else {
+          return false;
+        };
+        elems.iter().enumerate().any(|(index, elem)| {
+          let elem_ty = elem_tys.get(index).cloned().unwrap_or_else(Type::unknown);
+          self.let_type_test_refutable(*elem, &elem_ty, depth + 1)
+        })
+      },
+      togi_hir::Pattern::Array(elems) => {
+        let elem_ty = match subject.data().clone() {
+          TypeData::Array(elem) => (*elem).clone(),
+          _ => subject.js_array_elem().unwrap_or_else(Type::unknown),
+        };
+        elems.iter().any(|elem| match elem {
+          togi_hir::ArrayPatternElement::Pattern(sub)
+          | togi_hir::ArrayPatternElement::Rest(Some(sub)) =>
+            self.let_type_test_refutable(*sub, &elem_ty, depth + 1),
+          togi_hir::ArrayPatternElement::Rest(None) => false,
+        })
+      },
+      togi_hir::Pattern::Literal(_) | togi_hir::Pattern::Range { .. } => {
+        matches!(subject.data(), TypeData::Unknown | TypeData::Extern)
+      },
+      _ => false,
+    }
+  }
+
+  /// Whether a constructor pattern (core `Some`/`Ok`/`Err`, or a
+  /// struct/variant with declared fields) contains a refutable
+  /// sub-pattern on the field's type (see
+  /// [`Self::let_type_test_refutable`]).
+  fn let_constructor_refutable(
+    &mut self,
+    pattern: PatternId,
+    pat: &togi_hir::Pattern,
+    subject: &Type,
+    depth: usize,
+  ) -> bool {
+    let Some(info) = self.effective_pattern_info(pattern) else {
+      return false;
+    };
+    let subject = self.resolve(subject);
+    match info.target.kind {
+      super::ConstructorKind::Some | super::ConstructorKind::Ok | super::ConstructorKind::Err => {
+        let payload = match info.target.kind {
+          super::ConstructorKind::Some => subject.option_inner().unwrap_or_else(Type::unknown),
+          super::ConstructorKind::Ok => subject
+            .result_args()
+            .map_or_else(Type::unknown, |(ok, _)| ok),
+          _ => subject
+            .result_args()
+            .map_or_else(Type::unknown, |(_, err)| err),
+        };
+        let first = match pat {
+          togi_hir::Pattern::PathVariant { fields, .. } =>
+            fields.first().map(|field| field.pattern),
+          _ => None,
+        };
+        first.is_some_and(|field| self.let_type_test_refutable(field, &payload, depth + 1))
+      },
+      super::ConstructorKind::Struct | super::ConstructorKind::Variant => {
+        let sigs = self.target_field_sigs(&info.target, &subject);
+        info.fields.iter().any(|field| {
+          let index = field_index_for_key(&info.target.fields, field.key.as_deref());
+          let field_ty = index
+            .and_then(|index| sigs.get(index))
+            .map_or_else(Type::unknown, |sig| sig.ty.clone());
+          self.let_type_test_refutable(field.pattern, &field_ty, depth + 1)
+        })
+      },
+      super::ConstructorKind::None => false,
+    }
+  }
+
+  /// Whether `pattern` is (or contains under tuple/array/or) a
+  /// nullary variant identifier pattern (`None`, `Empty`).
+  fn pattern_is_variant(&self, pattern: PatternId, depth: usize) -> bool {
+    if depth > 64 {
+      return false;
+    }
+    match self.body.patterns.get(pattern.index()) {
+      Some(togi_hir::Pattern::Identifier { .. }) => self.effective_pattern_info(pattern).is_some(),
+      Some(togi_hir::Pattern::Tuple(subs)) => subs
+        .iter()
+        .any(|sub| self.pattern_is_variant(*sub, depth + 1)),
+      Some(togi_hir::Pattern::Array(elems)) => elems.iter().any(|elem| match elem {
+        togi_hir::ArrayPatternElement::Pattern(sub)
+        | togi_hir::ArrayPatternElement::Rest(Some(sub)) =>
+          self.pattern_is_variant(*sub, depth + 1),
+        togi_hir::ArrayPatternElement::Rest(None) => false,
+      }),
+      Some(togi_hir::Pattern::Or(alts)) => alts
+        .iter()
+        .any(|alt| self.pattern_is_variant(*alt, depth + 1)),
+      _ => false,
     }
   }
 

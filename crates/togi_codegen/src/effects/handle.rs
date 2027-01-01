@@ -214,8 +214,8 @@ impl<'a> Emitter<'a> {
           let name = name.clone();
           self.assign_expr_to(expr, &name, body, map, &mut block);
         },
-        ValueTarget::Return => {
-          self.emit_value_to(expr, ValueTarget::Return, body, map, &mut block);
+        ValueTarget::Return | ValueTarget::ReturnUnit => {
+          self.emit_value_to(expr, target.clone(), body, map, &mut block);
         },
         ValueTarget::Discard => {
           self.lower_expr_statement_into(expr, body, map, &mut block);
@@ -250,7 +250,7 @@ impl<'a> Emitter<'a> {
           let name = name.clone();
           sink.push(self.assign_to(span, &name, applied));
         },
-        ValueTarget::Return => {
+        ValueTarget::Return | ValueTarget::ReturnUnit => {
           self.emit_return_into(span, Some(applied), body, map, sink);
         },
         ValueTarget::Discard => {

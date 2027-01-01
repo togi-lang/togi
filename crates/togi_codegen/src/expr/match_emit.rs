@@ -168,7 +168,7 @@ impl<'a> Emitter<'a> {
       self.pattern_use_ctx = saved_arm_body;
       self.emit_arm_body(arm.body, ctx.target.clone(), body, map, &mut case_sink);
       self.pop_scope();
-      let returns = matches!(ctx.target, ValueTarget::Return)
+      let returns = matches!(ctx.target, ValueTarget::Return | ValueTarget::ReturnUnit)
         && matches!(case_sink.last(), Some(Statement::ReturnStatement(_)));
       let mut consequent = ArenaVec::new_in(&self.builder);
       consequent.push(self.block_statement(arm_span, case_sink));

@@ -274,6 +274,25 @@ impl<'a> Emitter<'a> {
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
     let span = span_of(map.expr_range(id));
+    // S5: a `()`-typed flattening expression (block/`if`/`match`/
+    // `handle`/`unsafe` whose tail value the checker discarded) is
+    // evaluated as statements and yields `undefined`, never the
+    // discarded tail value.
+    if self.expr_is_unit(id)
+      && matches!(
+        body.expr(id),
+        Expr::Block { .. }
+          | Expr::If { .. }
+          | Expr::Match { .. }
+          | Expr::Handle { .. }
+          | Expr::Unsafe(_)
+          | Expr::Try(_)
+          | Expr::Propagate(_)
+      )
+    {
+      self.lower_expr_statement_into(id, body, map, sink);
+      return self.undefined_expr(span);
+    }
     let value = self.lower_expr_inner(body, map, id, sink);
     let value = self.result_copy(body, span, id, value);
     let value = self.wrap_bound_value(span, id, value);

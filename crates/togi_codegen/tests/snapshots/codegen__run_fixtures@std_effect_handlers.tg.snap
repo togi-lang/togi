@@ -20,12 +20,17 @@ function quiet() {
       Clock: { now: () => 42 },
       Console: {
         log: (message) => {
-          return console.log(`log ${message}`);
+          console.log(`log ${message}`);
+          return;
         },
         warn: (message) => {
-          return console.log(`warn ${message}`);
+          console.log(`warn ${message}`);
+          return;
         },
-        error: (message) => undefined
+        error: (message) => {
+          undefined;
+          return;
+        }
       },
       Random: { randomInt: (min, max) => max - min }
     };

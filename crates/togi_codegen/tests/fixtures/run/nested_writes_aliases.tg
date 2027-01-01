@@ -165,7 +165,7 @@ fn mapVals() -> Int {
 }
 fn destruct() -> Int {
   let mut ys = [[1], [2]]
-  let[a, b] = ys
+  let [a, b] = ys else { return 0 }
   ys[0].push(3)
   a.length
 }

@@ -22,7 +22,8 @@ function nested($h) {
     const $h1 = {
       ...$h,
       Log: { log: (message) => {
-        return console.log(`inner ${message}`);
+        console.log(`inner ${message}`);
+        return;
       } }
     };
     return innerLog($h1);
@@ -32,7 +33,8 @@ function runTransformed() {
   let _t0;
   {
     const $h = { Log: { log: (message) => {
-      return console.log(`T ${message}`);
+      console.log(`T ${message}`);
+      return;
     } } };
     _t0 = greet('Cy', $h);
   }
@@ -60,7 +62,8 @@ function shoutAll(names, $h) {
 }
 function withLocal($h) {
   function localLog(message, $h1) {
-    return $h1.Log.log(message);
+    $h1.Log.log(message);
+    return;
   }
   localLog('inside', $h);
   return 'local done';
@@ -88,7 +91,8 @@ async function fetchAndLog(id, $h) {
 let _t7;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`LOG: ${message}`);
+    console.log(`LOG: ${message}`);
+    return;
   } } };
   _t7 = greet('Ada', $h);
 }
@@ -96,7 +100,8 @@ console.log(_t7);
 let _t8;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`fake: ${message}`);
+    console.log(`fake: ${message}`);
+    return;
   } } };
   _t8 = greet('Bo', $h);
 }
@@ -104,7 +109,8 @@ console.log(_t8);
 let _t9;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`Q: ${message}`);
+    console.log(`Q: ${message}`);
+    return;
   } } };
   _t9 = qualified($h);
 }
@@ -112,7 +118,8 @@ console.log(_t9);
 let _t10;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`outer ${message}`);
+    console.log(`outer ${message}`);
+    return;
   } } };
   _t10 = nested($h);
 }
@@ -121,7 +128,8 @@ console.log(JSON.stringify(runTransformed()));
 let _t11;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`apply: ${message}`);
+    console.log(`apply: ${message}`);
+    return;
   } } };
   _t11 = apply((text, $h1) => {
     $h1.Log.log(text);
@@ -132,7 +140,8 @@ console.log(_t11);
 let _t12;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`M ${message}`);
+    console.log(`M ${message}`);
+    return;
   } } };
   _t12 = shoutAll(['Di', 'Ed'], $h);
 }
@@ -140,7 +149,8 @@ console.log(JSON.stringify(_t12));
 let _t13;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`local: ${message}`);
+    console.log(`local: ${message}`);
+    return;
   } } };
   _t13 = withLocal($h);
 }
@@ -149,7 +159,8 @@ const counter = { start: 7 };
 let _t14;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`method: ${message}`);
+    console.log(`method: ${message}`);
+    return;
   } } };
   _t14 = Counter$announce(counter, $h);
 }
@@ -157,7 +168,8 @@ console.log(_t14);
 let _t15;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`A ${message}`);
+    console.log(`A ${message}`);
+    return;
   } } };
   _t15 = await fetchAndLog('Fi', $h);
 }
@@ -167,7 +179,8 @@ let _t16;
   const $h = { State: {
     get: () => 41,
     set: (s) => {
-      return console.log(`state set to ${s}`);
+      console.log(`state set to ${s}`);
+      return;
     }
   } };
   _t16 = bump($h);

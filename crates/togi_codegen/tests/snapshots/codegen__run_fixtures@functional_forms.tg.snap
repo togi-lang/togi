@@ -122,7 +122,8 @@ function quoted(text) {
 let _t13;
 {
   const $h = { Log: { log: (message) => {
-    return console.log(`LOG ${message}`);
+    console.log(`LOG ${message}`);
+    return;
   } } };
   const _t14 = 'hi';
   _t13 = quoted(announce(_t14, $h));

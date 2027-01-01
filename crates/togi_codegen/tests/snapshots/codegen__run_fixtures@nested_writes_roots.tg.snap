@@ -6,7 +6,8 @@ input_file: crates/togi_codegen/tests/fixtures/run/nested_writes_roots.tg
 ## JavaScript
 
 function show(label, ok) {
-  return console.log(label, ok);
+  console.log(label, ok);
+  return;
 }
 function letAlias(d) {
   let c = {

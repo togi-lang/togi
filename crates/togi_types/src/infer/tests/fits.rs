@@ -345,7 +345,7 @@ fn a_destructuring_pattern_fits_its_value() {
     "expected T, found a record pattern",
   ]);
   accepts(
-    "struct P { x: Int }\nfn f(t: (Int, String), p: P, r: { a: Int, b: Int }, xs: Array<Int>) -> Int {\n  let (n, s) = t\n  let [m, _] = t\n  let { x } = p\n  let { a: z } = r\n  let { length } = xs\n  let [first, ..rest] = xs\n  n + x + z + length + first + s.length\n}\n",
+    "struct P { x: Int }\nfn f(t: (Int, String), p: P, r: { a: Int, b: Int }, xs: Array<Int>) -> Int {\n  let (n, s) = t\n  let [m, _] = t\n  let { x } = p\n  let { a: z } = r\n  let { length } = xs\n  let [first, ..rest] = xs else { return 0 }\n  n + x + z + length + first + s.length\n}\n",
   );
 }
 

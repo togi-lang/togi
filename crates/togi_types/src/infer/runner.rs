@@ -1176,15 +1176,29 @@ impl<'a> Checker<'a> {
         .any(|statement| self.stmt_diverges(statement, 0));
       if is_function && self.signature.return_type.is_some() {
         let issue_count_before_tail = self.issues.len();
-        let tail_ty = self.infer(
-          tail,
-          if body_diverges {
-            None
-          } else {
-            expected_ret.as_ref()
-          },
-        );
-        if !body_diverges && let Some(expected_ty) = &expected_ret {
+        // S5: a `-> ()` function discards its tail value.
+        let unit_ret = expected_ret.as_ref().is_some_and(|ty| self.is_unit_ty(ty));
+        let tail_ty = if unit_ret && !body_diverges {
+          let ty = self.infer_as_unit(tail);
+          let unit = self.discard_to_unit(&ty);
+          if !unit.is_never() {
+            self.expr_types.insert(tail, unit.clone());
+          }
+          unit
+        } else {
+          self.infer(
+            tail,
+            if body_diverges {
+              None
+            } else {
+              expected_ret.as_ref()
+            },
+          )
+        };
+        if !body_diverges
+          && !unit_ret
+          && let Some(expected_ty) = &expected_ret
+        {
           self.annotate_unit_tail_hint(issue_count_before_tail, tail, expected_ty, &tail_ty);
         }
       } else {

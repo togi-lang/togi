@@ -243,6 +243,17 @@ impl<'a> Emitter<'a> {
     }
   }
 
+  /// Whether `id`'s recorded type is `()` (S5): in a return, assign
+  /// or value slot the expression is evaluated for its effects and
+  /// discarded, so a trailing non-`()` value the checker allowed it
+  /// to drop never leaks as a JavaScript result.
+  pub fn expr_is_unit(&self, id: ExprId) -> bool {
+    self
+      .expr_types
+      .get(&id.0)
+      .is_some_and(|ty| matches!(ty.data(), togi_types::TypeData::Unit))
+  }
+
   /// Whether `id` must be emitted as a statement and yields no value:
   /// a `return`/`break`/`continue` expression or a `panic`/`unreachable`
   /// call (ADR-0008/0013).

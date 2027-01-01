@@ -37,7 +37,8 @@ async function main() {
   const r = await twice$async(load);
   console.log(r);
   const m = await mapEff$async([1, 2], load);
-  return console.log(m);
+  console.log(m);
+  return;
 }
 await main();
 //# sourceMappingURL=gf_e4_poly_async_promise_leak.js.map

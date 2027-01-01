@@ -43,11 +43,11 @@ let bad: Result<Int, Unknown> = (() => {
 console.log(JSON.stringify(bad))
 
 // Array patterns: fixed elements, a `..rest` tail, and `for` destructuring.
-let [first, ..rest] = [1, 2, 3]
+let [first, ..rest] = [1, 2, 3] else { panic('empty') }
 console.log(first)
 console.log(JSON.stringify(rest))
 
-let [x, y] = [10, 20]
+let [x, y] = [10, 20] else { panic('length') }
 console.log('{x} {y}')
 
 for [key, value] in [['a', 1], ['b', 2]] {

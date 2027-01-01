@@ -83,14 +83,23 @@ pub(super) fn parse_parameters(p: &mut TogiParser) {
 
 pub(super) fn parse_parameter(p: &mut TogiParser) -> ParsedSyntax {
   let m = p.start();
-  if p.at(T![self]) {
+  if p.at(T![self]) || p.at(T![mut]) {
     // `self` stays a name (a method's receiver is never a pattern): it is
     // an identifier pattern whose name token is the remapped `self`
-    // keyword, as member names after `.` already are.
+    // keyword, as member names after `.` already are. `mut self` (S3)
+    // is the same pattern with its `mut` token, a mutable receiver
+    // copy like any `mut x` parameter.
     let pattern = p.start();
-    let name = p.start();
-    p.bump_remap(IDENT);
-    name.complete(p, TOGI_NAME);
+    if p.at(T![mut]) {
+      p.bump(T![mut]);
+    }
+    if p.at(T![self]) {
+      let name = p.start();
+      p.bump_remap(IDENT);
+      name.complete(p, TOGI_NAME);
+    } else {
+      parse_name(p).or_add_diagnostic(p, |p, range| expected_node("name", range, p));
+    }
     pattern.complete(p, TOGI_IDENTIFIER_PATTERN);
   } else if parse_pattern(p).is_absent() {
     m.abandon(p);

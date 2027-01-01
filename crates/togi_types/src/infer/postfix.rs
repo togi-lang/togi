@@ -416,6 +416,7 @@ impl Checker<'_> {
     (Type::tuple(lowered), expected_tuple.is_some())
   }
 
+  #[allow(clippy::too_many_lines, reason = "one arm per condition kind")]
   pub(super) fn infer_if(
     &mut self,
     id: ExprId,
@@ -424,6 +425,19 @@ impl Checker<'_> {
     else_branch: Option<ExprId>,
     expected: Option<&Type>,
   ) -> (Type, bool) {
+    // S5: a `()`-expected `if` discards each branch's value, and a
+    // statement-position `if` (expected `None`, value discarded)
+    // needs no branch agreement either.
+    let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty));
+    let discarded = expected.is_none() && self.discarded_values.contains(&id);
+    let branch = |this: &mut Self, branch_id: ExprId| {
+      if unit_expected {
+        let ty = this.infer_as_unit(branch_id);
+        this.discard_to_unit(&ty)
+      } else {
+        this.infer(branch_id, expected)
+      }
+    };
     // Binding facts are merged at the branch boundary: the
     // condition always runs, but each branch may not, so taint
     // after the `if` is the union of the pre-branch state and
@@ -446,7 +460,7 @@ impl Checker<'_> {
         if then_pushed {
           self.push_guard_refinements(&then_refs);
         }
-        let then_ty = self.infer(then_branch, expected);
+        let then_ty = branch(self, then_branch);
         if then_pushed {
           self.pop_guard_refinements();
         }
@@ -458,13 +472,21 @@ impl Checker<'_> {
           if else_pushed {
             self.push_guard_refinements(&else_refs);
           }
-          let else_ty = self.infer(else_id, expected);
+          let else_ty = branch(self, else_id);
           if else_pushed {
             self.pop_guard_refinements();
           }
           let else_end = self.facts_snapshot();
           self.restore_merged_facts(&[before, then_end, else_end]);
-          let joined = if expected.is_some() {
+          let joined = if unit_expected {
+            if self.resolve(&then_ty).is_never() && self.resolve(&else_ty).is_never() {
+              Type::never()
+            } else {
+              Type::unit()
+            }
+          } else if discarded {
+            then_ty.clone()
+          } else if expected.is_some() {
             self.join_types(&then_ty, &else_ty)
           } else {
             self.unify_branch(else_id, &then_ty, &else_ty)
@@ -505,15 +527,23 @@ impl Checker<'_> {
           &provenances,
           bind_before,
         );
-        let then_ty = self.infer(then_branch, expected);
+        let then_ty = branch(self, then_branch);
         let then_end = self.facts_snapshot();
         self.pop_tracked_scope();
         self.restore_facts(before.clone());
         if let Some(else_id) = else_branch {
-          let else_ty = self.infer(else_id, expected);
+          let else_ty = branch(self, else_id);
           let else_end = self.facts_snapshot();
           self.restore_merged_facts(&[before, then_end, else_end]);
-          let joined = if expected.is_some() {
+          let joined = if unit_expected {
+            if self.resolve(&then_ty).is_never() && self.resolve(&else_ty).is_never() {
+              Type::never()
+            } else {
+              Type::unit()
+            }
+          } else if discarded {
+            then_ty.clone()
+          } else if expected.is_some() {
             self.join_types(&then_ty, &else_ty)
           } else {
             self.unify_branch(else_id, &then_ty, &else_ty)
@@ -543,6 +573,10 @@ impl Checker<'_> {
       self.resolve(&subject_ty).data(),
       TypeData::Unknown | TypeData::Extern | TypeData::Var(_) | TypeData::Never
     );
+    // S5: a `()`-expected `match` discards every arm value, and a
+    // statement-position `match` needs no arm agreement.
+    let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty));
+    let discarded = expected.is_none() && self.discarded_values.contains(&match_id);
     let mut joined: Option<Type> = None;
     // May-analysis: each arm is an alternative path, so every arm
     // starts from the pre-match facts and the states at all arm
@@ -580,7 +614,12 @@ impl Checker<'_> {
       if guard_pushed {
         self.push_guard_refinements(&guard_refs);
       }
-      let body_ty = self.infer(arm.body, expected);
+      let body_ty = if unit_expected {
+        let ty = self.infer_as_unit(arm.body);
+        self.discard_to_unit(&ty)
+      } else {
+        self.infer(arm.body, expected)
+      };
       if guard_pushed {
         self.pop_guard_refinements();
       }
@@ -589,7 +628,15 @@ impl Checker<'_> {
       joined = Some(joined.map_or_else(
         || body_ty.clone(),
         |current| {
-          if expected.is_some() || !strict {
+          if unit_expected {
+            if self.resolve(&current).is_never() && self.resolve(&body_ty).is_never() {
+              Type::never()
+            } else {
+              Type::unit()
+            }
+          } else if discarded {
+            current
+          } else if expected.is_some() || !strict {
             self.join_types(&current, &body_ty)
           } else {
             self.unify_branch(arm.body, &current, &body_ty)

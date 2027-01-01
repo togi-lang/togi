@@ -663,7 +663,7 @@ fn or_pattern_record_bindings_copy() {
   // never field-assigned) aliases the subject's element.
   let stdout = compile_and_run(
     "or-pattern-record-copy",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet result = match pair {\n  [mut p, 1] | [mut p, 2] => {\n    p.x = 9\n    p.x\n  }\n  _ => 0\n}\nconsole.log(result)\nconsole.log(first.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair else { panic('len') }\nlet result = match pair {\n  [mut p, 1] | [mut p, 2] => {\n    p.x = 9\n    p.x\n  }\n  _ => 0\n}\nconsole.log(result)\nconsole.log(first.x)\n",
   );
   assert_eq!(stdout, "9\n1\n");
 }
@@ -703,7 +703,7 @@ fn uninformed_pattern_leaves_copy_in_let_and_if_let() {
   // read back through the read-only `first`/`first2` leaves.
   let stdout = compile_and_run(
     "uninformed-pattern-let-iflet",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet [mut q, 1] = pair\nq.x = 8\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nif let [mut p, 1] | [mut p, 2] = pair2 {\n  p.x = 7\n}\nconsole.log(first2.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair else { panic('len') }\nlet [mut q, 1] = pair else { panic('len') }\nq.x = 8\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2 else { panic('len') }\nif let [mut p, 1] | [mut p, 2] = pair2 {\n  p.x = 7\n}\nconsole.log(first2.x)\n",
   );
   assert_eq!(stdout, "1\n1\n");
 }
@@ -715,7 +715,7 @@ fn writes_to_a_top_level_pattern_name_in_a_fn_are_rejected() {
   // (Until 2026-12 this was legal.)
   let source = |name: &str| {
     format!(
-      "struct Point {{ x: Int, y: Int }}\nlet [{name}] = [Point {{ x: 1, y: 2 }}]\nfn bump() -> Int {{\n  q.x = 8\n  q.x\n}}\nconsole.log(bump())\n"
+      "struct Point {{ x: Int, y: Int }}\nlet [{name}] = [Point {{ x: 1, y: 2 }}] else {{ panic('len') }}\nfn bump() -> Int {{\n  q.x = 8\n  q.x\n}}\nconsole.log(bump())\n"
     )
   };
   assert_immutable(&source("q"));
@@ -736,7 +736,7 @@ fn uninformed_pattern_leaves_copy_in_for_and_while_let() {
   // subjects are read back through the read-only `first` leaves.
   let stdout = compile_and_run(
     "uninformed-pattern-for-whilelet",
-    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair\nlet pairs = [pair]\nfor [mut p, 1] in pairs {\n  p.x = 6\n}\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2\nwhile let [mut p, 1] = pair2 {\n  p.x = 5\n  break\n}\nconsole.log(first2.x)\n",
+    "struct Point { x: Int, y: Int }\nlet pair = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first, _] = pair else { panic('len') }\nlet pairs = [pair]\nfor [mut p, 1] in pairs {\n  p.x = 6\n}\nconsole.log(first.x)\nlet pair2 = [Point { x: 1, y: 2 }, JSON.parse('1')]\nlet [first2, _] = pair2 else { panic('len') }\nwhile let [mut p, 1] = pair2 {\n  p.x = 5\n  break\n}\nconsole.log(first2.x)\n",
   );
   assert_eq!(stdout, "1\n1\n");
 }
@@ -851,6 +851,49 @@ fn ctl_generator_returning_its_parameter_copies_the_driven_result() {
     stdout,
     "take-retp [{\"n\":1,\"xs\":[1],\"ys\":[]}] [{\"n\":1,\"xs\":[1,5],\"ys\":[]}]\n"
   );
+}
+
+#[test]
+fn mut_self_mutates_only_the_local_copy() {
+  // S3: `mut self` writes the receiver copy made on entry; the
+  // caller's struct and its nested array stay unchanged (ADR-0006).
+  let stdout = compile_and_run(
+    "mut-self-copy",
+    "struct Counter { n: Int, xs: Array<Int> }\nfn Counter::bump(mut self, x: Int) -> Counter {\n  self.n += 1\n  self.xs.push(x)\n  self\n}\nlet c = Counter { n: 1, xs: [10] }\nlet d = c.bump(20)\nconsole.log(d.n, d.xs.length)\nconsole.log(c.n, c.xs.length)\n",
+  );
+  assert_eq!(stdout, "2 2\n1 1\n");
+}
+
+#[test]
+fn unit_expected_tails_are_discarded_not_returned() {
+  // S5: a `-> ()` function whose tail (or `if`/`match` branch in
+  // `()` position) evaluates to a value returns `undefined`, never
+  // the discarded value.
+  let stdout = compile_and_run(
+    "unit-discard",
+    "fn f() -> () { 42 }\nconsole.log(f())\nfn g(c: Bool, mut xs: Array<Int>) -> () {\n  if c { xs.push(1) } else { xs.push(2) }\n}\nlet xs = [0]\nconsole.log(g(true, xs))\nconsole.log(xs.length)\nfn h(n: Int) -> () = match n {\n  1 => 'one',\n  _ => 'other'\n}\nconsole.log(h(1))\nfn k() -> () = 42\nconsole.log(k())\n",
+  );
+  assert_eq!(stdout, "undefined\nundefined\n1\nundefined\nundefined\n");
+  // A handler clause for a `()` operation likewise discards its
+  // tail value instead of returning it to the operation's caller.
+  let stdout = compile_and_run(
+    "unit-discard-handler",
+    "effect Audit { fn audit(m: String) -> () }\nfn stamp(m: String) -> Int = m.length\nfn work() -> () with Audit = audit('x')\nlet r = handle work() {\n  audit(m) => { stamp(m) }\n}\nconsole.log(r)\n",
+  );
+  assert_eq!(stdout, "undefined\n");
+}
+
+#[test]
+fn unit_returning_tail_self_call_keeps_tco() {
+  // A `()`-returning recursive function keeps its TCO loop: the
+  // `if` tail flattens under the unit return, so the self-call in
+  // the `else` branch loops instead of recursing (200k deep would
+  // overflow the stack without TCO).
+  let stdout = compile_and_run(
+    "unit-tco",
+    "fn down(n: Int) -> () { if n == 0 { () } else { down(n - 1) } }\ndown(200000)\nconsole.log('done')\n",
+  );
+  assert_eq!(stdout, "done\n");
 }
 
 #[test]

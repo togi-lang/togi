@@ -16,7 +16,8 @@ async function main() {
     }
   } else {
     const error = result.error;
-    return console.log(`error: ${describeError(error)}`);
+    console.log(`error: ${describeError(error)}`);
+    return;
   }
 }
 await main();

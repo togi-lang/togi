@@ -196,7 +196,10 @@ async function main() {
   const c = _t13;
   let _t29;
   {
-    const $h = { Log: { log: (message) => console.log(`LOG ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`LOG ${message}`);
+      return;
+    } } };
     const _t30 = runLogCtl(function* (_t40, $h1) {
       return shout(_t40, $h1);
     }, $h);
@@ -239,7 +242,10 @@ async function main() {
   const d = _t29;
   let _t43;
   {
-    const $h = { Log: { log: (message) => console.log(`LOG ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`LOG ${message}`);
+      return;
+    } } };
     const _t54 = (x, $h1) => {
       $h1.Log.log(`closure ${x}`);
       return x + 1;

@@ -11,7 +11,10 @@ function shout(m, $h) {
 }
 function run() {
   {
-    const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`log ${message}`);
+      return;
+    } } };
     const _t0 = ['a', 'b'];
     const _t1 = shout;
     const _t2 = _t0.length;
@@ -25,7 +28,10 @@ function run() {
 }
 function run2() {
   {
-    const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`log ${message}`);
+      return;
+    } } };
     const _t6 = ['c'];
     const _t7 = (m, $h1) => shout(m, $h1);
     const _t8 = _t6.length;
@@ -40,7 +46,10 @@ function run2() {
 function run3() {
   let _t12;
   {
-    const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`log ${message}`);
+      return;
+    } } };
     _t12 = shout('d', $h);
   }
   return ((x) => `${x}!`)(_t12);
@@ -48,7 +57,10 @@ function run3() {
 console.log(run(), run2(), run3());
 function run4() {
   {
-    const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`log ${message}`);
+      return;
+    } } };
     return shout('e', $h);
   }
 }
@@ -57,7 +69,10 @@ function apply(f, x, $h) {
 }
 function run5() {
   {
-    const $h = { Log: { log: (message) => console.log(`log ${message}`) } };
+    const $h = { Log: { log: (message) => {
+      console.log(`log ${message}`);
+      return;
+    } } };
     return apply(shout, 'f', $h);
   }
 }

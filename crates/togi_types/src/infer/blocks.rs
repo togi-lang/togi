@@ -376,6 +376,42 @@ impl Checker<'_> {
     }
   }
 
+  /// Whether `ty` is concretely `()` right now (S5): a still-variable
+  /// expected type is not a discard slot — it binds to the value type.
+  pub(super) fn is_unit_ty(&self, ty: &Type) -> bool {
+    matches!(self.resolve(ty).data(), TypeData::Unit)
+  }
+
+  /// Infers `id` in a `()`-expected discard slot (S5): a block, `if`,
+  /// `match`, `handle` or `unsafe` is inferred against `()` so the
+  /// discard propagates to its tail/branches/arms/clauses; any other
+  /// expression is inferred unchecked and its type returned for the
+  /// caller to map to `()` (or `Never`) via [`Self::discard_to_unit`];
+  /// tail callers also record that slot type on `id` (unless
+  /// `Never`), so codegen reads the slot, not the discarded value.
+  pub(super) fn infer_as_unit(&mut self, id: ExprId) -> Type {
+    match self.body.exprs.get(id.index()) {
+      Some(
+        Expr::Block { .. }
+        | Expr::If { .. }
+        | Expr::Match { .. }
+        | Expr::Handle { .. }
+        | Expr::Unsafe(_),
+      ) => self.infer(id, Some(&Type::unit())),
+      _ => self.infer(id, None),
+    }
+  }
+
+  /// Maps a discarded branch/tail type to the slot's type: `Never`
+  /// (diverging) stays, everything else becomes `()`.
+  pub(super) fn discard_to_unit(&self, ty: &Type) -> Type {
+    if self.resolve(ty).is_never() {
+      Type::never()
+    } else {
+      Type::unit()
+    }
+  }
+
   pub(super) fn infer_block(
     &mut self,
     statements: &[Statement],
@@ -397,12 +433,31 @@ impl Checker<'_> {
       .iter()
       .any(|statement| self.stmt_diverges(statement, 0));
     let issue_count_before_tail = self.issues.len();
+    // S5: a `()`-expected block discards its tail value instead of
+    // mismatching it (`fn f() -> () { xs.push(1) }`).
+    let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty));
     // An unreachable tail is inferred without the expected type:
     // checking it against `expected` would report mismatches (and
     // bind inference variables) for code that never runs.
     let tail_expected = if diverges { None } else { expected };
-    let mut result = tail.map_or_else(Type::unit, |tail_id| self.infer(tail_id, tail_expected));
-    if !diverges && let (Some(tail_id), Some(expected_ty)) = (tail, expected) {
+    let mut result = tail.map_or_else(Type::unit, |tail_id| {
+      if unit_expected && !diverges {
+        let ty = self.infer_as_unit(tail_id);
+        let unit = self.discard_to_unit(&ty);
+        if !unit.is_never() {
+          // Codegen returns the tail slot, not the discarded value:
+          // record the slot type on the tail itself.
+          self.expr_types.insert(tail_id, unit.clone());
+        }
+        unit
+      } else {
+        self.infer(tail_id, tail_expected)
+      }
+    });
+    if !diverges
+      && !unit_expected
+      && let (Some(tail_id), Some(expected_ty)) = (tail, expected)
+    {
       self.annotate_unit_tail_hint(issue_count_before_tail, tail_id, expected_ty, &result);
     }
     if diverges {

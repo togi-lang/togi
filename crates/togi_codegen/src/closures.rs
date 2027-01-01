@@ -394,6 +394,18 @@ impl<'a> Emitter<'a> {
       ArrowFunctionBody::FunctionBody(
         self.function_body_boxed(span_of(map.expr_range(closure_body)), inner),
       )
+    } else if self.expr_is_unit(closure_body) && !self.is_never_statement_expr(body, closure_body) {
+      // S5: a `()`-returning clause/closure evaluates its body for
+      // effects and returns `undefined`, never a discarded tail.
+      self.lower_expr_statement_into(closure_body, body, map, &mut inner);
+      inner.push(Statement::new_return_statement(
+        span_of(map.expr_range(closure_body)),
+        None,
+        &self.builder,
+      ));
+      ArrowFunctionBody::FunctionBody(
+        self.function_body_boxed(span_of(map.expr_range(closure_body)), inner),
+      )
     } else {
       let value = self.lower_expr(body, map, closure_body, &mut inner);
       if inner.is_empty() && !mode.is_ctl() {

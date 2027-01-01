@@ -29,6 +29,11 @@ pub struct IfParts {
 pub enum ValueTarget {
   Assign(String),
   Return,
+  /// A `()`-returning tail: like `Return`, but flattening forms
+  /// (`if`/`match`/block/`unsafe`) keep flattening (so a tail
+  /// self-call still loops) and only non-tail-call leaves discard
+  /// their value and return `undefined`.
+  ReturnUnit,
   Discard,
 }
 
@@ -125,10 +130,11 @@ impl<'a> Emitter<'a> {
     map: &BodySourceMap,
     sink: &mut Vec<Statement<'a>>,
   ) {
+    let unit_target = matches!(target, ValueTarget::ReturnUnit);
     match target {
       ValueTarget::Assign(target) => self.assign_expr_to(id, &target, body, map, sink),
       ValueTarget::Discard => self.lower_expr_statement_into(id, body, map, sink),
-      ValueTarget::Return => {
+      ValueTarget::Return | ValueTarget::ReturnUnit => {
         if self.emit_tail_self_call(id, body, map, sink) {
           return;
         }
@@ -137,6 +143,29 @@ impl<'a> Emitter<'a> {
           return;
         }
         let span = span_of(map.expr_range(id));
+        // S5: a `()`-typed tail is evaluated and discarded; the
+        // function returns `undefined`, never the discarded value.
+        // Flattening forms still flatten under `ReturnUnit`, so
+        // their branches/arms/tails recurse here and a tail
+        // self-call keeps its TCO loop; only a non-flattening
+        // leaf (or a `handle`, whose clauses are not tail
+        // positions) takes the discard-and-return path.
+        let unit_return = unit_target || self.expr_is_unit(id);
+        let flatten = matches!(
+          body.expr(id),
+          Expr::Match { .. } | Expr::Block { .. } | Expr::Unsafe(_)
+        ) || (matches!(body.expr(id), Expr::If { .. })
+          && (self.ternary_parts(body, id).is_none() || self.tco.is_some()));
+        if unit_return && !flatten {
+          self.lower_expr_statement_into(id, body, map, sink);
+          self.emit_return_into(span, None, body, map, sink);
+          return;
+        }
+        let target = if unit_return {
+          ValueTarget::ReturnUnit
+        } else {
+          ValueTarget::Return
+        };
         match body.expr(id).clone() {
           Expr::Match { subject, arms } => {
             self.lower_match_into(
@@ -144,7 +173,7 @@ impl<'a> Emitter<'a> {
                 id,
                 subject,
                 arms: &arms,
-                target: ValueTarget::Return,
+                target: target.clone(),
                 span,
               },
               body,
@@ -168,7 +197,7 @@ impl<'a> Emitter<'a> {
                 else_branch,
                 span,
               },
-              &ValueTarget::Return,
+              &target,
               body,
               map,
               sink,
@@ -176,12 +205,12 @@ impl<'a> Emitter<'a> {
           },
           Expr::Unsafe(block) => {
             self.push_inline_scope();
-            self.emit_block_contents(body, map, block, sink, ValueTarget::Return);
+            self.emit_block_contents(body, map, block, sink, target.clone());
             self.pop_scope();
           },
           Expr::Block { .. } => {
             self.push_inline_scope();
-            self.emit_block_contents(body, map, id, sink, ValueTarget::Return);
+            self.emit_block_contents(body, map, id, sink, target.clone());
             self.pop_scope();
           },
           Expr::Handle { expr, clauses } => {
@@ -190,7 +219,7 @@ impl<'a> Emitter<'a> {
                 id,
                 expr,
                 clauses: &clauses,
-                target: &ValueTarget::Return,
+                target: &target,
               },
               body,
               map,
@@ -232,6 +261,24 @@ impl<'a> Emitter<'a> {
       return;
     }
     let span = span_of(map.expr_range(id));
+    // S5: a `()`-typed flattening expression is evaluated and
+    // discarded; the target receives `undefined`.
+    if self.expr_is_unit(id)
+      && matches!(
+        body.expr(id),
+        Expr::Block { .. }
+          | Expr::If { .. }
+          | Expr::Match { .. }
+          | Expr::Handle { .. }
+          | Expr::Unsafe(_)
+          | Expr::Try(_)
+          | Expr::Propagate(_)
+      )
+    {
+      self.lower_expr_statement_into(id, body, map, sink);
+      sink.push(self.assign_to(span, target, self.undefined_expr(span)));
+      return;
+    }
     match body.expr(id).clone() {
       Expr::If {
         condition,

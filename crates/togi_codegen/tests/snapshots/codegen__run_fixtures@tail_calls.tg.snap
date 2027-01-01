@@ -173,7 +173,8 @@ function countdown(n) {
     countdown(n - 1);
     out.value = ((xs) => [...xs, n])(out.value);
     undefined;
-    return undefined;
+    undefined;
+    return;
   }
 }
 countdown(3);

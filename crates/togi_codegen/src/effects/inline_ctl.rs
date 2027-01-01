@@ -1512,7 +1512,7 @@ impl<'a> Emitter<'a> {
         let name = name.clone();
         block.push(self.assign_to(span, &name, self.ident_expr(span, &result_var)));
       },
-      ValueTarget::Return => {
+      ValueTarget::Return | ValueTarget::ReturnUnit => {
         self.emit_return_into(
           span,
           Some(self.ident_expr(span, &result_var)),

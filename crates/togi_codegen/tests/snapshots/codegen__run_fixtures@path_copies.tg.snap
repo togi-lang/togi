@@ -6,7 +6,8 @@ input_file: crates/togi_codegen/tests/fixtures/run/path_copies.tg
 ## JavaScript
 
 function check(label, got) {
-  return console.log(label, got);
+  console.log(label, got);
+  return;
 }
 function id(x) {
   return x;
@@ -317,7 +318,8 @@ async function main() {
   check('module-level', _t61);
   check('deep-index', deepIndex());
   check('slice-written', sliceWritten());
-  return check('await-between', await awaitBetween());
+  check('await-between', await awaitBetween());
+  return;
 }
 await main();
 //# sourceMappingURL=path_copies.js.map

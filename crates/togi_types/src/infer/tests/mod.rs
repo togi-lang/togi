@@ -110,19 +110,58 @@ fn duplicate_names_surface_through_module_diagnostics() {
 }
 
 #[test]
-fn unit_block_tail_mismatch_suggests_let_underscore_discard() {
-  // A `-> ()` block whose tail expression is a non-Unit value: the
-  // diagnostic must suggest `let _ = ...` (togi has no `;` terminator).
-  let diagnostics = check("fn f() -> () {\n  1\n}\n");
+fn unit_block_tail_value_is_discarded() {
+  // S5: a `-> ()` block (or `if`/`match` in `()` position) may end
+  // in a value of any type; it is discarded, no `let _ = ...` needed.
+  for source in [
+    "fn f() -> () {\n  1\n}\n",
+    "fn f() -> () = 1\n",
+    "fn f(mut xs: Array<Int>) -> () {\n  xs.push(1)\n}\n",
+    "fn f(c: Bool, mut xs: Array<Int>) -> Int {\n  if c {\n    xs.push(1)\n  } else {\n    xs.push(2)\n  }\n  0\n}\n",
+    "fn f(c: Bool, mut xs: Array<Int>) -> () {\n  if c { xs.push(1) } else { xs.push(2) }\n}\n",
+    "fn f(n: Int, mut xs: Array<Int>) -> Int {\n  match n {\n    1 => xs.push(1),\n    _ => xs.push(2)\n  }\n  0\n}\n",
+    "fn f(mut xs: Array<Int>) {\n  match xs.length {\n    0 => xs.push(1),\n    _ => xs.push(2)\n  }\n}\n",
+    "fn f() -> () {\n  let _ = 1\n}\n",
+    "effect Audit { fn audit(m: String) -> () }\nfn stamp(m: String) -> Int = m.length\nfn work() -> () with Audit = audit('x')\nfn main2() -> () {\n  handle work() {\n    audit(m) => { stamp(m) }\n  }\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  // A non-`()` expected type still rejects a discarded-looking tail.
+  for source in [
+    "fn f() -> Int {\n  'a'\n}\n",
+    "fn f(c: Bool) -> Int = if c { 1 } else { 'a' }\n",
+    "fn f() -> Int {\n  return 'a'\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn mut_self_allows_writing_the_receiver_copy() {
+  // S3: `mut self` is a mutable local copy (ADR-0006); plain `self`
+  // stays immutable.
+  for source in [
+    "struct Counter { n: Int }\nfn Counter::inc(mut self) -> Counter {\n  self.n += 1\n  self\n}\n",
+    "struct Counter { n: Int }\nfn Counter::inc(mut self: Counter) -> Counter {\n  self.n += 1\n  self\n}\n",
+    "struct Bag { xs: Array<Int> }\nfn Bag::add(mut self, x: Int) -> Bag {\n  self.xs.push(x)\n  self\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  let diagnostics = check(
+    "struct Counter { n: Int }\nfn Counter::inc(self) -> Counter {\n  self.n += 1\n  self\n}\n",
+  );
   assert!(
-    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")
-      && d.contains("expected (), found Int")
-      && d.contains("let _ = ...")),
+    diagnostics
+      .iter()
+      .any(|d| d.contains("self") && d.contains("let mut copy = self")),
     "{diagnostics:?}"
   );
-  // The suggested idiom itself checks cleanly.
-  let diagnostics = check("fn f() -> () {\n  let _ = 1\n}\n");
-  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -198,13 +237,17 @@ fn if_without_else_as_statement_is_legal() {
 }
 
 #[test]
-fn plain_refutable_let_stays_legal_by_design() {
-  // S23 (#50 refutable-let half) / S6 #47b: docs require
-  // irrefutability only of parameters (and `for` constructor
-  // patterns); a plain `let` destructures like JS, so this shapes
-  // checks clean and must not gain the reverted check.
+fn plain_refutable_let_is_rejected() {
+  // Owner-approved soundness rule: a plain `let` pattern must match
+  // every value of its type (see `patterns.rs` for the full matrix);
+  // `let … else` / `match` handle the failing case.
   let diagnostics = check("fn f(opt: Option<Int>) -> Int {\n  let Some(x) = opt\n  x\n}\n");
-  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/refutable-parameter") && d.contains("let … else")),
+    "{diagnostics:?}"
+  );
 }
 
 #[test]

@@ -333,7 +333,17 @@ impl Checker<'_> {
           performed_vars: Vec::new(),
         });
       }
-      let _ = self.infer(clause.body, Some(&body_expected));
+      // S5: a clause whose expected type is `()` discards its tail
+      // value instead of mismatching it.
+      if self.is_unit_ty(&body_expected) {
+        let ty = self.infer_as_unit(clause.body);
+        let unit = self.discard_to_unit(&ty);
+        if !unit.is_never() {
+          self.expr_types.insert(clause.body, unit);
+        }
+      } else {
+        let _ = self.infer(clause.body, Some(&body_expected));
+      }
       if track_clause {
         self.check_fn_clause_exits(&clause.operation, clause.body);
       }
@@ -375,7 +385,17 @@ impl Checker<'_> {
             scope.insert(param.name.clone(), ty);
           }
         }
-        let body_ty = self.infer(*body, Some(&ret_ty));
+        let ret_is_unit = self.is_unit_ty(&ret_ty);
+        let body_ty = if ret_is_unit {
+          let ty = self.infer_as_unit(*body);
+          let unit = self.discard_to_unit(&ty);
+          if !unit.is_never() {
+            self.expr_types.insert(*body, unit.clone());
+          }
+          unit
+        } else {
+          self.infer(*body, Some(&ret_ty))
+        };
         // A `return` clause of a handle with no `ctl` operation is
         // an ordinary arrow applied when the handled expression
         // completes: `break`, `continue` and `?` in it would leave
@@ -388,9 +408,14 @@ impl Checker<'_> {
         }
         clause_ends.push(self.facts_snapshot());
         self.pop_tracked_scope();
-        let _ = self.assignable(&ret_ty, &body_ty);
+        if !ret_is_unit {
+          let _ = self.assignable(&ret_ty, &body_ty);
+        }
         ret_ty
       },
+      // S5: a `()`-expected handle with no `return` clause discards
+      // the handled expression's value.
+      _ if expected.is_some_and(|ty| self.is_unit_ty(ty)) => Type::unit(),
       _ => expr_ty,
     };
     clause_ends.push(before_clauses);

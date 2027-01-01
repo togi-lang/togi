@@ -733,9 +733,9 @@ fn unsafe_taint_unified_propagation_closes_multi_hop_destructure_pattern_and_sca
   for source in [
     "fn f(a: JsArray<Int>) -> Array<Int> {\n  let { g } = { g: unsafe { Array::fromJsUnchecked } }\n  g(a)\n}\n",
     "fn f(a: JsArray<Int>) -> Array<Int> {\n  let { g: f2 } = { g: unsafe { Array::fromJsUnchecked } }\n  f2(a)\n}\n",
-    "fn f(a: JsArray<Int>) -> Array<Int> {\n  let [g] = [unsafe { Array::fromJsUnchecked }]\n  g(a)\n}\n",
+    "fn f(a: JsArray<Int>) -> Array<Int> {\n  let [g] = [unsafe { Array::fromJsUnchecked }] else { panic('empty') }\n  g(a)\n}\n",
     "fn f(a: JsArray<Int>) -> Array<Int> {\n  let o = { g: unsafe { Array::fromJsUnchecked } }\n  let { g } = o\n  g(a)\n}\n",
-    "fn f(a: JsArray<Int>) -> Array<Int> {\n  let arr = [unsafe { Array::fromJsUnchecked }]\n  let [g] = arr\n  g(a)\n}\n",
+    "fn f(a: JsArray<Int>) -> Array<Int> {\n  let arr = [unsafe { Array::fromJsUnchecked }]\n  let [g] = arr else { panic('empty') }\n  g(a)\n}\n",
   ] {
     assert_has_code(source, "togi/type-mismatch");
     assert!(rendered(source).contains("unsafe"), "{}", rendered(source));

@@ -93,9 +93,8 @@ fn or_pattern_bindings_must_agree_on_type() {
 #[test]
 fn refutable_for_constructor_patterns_are_rejected() {
   // #47: a `for` constructor pattern must match every element.
-  // (Plain `let` destructuring and array-pattern `for` stay legal:
-  // docs require irrefutability only of parameters, and array
-  // destructuring is a corpus feature — see `new_syntax.tg`.)
+  // (Array-pattern `for` stays legal — see `new_syntax.tg`; plain
+  // `let` is checked by `plain_refutable_let_patterns_are_rejected`.)
   let source =
     "let opts: Array<Option<Int>> = [Some(1), None]\nfor Some(x) in opts {\n  console.log(x)\n}\n";
   let diagnostics = check(source);
@@ -112,8 +111,51 @@ fn refutable_for_constructor_patterns_are_rejected() {
     "fn f(o: Option<Int>) -> Int {\n  let Some(x) = o else { return 0 }\n  x\n}\n",
     "let (a, b) = (1, 'x')\nconsole.log(a, b)\n",
     "for x in [1, 2] {\n  console.log(x)\n}\n",
-    "let [x, y] = [10, 20]\nconsole.log(x, y)\n",
     "for [key, value] in [['a', 1]] {\n  console.log(key, value)\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+}
+
+#[test]
+fn plain_refutable_let_patterns_are_rejected() {
+  // Owner-approved soundness rule: a plain `let` pattern must match
+  // every value of its type — a mismatch binds `undefined`, so
+  // refutable shapes need `let … else` or `match`.
+  for source in [
+    "fn f(opt: Option<Int>) -> Int {\n  let Some(x) = opt\n  x\n}\n",
+    "fn f(res: Result<Int, String>) -> Int {\n  let Ok(v) = res\n  v\n}\n",
+    "fn f(xs: Array<Int>) -> Int {\n  let [a, b] = xs\n  a + b\n}\n",
+    "fn f(n: Number) -> Int {\n  let Int(k) = n\n  k\n}\n",
+    "fn f(u: Unknown) -> String {\n  let String(s) = u\n  s\n}\n",
+    "fn f(n: Int) -> Int {\n  let 0 = n\n  n\n}\n",
+    "struct Point { n: Number }\nfn f(p: Point) -> Int {\n  let Point { n: Int(k) } = p\n  k\n}\n",
+    "struct Point { n: Number }\nfn f(p: Point) -> Int {\n  let { n: Int(k) } = p\n  k\n}\n",
+    "struct UserId(Number)\nfn f(id: UserId) -> Int {\n  let UserId(Int(k)) = id\n  k\n}\n",
+    "fn f(xs: Array<Int>) -> Int {\n  let (a, b) = xs\n  a + b\n}\n",
+    "fn f(u: Unknown) -> Int {\n  let 0 = u\n  0\n}\n",
+    "fn f(u: Unknown) -> Int {\n  let 1..5 = u\n  0\n}\n",
+    "fn f() -> String with Js {\n  let jsVal = document.getElementById('root')\n  let String(s) = jsVal\n  s\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/refutable-parameter") && d.contains("refutable `let`")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+  // Irrefutable destructuring, `let … else`, and `match` stay legal.
+  for source in [
+    "fn f(p: { x: Int, y: Int }) -> Int {\n  let { x, y } = p\n  x + y\n}\n",
+    "fn f(t: (Int, String)) -> Int {\n  let (a, _) = t\n  a\n}\n",
+    "fn f(opt: Option<Int>) -> Int {\n  let Some(x) = opt else { return 0 }\n  x\n}\n",
+    "fn f(xs: Array<Int>) -> Int {\n  let [first, ..rest] = xs else { return 0 }\n  first + rest.length\n}\n",
+    "fn f(n: Number) -> Int {\n  match n {\n    Int(k) => k,\n    _ => 0\n  }\n}\n",
+    "fn f(n: Int) -> Int {\n  let Int(k) = n\n  k\n}\n",
+    "struct Point { n: Int }\nfn f(p: Point) -> Int {\n  let Point { n: Int(k) } = p\n  k\n}\n",
+    "struct UserId(Int)\nfn f(id: UserId) -> Int {\n  let UserId(Int(k)) = id\n  k\n}\n",
   ] {
     let diagnostics = check(source);
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
