@@ -169,12 +169,12 @@ fn an_option_pattern_fits_a_guarded_option() {
 fn a_type_test_names_a_javascript_class() {
   let arm =
     |pattern: &str| format!("fn f(u: Unknown) -> Int = match u {{ {pattern} => 1, _ => 0 }}\n");
-  rejects(&arm("Int(i)"), &["match `Number(n)`"]);
   rejects(&arm("Foo(i)"), &["`Foo` is no variant"]);
   rejects(&arm("Math(i)"), &["`Math` is no variant"]);
   for pattern in [
     "String(s)",
     "Number(n)",
+    "Int(i)",
     "Bool(b)",
     "Array(xs)",
     "Date(d)",
@@ -183,6 +183,42 @@ fn a_type_test_names_a_javascript_class() {
     accepts(&arm(pattern));
   }
   accepts(&format!("import {{ Foo }} from 'foo'\n{}", arm("Foo(x)")));
+}
+
+#[test]
+fn int_type_test_binds_int_under_number_and_unknown_subjects() {
+  // `Int(n)` binds `n: Int` (not `Number`/`Unknown`).
+  accepts(
+    "fn take(n: Int) -> Int = n\nfn f(u: Unknown) -> Int = match u { Int(n) => take(n), _ => 0 }\n",
+  );
+  rejects(
+    "fn f(u: Unknown) -> Int = match u { Int(n) => { let s: String = n\n s.length }, _ => 0 }\n",
+    &["expected String, found Int"],
+  );
+  // On a `Number` subject it is a specific test, not a cover-all arm
+  // and not an unreachable one.
+  accepts("fn f(n: Number) -> Int = match n { Int(i) => i, _ => 0 }\n");
+  accepts("fn f(n: Int) -> Int = match n { Int(i) => i }\n");
+}
+
+#[test]
+fn map_iteration_binds_key_and_value_types() {
+  // Both the tuple and the 2-element array pattern bind `K` and `V`
+  // when iterating a `Map<K, V>` (entries are `[k, v]` at runtime).
+  for pattern in ["[k, v]", "(k, v)"] {
+    let source = format!(
+      "fn f(m: Map<String, Number>) -> Number {{\n  let mut total = 0\n  for {pattern} in m {{\n    let key: String = k\n    let value: Number = v\n    total = total + value\n    console.log(key)\n  }}\n  total\n}}\n"
+    );
+    accepts(&source);
+    let swapped = format!(
+      "fn f(m: Map<String, Number>) -> Int {{\n  for {pattern} in m {{\n    let key: String = v\n  }}\n  0\n}}\n"
+    );
+    rejects(&swapped, &["expected String, found Number"]);
+  }
+  // The same holds for a plain tuple/array destructuring of an entry.
+  accepts(
+    "fn f(m: Map<String, Number>) -> Number {\n  for entry in m {\n    let [k, v] = entry\n    let key: String = k\n    v\n  }\n  0\n}\n",
+  );
 }
 
 #[test]

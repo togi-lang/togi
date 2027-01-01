@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "fn side(label: String, value: Int) {\n  console.log(label)\n  value\n}\n\nconsole.log(1 + 2 * 3)\nconsole.log((1 + 2) * 3)\nconsole.log(10 % 3)\nconsole.log(10 / 4)\nconsole.log(-5 + +2)\nconsole.log(!(1 < 2))\nconsole.log(1 < 2 && 2 < 3 || false)\nconsole.log(2 >= 2)\n\nlet nan = NaN\nconsole.log(nan == nan)\nconsole.log(nan != nan)\nconsole.log(0 == -0)\n\nlet x = 1\nconsole.log(x == 1)\nconsole.log(x != 1)\n\nconsole.log(side('left', 1) == side('right', 1))\nconsole.log('a' + 'b')\n"
+description: "fn side(label: String, value: Int) {\n  console.log(label)\n  value\n}\n\nconsole.log(1 + 2 * 3)\nconsole.log((1 + 2) * 3)\nconsole.log(10 % 3)\nconsole.log(10 / 4)\nconsole.log(-5 + +2)\nconsole.log(!(1 < 2))\nconsole.log(1 < 2 && 2 < 3 || false)\nconsole.log(2 >= 2)\n\n// SameValueZero: `NaN == NaN` is true. Compared through a helper\n// so the operands are distinct locals (a literal `nan == nan` now\n// warns as the NaN-check trap it usually is).\nfn sameValue(a: Number, b: Number) -> Bool = a == b\nfn diffValue(a: Number, b: Number) -> Bool = a != b\n\nlet nan = NaN\nconsole.log(sameValue(nan, nan))\nconsole.log(diffValue(nan, nan))\nconsole.log(0 == -0)\n\nlet x = 1\nconsole.log(x == 1)\nconsole.log(x != 1)\n\nconsole.log(side('left', 1) == side('right', 1))\nconsole.log('a' + 'b')\n"
 input_file: crates/togi_codegen/tests/fixtures/run/operators.tg
 ---
 ## JavaScript
@@ -17,9 +17,15 @@ console.log(-5 + +2);
 console.log(!(1 < 2));
 console.log(1 < 2 && 2 < 3 || false);
 console.log(2 >= 2);
+function sameValue(a, b) {
+  return a === b || a !== a && b !== b;
+}
+function diffValue(a, b) {
+  return !(a === b || a !== a && b !== b);
+}
 const nan = NaN;
-console.log(nan === nan || nan !== nan && nan !== nan);
-console.log(!(nan === nan || nan !== nan && nan !== nan));
+console.log(sameValue(nan, nan));
+console.log(diffValue(nan, nan));
 console.log(0 === -0);
 const x = 1;
 console.log(x === 1);

@@ -12,9 +12,15 @@ console.log(!(1 < 2))
 console.log(1 < 2 && 2 < 3 || false)
 console.log(2 >= 2)
 
+// SameValueZero: `NaN == NaN` is true. Compared through a helper
+// so the operands are distinct locals (a literal `nan == nan` now
+// warns as the NaN-check trap it usually is).
+fn sameValue(a: Number, b: Number) -> Bool = a == b
+fn diffValue(a: Number, b: Number) -> Bool = a != b
+
 let nan = NaN
-console.log(nan == nan)
-console.log(nan != nan)
+console.log(sameValue(nan, nan))
+console.log(diffValue(nan, nan))
 console.log(0 == -0)
 
 let x = 1

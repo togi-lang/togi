@@ -136,7 +136,11 @@ impl Checker<'_> {
         | TypeData::Never
     );
     if !matches_category {
-      return if opaque_subject {
+      // `Int(n)` on a `Number` subject is a specific runtime test
+      // (some numbers are integers), not a disjoint one: it covers
+      // nothing enumerable, like a type test on an opaque subject.
+      let int_on_number = test == "Int" && matches!(subject.data(), TypeData::Number);
+      return if opaque_subject || int_on_number {
         Pat::Opaque
       } else {
         Pat::Never

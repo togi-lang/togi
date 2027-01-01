@@ -185,6 +185,33 @@ fn unreachable_arm_is_a_warning() {
 }
 
 #[test]
+fn nan_self_comparison_is_a_warning() {
+  for source in [
+    "fn f(n: Number) -> Bool = n != n\n",
+    "fn f(n: Number) -> Bool = n == n\n",
+    "fn f(n: Int) -> Bool = n != n\n",
+  ] {
+    let diagnostics = diagnostics_of(source);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), "togi/nan-self-comparison");
+    assert!(diagnostics[0].is_warning(), "{source}: {diagnostics:?}");
+    assert!(
+      diagnostics[0].message().contains("SameValueZero")
+        && diagnostics[0].message().contains("Number.isNaN(n)"),
+      "{source}: {diagnostics:?}"
+    );
+  }
+  // Distinct operands, and non-numeric self-comparisons, stay quiet.
+  for source in [
+    "fn f(n: Number, m: Number) -> Bool = n != m\n",
+    "fn f(s: String) -> Bool = s == s\n",
+    "fn f(n: Number) -> Bool = n != 0\n",
+  ] {
+    assert!(check(source).is_empty(), "{source}: {:?}", check(source));
+  }
+}
+
+#[test]
 fn shared_variant_names_resolve_by_expected_type() {
   let source = "enum Shape {\n  Circle { radius: Number },\n}\n\nenum Coin {\n  Circle { label: String },\n}\n\nfn takeShape(shape: Shape) -> Shape = shape\n\nfn takeCoin(coin: Coin) -> Coin = coin\n\nlet a = takeShape(Circle { radius: 1 })\n\nlet b = takeCoin(Circle { label: 'x' })\n";
   let diagnostics = check(source);

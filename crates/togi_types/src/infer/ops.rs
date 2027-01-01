@@ -3,6 +3,7 @@ use super::{
   BuiltinBound,
   Checker,
   DeferredCheck,
+  Expr,
   ExprId,
   FxHashSet,
   IssueAt,
@@ -12,6 +13,11 @@ use super::{
   TypeIssue,
   UnaryOp,
 };
+
+/// The code of the `x == x` / `x != x` NaN-trap warning. Defined here
+/// rather than in `togi_db`'s code table, alongside the other
+/// type-checker-local codes.
+pub(super) const NAN_SELF_COMPARISON_CODE: &str = "togi/nan-self-comparison";
 
 impl Checker<'_> {
   pub(super) fn unary_result(&mut self, op: UnaryOp, operand: &Type, at_id: ExprId) -> Type {
@@ -59,6 +65,7 @@ impl Checker<'_> {
       },
       BinaryOp::Equal | BinaryOp::NotEqual => {
         if diagnose {
+          self.check_nan_self_comparison(op, left, right, left_id, right_id);
           self.check_equality(left, right, right_id);
         }
         Type::bool_()
@@ -90,6 +97,52 @@ impl Checker<'_> {
         diagnose,
       ),
     }
+  }
+
+  /// Warns on `x == x` / `x != x` for an `Int`/`Number` local `x`:
+  /// under `SameValueZero` `NaN == NaN` is true, so the classic
+  /// `n != n` NaN guard is silently always false. A warning, not an
+  /// error, so existing code keeps compiling.
+  pub(super) fn check_nan_self_comparison(
+    &mut self,
+    op: BinaryOp,
+    left: &Type,
+    right: &Type,
+    left_id: ExprId,
+    right_id: ExprId,
+  ) {
+    let name_of = |id: ExprId| match self.body.exprs.get(id.index()) {
+      Some(Expr::Name(name)) => Some(name.clone()),
+      Some(Expr::Path(segments)) if segments.len() == 1 => segments.first().cloned(),
+      _ => None,
+    };
+    let (Some(left_name), Some(right_name)) = (name_of(left_id), name_of(right_id)) else {
+      return;
+    };
+    if left_name != right_name {
+      return;
+    }
+    let numeric_name = |ty: &Type| match self.resolve(ty).data() {
+      TypeData::Int => Some("Int"),
+      TypeData::Number => Some("Number"),
+      _ => None,
+    };
+    let Some(ty_name) = numeric_name(left).or_else(|| numeric_name(right)) else {
+      return;
+    };
+    let (symbol, truth) = match op {
+      BinaryOp::Equal => ("==", "always true"),
+      _ => ("!=", "always false"),
+    };
+    self.issues.push(TypeIssue::warning(
+      NAN_SELF_COMPARISON_CODE,
+      format!(
+        "`{left_name} {symbol} {left_name}` on {ty_name} is {truth}: togi `==` uses \
+         SameValueZero (`NaN == NaN` is true), so it can never detect NaN; \
+         use `Number.isNaN({left_name})` to test for NaN"
+      ),
+      IssueAt::Expr(right_id),
+    ));
   }
 
   /// ADR-0025: `==` needs two operands of the same type (modulo the

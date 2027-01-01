@@ -171,6 +171,21 @@ impl<'a> Emitter<'a> {
     match type_name {
       "String" => self.typeof_is(span, subject(), "string"),
       "Number" => self.typeof_is(span, subject(), "number"),
+      // `Int(n)`: a safe integer at runtime (matching `Int::from`:
+      // `Number.isSafeInteger` rejects non-numbers, `1.5`, `NaN`,
+      // `Infinity`, and integers outside ±(2^53 - 1)).
+      "Int" => Expression::new_call_expression(
+        span,
+        self.member_expr(span, self.ident_expr(span, "Number"), "isSafeInteger"),
+        None,
+        {
+          let mut arguments = ArenaVec::new_in(&self.builder);
+          arguments.push(Argument::from(subject()));
+          arguments
+        },
+        false,
+        &self.builder,
+      ),
       "Bool" | "Boolean" => self.typeof_is(span, subject(), "boolean"),
       "BigInt" => self.typeof_is(span, subject(), "bigint"),
       "Symbol" => self.typeof_is(span, subject(), "symbol"),

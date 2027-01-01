@@ -31,7 +31,7 @@ use super::{
 /// JavaScript classes a type-test pattern may name beside the global
 /// classes that are also togi types.
 const TYPE_TEST_BUILTINS: &[&str] = &[
-  "Array", "BigInt", "Bool", "Function", "Map", "Number", "Promise", "Set", "String",
+  "Array", "BigInt", "Bool", "Function", "Int", "Map", "Number", "Promise", "Set", "String",
 ];
 
 impl Checker<'_> {
@@ -297,14 +297,9 @@ impl Checker<'_> {
     if self.is_type_test_name(name) {
       return;
     }
-    let message = if name == "Int" {
-      "`Int` has no runtime type test; match `Number(n)` and convert it with `Int::from(n)`"
-        .to_owned()
-    } else {
-      format!(
-        "`{name}` is no variant, struct or type test in scope; a type test is `String(…)`, `Number(…)`, `Bool(…)`, `Array(…)` or a JavaScript class"
-      )
-    };
+    let message = format!(
+      "`{name}` is no variant, struct or type test in scope; a type test is `String(…)`, `Number(…)`, `Int(…)`, `Bool(…)`, `Array(…)` or a JavaScript class"
+    );
     self.issues.push(TypeIssue::new(
       UNRESOLVED_NAME_CODE,
       message,
