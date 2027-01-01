@@ -17,8 +17,7 @@ console.log(first(42));
 console.log(first(undefined));
 console.log(JSON.stringify([1, 2]));
 let _t0;
-const _t1 = undefined;
-_t0 = _t1 == null;
+_t0 = true;
 console.log(_t0);
 console.log(JSON.stringify({
   ok: true,
@@ -46,10 +45,10 @@ console.log(describe({
   error: 'no'
 }));
 function label(opt) {
-  const _t2 = opt;
-  const _t3 = typeof _t2 === 'symbol' && Symbol.keyFor(_t2) !== undefined && Symbol.keyFor(_t2).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t2).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t2).slice(10), 10) - 1)) : _t2;
-  if (_t2 !== undefined && _t3 != null) {
-    const text = _t3.text;
+  const _t1 = opt;
+  const _t2 = typeof _t1 === 'symbol' && Symbol.keyFor(_t1) !== undefined && Symbol.keyFor(_t1).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t1).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t1).slice(10), 10) - 1)) : _t1;
+  if (_t1 !== undefined && _t2 != null) {
+    const text = _t2.text;
     return text;
   } else {
     return 'none';
@@ -72,13 +71,13 @@ console.log(heading(undefined));
 function drain(stack) {
   let items = stack.slice();
   let count = 0;
-  let _t4;
+  let _t3;
   for (;;) {
-    _t4 = items.pop();
-    if (!(_t4 !== undefined)) {
+    _t3 = items.pop();
+    if (!(_t3 !== undefined)) {
       break;
     }
-    const top = _t4;
+    const top = _t3;
     console.log(top);
     count = count + 1;
   }

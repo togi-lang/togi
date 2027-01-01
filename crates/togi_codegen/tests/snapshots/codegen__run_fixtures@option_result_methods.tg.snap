@@ -17,161 +17,110 @@ _t2 = _t3 == null ? 9 : _t3;
 console.log(_t2);
 let _t4;
 const _t5 = someOpt;
-if (_t5 == null) {
-  _t4 = 99;
-} else {
-  _t4 = _t5;
-}
+_t4 = _t5 == null ? 99 : _t5;
 console.log(_t4);
 let _t6;
 const _t7 = noneOpt;
-if (_t7 == null) {
-  _t6 = 99;
-} else {
-  _t6 = _t7;
-}
+_t6 = _t7 == null ? 99 : _t7;
 console.log(_t6);
 let _t8;
-let _t10;
-const _t11 = someOpt;
-if (_t11 == null) {
-  _t10 = undefined;
-} else {
-  _t10 = _t11 + 1;
-}
-const _t9 = _t10;
+let _t9;
+const _t10 = someOpt;
+_t9 = _t10 == null ? undefined : _t10 + 1;
 _t8 = _t9 == null ? 0 : _t9;
 console.log(_t8);
+let _t11;
 let _t12;
+const _t13 = noneOpt;
+_t12 = _t13 == null ? undefined : _t13 + 1;
+_t11 = _t12 == null ? 0 : _t12;
+console.log(_t11);
 let _t14;
-const _t15 = noneOpt;
-if (_t15 == null) {
-  _t14 = undefined;
-} else {
-  _t14 = _t15 + 1;
-}
-const _t13 = _t14;
-_t12 = _t13 == null ? 0 : _t13;
-console.log(_t12);
-let _t16;
+let _t15;
+const _t16 = someOpt;
+_t15 = _t16 == null ? undefined : _t16 * 2;
+_t14 = _t15 == null ? 0 : _t15;
+console.log(_t14);
+let _t17;
 let _t18;
 const _t19 = someOpt;
-if (_t19 == null) {
-  _t18 = undefined;
-} else {
-  _t18 = _t19 * 2;
-}
-const _t17 = _t18;
-_t16 = _t17 == null ? 0 : _t17;
-console.log(_t16);
+_t18 = _t19 == null ? undefined : undefined;
+_t17 = _t18 == null ? 5 : _t18;
+console.log(_t17);
 let _t20;
-let _t22;
-const _t23 = someOpt;
-if (_t23 == null) {
-  _t22 = undefined;
-} else {
-  _t22 = undefined;
-}
-const _t21 = _t22;
-_t20 = _t21 == null ? 5 : _t21;
+let _t21;
+const _t22 = noneOpt;
+_t21 = _t22 == null ? undefined : _t22;
+_t20 = _t21 == null ? 6 : _t21;
 console.log(_t20);
+let _t23;
 let _t24;
+const _t25 = noneOpt;
+_t24 = _t25 == null ? 3 : _t25;
+_t23 = _t24 == null ? 0 : _t24;
+console.log(_t23);
 let _t26;
-const _t27 = noneOpt;
-if (_t27 == null) {
-  _t26 = undefined;
+let _t27;
+const _t28 = someOpt;
+_t27 = _t28 == null ? 3 : _t28;
+_t26 = _t27 == null ? 0 : _t27;
+console.log(_t26);
+let _t29;
+const _t30 = someOpt;
+_t29 = _t30 != null;
+let _t31;
+const _t32 = noneOpt;
+_t31 = _t32 != null;
+let _t33;
+const _t34 = someOpt;
+_t33 = _t34 == null;
+let _t35;
+const _t36 = noneOpt;
+_t35 = _t36 == null;
+console.log(_t29, _t31, _t33, _t35);
+let _t37;
+const _t38 = someOpt;
+const _t39 = 'need some';
+if (_t38 == null) {
+  throw new Error(_t39);
 } else {
-  _t26 = _t27;
+  _t37 = _t38;
 }
-const _t25 = _t26;
-_t24 = _t25 == null ? 6 : _t25;
-console.log(_t24);
-let _t28;
-let _t30;
-const _t31 = noneOpt;
-if (_t31 == null) {
-  _t30 = 3;
-} else {
-  _t30 = _t31;
-}
-const _t29 = _t30;
-_t28 = _t29 == null ? 0 : _t29;
-console.log(_t28);
-let _t32;
-let _t34;
-const _t35 = someOpt;
-if (_t35 == null) {
-  _t34 = 3;
-} else {
-  _t34 = _t35;
-}
-const _t33 = _t34;
-_t32 = _t33 == null ? 0 : _t33;
-console.log(_t32);
-let _t36;
-const _t37 = someOpt;
-_t36 = _t37 != null;
-let _t38;
-const _t39 = noneOpt;
-_t38 = _t39 != null;
+console.log(_t37);
 let _t40;
 const _t41 = someOpt;
-_t40 = _t41 == null;
-let _t42;
-const _t43 = noneOpt;
-_t42 = _t43 == null;
-console.log(_t36, _t38, _t40, _t42);
-let _t44;
-const _t45 = someOpt;
-const _t46 = 'need some';
-if (_t45 == null) {
-  throw new Error(_t46);
-} else {
-  _t44 = _t45;
-}
-console.log(_t44);
-let _t47;
-const _t48 = someOpt;
-if (_t48 == null) {
+if (_t41 == null) {
   throw new Error('called `Option::unwrap()` on a `None` value');
 } else {
-  _t47 = _t48;
+  _t40 = _t41;
 }
-console.log(_t47);
-let _t49;
-const _t50 = someOpt;
-const _t51 = 'bad';
-if (_t50 == null) {
-  _t49 = {
-    ok: false,
-    error: _t51
-  };
-} else {
-  _t49 = {
-    ok: true,
-    value: _t50
-  };
-}
-console.log(JSON.stringify(_t49));
-let _t52;
-const _t53 = noneOpt;
-const _t54 = 'bad';
-if (_t53 == null) {
-  _t52 = {
-    ok: false,
-    error: _t54
-  };
-} else {
-  _t52 = {
-    ok: true,
-    value: _t53
-  };
-}
-console.log(JSON.stringify(_t52));
-let _t55;
-const _t56 = [1, 2].find((x) => x > 1);
-_t55 = _t56 == null ? 0 : _t56;
-console.log(_t55);
+console.log(_t40);
+let _t42;
+const _t43 = someOpt;
+const _t44 = 'bad';
+_t42 = _t43 == null ? {
+  ok: false,
+  error: _t44
+} : {
+  ok: true,
+  value: _t43
+};
+console.log(JSON.stringify(_t42));
+let _t45;
+const _t46 = noneOpt;
+const _t47 = 'bad';
+_t45 = _t46 == null ? {
+  ok: false,
+  error: _t47
+} : {
+  ok: true,
+  value: _t46
+};
+console.log(JSON.stringify(_t45));
+let _t48;
+const _t49 = [1, 2].find((x) => x > 1);
+_t48 = _t49 == null ? 0 : _t49;
+console.log(_t48);
 const okVal = {
   ok: true,
   value: 4
@@ -180,329 +129,302 @@ const errVal = {
   ok: false,
   error: 'nope'
 };
-let _t57;
-const _t58 = okVal;
-_t57 = _t58.ok === true;
-let _t59;
-const _t60 = errVal;
-_t59 = _t60.ok === true;
-let _t61;
-const _t62 = okVal;
-_t61 = _t62.ok === false;
-let _t63;
-const _t64 = errVal;
-_t63 = _t64.ok === false;
-console.log(_t57, _t59, _t61, _t63);
-let _t65;
-const _t66 = okVal;
-_t65 = _t66.ok === true ? _t66.value : 0;
-console.log(_t65);
-let _t67;
-const _t68 = errVal;
-_t67 = _t68.ok === true ? _t68.value : 9;
-console.log(_t67);
-let _t69;
-const _t70 = okVal;
-if (_t70.ok === true) {
-  _t69 = _t70.value;
+let _t50;
+const _t51 = okVal;
+_t50 = _t51.ok === true;
+let _t52;
+const _t53 = errVal;
+_t52 = _t53.ok === true;
+let _t54;
+const _t55 = okVal;
+_t54 = _t55.ok === false;
+let _t56;
+const _t57 = errVal;
+_t56 = _t57.ok === false;
+console.log(_t50, _t52, _t54, _t56);
+let _t58;
+const _t59 = okVal;
+_t58 = _t59.ok === true ? _t59.value : 0;
+console.log(_t58);
+let _t60;
+const _t61 = errVal;
+_t60 = _t61.ok === true ? _t61.value : 9;
+console.log(_t60);
+let _t62;
+const _t63 = okVal;
+if (_t63.ok === true) {
+  _t62 = _t63.value;
 } else {
-  const _t71 = _t70.error;
-  _t69 = _t71.length;
+  const _t64 = _t63.error;
+  _t62 = _t64.length;
 }
-console.log(_t69);
+console.log(_t62);
+let _t65;
+const _t66 = errVal;
+if (_t66.ok === true) {
+  _t65 = _t66.value;
+} else {
+  const _t67 = _t66.error;
+  _t65 = _t67.length;
+}
+console.log(_t65);
+let _t68;
+const _t69 = okVal;
+if (_t69.ok === true) {
+  const _t70 = _t69.value;
+  _t68 = {
+    ok: true,
+    value: _t70 + 1
+  };
+} else {
+  _t68 = _t69;
+}
+console.log(JSON.stringify(_t68));
 let _t72;
 const _t73 = errVal;
 if (_t73.ok === true) {
-  _t72 = _t73.value;
-} else {
-  const _t74 = _t73.error;
-  _t72 = _t74.length;
-}
-console.log(_t72);
-let _t75;
-const _t76 = okVal;
-if (_t76.ok === true) {
-  const _t77 = _t76.value;
-  let _t78;
-  _t78 = _t77 + 1;
-  _t75 = {
+  const _t74 = _t73.value;
+  _t72 = {
     ok: true,
-    value: _t78
+    value: _t74 + 1
   };
 } else {
-  _t75 = _t76;
+  _t72 = _t73;
 }
-console.log(JSON.stringify(_t75));
-let _t79;
-const _t80 = errVal;
-if (_t80.ok === true) {
-  const _t81 = _t80.value;
-  let _t82;
-  _t82 = _t81 + 1;
-  _t79 = {
-    ok: true,
-    value: _t82
-  };
+console.log(JSON.stringify(_t72));
+let _t76;
+const _t77 = okVal;
+if (_t77.ok === true) {
+  _t76 = _t77;
 } else {
-  _t79 = _t80;
-}
-console.log(JSON.stringify(_t79));
-let _t83;
-const _t84 = okVal;
-if (_t84.ok === true) {
-  _t83 = _t84;
-} else {
-  const _t85 = _t84.error;
-  let _t86;
-  _t86 = `${_t85}!`;
-  _t83 = {
+  const _t78 = _t77.error;
+  _t76 = {
     ok: false,
-    error: _t86
+    error: `${_t78}!`
   };
 }
-console.log(JSON.stringify(_t83));
+console.log(JSON.stringify(_t76));
+let _t80;
+const _t81 = errVal;
+if (_t81.ok === true) {
+  _t80 = _t81;
+} else {
+  const _t82 = _t81.error;
+  _t80 = {
+    ok: false,
+    error: `${_t82}!`
+  };
+}
+console.log(JSON.stringify(_t80));
+let _t84;
+const _t85 = okVal;
+if (_t85.ok === true) {
+  const _t86 = _t85.value;
+  _t84 = {
+    ok: true,
+    value: _t86 + 1
+  };
+} else {
+  _t84 = _t85;
+}
+console.log(JSON.stringify(_t84));
 let _t87;
-const _t88 = errVal;
+const _t88 = okVal;
 if (_t88.ok === true) {
-  _t87 = _t88;
-} else {
-  const _t89 = _t88.error;
-  let _t90;
-  _t90 = `${_t89}!`;
+  const _t89 = _t88.value;
   _t87 = {
-    ok: false,
-    error: _t90
-  };
-}
-console.log(JSON.stringify(_t87));
-let _t91;
-const _t92 = okVal;
-if (_t92.ok === true) {
-  const _t93 = _t92.value;
-  _t91 = {
-    ok: true,
-    value: _t93 + 1
-  };
-} else {
-  _t91 = _t92;
-}
-console.log(JSON.stringify(_t91));
-let _t94;
-const _t95 = okVal;
-if (_t95.ok === true) {
-  const _t96 = _t95.value;
-  _t94 = {
     ok: false,
     error: 'later'
   };
 } else {
-  _t94 = _t95;
+  _t87 = _t88;
 }
-console.log(JSON.stringify(_t94));
-let _t97;
-const _t98 = errVal;
-if (_t98.ok === true) {
-  const _t99 = _t98.value;
-  _t97 = {
+console.log(JSON.stringify(_t87));
+let _t90;
+const _t91 = errVal;
+if (_t91.ok === true) {
+  const _t92 = _t91.value;
+  _t90 = {
     ok: true,
-    value: _t99 + 1
+    value: _t92 + 1
   };
 } else {
-  _t97 = _t98;
+  _t90 = _t91;
 }
-console.log(JSON.stringify(_t97));
-let _t100;
-const _t101 = errVal;
-if (_t101.ok === true) {
-  _t100 = _t101;
+console.log(JSON.stringify(_t90));
+let _t93;
+const _t94 = errVal;
+if (_t94.ok === true) {
+  _t93 = _t94;
 } else {
-  const _t102 = _t101.error;
-  _t100 = {
+  const _t95 = _t94.error;
+  _t93 = {
     ok: true,
-    value: _t102.length
+    value: _t95.length
   };
 }
-console.log(JSON.stringify(_t100));
-let _t103;
-const _t104 = okVal;
-if (_t104.ok === true) {
-  _t103 = _t104;
+console.log(JSON.stringify(_t93));
+let _t96;
+const _t97 = okVal;
+if (_t97.ok === true) {
+  _t96 = _t97;
 } else {
-  const _t105 = _t104.error;
-  _t103 = {
+  const _t98 = _t97.error;
+  _t96 = {
     ok: true,
     value: 0
   };
 }
+console.log(JSON.stringify(_t96));
+let _t99;
+const _t100 = okVal;
+_t99 = _t100.ok === true ? _t100.value : undefined;
+console.log(JSON.stringify(_t99));
+let _t101;
+const _t102 = errVal;
+_t101 = _t102.ok === true ? _t102.value : undefined;
+console.log(_t101);
+let _t103;
+const _t104 = errVal;
+_t103 = _t104.ok === false ? _t104.error : undefined;
 console.log(JSON.stringify(_t103));
-let _t106;
-const _t107 = okVal;
-if (_t107.ok === true) {
-  _t106 = _t107.value;
+let _t105;
+const _t106 = okVal;
+_t105 = _t106.ok === false ? _t106.error : undefined;
+console.log(_t105);
+let _t107;
+const _t108 = okVal;
+const _t109 = 'need ok';
+if (_t108.ok === true) {
+  _t107 = _t108.value;
 } else {
-  _t106 = undefined;
+  throw new Error(_t109);
 }
-console.log(JSON.stringify(_t106));
-let _t108;
-const _t109 = errVal;
-if (_t109.ok === true) {
-  _t108 = _t109.value;
-} else {
-  _t108 = undefined;
-}
-console.log(_t108);
+console.log(_t107);
 let _t110;
-const _t111 = errVal;
-if (_t111.ok === false) {
-  _t110 = _t111.error;
-} else {
-  _t110 = undefined;
-}
-console.log(JSON.stringify(_t110));
-let _t112;
-const _t113 = okVal;
-if (_t113.ok === false) {
-  _t112 = _t113.error;
-} else {
-  _t112 = undefined;
-}
-console.log(_t112);
-let _t114;
-const _t115 = okVal;
-const _t116 = 'need ok';
-if (_t115.ok === true) {
-  _t114 = _t115.value;
-} else {
-  throw new Error(_t116);
-}
-console.log(_t114);
-let _t117;
-const _t118 = okVal;
-if (_t118.ok === true) {
-  _t117 = _t118.value;
+const _t111 = okVal;
+if (_t111.ok === true) {
+  _t110 = _t111.value;
 } else {
   throw new Error('called `Result::unwrap()` on an `Err` value');
 }
-console.log(_t117);
+console.log(_t110);
 function boomOpt(opt) {
-  let _t119;
-  const _t120 = opt;
-  if (_t120 == null) {
+  let _t112;
+  if (opt == null) {
     throw new Error('called `Option::unwrap()` on a `None` value');
   } else {
-    _t119 = _t120;
+    _t112 = opt;
   }
-  return _t119;
+  return _t112;
 }
-let _t121;
+let _t113;
 try {
-  _t121 = {
+  _t113 = {
     ok: true,
     value: boomOpt(undefined)
   };
-} catch (_t122) {
-  _t121 = {
+} catch (_t114) {
+  _t113 = {
     ok: false,
-    error: _t122
+    error: _t114
   };
 }
-const caughtOpt = _t121;
+const caughtOpt = _t113;
 console.log(caughtOpt.ok);
 console.log(caughtOpt.error.message);
 function needOpt(opt) {
-  let _t123;
-  const _t124 = opt;
-  const _t125 = 'need a value';
-  if (_t124 == null) {
-    throw new Error(_t125);
+  let _t115;
+  const _t116 = 'need a value';
+  if (opt == null) {
+    throw new Error(_t116);
   } else {
-    _t123 = _t124;
+    _t115 = opt;
   }
-  return _t123;
+  return _t115;
 }
-let _t126;
+let _t117;
 try {
-  _t126 = {
+  _t117 = {
     ok: true,
     value: needOpt(undefined)
   };
-} catch (_t127) {
-  _t126 = {
+} catch (_t118) {
+  _t117 = {
     ok: false,
-    error: _t127
+    error: _t118
   };
 }
-const caughtExpect = _t126;
+const caughtExpect = _t117;
 console.log(caughtExpect.ok);
 console.log(caughtExpect.error.message);
 function boomRes(result) {
-  let _t128;
-  const _t129 = result;
-  if (_t129.ok === true) {
-    _t128 = _t129.value;
+  let _t119;
+  if (result.ok === true) {
+    _t119 = result.value;
   } else {
     throw new Error('called `Result::unwrap()` on an `Err` value');
   }
-  return _t128;
+  return _t119;
 }
-let _t130;
+let _t120;
 try {
-  _t130 = {
+  _t120 = {
     ok: true,
     value: boomRes({
       ok: false,
       error: 'bad'
     })
   };
-} catch (_t131) {
-  _t130 = {
+} catch (_t121) {
+  _t120 = {
     ok: false,
-    error: _t131
+    error: _t121
   };
 }
-const caughtRes = _t130;
+const caughtRes = _t120;
 console.log(caughtRes.ok);
 console.log(caughtRes.error.message);
-let _t132;
-const _t133 = someOpt;
-if (_t133 == null) {
+let _t122;
+const _t123 = someOpt;
+if (_t123 == null) {
   throw new Error('called `Option::unwrap()` on a `None` value');
 } else {
-  _t132 = _t133;
+  _t122 = _t123;
 }
-let _t134;
-let _t135;
-const _t136 = someOpt;
-_t135 = _t136 != null;
-if (_t135) {
-  const _t137 = someOpt;
-  if (_t137 == null) {
-    _t134 = undefined;
+let _t124;
+let _t125;
+const _t126 = someOpt;
+_t125 = _t126 != null;
+if (_t125) {
+  const _t127 = someOpt;
+  if (_t127 == null) {
+    _t124 = undefined;
   } else {
-    const _t138 = typeof _t137 === 'symbol' && Symbol.keyFor(_t137) !== undefined && Symbol.keyFor(_t137).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t137).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t137).slice(10), 10) - 1)) : _t137;
-    _t134 = _t138 + 10;
+    const _t128 = typeof _t127 === 'symbol' && Symbol.keyFor(_t127) !== undefined && Symbol.keyFor(_t127).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t127).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t127).slice(10), 10) - 1)) : _t127;
+    _t124 = _t128 + 10;
   }
 } else {
-  _t134 = undefined;
+  _t124 = undefined;
 }
-const picked = _t134;
-let _t139;
-const _t140 = picked;
-_t139 = _t140 == null ? 0 : _t140;
-console.log(_t139);
+const picked = _t124;
+let _t129;
+const _t130 = picked;
+_t129 = _t130 == null ? 0 : _t130;
+console.log(_t129);
 let stack = [5, 6];
-let _t141;
-const _t142 = stack.pop();
-_t141 = _t142 == null ? 0 : _t142;
-console.log(_t141);
-let _t143;
-const _t144 = stack.pop();
-_t143 = _t144 == null ? 0 : _t144;
-console.log(_t143);
-let _t145;
-const _t146 = stack.pop();
-_t145 = _t146 == null ? 9 : _t146;
-console.log(_t145);
+let _t131;
+const _t132 = stack.pop();
+_t131 = _t132 == null ? 0 : _t132;
+console.log(_t131);
+let _t133;
+const _t134 = stack.pop();
+_t133 = _t134 == null ? 0 : _t134;
+console.log(_t133);
+let _t135;
+const _t136 = stack.pop();
+_t135 = _t136 == null ? 9 : _t136;
+console.log(_t135);
 //# sourceMappingURL=option_result_methods.js.map
 
 ## Node

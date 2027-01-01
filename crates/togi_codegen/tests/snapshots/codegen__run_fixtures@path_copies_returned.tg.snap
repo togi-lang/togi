@@ -470,14 +470,10 @@ function opt() {
   let rows = fresh();
   let _t46;
   const _t47 = 1;
-  if (_t47 == null) {
-    _t46 = undefined;
-  } else {
-    _t46 = rows.map((_togi_cp) => ({
-      ..._togi_cp,
-      xs: _togi_cp.xs.slice()
-    }));
-  }
+  _t46 = _t47 == null ? undefined : rows.map((_togi_cp) => ({
+    ..._togi_cp,
+    xs: _togi_cp.xs.slice()
+  }));
   const o = _t46;
   rows[0].xs.push(9);
   if (o !== undefined) {

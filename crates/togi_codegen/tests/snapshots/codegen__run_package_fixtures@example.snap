@@ -71,14 +71,9 @@ export function summarize(tasks) {
     lines.push(describeTask(task));
   }
   let _t2;
-  let _t4;
-  const _t5 = firstMatching(tasks, (task) => !Task$isDone(task));
-  if (_t5 == null) {
-    _t4 = undefined;
-  } else {
-    _t4 = _t5.title;
-  }
-  const _t3 = _t4;
+  let _t3;
+  const _t4 = firstMatching(tasks, (task) => !Task$isDone(task));
+  _t3 = _t4 == null ? undefined : _t4.title;
   _t2 = _t3 == null ? 'nothing pending' : _t3;
   const next = _t2;
   lines.push(`next: ${next}`);
@@ -86,17 +81,15 @@ export function summarize(tasks) {
   return lines;
 }
 function firstMatching(items, keep) {
-  const _t6 = items;
-  let _t7;
-  const _t8 = keep;
-  for (let _t9 = 0; _t9 < _t6.length; _t9++) {
-    const _t10 = _t6[_t9];
-    if (_t8(_t10)) {
-      _t7 = _t10 == null ? _togi_none_1 : typeof _t10 === 'symbol' && Symbol.keyFor(_t10) !== undefined && Symbol.keyFor(_t10).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t10).slice(10), 10) + 1)) : _t10;
+  let _t5;
+  for (let _t6 = 0; _t6 < items.length; _t6++) {
+    const _t7 = items[_t6];
+    if (keep(_t7)) {
+      _t5 = _t7 == null ? _togi_none_1 : typeof _t7 === 'symbol' && Symbol.keyFor(_t7) !== undefined && Symbol.keyFor(_t7).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t7).slice(10), 10) + 1)) : _t7;
       break;
     }
   }
-  return _t7;
+  return _t5;
 }
 /* @__NO_SIDE_EFFECTS__ */
 export function describeError(error) {
@@ -160,50 +153,47 @@ function errorMessage(error) {
 }
 async function readText(path) {
   let _t2;
-  let _t4;
+  let _t3;
   try {
-    _t4 = {
+    _t3 = {
       ok: true,
       value: await readFile(path, 'utf8')
     };
-  } catch (_t5) {
-    _t4 = {
+  } catch (_t4) {
+    _t3 = {
       ok: false,
-      error: _t5
+      error: _t4
     };
   }
-  const _t3 = _t4;
   if (_t3.ok === true) {
     _t2 = _t3;
   } else {
-    const _t6 = _t3.error;
-    let _t7;
-    _t7 = {
-      type: 'ReadFailed',
-      cause: errorMessage(_t6)
-    };
+    const _t5 = _t3.error;
     _t2 = {
       ok: false,
-      error: _t7
+      error: {
+        type: 'ReadFailed',
+        cause: errorMessage(_t5)
+      }
     };
   }
   return _t2;
 }
 /* @__NO_SIDE_EFFECTS__ */
 export function parseTasks(text) {
-  let _t8;
+  let _t7;
   try {
-    _t8 = {
+    _t7 = {
       ok: true,
       value: JSON.parse(text)
     };
-  } catch (_t9) {
-    _t8 = {
+  } catch (_t8) {
+    _t7 = {
       ok: false,
-      error: _t9
+      error: _t8
     };
   }
-  const parsed = _t8;
+  const parsed = _t7;
   if (parsed.ok) {
     const rawTasks = parsed.value;
     return collectTasks(rawTasks);
@@ -224,14 +214,14 @@ function collectTasks(rawTasks) {
     let tasks = [];
     let index = 0;
     for (const raw of items) {
+      let _t9;
       let _t10;
-      let _t11;
-      _t11 = decodeTask(raw, index);
-      if (_t11.ok === false) {
-        return _t11;
+      _t10 = decodeTask(raw, index);
+      if (_t10.ok === false) {
+        return _t10;
       }
-      _t10 = _t11.value;
-      const task = _t10;
+      _t9 = _t10.value;
+      const task = _t9;
       tasks.push(task);
       index = index + 1;
     }
@@ -252,14 +242,14 @@ function decodeTask(raw, index) {
     const title = raw.title;
     const done = raw.done;
     const priority = raw.priority;
+    let _t11;
     let _t12;
-    let _t13;
-    _t13 = priorityFor(priority, index);
-    if (_t13.ok === false) {
-      return _t13;
+    _t12 = priorityFor(priority, index);
+    if (_t12.ok === false) {
+      return _t12;
     }
-    _t12 = _t13.value;
-    const priority$1 = _t12;
+    _t11 = _t12.value;
+    const priority$1 = _t11;
     return {
       ok: true,
       value: {

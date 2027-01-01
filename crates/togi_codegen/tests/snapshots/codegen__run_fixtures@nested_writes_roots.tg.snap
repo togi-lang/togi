@@ -232,20 +232,19 @@ const f = (c) => {
 show('closure', f(c0) === 2 && c0.items.length === 1);
 const opt = c0;
 let _t14;
-let _t16;
-const _t17 = opt;
-if (_t17 == null) {
-  _t16 = undefined;
+let _t15;
+const _t16 = opt;
+if (_t16 == null) {
+  _t15 = undefined;
 } else {
-  const _t18 = _t17;
-  let _t19 = _t18 != null ? {
-    ..._t18,
-    items: _t18.items.slice()
-  } : _t18;
-  _t19.items.push(1);
-  _t16 = _t19.items.length;
+  const _t17 = _t16;
+  let _t18 = _t17 != null ? {
+    ..._t17,
+    items: _t17.items.slice()
+  } : _t17;
+  _t18.items.push(1);
+  _t15 = _t18.items.length;
 }
-const _t15 = _t16;
 _t14 = _t15 == null ? 0 : _t15;
 show('optmap', _t14 === 2 && c0.items.length === 1);
 //# sourceMappingURL=nested_writes_roots.js.map

@@ -147,82 +147,69 @@ console.log(setIt.values().next().value);
 console.log(setIt.entries().next().value);
 const opts = [1, undefined];
 let _t35;
-const _t37 = opts;
-let _t38;
+const _t36 = opts;
+let _t37;
 const _t39 = ($capture) => {
-  let _t40;
-  const _t41 = $capture;
-  _t40 = _t41 == null;
-  return _t40;
+  let _t38;
+  _t38 = $capture == null;
+  return _t38;
 };
-for (let _t42 = 0; _t42 < _t37.length; _t42++) {
-  const _t43 = _t37[_t42];
-  if (_t39(_t43)) {
-    _t38 = _t43 === undefined ? _togi_none_1 : _t43;
+for (let _t40 = 0; _t40 < _t36.length; _t40++) {
+  const _t41 = _t36[_t40];
+  if (_t39(_t41)) {
+    _t37 = _t41 === undefined ? _togi_none_1 : _t41;
     break;
   }
 }
-const _t36 = _t38;
-_t35 = _t36 != null;
+_t35 = _t37 != null;
 console.log(_t35);
-let _t44;
-let _t46;
-const _t48 = opts;
-let _t49;
-const _t50 = ($capture) => {
-  let _t51;
-  const _t52 = $capture;
-  _t51 = _t52 == null;
-  return _t51;
+let _t42;
+let _t43;
+const _t44 = opts;
+let _t45;
+const _t47 = ($capture) => {
+  let _t46;
+  _t46 = $capture == null;
+  return _t46;
 };
-for (let _t53 = _t48.length - 1; _t53 >= 0; _t53--) {
-  const _t54 = _t48[_t53];
-  if (_t50(_t54)) {
-    _t49 = _t54 === undefined ? _togi_none_1 : _t54;
+for (let _t48 = _t44.length - 1; _t48 >= 0; _t48--) {
+  const _t49 = _t44[_t48];
+  if (_t47(_t49)) {
+    _t45 = _t49 === undefined ? _togi_none_1 : _t49;
     break;
   }
 }
-const _t47 = _t49;
-const _t55 = 0;
-_t46 = _t47 == null ? _t55 : _t47 === _togi_none_1 ? undefined : _t47;
-const _t45 = _t46;
-_t44 = _t45 == null;
-console.log(_t44);
-let _t56;
-let _t58;
+const _t50 = 0;
+_t43 = _t45 == null ? _t50 : _t45 === _togi_none_1 ? undefined : _t45;
+_t42 = _t43 == null;
+console.log(_t42);
+let _t51;
+let _t52;
+const _t53 = opts;
+let _t54;
+const _t56 = ($capture) => {
+  let _t55;
+  _t55 = $capture != null;
+  return _t55;
+};
+for (let _t57 = _t53.length - 1; _t57 >= 0; _t57--) {
+  const _t58 = _t53[_t57];
+  if (_t56(_t58)) {
+    _t54 = _t58 === undefined ? _togi_none_1 : _t58;
+    break;
+  }
+}
+_t52 = _t54 == null ? undefined : _t54 === _togi_none_1 ? undefined : _t54;
+_t51 = _t52 == null ? 0 : _t52;
+console.log(_t51);
+let _t59;
 const _t60 = opts;
 let _t61;
-const _t62 = ($capture) => {
-  let _t63;
-  const _t64 = $capture;
-  _t63 = _t64 != null;
-  return _t63;
-};
-for (let _t65 = _t60.length - 1; _t65 >= 0; _t65--) {
-  const _t66 = _t60[_t65];
-  if (_t62(_t66)) {
-    _t61 = _t66 === undefined ? _togi_none_1 : _t66;
-    break;
-  }
-}
-const _t59 = _t61;
-_t58 = _t59 == null ? undefined : _t59 === _togi_none_1 ? undefined : _t59;
-const _t57 = _t58;
-_t56 = _t57 == null ? 0 : _t57;
-console.log(_t56);
-let _t67;
-const _t69 = opts;
-let _t70;
-const _t71 = 1;
-const _t72 = _t71 < 0 ? _t69.length + _t71 : _t71;
-if (_t72 >= 0 && _t72 < _t69.length) {
-  _t70 = _t69[_t72] === undefined ? _togi_none_1 : _t69[_t72];
-} else {
-  _t70 = undefined;
-}
-const _t68 = _t70;
-_t67 = _t68 != null;
-console.log(_t67);
+const _t62 = 1;
+const _t63 = _t62 < 0 ? _t60.length + _t62 : _t62;
+_t61 = _t63 >= 0 && _t63 < _t60.length ? _t60[_t63] === undefined ? _togi_none_1 : _t60[_t63] : undefined;
+_t59 = _t61 != null;
+console.log(_t59);
 //# sourceMappingURL=collections_and_ranges.js.map
 
 ## Node

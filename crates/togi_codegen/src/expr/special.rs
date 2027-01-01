@@ -101,14 +101,17 @@ impl<'a> Emitter<'a> {
       },
       _ => return None,
     };
-    let recv = self.fresh_temp();
     let recv_value = self.lower_expr(body, map, object, sink);
-    sink.push(self.variable_statement(
-      span,
-      VariableDeclarationKind::Const,
-      &recv,
-      Some(recv_value),
-    ));
+    let recv = Self::reusable_subject(body, object, &recv_value).unwrap_or_else(|| {
+      let recv = self.fresh_temp();
+      sink.push(self.variable_statement(
+        span,
+        VariableDeclarationKind::Const,
+        &recv,
+        Some(recv_value),
+      ));
+      recv
+    });
     let result = self.fresh_temp();
     sink.push(self.declare_temp(span, &result));
     let assign = |emitter: &Self, value: Expression<'a>| emitter.assign_to(span, &result, value);
@@ -223,7 +226,7 @@ impl<'a> Emitter<'a> {
       },
       "find" | "findLast" => {
         let from_end = name == "findLast";
-        let func = self.arg_temp(args, 0, span, body, map, sink);
+        let func = self.arg_value_expr(args, 0, span, body, map, sink);
         let index = self.fresh_temp();
         let elem = self.fresh_temp();
         let start = if from_end {
@@ -302,7 +305,7 @@ impl<'a> Emitter<'a> {
         if cb_id.is_some_and(|cb| self.expr_needs_evidence(cb)) {
           matched_args.push(self.evidence_argument(span));
         }
-        let matched = self.call_expr(span, self.ident_expr(span, &func), matched_args);
+        let matched = self.call_expr(span, func, matched_args);
         let encoded = self.encode_some_expr(span, &payload_ty, || self.ident_expr(span, &elem));
         let mut then_sink = vec![assign(self, encoded)];
         then_sink.push(Statement::new_break_statement(span, None, &self.builder));

@@ -159,21 +159,20 @@ let table = new Map();
 table.set('present', undefined);
 table.set('value', 5);
 function lookupLabel(map, key) {
-  const _t31 = map;
-  let _t32;
-  const _t33 = key;
-  if (_t31.has(_t33)) {
-    const _t34 = _t31.get(_t33);
-    _t32 = _t34 === undefined ? _togi_none_1 : _t34;
+  let _t31;
+  const _t32 = key;
+  if (map.has(_t32)) {
+    const _t33 = map.get(_t32);
+    _t31 = _t33 === undefined ? _togi_none_1 : _t33;
   } else {
-    _t32 = undefined;
+    _t31 = undefined;
   }
-  const _t30 = _t32;
-  const _t35 = _t30 === _togi_none_1 ? undefined : _t30;
-  if (_t30 !== undefined && _t35 === undefined) {
+  const _t30 = _t31;
+  const _t34 = _t30 === _togi_none_1 ? undefined : _t30;
+  if (_t30 !== undefined && _t34 === undefined) {
     return 'present-none';
-  } else if (_t30 !== undefined && _t35 !== undefined) {
-    const value = _t35;
+  } else if (_t30 !== undefined && _t34 !== undefined) {
+    const value = _t34;
     return `present ${value}`;
   } else {
     return 'missing';
@@ -182,48 +181,45 @@ function lookupLabel(map, key) {
 console.log(lookupLabel(table, 'present'));
 console.log(lookupLabel(table, 'value'));
 console.log(lookupLabel(table, 'absent'));
-let _t36;
-const _t38 = table;
-let _t39;
-const _t40 = 'present';
-if (_t38.has(_t40)) {
-  const _t41 = _t38.get(_t40);
-  _t39 = _t41 === undefined ? _togi_none_1 : _t41;
+let _t35;
+const _t36 = table;
+let _t37;
+const _t38 = 'present';
+if (_t36.has(_t38)) {
+  const _t39 = _t36.get(_t38);
+  _t37 = _t39 === undefined ? _togi_none_1 : _t39;
 } else {
-  _t39 = undefined;
+  _t37 = undefined;
 }
-const _t37 = _t39;
-_t36 = _t37 != null;
-console.log(_t36);
+_t35 = _t37 != null;
+console.log(_t35);
+let _t40;
+const _t41 = table;
 let _t42;
-const _t44 = table;
-let _t45;
-const _t46 = 'absent';
-if (_t44.has(_t46)) {
-  const _t47 = _t44.get(_t46);
-  _t45 = _t47 === undefined ? _togi_none_1 : _t47;
+const _t43 = 'absent';
+if (_t41.has(_t43)) {
+  const _t44 = _t41.get(_t43);
+  _t42 = _t44 === undefined ? _togi_none_1 : _t44;
 } else {
-  _t45 = undefined;
+  _t42 = undefined;
 }
-const _t43 = _t45;
-_t42 = _t43 != null;
-console.log(_t42);
+_t40 = _t42 != null;
+console.log(_t40);
 function popLabel(xs) {
   let items = xs.slice();
-  const _t49 = items;
-  let _t50;
-  if (_t49.length > 0) {
-    const _t51 = _t49.pop();
-    _t50 = _t51 === undefined ? _togi_none_1 : _t51;
+  let _t46;
+  if (items.length > 0) {
+    const _t47 = items.pop();
+    _t46 = _t47 === undefined ? _togi_none_1 : _t47;
   } else {
-    _t50 = undefined;
+    _t46 = undefined;
   }
-  const _t48 = _t50;
-  const _t52 = _t48 === _togi_none_1 ? undefined : _t48;
-  if (_t48 !== undefined && _t52 === undefined) {
+  const _t45 = _t46;
+  const _t48 = _t45 === _togi_none_1 ? undefined : _t45;
+  if (_t45 !== undefined && _t48 === undefined) {
     return 'popped-none';
-  } else if (_t48 !== undefined && _t52 !== undefined) {
-    const value = _t52;
+  } else if (_t45 !== undefined && _t48 !== undefined) {
+    const value = _t48;
     return `popped ${value}`;
   } else {
     return 'empty';
@@ -233,21 +229,16 @@ console.log(popLabel([undefined]));
 console.log(popLabel([8]));
 console.log(popLabel([]));
 function atLabel(xs, index) {
-  const _t54 = xs;
-  let _t55;
-  const _t56 = index;
-  const _t57 = _t56 < 0 ? _t54.length + _t56 : _t56;
-  if (_t57 >= 0 && _t57 < _t54.length) {
-    _t55 = _t54[_t57] === undefined ? _togi_none_1 : _t54[_t57];
-  } else {
-    _t55 = undefined;
-  }
-  const _t53 = _t55;
-  const _t58 = _t53 === _togi_none_1 ? undefined : _t53;
-  if (_t53 !== undefined && _t58 === undefined) {
+  let _t50;
+  const _t51 = index;
+  const _t52 = _t51 < 0 ? xs.length + _t51 : _t51;
+  _t50 = _t52 >= 0 && _t52 < xs.length ? xs[_t52] === undefined ? _togi_none_1 : xs[_t52] : undefined;
+  const _t49 = _t50;
+  const _t53 = _t49 === _togi_none_1 ? undefined : _t49;
+  if (_t49 !== undefined && _t53 === undefined) {
     return 'at-none';
-  } else if (_t53 !== undefined && _t58 !== undefined) {
-    const value = _t58;
+  } else if (_t49 !== undefined && _t53 !== undefined) {
+    const value = _t53;
     return `at ${value}`;
   } else {
     return 'missing';
@@ -257,80 +248,70 @@ console.log(atLabel([undefined], 0));
 console.log(atLabel([4], 0));
 console.log(atLabel([], 3));
 const boxed = [undefined, 2].map((value) => value === undefined ? _togi_none_1 : value);
-let _t59;
-const _t60 = boxed[0];
-const _t61 = _t60 === _togi_none_1 ? undefined : _t60;
-if (_t60 !== undefined && _t61 === undefined) {
-  _t59 = 'boxed-none';
-} else if (_t60 !== undefined && _t61 !== undefined) {
-  const value = _t61;
-  _t59 = `boxed ${value}`;
+let _t54;
+const _t55 = boxed[0];
+const _t56 = _t55 === _togi_none_1 ? undefined : _t55;
+if (_t55 !== undefined && _t56 === undefined) {
+  _t54 = 'boxed-none';
+} else if (_t55 !== undefined && _t56 !== undefined) {
+  const value = _t56;
+  _t54 = `boxed ${value}`;
 } else {
-  _t59 = 'boxed-outer-none';
+  _t54 = 'boxed-outer-none';
 }
-console.log(_t59);
-let _t62;
-const _t63 = boxed[1];
-const _t64 = _t63 === _togi_none_1 ? undefined : _t63;
-if (_t63 !== undefined && _t64 === undefined) {
-  _t62 = 'inner-none';
-} else if (_t63 !== undefined && _t64 !== undefined) {
-  const value = _t64;
-  _t62 = `inner ${value}`;
+console.log(_t54);
+let _t57;
+const _t58 = boxed[1];
+const _t59 = _t58 === _togi_none_1 ? undefined : _t58;
+if (_t58 !== undefined && _t59 === undefined) {
+  _t57 = 'inner-none';
+} else if (_t58 !== undefined && _t59 !== undefined) {
+  const value = _t59;
+  _t57 = `inner ${value}`;
 } else {
-  _t62 = 'outer-none';
+  _t57 = 'outer-none';
 }
-console.log(_t62);
+console.log(_t57);
 const okNone = {
   ok: true,
   value: undefined
 };
+let _t60;
+let _t61;
+const _t62 = okNone;
+_t61 = _t62.ok === true ? _t62.value === undefined ? _togi_none_1 : _t62.value : undefined;
+_t60 = _t61 != null;
+console.log(_t60);
+let _t63;
 let _t65;
-let _t67;
-const _t68 = okNone;
-if (_t68.ok === true) {
-  _t67 = _t68.value === undefined ? _togi_none_1 : _t68.value;
+const _t66 = okNone;
+_t65 = _t66.ok === true ? _t66.value === undefined ? _togi_none_1 : _t66.value : undefined;
+const _t64 = _t65;
+const _t67 = _t64 === _togi_none_1 ? undefined : _t64;
+if (_t64 !== undefined && _t67 === undefined) {
+  _t63 = 'ok-none';
+} else if (_t64 !== undefined && _t67 !== undefined) {
+  _t63 = 'ok-some';
 } else {
-  _t67 = undefined;
+  _t63 = 'ok-err';
 }
-const _t66 = _t67;
-_t65 = _t66 != null;
-console.log(_t65);
-let _t69;
-let _t71;
-const _t72 = okNone;
-if (_t72.ok === true) {
-  _t71 = _t72.value === undefined ? _togi_none_1 : _t72.value;
-} else {
-  _t71 = undefined;
-}
-const _t70 = _t71;
-const _t73 = _t70 === _togi_none_1 ? undefined : _t70;
-if (_t70 !== undefined && _t73 === undefined) {
-  _t69 = 'ok-none';
-} else if (_t70 !== undefined && _t73 !== undefined) {
-  _t69 = 'ok-some';
-} else {
-  _t69 = 'ok-err';
-}
-console.log(_t69);
+console.log(_t63);
 function findLabel(xs) {
-  const _t75 = xs;
-  let _t76;
-  const _t77 = (x) => true;
-  for (let _t78 = 0; _t78 < _t75.length; _t78++) {
-    const _t79 = _t75[_t78];
-    if (_t77(_t79)) {
-      _t76 = _t79 === undefined ? _togi_none_1 : _t79;
+  let _t69;
+  const _t70 = (x) => true;
+  for (let _t71 = 0; _t71 < xs.length; _t71++) {
+    const _t72 = xs[_t71];
+    if (_t70(_t72)) {
+      _t69 = _t72 === undefined ? _togi_none_1 : _t72;
       break;
     }
   }
-  const _t74 = _t76;
-  const _t80 = _t74 === _togi_none_1 ? undefined : _t74;
-  if (_t74 !== undefined && _t80 === undefined) {
+  const _t68 = _t69;
+  const _t73 = _t68 === _togi_none_1 ? undefined : _t68;
+  if (_t68 !== undefined && _t73 === undefined) {
     return 'found-none';
-  } else if (_t74 !== undefined && _t80 !== undefined) {
-    const value = _t80;
+  } else if (_t68 !== undefined && _t73 !== undefined) {
+    const value = _t73;
     return `found ${value}`;
   } else {
     return 'not-found';

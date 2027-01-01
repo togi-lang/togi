@@ -82,9 +82,8 @@ function at() {
   const o = ((_togi_cp) => _togi_cp != null ? _togi_cp.slice() : _togi_cp)(ys.at(0));
   ys[0].push(2);
   let _t0;
-  const _t1 = o;
-  const _t2 = [];
-  _t0 = _t1 == null ? _t2 : _t1;
+  const _t1 = [];
+  _t0 = o == null ? _t1 : o;
   return _t0.length;
 }
 function some() {
@@ -94,18 +93,17 @@ function some() {
   };
   const o = ((_togi_cp) => _togi_cp != null ? _togi_cp.slice() : _togi_cp)(c.items.slice());
   c.items.push(2);
-  let _t3;
-  const _t4 = o;
-  const _t5 = [];
-  _t3 = _t4 == null ? _t5 : _t4;
-  return _t3.length;
+  let _t2;
+  const _t3 = [];
+  _t2 = o == null ? _t3 : o;
+  return _t2.length;
 }
 function ifLet() {
   let ys = [[1]];
-  const _t6 = ys.at(0);
-  if (_t6 !== undefined) {
-    const _t7 = _t6;
-    const v = _t7 != null ? _t7.slice() : _t7;
+  const _t4 = ys.at(0);
+  if (_t4 !== undefined) {
+    const _t5 = _t4;
+    const v = _t5 != null ? _t5.slice() : _t5;
     ys[0].push(2);
     return v.length;
   } else {
@@ -204,17 +202,12 @@ function setAdd() {
     items: _togi_cp.items.slice()
   }))(c[0]));
   c[0].items.push(2);
-  let _t8;
-  let _t10;
-  const _t11 = m.get('a');
-  if (_t11 == null) {
-    _t10 = undefined;
-  } else {
-    _t10 = _t11.items.length;
-  }
-  const _t9 = _t10;
-  _t8 = _t9 == null ? 0 : _t9;
-  return _t8 * 10 + row.items.length;
+  let _t6;
+  let _t7;
+  const _t8 = m.get('a');
+  _t7 = _t8 == null ? undefined : _t8.items.length;
+  _t6 = _t7 == null ? 0 : _t7;
+  return _t6 * 10 + row.items.length;
 }
 function unshifted() {
   const row = [1];
@@ -264,21 +257,21 @@ function mapped() {
   return ys[0].length;
 }
 function propagated(ys) {
-  let _t12;
-  let _t13;
-  let _t14;
-  _t14 = ys.at(0);
-  if (_t14 == null) {
+  let _t9;
+  let _t10;
+  let _t11;
+  _t11 = ys.at(0);
+  if (_t11 == null) {
     return;
   }
-  _t13 = _t14;
-  _t12 = [_t13];
+  _t10 = _t11;
+  _t9 = [_t10];
   let zs = ((_togi_cp) => {
     for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
       _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].slice();
     }
     return _togi_cp;
-  })(_t12);
+  })(_t9);
   zs[0].push(2);
   return ys[0].length;
 }
@@ -289,18 +282,18 @@ function mapVals() {
   };
   c.by.set('a', c.xs.slice());
   c.xs.push(2);
-  let _t15;
-  const _t16 = c.by.get('a');
-  const _t17 = [];
-  _t15 = _t16 == null ? _t17 : _t16;
-  return _t15.length;
+  let _t12;
+  const _t13 = c.by.get('a');
+  const _t14 = [];
+  _t12 = _t13 == null ? _t14 : _t13;
+  return _t12.length;
 }
 function destruct() {
   let ys = [[1], [2]];
-  const _t18 = ys[0];
-  const a = _t18 != null ? _t18.slice() : _t18;
-  const _t19 = ys[1];
-  const b = _t19 != null ? _t19.slice() : _t19;
+  const _t15 = ys[0];
+  const a = _t15 != null ? _t15.slice() : _t15;
+  const _t16 = ys[1];
+  const b = _t16 != null ? _t16.slice() : _t16;
   ys[0].push(3);
   return a.length;
 }
@@ -328,10 +321,10 @@ const t = [[1], 0];
 check('mutTuple', mutTuple(t), 2);
 check('mutTuple2', t[0].length, 1);
 check('mapped', mapped(), 1);
-let _t20;
-const _t21 = propagated([[1]]);
-_t20 = _t21 == null ? 0 : _t21;
-check('prop', _t20, 1);
+let _t17;
+const _t18 = propagated([[1]]);
+_t17 = _t18 == null ? 0 : _t18;
+check('prop', _t17, 1);
 check('mapVals', mapVals(), 1);
 check('destruct', destruct(), 1);
 let grid = [[1], [2]];
