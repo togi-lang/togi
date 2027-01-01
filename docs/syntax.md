@@ -76,8 +76,8 @@ does not change `empty`, and after `let before = grid[0]`, a write to
 `grid` does not change `before`. The compiler makes the copies this
 needs.
 
-Parameters, `self`, `for` variables and names in patterns cannot be
-written, like a plain `let`:
+Parameters, a plain `self`, `for` variables and names in patterns
+cannot be written, like a plain `let`:
 
 ```togi error
 struct Point { x: Int }
@@ -92,9 +92,23 @@ for r in [p] {
 ```
 
 Write `mut` before a parameter or pattern name to change it as a
-local copy; the caller's value stays the same. `self` cannot be
-declared `mut`: copy it into a `let mut` name. To change the elements
-of an array, loop over its indexes, or build a new array with `map`:
+local copy; the caller's value stays the same. A method's receiver is
+no exception: `mut self` is a mutable local copy, so writes inside
+the method never change the caller's value (see Methods). To change
+the elements of an array, loop over its indexes, or build a new array
+with `map`:
+
+```togi build
+struct Counter { n: Int }
+fn Counter::bump(mut self) -> Counter {
+  self.n += 1
+  self
+}
+let counter = Counter { n: 1 }
+let bumped = counter.bump()
+console.log(counter.n)
+console.log(bumped.n)
+```
 
 ```togi build
 struct Point { x: Int }
@@ -172,7 +186,25 @@ body (a recursive private function must write one). Closures and
 `let` bindings are inferred throughout. The unit type `()` is
 the type with one value, written `()`; a block whose last item
 is a statement returns JS `undefined` when called, which is the
-runtime form of `()`. Functions can call themselves (recursion).
+runtime form of `()`. Where a `()` value is expected — a `-> ()`
+function body, an `if` or `match` branch in `()` position, or a
+handler clause for a `()` operation — a trailing value expression of
+any type is simply discarded instead of leaking out as the result:
+`fn f() -> () { 42 }` compiles and `f()` is `undefined`. Functions
+can call themselves (recursion).
+
+```togi build
+fn discard() -> () { 42 }
+fn label2(flag: Bool, mut xs: Array<Int>) -> () {
+  if flag { xs.push(1) } else { xs.push(2) }
+}
+fn describe2(n: Int) -> () = match n {
+  1 => 'one'
+  _ => 'other'
+}
+console.log(discard())
+console.log(describe2(1))
+```
 
 A closure is an arrow function value, written as in TypeScript:
 `x => body`, `(a, b) => body`, `(x: Int) => body`, or `() => body`.
@@ -196,8 +228,9 @@ A parameter may be a pattern (see Patterns below), not only a name:
 `fn f((a, b): (Int, Int))`, `({ name }) => name`, `mut x`. The
 pattern must match every value of the parameter type — an
 irrefutable pattern — or it is `togi/refutable-parameter`: write a
-plain name and `match` inside instead. A method's `self` stays a
-plain name. A named function still needs an annotation on every
+plain name and `match` inside instead. A method's `self` is a plain
+name (optionally `mut self`, a mutable local copy — see Methods). A
+named function still needs an annotation on every
 parameter, pattern or not; a closure takes its pattern's type from
 where it is used. There are no optional parameters and no default
 parameter values today.
@@ -291,12 +324,39 @@ console.log(items.map(addTax(0.2, _.price)))
 ```
 
 Generic parameters use `<T>`: the letter `T` stands for a type that
-the caller chooses.
+the caller chooses. A parameter may carry a built-in bound, written
+`<T: Eq>`; several bounds join with `+`, as in `<T: Eq + Ord>`. The
+built-in bounds are `Eq` (admits `==`/`!=` on `T`), `Ord` (admits
+`<`, `<=`, `>` and `>=` on `T`, and comparator-free `sort`/`toSorted`
+below), `Hash` (admits `T` as a `Set`/`Map` key type) and `Inspect`
+(admits `T` in an untagged template interpolation, `` `${x}` ``). A
+call that instantiates `T` with a type that does not satisfy a bound
+is `togi/unsatisfied-bound`; a bound name that is not one of the
+four is `togi/unknown-bound`. Bounds also work on the parameters of
+a generic `struct`/`enum` and of a method.
 
 ```togi build
-fn first<T>(pair: Array<T>) -> T = pair[0]
-console.log(first([1, 2]))
+#[derive(Eq, Ord)]
+struct Point { x: Int, y: Int }
+fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)
+fn larger<T: Ord>(a: T, b: T) -> T = if a > b { a } else { b }
+fn show<T: Inspect>(x: T) -> String = `value=${x}`
+fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)
+console.log(contains([Point { x: 1, y: 2 }], Point { x: 1, y: 2 }))
+console.log(larger(3, 9))
+console.log(show(42))
+console.log(uniq([1, 1, 2]).size)
+console.log(Point::cmp(Point { x: 1, y: 2 }, Point { x: 1, y: 3 }))
 ```
+
+`#[derive(Ord)]` on a `struct` or `enum` orders its values field by
+field (for an `enum`, by variant in declaration order, then by
+fields), synthesizes `Type::cmp(a, b)`, and makes the type satisfy
+`Ord`, so `<` and friends and comparator-free sorting work on it
+directly. Without a derive or a bound, ordering a struct is a type
+error, and `==` on one needs `#[derive(Eq)]` as before. Sorting
+needs no `Ord` when a comparator is given: `xs.sort((a, b) => a.x -
+b.x)` never asks for the bound.
 
 `return expr` leaves the function early with a value. `return` with
 no value leaves with `()`.
@@ -421,8 +481,26 @@ For an untagged template, an interpolation is formatted like
 JavaScript's template literals, except values of a non-scalar type
 go through their `Inspect` evidence instead of printing
 `[object Object]`; interpolating a type without `Inspect` is an
-error. A tagged template imposes no such bound: values pass to the
-tag as they are.
+error (`togi/unsatisfied-bound`). On a type parameter the bound is
+written on the parameter — `` `${x}` `` needs `<T: Inspect>` — and
+scalars (`Int`, `String`, …) satisfy `Inspect` without any derive. A
+tagged template imposes no such bound: values pass to the tag as
+they are.
+
+```togi build
+#[derive(Inspect)]
+struct Point { x: Int, y: String }
+fn showPoint(p: Point) -> String = `point=${p}`
+fn showValue<T: Inspect>(x: T) -> String = `value=${x}`
+console.log(showPoint(Point { x: 1, y: 'a' }))
+console.log(showValue(42))
+```
+
+```togi error
+struct Point { x: Int }
+fn showPoint(p: Point) -> String = `point=${p}`
+console.log(showPoint(Point { x: 1 }))
+```
 
 ```togi error
 let css = `.btn ${ display }`
@@ -448,9 +526,14 @@ show(10n)
 ```
 
 `==` on numbers is SameValueZero: `NaN == NaN` is true, and
-`0 == -0` is true. `NaN` is the JS value for "not a number";
-`Infinity` is the JS value for a number too large to write as a
-literal. `===` and `!==` are not togi syntax: write `==` and `!=`.
+`0 == -0` is true. Writing `x == x` or `x != x` on a `Number` or
+`Int` name is therefore a trap — the classic `n != n` NaN test is
+always false here — so the compiler warns with
+`togi/nan-self-comparison` (a warning, not an error) and points at
+`Number.isNaN(x)`, which is how the test is written. `NaN` is the JS
+value for "not a number"; `Infinity` is the JS value for a number
+too large to write as a literal. `===` and `!==` are not togi
+syntax: write `==` and `!=`.
 
 ```togi error
 console.log(1 === 1)
@@ -492,6 +575,42 @@ console.log({ user }.user.name)
 Member access uses `.` (`user.name`). Indexing uses `[ ]`
 (`scores[0]`). Types and values are in separate namespaces, so the
 type `String` and the JS global `String` never clash.
+
+Indexing an `Array<T>` (or `JsArray<T>`) with `xs[i]` is checked:
+an out-of-range index — negative, or at or past `xs.length` —
+panics (`index out of bounds`) instead of yielding `undefined`, for
+reads and writes alike. Use `xs.at(i)` when absence is expected: it
+stays `Option<T>` and never panics. The check is elided only inside
+a `for i in 0..xs.length` loop over an array the loop body does not
+write, where the index is in range by construction.
+
+```togi build
+let xs = [10, 20, 30]
+let mut total = 0
+for i in 0..xs.length {
+  total = total + xs[i]
+}
+console.log(xs[1])
+console.log(total)
+console.log(xs.at(9).unwrapOr(0))
+```
+
+Sorting an array needs no comparator when the element type
+satisfies `Ord`: `sort()` sorts in place (it is a mutating method,
+so the binding must be `mut`), `toSorted()` returns a sorted copy,
+and both order by `Ord` rather than JavaScript's default string
+conversion — `[10, 9, 1].toSorted()` is `[1, 9, 10]`, never
+`[1, 10, 9]`. An element type without `Ord` is
+`togi/unsatisfied-bound` unless a comparator is passed.
+
+```togi build
+let mut xs = [10, 9, 1]
+xs.sort()
+console.log(xs)
+console.log([10, 9, 1].toSorted())
+fn sorted<T: Ord>(items: Array<T>) -> Array<T> = items.toSorted()
+console.log(sorted(['pear', 'apple']))
+```
 
 `Map` and `Set` are the JavaScript collections, built with
 `Map::new()` and `Set::new()`. A key must have a type that
@@ -711,11 +830,14 @@ Pattern forms:
   alternative must bind the same names.
 - A range pattern: `1..3` matches 1 and 2; `3..=5` matches 3, 4,
   and 5. The endpoints are literals.
-- A type-test pattern: `String(s)`, `Number(n)`, `Bool(b)`,
-  `Array(xs)`. These test the runtime type of a value, as when
-  decoding an `Unknown` (an untrusted value whose type is not
-  known). A JavaScript class in scope works too, such as `Date(d)`
-  or an imported one; any other name is an error.
+- A type-test pattern: `String(s)`, `Number(n)`, `Int(n)`,
+  `Bool(b)`, `Array(xs)`. These test the runtime type of a value, as
+  when decoding an `Unknown` (an untrusted value whose type is not
+  known). `Int(n)` is the integer test: it matches only whole
+  numbers in the safe-integer range (`Number.isSafeInteger`
+  semantics, the same test `Int::from` makes) and binds the value
+  as an `Int`. A JavaScript class in scope works too, such as
+  `Date(d)` or an imported one; any other name is an error.
 - A numeric constant: `Number::NaN` and `Number::Infinity`. A bare
   `NaN` would bind a new name and match every value, so the
   qualified `::` form is required.
@@ -769,6 +891,16 @@ console.log(big(20))
 console.log(kindOf(NaN))
 ```
 
+```togi build
+fn classifyValue(value: Unknown) = match value {
+  Int(n) => `int ${n}`
+  _ => 'other'
+}
+console.log(classifyValue(42))
+console.log(classifyValue(1.5))
+console.log(classifyValue('42'))
+```
+
 A `match` must cover every value of its subject type: a
 non-exhaustive `match` is a compile error (`togi/non-exhaustive-match`)
 naming the missing patterns, and an arm that earlier arms already
@@ -781,14 +913,21 @@ comes from JavaScript) always needs a catch-all `_` arm. A guarded
 arm (`v if v > 0`) never counts towards covering.
 
 Patterns appear in `let`, `match`, `if let`, `while let`, `let ...
-else`, and `for`. A parameter pattern must match every value of
-its type, as must a `for` pattern with a constructor; a plain
-`let` pattern is not checked that way: when the value does not
-match, the names bind like JS destructuring from the absent value
-(for `Option`, `None` is `undefined`, so `let Some(x) = None`
-binds `x` to `undefined`). Use `let ... else` or `match` when a
-mismatch must not fall through. A `mut` name in a pattern makes
-that binding mutable: `let (mut a, b) = pair`.
+else`, and `for`. A plain `let` requires an irrefutable pattern —
+one that matches every value of the type, like a parameter
+pattern: `let Some(x) = None` is an error (`togi/refutable-
+parameter`, "refutable `let`"), because the names would otherwise
+bind from an absent value. Handle the failing case with
+`let ... else`, `if let`, or `match` instead. A `mut` name in a
+pattern makes that binding mutable: `let (mut a, b) = pair`.
+
+```togi error
+fn heading(opt: Option<String>) -> String {
+  let Some(text) = opt
+  text
+}
+console.log(heading(None))
+```
 
 ## Loops and ranges
 
@@ -832,6 +971,25 @@ while n < 2 {
 }
 console.log(total)
 console.log(n)
+```
+
+Iterating a typed `Map<K, V>` binds each entry as a `(K, V)` pair,
+typed — never `Unknown` — whether the entry is written as an array
+pattern or a tuple pattern:
+
+```togi build
+let mut counts: Map<String, Int> = Map::new()
+counts.set('ada', 3)
+counts.set('ben', 4)
+let mut total = 0
+for [name, count] in counts {
+  console.log(name)
+  total = total + count
+}
+for (name, count) in counts {
+  console.log(count)
+}
+console.log(total)
 ```
 
 ## Newlines and continuation
@@ -1109,8 +1267,12 @@ There is no `impl` block and no `class`. The rules:
   an error (`togi/invalid-method-receiver`) pointing at the receiver.
 - `self` is the first parameter and may be written without an
   annotation (its type is the receiver type) or with one, as in
-  `fn Point::lengthSq(self: Point)`. An associated function has no
-  `self` parameter and is called qualified: `Point::origin()`.
+  `fn Point::lengthSq(self: Point)`. It may also be written
+  `mut self` (with or without the annotation): the method then
+  writes a local copy of the receiver, and the caller's value is
+  unchanged (ADR-0006), as in `fn Type::moved(mut self) -> Type`.
+  An associated function has no `self` parameter and is called
+  qualified: `Point::origin()`.
 - A dot call on a struct or enum value resolves to the method by
   the receiver's nominal type: `shape.area()`. The qualified form
   passes the receiver explicitly: `Shape::area(shape)`. A dot call
@@ -1276,8 +1438,14 @@ compile errors (ADR-0003). The rules in short:
   and an index or range bound must be `Int`
   (`togi/int-expected`). `==` needs both sides to have the same
   type (ADR-0025), and a `struct` or `enum` in it, also inside a
-  container, needs `#[derive(Eq)]`. `<`, `<=`, `>` and `>=` compare
-  two `Number`s, two `BigInt`s or two `String`s.
+  container, needs `#[derive(Eq)]` (or an `Eq` bound on the type
+  parameter). `<`, `<=`, `>` and `>=` compare two `Number`s, two
+  `BigInt`s or two `String`s, or two values whose type satisfies
+  `Ord` — a `#[derive(Ord)]` type, or `T: Ord` on a type parameter.
+  The four built-in bounds (`Eq`, `Ord`, `Hash`, `Inspect`) are
+  checked at every call that instantiates a bounded parameter:
+  `togi/unsatisfied-bound` when the type does not satisfy one, and
+  `togi/unknown-bound` for a bound name that is none of the four.
 - `?` is typed by its operand and checked against the enclosing
   function's return type (see Postfix below).
 
@@ -1474,11 +1642,14 @@ argument uses `:`, like a record field: `reason: 'demo'`. Rust
 writes `=`; togi rejects it and suggests `:`.
 
 Three attributes build today: `#[tag('kind')]` on an enum, which
-picks the tag field name; `#[derive(Eq, Inspect, Decode, Encode)]`
-on a `struct` or `enum`, which synthesizes `Type::encode`,
-`Type::decode` and `Type::inspect` (`Type$encode` and friends in
-JavaScript, declared in the `.d.ts` for an exported type) and
-structural `==`/`!=` for `Eq`; and `#[test]` on a function, which
+picks the tag field name; `#[derive(Eq, Ord, Hash, Inspect, Decode,
+Encode)]` on a `struct` or `enum`, which synthesizes `Type::encode`,
+`Type::decode`, `Type::inspect` and (for `Ord`) `Type::cmp`
+(`Type$encode` and friends in JavaScript, declared in the `.d.ts`
+for an exported type), structural `==`/`!=` for `Eq`, ordering
+field by field (enum variants in declaration order) for `Ord`, and
+the `Inspect` form an untagged template interpolation prints; and
+`#[test]` on a function, which
 marks a test: `togi build` omits it, and `sumu test <path>` runs it
 (with the built-in `inspect(value, 'expected')` assertion). Every
 other attribute parses but does not build yet. Verification contracts are attributes too,
@@ -1697,7 +1868,10 @@ handled effects, plus the clause bodies' rows: a handler clause
 that calls `console.log` performs `Js` in the enclosing
 function. Clause bodies run with the handlers that were in scope
 at the `handle`, not the new ones, and a nested `handle` shadows
-the outer one for the effects it handles. A `ctl` operation's clause instead
+the outer one for the effects it handles. A clause for an operation
+declared `-> ()` may end in a value of any type: like a `-> ()`
+block, it discards the trailing value instead of returning it to
+the operation's caller. A `ctl` operation's clause instead
 receives a one-shot `resume`: calling `resume(value)` continues
 the handled computation with `value` as the operation's result
 and yields the `handle`'s final result, while returning without
@@ -1735,6 +1909,16 @@ fn runTransformed() -> Result<String, String> with Js = handle greet('Cy') {
 }
 
 console.log(JSON.stringify(runTransformed()))
+```
+
+```togi build
+effect Audit { fn audit(m: String) -> () }
+fn stamp(m: String) -> Int = m.length
+fn work() -> () with Audit = audit('x')
+let audited = handle work() {
+  audit(m) => { stamp(m) }
+}
+console.log(audited)
 ```
 
 In the emitted JavaScript, a function whose row contains a
@@ -2034,15 +2218,17 @@ the form (usually with a diagnostic that shows the togi form).
 
 | Construct | Today |
 |---|---|
-| Bindings (`let`, `let mut`, `_`, patterns in `let`), assignment, shadowing | Compiles |
-| Functions (`fn name = expr`, block bodies), closures, recursion, generic `<T>` parameters on functions, structs, enums, and type aliases | Compiles |
+| Bindings (`let`, `let mut`, `_`, patterns in `let` — a plain `let` requires an irrefutable pattern; a refutable one is an error, use `let ... else`/`match`), assignment, shadowing | Compiles |
+| Functions (`fn name = expr`, block bodies), closures, recursion, generic `<T>` parameters on functions, structs, enums, and type aliases; `mut self` in methods (a mutable local copy); `()`-expected block, `if`/`match` branch and handler-clause tails discard a trailing value | Compiles |
+| Built-in type parameter bounds (`<T: Eq>`, `<T: Eq + Ord>`, `Hash`, `Inspect`) on functions, methods and generic types; `#[derive(Ord)]` (`Type::cmp`, ordering comparisons); comparator-free `Array.sort()`/`toSorted()` ordered by `Ord` (`[10, 9, 1].toSorted()` is `[1, 9, 10]`); `Inspect` bound on untagged `` `${x}` `` interpolation | Compiles — an unsatisfied bound is `togi/unsatisfied-bound`, an unknown bound name `togi/unknown-bound` |
 | Strings (plain `'...'` with no interpolation, backtick templates with `${expr}`, tagged templates), escapes (`\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`, `\xNN`, `\uNNNN`, `\u{...}`) | Compiles |
-| Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN`, `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values | Compiles |
+| Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN` (SameValueZero; `x == x`/`x != x` on a number warns `togi/nan-self-comparison` — use `Number.isNaN(x)`), `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values | Compiles (one warning) |
 | Records, arrays, tuples (tuples are arrays at runtime), spread (`...`) in records, arrays, calls, and struct construction (`Point { ...p, x: 5 }`) | Compiles |
 | Braces: record after `=`; block as a body or after `=>`; `({ ... })` for a record body | Compiles |
 | `if` expressions, `if let`, `let ... else`, `while let` | Compiles |
-| `match` arms on one line (commas) or many lines, a body starting on the line after `=>`, `return`/`break`/`continue` as arm bodies; patterns: literals, bindings, punning, `field: name`, single-field positional, `..` rest, record, tuple, array with `..rest`, or-patterns, ranges `a..b` / `a..=b`, guards, type tests (`String(s)`), `Number::NaN` | Compiles |
-| Loops: `for x in xs`, `for i in 0..n`, `for i in 1..=n`, `while`, `while let`, `break`, `continue` (also as arm bodies inside a loop) | Compiles |
+| `match` arms on one line (commas) or many lines, a body starting on the line after `=>`, `return`/`break`/`continue` as arm bodies; patterns: literals, bindings, punning, `field: name`, single-field positional, `..` rest, record, tuple, array with `..rest`, or-patterns, ranges `a..b` / `a..=b`, guards, type tests (`String(s)`, `Int(n)` with `Number.isSafeInteger` semantics), `Number::NaN` | Compiles |
+| Loops: `for x in xs`, `for i in 0..n`, `for i in 1..=n`, `while`, `while let`, `break`, `continue` (also as arm bodies inside a loop); typed `Map<K, V>` iteration (`for [k, v] in map`, `for (k, v) in map` bind `(K, V)`) | Compiles |
+| Indexing `xs[i]` on `Array<T>`/`JsArray<T>` (panics out of range; the check is elided in `for i in 0..xs.length` when the array is not written in the loop), `xs.at(i)` returning `Option<T>` | Compiles |
 | Pipes (`x \|> f(a)` is `f(x, a)`; an arrow closure body extends as far as possible, pipes included), member access, indexing, calls, `new` for extern classes (`new` on a togi constructor is an error) | Compiles |
 | Pipe into `match` (`expr \|> match { ... }` passes the left value as the subject); a subjectless `match` anywhere else is an error | Compiles |
 | Composition (`f >> g` is `x => g(f(x))`, binding tighter than `\|>`; a line may start with `>>`) | Compiles |
@@ -2055,7 +2241,7 @@ the form (usually with a diagnostic that shows the togi form).
 | `.d.ts` output (TypeScript declaration files, ADR-0001) | Compiles — `togi build` writes `<stem>.d.ts` alongside each `.js` (and `.js.map`), for a single file and for a package; a failed build removes the stale `.d.ts` too. Types map as `Number`/`Int` → `number`, `Option<T>` → `T \| undefined`, `Result<T, E>` → `{ readonly ok: true; readonly value: T } \| { readonly ok: false; readonly error: E }`, a one-field `struct` → a branded type, an `enum` → a discriminated union, `Async` → `Promise<…>`, handled effects → a trailing `handlers` parameter; `Extern` becomes `unknown` (never `any`) |
 | Postfix `.try`, `.await`, and `?` inside a function; chains such as `fetch(...).await.try?` | Compiles |
 | Relative imports with `.tg` / `.tgx` / `.js` (in a package), package imports (`'react'`, `'node:fs/promises'`), namespace/default/side-effect imports, `export` declarations, `export default`, re-exports in a package | Compiles |
-| `#[tag('kind')]` on an enum; `#[derive(Eq, Inspect, Decode, Encode)]` on a `struct`/`enum` (derived `Type::encode`/`Type::decode`/`Type::inspect` emitted as `Type$encode` etc. and declared in the `.d.ts` for an exported type; `Eq` gives structural `==`/`!=`); `#[test]` on a `fn` plus the `inspect(value, expected)` built-in and the `sumu test <path>` runner (prints `ok <name>` / `FAIL <name>: <error>` and `<passed> passed, <failed> failed`, exits 1 on any failure; `togi build` omits test functions); `unsafe { ... }` and `as` inside it; `//`, `/* ... */`, `/** ... */` comments | Compiles |
+| `#[tag('kind')]` on an enum; `#[derive(Eq, Ord, Hash, Inspect, Decode, Encode)]` on a `struct`/`enum` (derived `Type::encode`/`Type::decode`/`Type::inspect`/`Type::cmp` emitted as `Type$encode` etc. and declared in the `.d.ts` for an exported type; `Eq` gives structural `==`/`!=`, `Ord` gives `Type::cmp` and ordering by fields/variant order); `#[test]` on a `fn` plus the `inspect(value, expected)` built-in and the `sumu test <path>` runner (prints `ok <name>` / `FAIL <name>: <error>` and `<passed> passed, <failed> failed`, exits 1 on any failure; `togi build` omits test functions); `unsafe { ... }` and `as` inside it; `//`, `/* ... */`, `/** ... */` comments | Compiles |
 | Methods (`fn Type::name(self)`) and associated functions (`fn Type::new(…)`) on `struct`/`enum` types, dot calls, qualified calls and method values | Compiles — a method is emitted as a module-level `Type$name` function (the methods of an exported type are exported under that name); a method must be declared in the module that declares its type, and only on a `struct`/`enum` (see Methods) |
 | Effect declarations, effect aliases, effect rows (`with Async + Log`), effect rows in function types, inference (private functions; exported functions must declare), native `Async`/`Js`, the `.await` rules, `handle` | Compiles — `fn` operations and `handle` emit by evidence passing (a trailing `$h` handlers object keyed by effect name; a closure takes it as a parameter, so the handler nearest its call wins, except a function value handed to JavaScript, which keeps the handlers in scope there); `ctl` operations compile to generators with a one-shot `resume` (a `ctl` operation used as a value still reports `togi/unsupported`) |
 | JSX in `.tgx` files (in `.tg` files it does not parse): elements, self-closing elements, fragments (`<>…</>`), attributes (string, `{expr}`, shorthand boolean, `{...spread}`), `{expr}` and text children (standard JSX whitespace collapsing), intrinsic tags (`div`) and component tags (`Badge`, `UI.Card`); `key` is passed as the third argument; components return the built-in `Jsx` type | Compiles — each element emits a standard automatic-runtime call (`_jsx` / `_jsxs` / `_Fragment` imported from `'<jsxImportSource>/jsx-runtime'` — the `compilerOptions.jsxImportSource` of the nearest `tsconfig.json`, defaulting to `react` — only the helpers used; no custom runtime), and `.d.ts` renders `Jsx` as `unknown` so declarations stay valid without React types |

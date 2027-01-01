@@ -13,6 +13,7 @@ A side-by-side reference for TypeScript developers picking up **togi** (`.tg` / 
 | Change a field, element or collection | `const c = …; c.n = 1; c.items.push(2);` | `let mut c = …` then `c.n = 1` and `c.items.push(2)` |
 | Equality | `a === b` (reference for objects/arrays) | `a == b` (SameValueZero for `Number`; structural for `Array`, `Tuple`, `Record`, `Set`, `Map`, `Option`, `Result`, `#[derive(Eq)]`) |
 | Inequality | `a !== b` | `a != b` |
+| NaN test | `Number.isNaN(x)` (or `x !== x`) | `Number.isNaN(x)` — `x != x` warns `togi/nan-self-comparison` and is always false under SameValueZero (`NaN == NaN`) |
 | Primitives | `number`, `string`, `boolean`, `bigint`, `void`, `never` | `Number`, `Int`, `String`, `Bool`, `BigInt`, `()`, `Never` |
 | Untrusted value | `unknown` (or unsafe `any`) | `Unknown` (no `any`, no `as` cast outside `unsafe`) |
 
@@ -24,6 +25,7 @@ A side-by-side reference for TypeScript developers picking up **togi** (`.tg` / 
 | --- | --- | --- |
 | String literal | `"hello"` or `'hello'` | `'hello'` (single quotes only) |
 | Interpolation | `` `hi ${name}, ${1 + 1}` `` | `'hi {name}, {1 + 1}'` (no `$`) |
+| Interpolate a generic | — | `<T: Inspect>` bound required for `` `${x}` `` in an untagged template (tagged templates pass values unchecked) |
 | Raw string | `` String.raw`\d+\s+` `` | `r'\d+\s+'` (no escapes or `{}` interpolation) |
 | Regex | `/\s+/` | `new RegExp(r'\s+')` |
 
@@ -66,6 +68,7 @@ console.log(out, score)
 > Note: exported functions returning `()` still require an explicit `-> ()` return type annotation (`togi/missing-return-type` otherwise); only private functions may omit it and have `()` inferred.
 | Pipe into match | `switch (compute(x)) { ... }` | `compute(x) \|> match { ... }` |
 | Optional / default param | `fn(a: number, b = 2)` | `fn f(a: Int, b: Option<Int>)` (pass `None`) |
+| Generic bound | `<T extends object>` | `<T: Eq>`, `<T: Eq + Ord>`, `<T: Hash>`, `<T: Inspect>` (built-in bounds; unsatisfied is `togi/unsatisfied-bound`) |
 
 ---
 
@@ -108,6 +111,8 @@ let id = UserId('u_1')                     // single-field newtype uses ()
 | Concept | TypeScript | togi |
 | --- | --- | --- |
 | Structural type alias | `type Pair = { a: number; b: string }` | `type Pair = { a: Int, b: String }` (commas) |
+| Ordering | — | `#[derive(Ord)]` gives `Type::cmp(a, b)` and `<`/`<=`/`>`/`>=` (fields in order; enum variants in declaration order) |
+| Mutable receiver copy | `this.x = 1` (mutates the object) | `fn Type::moved(mut self) -> Type` — `mut self` writes a local copy; the caller's value is unchanged |
 | Custom enum tag key | `{ kind: 'Image', ... }` | `#[tag('kind')] enum Asset { ... }` |
 | Class instantiation (JS FFI) | `new URL('https://example.com')` | `new URL('https://example.com')` (`new` is extern-only) |
 
@@ -176,6 +181,22 @@ let squares = (1..=4).map(n => n * n)                // ranges are values
 console.log(label, area, squares, firstUser())
 ```
 
+Plain `let` needs an irrefutable pattern (one matching every value): a refutable one (`let Some(x) = opt`) is an error — use `let ... else`, `if let`, or `match`. A `-> ()` body, an `if`/`match` branch in `()` position, and a handler clause for a `()` operation may end in a value of any type; it is discarded.
+
+```togi build
+let mut counts: Map<String, Int> = Map::new()
+counts.set('ada', 3)
+for [name, count] in counts { console.log(name) }   // typed (String, Int) entries
+for (name, count) in counts { console.log(count) }  // tuple pattern works too
+
+fn classify(value: Unknown) -> String = match value {
+  Int(n) => `int ${n}`,   // Number.isSafeInteger semantics
+  _ => 'other',
+}
+console.log(classify(42))
+console.log(classify(1.5))
+```
+
 ---
 
 ## 6. Collections
@@ -189,6 +210,8 @@ Native JavaScript `Array`, `Map`, `Set` — zero wrapper runtime, with structura
 | Map | `new Map<string, number>([['a', 1]])` | `Map::new()` or `new Map([['a', 1]])` |
 | Set | `new Set<number>([1, 2])` | `Set::new()` or `new Set([1, 2])` |
 | Structural equality | manual deep-equal helper | `[1, 2] == [1, 2]`, `new Set([1, 2]) == new Set([1, 2])` |
+| Checked index | `xs[i]` is `undefined` out of range | `xs[i]` panics out of range (`Array`/`JsArray`; elided in `for i in 0..xs.length` when not mutated); `xs.at(i)` stays `Option<T>` |
+| Sort by `Ord` | `xs.sort()` (string order!) | `xs.sort()` / `xs.toSorted()` with no comparator order by `Ord`: `[10, 9, 1].toSorted()` is `[1, 9, 10]` |
 
 ---
 
