@@ -6,6 +6,7 @@ use super::{
   InteractionKind,
   ModuleChecker,
   await_::{call_arg_value, name_extern_init},
+  packages::discard_unit,
 };
 
 impl ModuleChecker<'_> {
@@ -158,6 +159,12 @@ impl ModuleChecker<'_> {
         then_branch,
         else_branch,
       } => {
+        // A branch tail of a `-> ()` position is discarded (S5):
+        // its value is not checked against `void` (explicit
+        // `return`s inside the branches keep their own check via
+        // `return_position_ty`).
+        let branch_ret = discard_unit(ret.clone());
+        let branch_expected = discard_unit(expected.clone());
         // Guard-shaped `if`: one compound interaction keeps the
         // real control flow so shadow tsrs narrows inside the
         // branches (and sub-interactions are not re-emitted
@@ -170,14 +177,18 @@ impl ModuleChecker<'_> {
             condition,
             then_branch,
             else_branch,
-            ret.as_ref(),
-            expected.as_ref(),
+            branch_ret.as_ref(),
+            branch_expected.as_ref(),
           )
         };
         if let Some(inner) = compound {
           found.push(Interaction {
             ctx: index,
-            kind: InteractionKind::If { id, return_ty: ret },
+            kind: InteractionKind::If {
+              id,
+              return_ty: branch_ret,
+              in_closure: self.closure_depth > 0,
+            },
           });
           found.extend(compound_boundaries(inner));
         } else {
@@ -188,11 +199,19 @@ impl ModuleChecker<'_> {
             false,
             found,
             depth + 1,
-            ret.clone(),
-            expected.clone(),
+            branch_ret.clone(),
+            branch_expected.clone(),
           );
           if let Some(else_branch) = else_branch {
-            self.walk_expr_ret(index, else_branch, false, found, depth + 1, ret, expected);
+            self.walk_expr_ret(
+              index,
+              else_branch,
+              false,
+              found,
+              depth + 1,
+              branch_ret,
+              branch_expected,
+            );
           }
         }
       },
@@ -216,6 +235,15 @@ impl ModuleChecker<'_> {
       ),
       Expr::Closure { body, .. } => {
         self.closure_depth += 1;
+        // A closure boundary resets the return context: the body
+        // is walked with no enclosing `ret`/`expected` (arrows
+        // carry no return annotation, and an extern callback's
+        // return type is the callee's, judged by shadow tsrs in
+        // context, not by the enclosing function's `return_ty`).
+        // Explicit `return`s inside are likewise gated by
+        // `closure_depth` in `return_position_ty`. The outer
+        // `ret`/`expected` are untouched by the callee-side values
+        // here and apply again after the closure.
         // Propagate `covered`: a closure already emitted inside an
         // enclosing extern call keeps its body covered.
         self.walk_expr(index, body, covered, found, depth + 1);
@@ -367,8 +395,12 @@ impl ModuleChecker<'_> {
       }
     }
     if let Some(tail) = tail {
-      let tail_expected = expected.or_else(|| ret.clone());
-      self.walk_expr_ret(index, tail, false, found, depth, ret, tail_expected);
+      // A block tail inheriting `()` is discarded (S5), like a
+      // function tail; explicit `return` statements above keep
+      // their check via `return_position_ty`.
+      let tail_expected = discard_unit(expected.or_else(|| ret.clone()));
+      let tail_ret = discard_unit(ret);
+      self.walk_expr_ret(index, tail, false, found, depth, tail_ret, tail_expected);
     }
   }
 
@@ -387,6 +419,9 @@ impl ModuleChecker<'_> {
     expected: Option<&togi_types::Type>,
   ) {
     self.walk_expr(index, subject, false, found, depth + 1);
+    // Match arms in a `-> ()` position discard their values (S5).
+    let arm_ret = ret.and_then(|ty| discard_unit(Some(ty.clone())));
+    let arm_expected = expected.and_then(|ty| discard_unit(Some(ty.clone())));
     for arm in arms {
       if let Some(guard) = arm.guard {
         self.walk_expr(index, guard, false, found, depth + 1);
@@ -397,8 +432,8 @@ impl ModuleChecker<'_> {
         false,
         found,
         depth + 1,
-        ret.cloned(),
-        expected.cloned(),
+        arm_ret.clone(),
+        arm_expected.clone(),
       );
     }
   }
@@ -622,6 +657,14 @@ impl ModuleChecker<'_> {
     {
       return None;
     }
+    // A guard sequence ending in a discarded `()` tail (S5), or
+    // collected inside a closure (whose returns are its own, not
+    // the enclosing function's), carries no enclosing return type
+    // for its tail; explicit `return`s keep their own check (in
+    // the walk via `return_position_ty`, at emission via the
+    // interaction's `in_closure` flag).
+    let tail_ret = discard_unit(tail_ret);
+    let in_closure = self.closure_depth > 0;
     let mut inner: Vec<Interaction> = Vec::new();
     self.walk_expr_ret(
       index,
@@ -651,6 +694,7 @@ impl ModuleChecker<'_> {
         statements: rest.to_vec(),
         tail,
         return_ty: tail_ret,
+        in_closure,
       },
     }];
     found.extend(compound_boundaries(inner));

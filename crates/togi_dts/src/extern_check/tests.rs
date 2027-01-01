@@ -3859,3 +3859,89 @@ fn unannotated_extern_callback_param_with_types_keeps_contextual_typing() {
     diagnostics[0].message()
   );
 }
+
+/// A1 (friction-r7): a `-> ()` tail discards its trailing value
+/// (S5), so an extern-typed tail/branch value must not be
+/// boundary-checked against `void` — while errors *inside* the
+/// discarded expression still report.
+#[test]
+fn unit_tail_discards_extern_value() {
+  for source in [
+    // Direct tail.
+    "export fn s() -> () with Js { document.createTextNode('x') }\n",
+    // `if` branch tail.
+    "export fn s2(flag: Bool) -> () with Js { if flag { document.createTextNode('x') } }\n",
+    // Promise-valued tail.
+    "export fn s3() -> () with Js { Promise.resolve().then(() => 1) }\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "discarded `()` tail must pass: {source} got {diagnostics:?}"
+    );
+  }
+
+  // Negative control: a wrong-typed argument inside the discarded
+  // tail still reports.
+  let source = "export fn s() -> () with Js { document.createTextNode(123) }\n";
+  let diagnostics = check(source);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+  assert!(
+    diagnostics[0].message().contains("TS2345"),
+    "expected TS2345 for the bad argument, got {}",
+    diagnostics[0].message()
+  );
+
+  // Negative control: a nonexistent member in the discarded tail
+  // still reports.
+  let source = "export fn s() -> () with Js { document.nonExistent() }\n";
+  let diagnostics = check(source);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("TS2339"),
+    "expected TS2339 for the missing member, got {}",
+    diagnostics[0].message()
+  );
+}
+
+/// A2 (friction-r7): a closure's `return`s target the closure,
+/// never the enclosing function's declared return type, in both
+/// the walk and emission of compound interactions collected
+/// inside the closure.
+#[test]
+fn closure_returns_do_not_leak_enclosing_return_type() {
+  for ret in ["Int", "()"] {
+    let source = format!(
+      "export fn s() -> {ret} with Js {{\n\
+       \x20 console.log({{ port: 3001, f: req => {{\n\
+       \x20\x20 if req.url == '/a' {{ return new Response('a') }}\n\
+       \x20\x20 return new Response('b')\n\
+       \x20 }} }})\n\
+       \x20 1\n\
+       }}\n"
+    );
+    // The `-> ()` form discards the `1` tail; the surrounding host
+    // bodies are otherwise identical.
+    let diagnostics = check(&source);
+    assert!(
+      diagnostics.is_empty(),
+      "closure returns must not check against host `-> {ret}`, got {diagnostics:?}"
+    );
+  }
+
+  // Negative control: a real return mismatch in the outer
+  // function itself still reports.
+  let source = "export fn s() -> Int with Js {\n\
+                \x20 console.log({ f: req => { return new Response('b') } })\n\
+                \x20 return document.createTextNode('x')\n\
+                }\n";
+  let diagnostics = check(source);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+  assert!(
+    diagnostics[0].message().contains("TS2322"),
+    "expected TS2322 for the outer return, got {}",
+    diagnostics[0].message()
+  );
+}

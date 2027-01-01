@@ -42,6 +42,19 @@ pub(super) fn is_spellable(ty: &Type) -> bool {
   spellable_depth(ty, 0)
 }
 
+/// Whether `ty` is the unit type.
+pub(super) fn is_unit(ty: &Type) -> bool {
+  matches!(ty.data(), TypeData::Unit)
+}
+
+/// `ty` with a unit type discarded: a `-> ()` tail/branch discards
+/// its trailing value (S5), so no shadow boundary may check that
+/// value against `void`. Explicit `return <expr>` positions keep
+/// their unit type (callers there do not use this helper).
+pub(super) fn discard_unit(ty: Option<Type>) -> Option<Type> {
+  ty.filter(|ty| !is_unit(ty))
+}
+
 /// Whether a boundary against `ty` can reject anything.
 pub(super) fn is_checkable(ty: &Type) -> bool {
   !matches!(ty.data(), TypeData::Unknown | TypeData::Param { .. }) && is_spellable(ty)

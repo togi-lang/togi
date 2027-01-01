@@ -1,7 +1,13 @@
 use togi_hir::{ArrayPatternElement, Body, Expr, ExprId, Pattern, PatternId, Statement};
 use togi_types::TypeData;
 
-use super::{Interaction, InteractionKind, ModuleChecker, await_::name_extern_init};
+use super::{
+  Interaction,
+  InteractionKind,
+  ModuleChecker,
+  await_::name_extern_init,
+  packages::discard_unit,
+};
 
 impl ModuleChecker<'_> {
   pub(super) fn collect_interactions(&mut self) {
@@ -26,7 +32,11 @@ impl ModuleChecker<'_> {
         &statements[position ..],
         tail,
         0,
-        body_ret.clone(),
+        // The body tail of a `-> ()` function is discarded (S5):
+        // never boundary-check it (or a guard sequence ending in
+        // it) against `void`. Explicit `return`s below keep
+        // `body_ret`.
+        discard_unit(body_ret.clone()),
       ) {
         found.extend(interactions);
         seq_emitted = true;
@@ -102,8 +112,15 @@ impl ModuleChecker<'_> {
       }
     }
     if !seq_emitted && let Some(tail) = tail {
-      self.return_boundary(index, tail, found);
-      self.walk_expr_ret(index, tail, false, found, 0, body_ret.clone(), body_ret);
+      // A `-> ()` tail value is discarded (S5), not returned:
+      // skip its `void` boundary (the tail itself is still walked,
+      // so errors inside it still report). Explicit `return`
+      // statements above keep the full `body_ret` check.
+      let tail_ret = discard_unit(body_ret);
+      if tail_ret.is_some() {
+        self.return_boundary(index, tail, found);
+      }
+      self.walk_expr_ret(index, tail, false, found, 0, tail_ret.clone(), tail_ret);
     }
   }
 

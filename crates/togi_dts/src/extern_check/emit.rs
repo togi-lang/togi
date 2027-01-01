@@ -16,7 +16,7 @@ use super::{
   ModuleChecker,
   StaleVar,
   collect::{PathSeg, pattern_contains, pattern_origin_expr, pattern_path},
-  packages::{is_checkable, is_spellable},
+  packages::{discard_unit, is_checkable, is_spellable},
   paths::is_ident,
 };
 
@@ -173,15 +173,28 @@ fn assigned_variable(ctx: &BodyCtx, mut target: ExprId) -> Option<(ExprId, &str)
 }
 
 impl ModuleChecker<'_> {
+  /// Return type checked by explicit `return` statements in a
+  /// compound `Seq`/`If` interaction: the enclosing function's
+  /// declared return type, or `None` for compounds collected inside
+  /// a closure (whose `return`s belong to the closure, not the host).
+  fn interaction_return_ty(ctx: &BodyCtx, kind: &InteractionKind) -> Option<togi_types::Type> {
+    match kind {
+      InteractionKind::If {
+        in_closure: true, ..
+      }
+      | InteractionKind::Seq {
+        in_closure: true, ..
+      } => None,
+      _ => ctx.types.return_type.clone().filter(is_checkable),
+    }
+  }
+
   /// Emits one interaction as an async immediately-invoked block
   /// (async so `.await` translates), with spans relative to its start.
   pub(super) fn emit_interaction(&self, interaction: &Interaction, index: usize) -> Block {
     let ctx = &self.contexts[interaction.ctx];
     let mut builder = Builder {
-      // Explicit `return`s in a compound Seq/If check against the
-      // enclosing function's declared return type (only reachable
-      // through statement emission; closures clear it).
-      return_ty: ctx.types.return_type.clone().filter(is_checkable),
+      return_ty: Self::interaction_return_ty(ctx, &interaction.kind),
       ..Builder::new(self, interaction.ctx)
     };
     let ok = match &interaction.kind {
@@ -213,7 +226,7 @@ impl ModuleChecker<'_> {
         }
         ok
       },
-      InteractionKind::If { id, return_ty } => {
+      InteractionKind::If { id, return_ty, .. } => {
         let cp = builder.checkpoint();
         if builder.emit_if_statement_ret(*id, return_ty.clone().filter(is_checkable)) {
           true
@@ -228,6 +241,7 @@ impl ModuleChecker<'_> {
         statements,
         tail,
         return_ty,
+        ..
       } => {
         let cp = builder.checkpoint();
         // The braces keep the sequence's own `let`s apart from the
@@ -1220,6 +1234,10 @@ impl Builder<'_> {
   /// With the return-position type applied to branch tails (see
   /// [`InteractionKind::If`](super::InteractionKind)).
   pub(super) fn emit_if_statement_ret(&mut self, id: ExprId, ret: Option<Type>) -> bool {
+    // A `-> ()` branch tail is discarded (S5), not checked
+    // against `void`; explicit `return`s inside keep their check
+    // via `emit_return_statement`/`self.return_ty`.
+    let ret = discard_unit(ret);
     let Some(Expr::If {
       condition,
       then_branch,
@@ -1279,6 +1297,7 @@ impl Builder<'_> {
   /// `emit_branch` with the return-position type applied to the
   /// branch tail.
   pub(super) fn emit_branch_ret(&mut self, id: ExprId, ret: Option<Type>) -> bool {
+    let ret = discard_unit(ret);
     match self.ctx.body.exprs.get(id.index()).cloned() {
       Some(Expr::Block { statements, tail }) => {
         self.text.push_str("{ ");
@@ -1318,6 +1337,9 @@ impl Builder<'_> {
     tail: Option<ExprId>,
     ret: Option<Type>,
   ) -> bool {
+    // A discarded `()` block tail (S5) is emitted plainly, not
+    // through a `void` typed const.
+    let ret = discard_unit(ret);
     self.scopes.push(FxHashMap::default());
     let mut ok = true;
     for statement in statements {

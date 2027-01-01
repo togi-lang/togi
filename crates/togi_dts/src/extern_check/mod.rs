@@ -140,6 +140,11 @@ enum InteractionKind {
   If {
     id: ExprId,
     return_ty: Option<Type>,
+    /// The `if` was collected inside a closure body: its explicit
+    /// `return`s target the closure, never the enclosing function's
+    /// declared return type, so emission must not borrow the
+    /// enclosing context's return type for them.
+    in_closure: bool,
   },
   /// A statement sequence starting at an early-exit guard
   /// `if (cond) { return … }` followed by the rest of the block:
@@ -150,6 +155,8 @@ enum InteractionKind {
     statements: Vec<Statement>,
     tail: Option<ExprId>,
     return_ty: Option<Type>,
+    /// See [`Self::If`]: collected inside a closure body.
+    in_closure: bool,
   },
 }
 
