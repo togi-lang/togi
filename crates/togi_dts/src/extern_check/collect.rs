@@ -711,7 +711,8 @@ pub(super) fn pattern_contains(
 /// inside it (`[1]`, `.name`), for shadow reconstruction.
 #[derive(Clone, Debug)]
 pub(super) enum PathSeg {
-  Index(usize),
+  TupleIndex(usize),
+  ArrayIndex(usize),
   Key(String),
 }
 
@@ -735,7 +736,7 @@ pub(super) fn pattern_path(
       Some(Vec::new()),
     Pattern::Tuple(elems) => elems.iter().enumerate().find_map(|(position, elem)| {
       pattern_path(body, *elem, name, depth + 1).map(|mut path| {
-        path.insert(0, PathSeg::Index(position));
+        path.insert(0, PathSeg::TupleIndex(position));
         path
       })
     }),
@@ -745,7 +746,7 @@ pub(super) fn pattern_path(
         match elem {
           ArrayPatternElement::Pattern(elem_pattern) => {
             if let Some(mut path) = pattern_path(body, *elem_pattern, name, depth + 1) {
-              path.insert(0, PathSeg::Index(position));
+              path.insert(0, PathSeg::ArrayIndex(position));
               return Some(path);
             }
             position += 1;

@@ -88,7 +88,6 @@ impl<'a> ModuleChecker<'a> {
       suppress_brand: std::cell::Cell::new(false),
       closure_depth: 0,
       outflow_candidates: Vec::new(),
-      outflow_call_ranges: Vec::new(),
     }
   }
 

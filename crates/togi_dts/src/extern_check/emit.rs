@@ -482,7 +482,7 @@ impl Builder<'_> {
 
   /// Notes the variables assigned inside `id`, which the shadow file
   /// does not contain.
-  fn note_hidden_assignments(&mut self, id: ExprId) {
+  pub(super) fn note_hidden_assignments(&mut self, id: ExprId) {
     let hidden = self.ctx.range(id);
     for expr in &self.ctx.body.exprs {
       let Expr::Block { statements, .. } = expr else {
@@ -729,12 +729,11 @@ impl Builder<'_> {
       }
     }
     // Destructured bindings over a computed extern initializer
-    // (`let (n, setN) = useState(0)`): in the branded pass, and
-    // inside an outflow candidate call in the first pass, declare
-    // from the initializer indexed along the pattern path, so the
-    // binding keeps the type shadow inference gives it (a generic
-    // setter's parameter stems from the branded argument; a
-    // callback argument is contextually typed).
+    // (`let (n, setN) = useState(0)`): declare from the initializer
+    // indexed along the pattern path, so the binding keeps the
+    // type shadow inference gives it (a generic setter's parameter
+    // stems from the branded argument; a callback argument is
+    // contextually typed).
     if self.declare_composite(name, use_id, ty) {
       return;
     }
@@ -869,11 +868,11 @@ impl Builder<'_> {
   /// Declares a destructured binding from its computed extern
   /// initializer, indexed along its pattern path (see the call
   /// site in [`Self::declare`]). `false` leaves the placeholder.
+  /// Only unspellable/`Unknown` bindings reach the reconstruction:
+  /// a spellable togi type keeps its asserted placeholder, so the
+  /// branded pass still judges the value it vouches for.
   fn declare_composite(&mut self, name: &str, use_id: ExprId, ty: &Type) -> bool {
     if is_spellable(ty) && !matches!(ty.data(), togi_types::TypeData::Unknown) {
-      return false;
-    }
-    if !self.branded && !self.checker.in_outflow_call(self.ctx_index, use_id) {
       return false;
     }
     let Some((init_ctx, pattern, init)) = self.checker.find_binding(self.ctx_index, name, use_id)
@@ -884,20 +883,14 @@ impl Builder<'_> {
       return false;
     };
     if path.is_empty()
+      || (!self.branded && path.iter().any(|seg| matches!(seg, PathSeg::ArrayIndex(_))))
       || !self.checker.contexts[init_ctx]
         .expr_type(init)
         .is_some_and(|init_ty| init_ty.is_extern())
     {
       return false;
     }
-    let suffix: String = path
-      .iter()
-      .map(|seg| match seg {
-        PathSeg::Index(position) => format!("[{position}]"),
-        PathSeg::Key(key) if is_ident(key) => format!(".{key}"),
-        PathSeg::Key(key) => format!("[{key:?}]"),
-      })
-      .collect();
+    let suffix = render_path_suffix(&path);
     let shadow = self
       .decl_shadow
       .get(name)
@@ -1527,6 +1520,24 @@ impl Builder<'_> {
     for (name, ty) in names {
       let origin =
         init.and_then(|init| pattern_origin_expr(&self.ctx.body, pattern, init, &name, 0));
+      // A destructured binding over a computed initializer
+      // (`let (todos, setTodos) = useState(…)`): its part of the
+      // initializer, indexed along the pattern path, keeps the
+      // real TypeScript type where a placeholder would read `any`
+      // (and closure parameters over it as implicit `any`).
+      let path_suffix: Option<String> = init
+        .and_then(|init| {
+          if self.checker.extern_tainted(self.ctx_index, init) {
+            pattern_path(&self.ctx.body, pattern, &name, 0)
+          } else {
+            None
+          }
+        })
+        .filter(|path| {
+          !path.is_empty()
+            && (self.branded || !path.iter().any(|seg| matches!(seg, PathSeg::ArrayIndex(_))))
+        })
+        .map(|path| render_path_suffix(&path));
       let value = self.capture(|this| match origin {
         Some(origin) if !is_spellable(&ty) => this.emit_arg(origin),
         _ if is_spellable(&ty) => {
@@ -1537,7 +1548,15 @@ impl Builder<'_> {
           };
           let _ = write!(this.text, "(undefined as unknown as {ty_text})");
         },
-        _ => this.text.push_str("(undefined as any)"),
+        _ => match (init, &path_suffix) {
+          (Some(init), Some(suffix)) => {
+            this.text.push('(');
+            this.emit_arg(init);
+            this.text.push(')');
+            this.text.push_str(suffix);
+          },
+          _ => this.text.push_str("(undefined as any)"),
+        },
       });
       declared.push((name, value));
     }
@@ -1668,4 +1687,15 @@ impl Builder<'_> {
     }
     self.text.push_str(";\n");
   }
+}
+
+fn render_path_suffix(path: &[PathSeg]) -> String {
+  path
+    .iter()
+    .map(|seg| match seg {
+      PathSeg::TupleIndex(position) | PathSeg::ArrayIndex(position) => format!("[{position}]"),
+      PathSeg::Key(key) if is_ident(key) => format!(".{key}"),
+      PathSeg::Key(key) => format!("[{key:?}]"),
+    })
+    .collect()
 }

@@ -3366,3 +3366,81 @@ fn one_function_used_at_two_types_in_one_statement() {
   let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
   assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
 }
+
+/// F3 (friction-1): `?` on a call whose argument is extern-typed
+/// (`process.argv.slice(2)`, no annotation) must not read the
+/// second emission of the call as an unnarrowed `Result` union.
+#[test]
+fn propagate_on_extern_argument_call_passes() {
+  let diagnostics = check(
+    "fn parseArgs(args: Array<String>) -> Result<Int, String> = Ok(args.length)\n\
+     export fn main() -> Result<Int, String> with Js {\n\
+     \x20 let args = process.argv.slice(2)\n\
+     \x20 let n = parseArgs(args)?\n\
+     \x20 Ok(n)\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`?` over an extern-argument Result call must pass, got {diagnostics:?}"
+  );
+
+  // The `Option` arm of `?` over an extern-argument call too.
+  let diagnostics = check(
+    "fn maybe(args: Array<String>) -> Option<Int> = Some(args.length)\n\
+     export fn main() -> Int with Js {\n\
+     \x20 let args = process.argv.slice(2)\n\
+     \x20 let n = maybe(args)?\n\
+     \x20 n\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`?` over an extern-argument Option call must pass, got {diagnostics:?}"
+  );
+}
+
+/// F2 (friction-1): `Ok(Math.trunc(n))` as a block tail after an
+/// extern-tainted guard must not corrupt the shadow statements
+/// around it (an object literal at statement position parses as a
+/// block in TypeScript).
+#[test]
+fn ok_constructor_as_block_tail_passes() {
+  let diagnostics = check(
+    "export fn f() -> Result<Number, String> with Js {\n\
+     \x20 let args = process.argv.slice(2)\n\
+     \x20 if args.length == 0 { return Err('empty') }\n\
+     \x20 let k = Math.trunc(Number(args[0]))\n\
+     \x20 Ok(k)\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`Ok(...)` block tail must pass, got {diagnostics:?}"
+  );
+}
+
+/// #2 (friction-2): a closure parameter over a destructured
+/// `useState` binding keeps its contextual type in the shadow
+/// program (`todos.filter(todo => …)`), without a written
+/// annotation.
+#[test]
+fn usestate_destructured_filter_param_inferred() {
+  let dts = "export type Dispatch<A> = (value: A) => void;\n\
+             export type SetStateAction<S> = S | ((prev: S) => S);\n\
+             export declare function useState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>];\n\
+             export declare function useMemo<T>(f: () => T, deps: readonly unknown[]): T;\n\
+             export declare function externArr(): { id: number; done: boolean }[];\n";
+  let source = "import { externArr, useState } from 'libpkg'\n\
+                struct Todo { id: Int, done: Bool }\n\
+                export fn f() -> Int with Js {\n\
+                \x20 let (todos, setTodos) = useState(externArr())\n\
+                \x20 if todos.length == 0 { return 0 }\n\
+                \x20 todos.filter(todo => !todo.done).length\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  assert!(
+    diagnostics.is_empty(),
+    "destructured useState filter param must be inferred, got {diagnostics:?}"
+  );
+}

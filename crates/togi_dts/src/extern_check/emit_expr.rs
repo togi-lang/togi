@@ -770,6 +770,26 @@ impl Builder<'_> {
   /// by the null test); the error/empty arm spells the typed
   /// placeholder for the propagation result type `id`. Any other
   /// receiver keeps the transparent spelling.
+  /// The placeholder for a `?` error/empty arm: the propagate
+  /// result type with its brand kept even in the branded pass.
+  /// That arm never yields a value (it propagates out of the
+  /// enclosing function), so branding it cannot launder the
+  /// receiver's ok value — the ternary still takes the brand
+  /// from `__r`'s own value type.
+  fn placeholder_propagate(&mut self, id: ExprId) {
+    self.note_hidden_assignments(id);
+    let start = self.text.len();
+    let text = match self.ctx.expr_type(id) {
+      Some(ty) if is_spellable(&ty) => {
+        let ty_text = self.checker.ts_type(&ty, &[], false);
+        format!("(undefined as unknown as {ty_text})")
+      },
+      _ => "(undefined as any)".to_owned(),
+    };
+    self.text.push_str(&text);
+    self.record(start, self.ctx.range(id));
+  }
+
   pub(super) fn emit_propagate(&mut self, id: ExprId, inner: ExprId) -> bool {
     // Inference's recorded `PropagateKind` decides the branch;
     // the operand-type re-derivation below is only the fallback
@@ -800,31 +820,25 @@ impl Builder<'_> {
     if !is_result && !is_option {
       return self.emit_expr(inner);
     }
+    // One emission of the receiver, bound to `__r` by an IIFE:
+    // spelling it twice (`call().ok ? call().value : …`) reads the
+    // second call as a fresh, unnarrowed union in tsrs (TS2339 on
+    // `value`, cascading TS2322), while the parameter narrows.
     let cp = self.checkpoint();
-    self.text.push_str("((");
+    self.text.push_str("((__r) => ");
+    if is_result {
+      self.text.push_str("__r.ok ? __r.value : ");
+    } else {
+      self.text.push_str("__r == null ? ");
+    }
+    self.placeholder_propagate(id);
+    if !is_result {
+      self.text.push_str(" : __r");
+    }
+    self.text.push_str(")(");
     if !self.emit_expr(inner) {
       self.rollback(cp);
       return false;
-    }
-    if is_result {
-      self.text.push_str(").ok ? (");
-      if !self.emit_expr(inner) {
-        self.rollback(cp);
-        return false;
-      }
-      self.text.push_str(").value : ");
-    } else {
-      self.text.push_str(") == null ? ");
-      self.placeholder(id);
-      self.text.push_str(" : (");
-      if !self.emit_expr(inner) {
-        self.rollback(cp);
-        return false;
-      }
-      self.text.push(')');
-    }
-    if is_result {
-      self.placeholder(id);
     }
     self.text.push(')');
     true
@@ -1554,7 +1568,9 @@ impl Builder<'_> {
   }
 
   fn emit_record(&mut self, fields: &[RecordField]) -> bool {
-    self.text.push_str("{ ");
+    // Parenthesized like the constructor literals: a bare `{ … }`
+    // at statement position parses as a block in TypeScript.
+    self.text.push_str("({ ");
     let mut first = true;
     for field in fields {
       if !first {
@@ -1573,7 +1589,7 @@ impl Builder<'_> {
         },
       }
     }
-    self.text.push_str(" }");
+    self.text.push_str(" })");
     true
   }
 

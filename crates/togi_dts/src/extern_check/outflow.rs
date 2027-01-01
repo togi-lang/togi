@@ -26,8 +26,7 @@ pub(super) struct OutflowCandidate {
 }
 
 impl ModuleChecker<'_> {
-  /// Collects outflow candidates and the call ranges that gate
-  /// declaration reconstruction in the first shadow pass.
+  /// Collects outflow candidates for the branded second pass.
   pub(super) fn compute_outflow_candidates(&mut self) {
     let mut candidates = Vec::new();
     for (index, ctx) in self.contexts.iter().enumerate() {
@@ -70,27 +69,7 @@ impl ModuleChecker<'_> {
         }
       }
     }
-    self.outflow_call_ranges = candidates
-      .iter()
-      .map(|candidate| {
-        (
-          candidate.ctx,
-          self.contexts[candidate.ctx].range(candidate.call),
-        )
-      })
-      .collect();
     self.outflow_candidates = candidates;
-  }
-
-  /// Whether `use_id` sits inside a candidate call in its context,
-  /// so a binding it uses may be declared from its origin in the
-  /// first shadow pass too (contextual callback typing).
-  pub(super) fn in_outflow_call(&self, ctx_index: usize, use_id: ExprId) -> bool {
-    let use_range = self.contexts[ctx_index].range(use_id);
-    let (start, end) = (u32::from(use_range.start()), u32::from(use_range.end()));
-    self.outflow_call_ranges.iter().any(|(ctx, range)| {
-      *ctx == ctx_index && u32::from(range.start()) <= start && end <= u32::from(range.end())
-    })
   }
 
   /// Whether the callee of the call at `call_id` is a locally

@@ -209,9 +209,6 @@ struct ModuleChecker<'a> {
   /// Outflow candidates (see `outflow`): extern-call arguments
   /// that may have a fraction into a locally rooted callee.
   outflow_candidates: Vec<outflow::OutflowCandidate>,
-  /// `(context, call range)` of those calls, gating first-pass
-  /// declaration reconstruction for the bindings they use.
-  outflow_call_ranges: Vec<(usize, TextRange)>,
 }
 
 /// One `const` declaration line hoisted above an interaction block:

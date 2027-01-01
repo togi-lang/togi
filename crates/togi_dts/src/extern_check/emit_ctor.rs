@@ -23,19 +23,22 @@ impl Builder<'_> {
           self.text.push_str("undefined");
         },
       ConstructorKind::None => self.text.push_str("undefined"),
+      // Parenthesized: at statement position (a block tail) a bare
+      // `{ … }` parses as a block in TypeScript (`{ ok: … }` reads
+      // as a label), corrupting the statements around it.
       ConstructorKind::Ok => {
-        self.text.push_str("{ ok: true, value: ");
+        self.text.push_str("({ ok: true, value: ");
         if let Some(arg) = args.first() {
           self.emit_arg(call_arg_value(arg));
         }
-        self.text.push_str(" }");
+        self.text.push_str(" })");
       },
       ConstructorKind::Err => {
-        self.text.push_str("{ ok: false, error: ");
+        self.text.push_str("({ ok: false, error: ");
         if let Some(arg) = args.first() {
           self.emit_arg(call_arg_value(arg));
         }
-        self.text.push_str(" }");
+        self.text.push_str(" })");
       },
     }
     true
@@ -46,7 +49,7 @@ impl Builder<'_> {
       self.emit_arg(call_arg_value(&args[0]));
       return;
     }
-    self.text.push_str("{ ");
+    self.text.push_str("({ ");
     let mut first = true;
     for (i, arg) in args.iter().enumerate() {
       if !first {
@@ -75,7 +78,7 @@ impl Builder<'_> {
         },
       }
     }
-    self.text.push_str(" }");
+    self.text.push_str(" })");
   }
 
   fn emit_variant_constructor(&mut self, target: &togi_hir::ConstructorTarget, args: &[CallArg]) {
@@ -83,7 +86,7 @@ impl Builder<'_> {
       self.text.push_str(&quote_string(&target.name));
       return;
     }
-    self.text.push_str("{ ");
+    self.text.push_str("({ ");
     let tag = if target.tag.is_empty() {
       "type"
     } else {
@@ -116,7 +119,7 @@ impl Builder<'_> {
         },
       }
     }
-    self.text.push_str(" }");
+    self.text.push_str(" })");
   }
 
   /// Emits a closure as a real TypeScript arrow function. A
