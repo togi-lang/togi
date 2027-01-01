@@ -1629,7 +1629,15 @@ impl Checker<'_> {
       if genuine_extern && !arg.spread && self.cast_arguments.contains(&arg.expr) {
         self.allowed_casts.insert(arg.expr);
       }
-      let arg_ty = self.infer(arg.expr, None);
+      // Direct arguments are extern-callback slots: an
+      // unannotated closure's parameters start as fresh variables
+      // and bind to `Extern` after the body only if the body
+      // never pinned them (`infer_closure`), so e.g. `x => x + 1`
+      // passed to `xs.map(…)` keeps `x: Int` for the branded
+      // shadow checker instead of collapsing to the hole. The
+      // depth resets at nested call boundaries (`apply_call`), so
+      // it cannot leak into a nested togi call's arguments.
+      let arg_ty = self.infer_extern_arg(arg.expr);
       if arg.spread {
         if genuine_extern {
           match self.body.exprs.get(arg.expr.index()).cloned() {

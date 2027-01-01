@@ -108,6 +108,17 @@ fn mutating_method_on_immutable_binding_is_rejected() {
 }
 
 #[test]
+fn tail_if_without_else_in_inferred_unit_closure_runs() {
+  // The tail `if` of an inferred-`()` closure discards its value:
+  // taken and untaken paths both run cleanly.
+  let stdout = compile_and_run(
+    "tail-if-unit",
+    "fn f(flag: Bool) {\n  let onKey = () => { if flag { console.log('pressed') } }\n  onKey()\n}\nf(true)\nf(false)\nconsole.log('done')\n",
+  );
+  assert_eq!(stdout.trim(), "pressed\ndone");
+}
+
+#[test]
 fn mutating_method_on_mut_binding_is_allowed() {
   let stdout = compile_and_run(
     "mut-push",

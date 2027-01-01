@@ -237,6 +237,193 @@ fn if_without_else_as_statement_is_legal() {
 }
 
 #[test]
+fn extern_callback_parameters_are_extern_not_unknown() {
+  // An unannotated closure passed straight to an `Extern` call, `new`,
+  // a record of options for one, or a JSX attribute types its
+  // parameters `Extern` (the shadow TS checker validates them against
+  // the real `@types/*` signatures), not `Unknown` holes that would
+  // demand an annotation.
+  for source in [
+    "fn f() {\n  requestAnimationFrame(t => console.log(t))\n}\n",
+    "fn f(el: HTMLElement) {\n  el.addEventListener('click', e => console.log(e.type))\n}\n",
+    "fn f() {\n  Bun.serve({ fetch: req => new Response(req.url) })\n}\n",
+    "fn f() {\n  let p = new Promise(resolve => resolve(1))\n}\n",
+    "fn f() -> Jsx = <input onChange={e => console.log(e.target.value)} />\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/needs-type-annotation") || d.contains("togi/unresolved-name")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn tail_if_without_else_in_inferred_unit_closure_is_legal() {
+  // A tail `if` without `else` in a closure/function whose return type
+  // is inferred (not a concrete non-`()` type) types as `()` instead
+  // of erroring, discarding the then-branch value.
+  for source in [
+    "fn f(flag: Bool) {\n  let onKey = () => { if flag { console.log('x') } }\n  onKey()\n}\n",
+    "fn f(c: Bool) {\n  if c { console.log('x') }\n}\n",
+    // A diverging then-branch (`return`/`panic`, type `Never`)
+    // still falls through to `()` on the untaken path.
+    "fn f(c: Bool) {\n  let onKey = () => { if c { return } }\n  onKey()\n}\n",
+    "fn f(c: Bool) {\n  if c { panic('x') }\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics.iter().any(|d| d.contains("without `else`")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+  // A concrete non-`()` expectation still rejects it.
+  let diagnostics = check("fn f(c: Bool) -> Int {\n  if c { 1 }\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/type-mismatch") && d.contains("without `else`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn extern_field_writes_need_no_mut() {
+  // `Ref`/JS values are references: writing a field of an `Extern`
+  // value through an immutable binding is legal (it performs `Js`),
+  // while rebinding the name and writing a plain record still need
+  // `mut`.
+  for source in [
+    "fn f(canvas: HTMLElement) {\n  let ctx = canvas.getContext('2d')\n  ctx.fillStyle = 'red'\n}\n",
+    "fn f(el: HTMLElement) {\n  el.textContent = 'hi'\n}\n",
+    "fn f(canvas) {\n  let ctx = canvas.getContext('2d')\n  ctx.fillStyle = 'red'\n}\n",
+    "fn f() {\n  let el = document.querySelector('div')\n  el.textContent = 'hi'\n}\n",
+    "let el = document.querySelector('div')\nel.textContent = 'hi'\n",
+    "fn f(canvas: HTMLElement) {\n  canvas.getContext('2d').fillStyle = 'red'\n}\n",
+    "fn f(el: HTMLElement) {\n  el['data-x'] = '1'\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/assign-to-immutable")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+  let diagnostics = check("fn f() -> Int {\n  let p = { x: 1 }\n  p.x = 2\n  p.x\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/assign-to-immutable")),
+    "{diagnostics:?}"
+  );
+  // Through an unannotated togi helper the JS value's inferred
+  // return prunes to `Unknown` (`Extern` fits a return variable
+  // without binding it in `assignable`), so the write needs `mut`
+  // like any other non-reference binding — never a soundness hole,
+  // just no exemption. (The Round 4a draft waved this through by
+  // treating every unsolved `Var` as a JS reference; reverted.)
+  let diagnostics = check(
+    "fn firstEl(selector: String) {\n  let el = document.querySelector(selector)\n  if el.isSome() { el } else { panic('none') }\n}\nfn f() {\n  let status = firstEl('#status')\n  status.textContent = 'hi'\n}\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/assign-to-immutable")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn plain_var_field_writes_need_mut() {
+  // An unsolved inference variable is not a JS reference: a plain
+  // togi value arriving through a helper, or an unannotated
+  // parameter, still needs `mut` for a field write (ADR-0006),
+  // exactly like a concrete record binding.
+  for source in [
+    "fn id(x) {\n  x\n}\nfn f() {\n  let p = id({ x: 1 })\n  p.x = 2\n}\n",
+    "fn g(p) {\n  p.x = 1\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/assign-to-immutable")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+  // With `mut` the same writes are legal.
+  let diagnostics =
+    check("fn id(x) {\n  x\n}\nfn f() {\n  let mut p = id({ x: 1 })\n  p.x = 2\n}\n");
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/assign-to-immutable")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn unit_tail_if_binds_expected_var_to_unit() {
+  // A tail `if` without `else` in a closure checked against
+  // `() -> T` produces `()`, so `T` binds to `Unit` — it must not
+  // stay open for the sibling argument to pin to `Int` while the
+  // closure discards its `1` and returns `undefined`.
+  let diagnostics = check(
+    "fn call<T>(f: fn() -> T, x: T) {\n}\nfn main(c: Bool) {\n  call(() => { if c { 1 } }, 5)\n}\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // With an `else` the closure really returns `Int`, and `T = Int`
+  // accepts the sibling argument.
+  let diagnostics = check(
+    "fn call<T>(f: fn() -> T, x: T) {\n}\nfn main(c: Bool) {\n  call(() => { if c { 1 } else { 2 } }, 5)\n}\n",
+  );
+  assert!(
+    !diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn extern_callback_typing_does_not_leak_across_calls() {
+  // A closure handed to a nested *togi* call is not a JS callback,
+  // even when that call is itself an argument of an `Extern` call:
+  // `x` must not silently become `Extern` (which would wave
+  // `x.bogus()` through and owe no annotation).
+  let diagnostics =
+    check("fn consume(f) {\n  f(1)\n}\nfn f() {\n  console.log(consume(x => x.bogus()))\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needs-type-annotation") && d.contains("`x`")),
+    "{diagnostics:?}"
+  );
+  // Likewise an unresolved togi component's callback attribute:
+  // `props` has no known type, but the component is togi code, so
+  // `x` infers normally instead of becoming `Extern` (an `Extern`
+  // `x` would owe no annotation and wave `x.bogus()` through).
+  let source = "fn Card(props) {\n  props\n}\nfn f() -> Jsx = <Card onClick={x => x.bogus()} />\n";
+  let db = Database::default();
+  let file = SourceFile::new(&db, "m.tgx".to_owned(), source.to_owned(), FileKind::Tgx);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = module_diagnostics(&db, package, file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect::<Vec<_>>();
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needs-type-annotation") && d.contains("`x`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn plain_refutable_let_is_rejected() {
   // Owner-approved soundness rule: a plain `let` pattern must match
   // every value of its type (see `patterns.rs` for the full matrix);

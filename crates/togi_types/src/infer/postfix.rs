@@ -126,6 +126,44 @@ pub(super) fn discarded_value_exprs(body: &Body) -> BTreeSet<ExprId> {
   discarded
 }
 
+/// The `if`s without `else` that may type as `()` instead of erroring:
+/// the tail (through blocks/`unsafe`) of an unannotated closure body,
+/// plus the item body tail when the item is a function with no declared
+/// return type. A concrete non-`()` expected type still rejects them
+/// (`infer_if` checks), and an `if` anywhere else (a `let` initializer,
+/// a call argument) keeps the S23 error.
+pub(super) fn unit_tail_if_exprs(body: &Body, include_item_tail: bool) -> BTreeSet<ExprId> {
+  fn collect_tail(body: &Body, id: ExprId, out: &mut BTreeSet<ExprId>) {
+    match body.exprs.get(id.index()) {
+      Some(Expr::Block {
+        tail: Some(tail), ..
+      }) => collect_tail(body, *tail, out),
+      Some(Expr::Unsafe(inner)) => collect_tail(body, *inner, out),
+      Some(Expr::If {
+        else_branch: None, ..
+      }) => {
+        out.insert(id);
+      },
+      _ => {},
+    }
+  }
+  let mut out = BTreeSet::new();
+  for expr in &body.exprs {
+    if let Expr::Closure {
+      return_type: None,
+      body: body_id,
+      ..
+    } = expr
+    {
+      collect_tail(body, *body_id, &mut out);
+    }
+  }
+  if include_item_tail && let Some(tail) = body.tail {
+    collect_tail(body, tail, &mut out);
+  }
+  out
+}
+
 impl Checker<'_> {
   /// S23 (#50): an `if` without `else` in value position. The
   /// untaken path produces `undefined`, not the then-branch value,
@@ -135,6 +173,17 @@ impl Checker<'_> {
   /// runtime form of `()`) stay legal.
   fn check_missing_else(&mut self, id: ExprId, then_ty: &Type, expected: Option<&Type>) {
     if self.discarded_values.contains(&id) {
+      return;
+    }
+    // A tail `if` of an inferred-return closure/function (a
+    // `unit_tail_ifs` entry) whose expected type is absent, a
+    // variable, or `()` types as `()` — the implicit `else` falls
+    // through to `()` — whether the then-branch value is discarded
+    // into `()` or diverges (`return`/`panic`, i.e. `Never`).
+    if self.unit_tail_ifs.contains(&id)
+      && expected
+        .is_none_or(|ty| matches!(self.resolve(ty).data(), TypeData::Var(_) | TypeData::Unit))
+    {
       return;
     }
     if matches!(self.resolve(then_ty).data(), TypeData::Unit) {
@@ -427,8 +476,14 @@ impl Checker<'_> {
   ) -> (Type, bool) {
     // S5: a `()`-expected `if` discards each branch's value, and a
     // statement-position `if` (expected `None`, value discarded)
-    // needs no branch agreement either.
-    let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty));
+    // needs no branch agreement either. A tail `if` of an
+    // inferred-return closure/function (`unit_tail_ifs`) also types
+    // as `()` — the common `() => { if flag { side() } }` shape —
+    // unless a concrete non-`()` type is expected.
+    let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty))
+      || (self.unit_tail_ifs.contains(&id)
+        && expected
+          .is_none_or(|ty| matches!(self.resolve(ty).data(), TypeData::Var(_) | TypeData::Unit)));
     let discarded = expected.is_none() && self.discarded_values.contains(&id);
     let branch = |this: &mut Self, branch_id: ExprId| {
       if unit_expected {
@@ -502,6 +557,15 @@ impl Checker<'_> {
           self.apply_post_exit_refinements(&after_refs);
         }
         self.check_missing_else(id, &then_ty, expected);
+        // A `unit_tail_ifs` tail `if` types as `()` (the implicit
+        // `else` falls through), never as the then-branch's
+        // `Never` when that branch diverges. `handled = false` so
+        // the caller binds/checks the expected type — a still-open
+        // `Var` such as a generic `T` — against `Unit` instead of
+        // leaving it to be pinned by an unrelated argument.
+        if unit_expected && self.unit_tail_ifs.contains(&id) {
+          return (Type::unit(), false);
+        }
         (then_ty, expected.is_some())
       },
       IfCondition::Let { pattern, value } => {
@@ -552,6 +616,12 @@ impl Checker<'_> {
         }
         self.restore_merged_facts(&[before, then_end]);
         self.check_missing_else(id, &then_ty, expected);
+        // As in the `Expr` condition arm above: a `unit_tail_ifs`
+        // tail `if` types as `()` with `handled = false`, so an
+        // open expected `Var` binds to `Unit`.
+        if unit_expected && self.unit_tail_ifs.contains(&id) {
+          return (Type::unit(), false);
+        }
         (then_ty, expected.is_some())
       },
     }

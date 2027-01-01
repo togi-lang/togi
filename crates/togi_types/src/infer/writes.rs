@@ -82,6 +82,16 @@ impl Checker<'_> {
   fn is_js_reference(&self, id: ExprId) -> bool {
     self.expr_types.get(&id).is_some_and(|ty| {
       let ty = self.resolve(ty);
+      // Only a real JS reference (`Extern`, `JsArray`, `JsMap`)
+      // bypasses the `mut` gate (ADR-0006). A still-unsolved `Var`
+      // is NOT a JS reference: plain togi values arriving through a
+      // helper (`let p = id({ x: 1 })`) or an unannotated parameter
+      // (`fn g(p) { p.x = 1 }`) keep a `Var` type too, and treating
+      // every `Var` as a reference would wave those writes through
+      // without `let mut`. (A JS value arriving through an
+      // unannotated helper prunes to `Unknown` — `Extern` fits a
+      // return variable without binding it — so those writes need
+      // `mut` too: conservative, never unsound.)
       ty.is_extern() || ty.is_js_array() || ty.is_js_map()
     })
   }

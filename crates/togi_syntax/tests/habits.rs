@@ -423,6 +423,38 @@ fn new_with_dotted_type_arguments_is_a_turbofish_habit() {
   );
 }
 
+/// A `PascalCase` name right before the body block of an `if` header is
+/// the condition's last word, not a struct literal: `if mode == Spinning
+/// { Paused }` parses clean. A header literal that really looks like
+/// construction (`Point { x: 1, y: 2 }`) still gets the habit.
+#[test]
+fn pascal_case_header_tail_is_not_a_struct_literal() {
+  let parsed = parse(
+    "fn f(mode) = if mode == Spinning { Paused } else { Spinning }\n",
+    FileKind::Tg,
+  );
+  assert!(
+    !parsed.has_errors(),
+    "condition tail before the body block must parse clean: {:?}",
+    parsed.diagnostics()
+  );
+  let parsed = parse(
+    "fn f(p) = if Point { x: 1, y: 2 } == p { 1 } else { 0 }\n",
+    FileKind::Tg,
+  );
+  let codes: Vec<&str> = parsed
+    .diagnostics()
+    .iter()
+    .map(SyntaxDiagnostic::code)
+    .collect();
+  assert_eq!(
+    codes,
+    vec!["togi/habit-struct-literal-header"],
+    "{:?}",
+    parsed.diagnostics()
+  );
+}
+
 #[test]
 fn unfixable_habits_carry_no_fix() {
   for name in UNFIXABLE {

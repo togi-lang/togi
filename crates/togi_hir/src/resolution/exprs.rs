@@ -424,6 +424,11 @@ impl Resolver<'_> {
       // type inference and codegen recognise the path directly, so
       // it records no classification (a user-defined `Int::from`
       // method, found above, still wins).
+    } else if segments.len() == 2 && segments[0] == "Int" && segments[1] == "parse" {
+      // The built-in `Int::parse(s: String) -> Option<Int>`: type
+      // inference and codegen recognise the path directly, so it
+      // records no classification (a user-defined `Int::parse`
+      // method, found above, still wins).
     } else if segments.len() == 2
       && (segments[0] == "Array" || segments[0] == "Map")
       && (segments[1] == "from" || segments[1] == "fromJsUnchecked")

@@ -18,6 +18,24 @@ use super::{
 };
 
 impl Checker<'_> {
+  /// Infers an argument handed to an `Extern` call/`new`/JSX
+  /// attribute: an unannotated closure met inside (directly or in an
+  /// options record) types its parameters `Extern` unless a known
+  /// expected function type says otherwise — the shadow TS checker
+  /// validates those parameters against the real `@types/*`
+  /// signatures, so no `togi/needs-type-annotation` is owed here.
+  /// The depth is reset at every nested call/`new`/JSX boundary
+  /// (`apply_call`, `infer_new`, the JSX arm), so only a closure
+  /// directly in an extern callback slot — a direct argument, or a
+  /// direct field/element of a record/array literal passed as one —
+  /// inherits it; a closure handed to a nested togi call does not.
+  pub(super) fn infer_extern_arg(&mut self, id: ExprId) -> Type {
+    self.extern_arg_depth += 1;
+    let ty = self.infer(id, None);
+    self.extern_arg_depth -= 1;
+    ty
+  }
+
   #[allow(
     clippy::too_many_lines,
     reason = "closure typing: parameters, body frame, declared/expected rows"
@@ -63,6 +81,14 @@ impl Checker<'_> {
       });
       row
     });
+    // Directly in an `Extern` callback slot (see
+    // `infer_extern_arg`): an unannotated parameter the body
+    // leaves unsolved binds to `Extern` after the body is inferred
+    // (below), instead of starting as `Extern` — starting there
+    // would stop the body from pinning the parameter (`x => x + 1`
+    // passed to `xs.map(…)` must keep `x: Int` so the branded
+    // shadow checker can prove the result integral).
+    let extern_callback = self.extern_arg_depth > 0;
     let mut scope = Scope::default();
     let mut param_tys: Vec<Type> = Vec::new();
     for (index, param) in params.iter().enumerate() {
@@ -174,6 +200,9 @@ impl Checker<'_> {
     // (may-style for taint/alias, must-agree for genuine/
     // provenance), while flow inside the body is straight-line.
     let before_body = self.facts_snapshot();
+    // The extern-argument context ends at this closure: a closure
+    // nested in the body is not itself a JS callback.
+    let saved_extern_arg_depth = std::mem::replace(&mut self.extern_arg_depth, 0);
     let mut deferred_body_ty: Option<Type> = None;
     // S5: a `()`-returning closure discards its body value.
     let infer_body = |this: &mut Self, expected_ty: &Type| {
@@ -209,6 +238,24 @@ impl Checker<'_> {
     } else {
       let body_ty = self.infer(body_id, None);
       let _ = self.assignable(&ret_ty, &body_ty);
+    }
+    self.extern_arg_depth = saved_extern_arg_depth;
+    // An extern-callback parameter the body never pinned (no
+    // arithmetic, call or member shape solved it) really is a
+    // JavaScript value: bind it to `Extern` now, so no
+    // `togi/needs-type-annotation` is owed for it (the shadow TS
+    // checker validates it against the real signature). A
+    // parameter the body did pin keeps that type.
+    if extern_callback {
+      for (param, ty) in params.iter().zip(&param_tys) {
+        if param.ty.is_none()
+          && param.pattern.is_none()
+          && let TypeData::Var(var) = self.resolve(ty).data()
+        {
+          let var = *var;
+          let _ = self.bind_var(var, &Type::extern_());
+        }
+      }
     }
     let body_end = self.facts_snapshot();
     self.restore_merged_facts(&[before_body, body_end]);

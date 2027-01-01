@@ -199,7 +199,7 @@ impl Checker<'_> {
         continue;
       }
       let message = format!(
-        "parameter `{name}` needs a type annotation: its type is still unknown where this {operation} uses it, so the operation was never checked; annotate the parameter (or annotate it `Unknown`/`Extern` for a deliberately dynamic value)"
+        "parameter `{name}` needs a type annotation: its type is still unknown where this {operation} uses it, so the operation was never checked; annotate the parameter (or annotate it `Unknown` for a deliberately dynamic value)"
       );
       self
         .issues

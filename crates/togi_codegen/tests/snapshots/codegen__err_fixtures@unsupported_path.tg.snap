@@ -1,12 +1,12 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "console.log(Int::parse('1'))\n"
+description: "console.log(Int::bogus('1'))\n"
 input_file: crates/togi_codegen/tests/fixtures/err/unsupported_path.tg
 ---
 togi/unsupported
 
   × not supported yet: paths with ::
    ╭─[unsupported_path.tg:1:13]
- 1 │ console.log(Int::parse('1'))
+ 1 │ console.log(Int::bogus('1'))
    ·             ──────────
    ╰────

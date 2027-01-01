@@ -54,6 +54,8 @@ impl<'a> Checker<'a> {
     let tree = togi_hir::module_item_tree(db, file);
     let signature = item_signature(db, package, file, item).clone();
     let resolved = togi_hir::resolve_body(db, package, file, item);
+    let include_item_tail = signature.return_type.is_none()
+      && matches!(tree.items.get(item.index()), Some(Item::Function(_)));
     Self {
       db,
       package,
@@ -116,6 +118,8 @@ impl<'a> Checker<'a> {
         .filter_map(|param| param.pattern)
         .collect(),
       discarded_values: discarded_value_exprs(body),
+      unit_tail_ifs: super::postfix::unit_tail_if_exprs(body, include_item_tail),
+      extern_arg_depth: 0,
       bindings: Vec::new(),
       annotated_bindings: BTreeSet::new(),
       return_stack: Vec::new(),
@@ -197,6 +201,8 @@ impl<'a> Checker<'a> {
       pattern_types: BTreeMap::new(),
       param_patterns: BTreeSet::new(),
       discarded_values: BTreeSet::new(),
+      unit_tail_ifs: BTreeSet::new(),
+      extern_arg_depth: 0,
       bindings: Vec::new(),
       annotated_bindings: BTreeSet::new(),
       return_stack: Vec::new(),

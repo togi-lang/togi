@@ -485,6 +485,17 @@ struct Checker<'a> {
   /// `if` branches, `match` arms and `unsafe`: an `if` without
   /// `else` is only legal among these (`postfix.rs`).
   discarded_values: BTreeSet<ExprId>,
+  /// `if`s without `else` that are the tail of an inferred-return
+  /// closure/function body: they type as `()` (the then-branch value
+  /// discarded) instead of erroring, unless a concrete non-`()`
+  /// expected type says otherwise (`postfix.rs`).
+  unit_tail_ifs: BTreeSet<ExprId>,
+  /// Nesting depth of inference inside an argument of an `Extern`
+  /// call/`new`/JSX attribute: an unannotated closure parameter met
+  /// here (with no known expected function type) types as `Extern`,
+  /// since the shadow TS checker validates it against the real
+  /// `@types/*` signature (`closures.rs`).
+  extern_arg_depth: usize,
   bindings: Vec<(String, Type, PatternId)>,
   /// Binding indices whose `let` carried a type annotation
   /// (recorded in `lets.rs`): their type is the written contract,

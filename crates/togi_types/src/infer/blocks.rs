@@ -235,7 +235,25 @@ impl Checker<'_> {
     }
   }
 
+  /// Infers a `new` expression with the extern-argument context
+  /// reset (see `apply_call`): depth from an enclosing `Extern`
+  /// call's argument must not leak into this constructor's
+  /// arguments; an `Extern` constructor re-raises it for its own
+  /// direct arguments via `infer_extern_arg`.
   pub(super) fn infer_new(
+    &mut self,
+    id: ExprId,
+    callee: ExprId,
+    args: &[ExprId],
+    expected: Option<&Type>,
+  ) -> Type {
+    let saved_extern_arg_depth = std::mem::replace(&mut self.extern_arg_depth, 0);
+    let result = self.infer_new_inner(id, callee, args, expected);
+    self.extern_arg_depth = saved_extern_arg_depth;
+    result
+  }
+
+  fn infer_new_inner(
     &mut self,
     id: ExprId,
     callee: ExprId,
@@ -257,10 +275,6 @@ impl Checker<'_> {
         }
       }
     }
-    let mut arg_tys = Vec::new();
-    for arg in args {
-      arg_tys.push(self.infer(*arg, None));
-    }
     // `new Map()` / `new Set()` with no arguments are the native
     // collections, typed from the expected type where one pins the
     // type arguments (and fresh elsewhere, pinned by later uses).
@@ -281,6 +295,19 @@ impl Checker<'_> {
           Some(ResolvedExpr::Constructor(_) | ResolvedExpr::Method(_))
         )
     });
+    // Arguments of an `Extern` constructor (other than the native
+    // collections, whose argument is a collection, not a callback)
+    // are extern arguments: a direct or record-nested callback's
+    // unannotated parameters type as `Extern`.
+    let extern_args = self.resolve(&callee_ty).is_extern() && global_collection.is_none();
+    let mut arg_tys = Vec::new();
+    for arg in args {
+      arg_tys.push(if extern_args {
+        self.infer_extern_arg(*arg)
+      } else {
+        self.infer(*arg, None)
+      });
+    }
     // U5 (c): a `ctl`/`Async` function handed to a genuine extern
     // (JS) constructor escapes to JavaScript exactly like a direct
     // extern-call argument (see `apply_function`'s `Extern` arm):

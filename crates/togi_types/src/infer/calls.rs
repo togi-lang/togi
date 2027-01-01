@@ -83,11 +83,31 @@ impl Checker<'_> {
     Some(Type::extern_())
   }
 
+  /// Applies a call with the extern-argument context reset: an
+  /// enclosing `Extern` call's argument depth must not leak across
+  /// this call boundary (`externFn(consume(x => …))` — `consume`
+  /// is a togi function, so its closure argument is not a JS
+  /// callback). A nested call on an `Extern` callee re-raises the
+  /// depth for its own direct arguments via `infer_extern_arg`.
+  pub(super) fn apply_call(
+    &mut self,
+    call_id: ExprId,
+    callee: ExprId,
+    arg_refs: &[ArgRef],
+    type_args: &[HirTypeId],
+    expected: Option<&Type>,
+  ) -> Type {
+    let saved_extern_arg_depth = std::mem::replace(&mut self.extern_arg_depth, 0);
+    let result = self.apply_call_inner(call_id, callee, arg_refs, type_args, expected);
+    self.extern_arg_depth = saved_extern_arg_depth;
+    result
+  }
+
   #[allow(
     clippy::too_many_lines,
     reason = "one arm per callee kind (constructor, operation, method, member, plain)"
   )]
-  pub(super) fn apply_call(
+  fn apply_call_inner(
     &mut self,
     call_id: ExprId,
     callee: ExprId,

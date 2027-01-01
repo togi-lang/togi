@@ -202,6 +202,17 @@ impl Checker<'_> {
     segments.len() == 2 && segments[0] == "Int" && segments[1] == "from"
   }
 
+  /// Whether the callee at `callee` is the path `Int::parse` with no
+  /// resolution classification of its own (a user-defined
+  /// `Int::parse` method records one and wins).
+  pub(super) fn is_int_parse_path(&mut self, callee: ExprId) -> bool {
+    if self.resolved_exprs.contains_key(&callee) {
+      return false;
+    }
+    let segments = self.path_segments(callee);
+    segments.len() == 2 && segments[0] == "Int" && segments[1] == "parse"
+  }
+
   /// The built-in collection conversion `callee` names (`Array::from`,
   /// `Map::from`, `Array::fromJsUnchecked`, `Map::fromJsUnchecked`;
   /// ADR-0024), with no resolution classification of its own (a
@@ -609,6 +620,48 @@ impl Checker<'_> {
       }
       return (Type::option(Type::int()), false);
     }
+    // The built-in `Int::parse(s: String) -> Option<Int>`: strict
+    // base-10 parsing (codegen rejects empty/whitespace/floats/
+    // trailing garbage and out-of-safe-range values), pure.
+    if let Expr::Call { callee, args, .. } = expr
+      && self.is_int_parse_path(*callee)
+    {
+      if args.len() == 1 {
+        match &args[0] {
+          CallArg::Positional(arg_id) => {
+            let _ = self.infer(*arg_id, Some(&Type::string()));
+          },
+          CallArg::Named { value, .. } => {
+            let _ = self.infer(*value, Some(&Type::string()));
+          },
+          CallArg::Spread(arg_id) => {
+            let _ = self.infer(*arg_id, None);
+            self.issues.push(TypeIssue::new(
+              TYPE_MISMATCH_CODE,
+              "`Int::parse` does not accept a spread argument; pass a single `String` value instead"
+                .to_owned(),
+              IssueAt::Expr(*arg_id),
+            ));
+          },
+        }
+      } else {
+        self.issues.push(TypeIssue::new(
+          TYPE_MISMATCH_CODE,
+          format!("expected 1 argument, found {}", args.len()),
+          IssueAt::Expr(id),
+        ));
+        for arg in args {
+          match arg {
+            CallArg::Positional(arg_id)
+            | CallArg::Named { value: arg_id, .. }
+            | CallArg::Spread(arg_id) => {
+              let _ = self.infer(*arg_id, None);
+            },
+          }
+        }
+      }
+      return (Type::option(Type::int()), false);
+    }
     // The built-in `Ref::new(value: T) -> Ref<T>`: pure (no `Js`
     // effect); the resulting cell is an ordinary immutable binding
     // whose `get`/`set`/`update` methods mutate through it.
@@ -670,6 +723,13 @@ impl Checker<'_> {
     if matches!(expr, Expr::Path(_)) && self.is_int_from_path(id) {
       return (
         Type::function(vec![Type::number()], Type::option(Type::int())),
+        false,
+      );
+    }
+    // `Int::parse` used as a value: its (pure) function type.
+    if matches!(expr, Expr::Path(_)) && self.is_int_parse_path(id) {
+      return (
+        Type::function(vec![Type::string()], Type::option(Type::int())),
         false,
       );
     }
@@ -819,7 +879,13 @@ impl Checker<'_> {
         // (see `jsx_props_fields`) when that type is known.
         // The component's type in explain mode, for the origin edge.
         let mut component_ty: Option<Type> = None;
-        let (component_row, props, component_display) =
+        // A callback attribute's parameters are JS values only on
+        // an intrinsic tag or an `Extern`-typed component tag.
+        // `props.is_none()` alone must not decide this: an
+        // unresolved togi component (`fn Card(props)`) also has no
+        // known props type, and its callbacks are togi closures
+        // whose parameters infer normally.
+        let (component_row, props, component_display, extern_tag) =
           if let togi_hir::JsxTag::Component(tag_expr) = tag {
             let tag_ty = self.infer(*tag_expr, None);
             let resolved = self.resolve(&tag_ty);
@@ -827,16 +893,22 @@ impl Checker<'_> {
               component_ty = Some(Self::unresolved_function(&tag_ty, &resolved).clone());
             }
             let row = resolved.effect_row();
+            let extern_tag = resolved.is_extern();
             let props = self.jsx_props_fields(*tag_expr, &resolved);
             let display = self
               .path_segments(*tag_expr)
               .last()
               .cloned()
               .unwrap_or_else(|| "component".to_owned());
-            (row, props, display)
+            (row, props, display, extern_tag)
           } else {
-            (None, None, String::new())
+            (None, None, String::new(), true)
           };
+        // The extern-argument context ends at this element (as at
+        // a call): only a direct attribute value on an intrinsic
+        // or `Extern` tag below re-raises it — never `children`
+        // (of a togi component above all) or a nested call.
+        let saved_extern_arg_depth = std::mem::replace(&mut self.extern_arg_depth, 0);
         let mut provided: BTreeSet<String> = BTreeSet::new();
         let mut has_spread = false;
         for attribute in attributes {
@@ -844,7 +916,14 @@ impl Checker<'_> {
             JsxAttribute::Spread(value) => {
               has_spread = true;
               provided.clear();
-              let _ = self.infer(*value, None);
+              // An intrinsic tag or an `Extern` component: a
+              // callback attribute's parameters are JavaScript
+              // values, typed `Extern`.
+              let _ = if extern_tag {
+                self.infer_extern_arg(*value)
+              } else {
+                self.infer(*value, None)
+              };
             },
             JsxAttribute::Field { key, value } => {
               // `key` is the runtime's third argument, never a prop.
@@ -864,6 +943,8 @@ impl Checker<'_> {
                   let _ = self.infer(*value, Some(&field_ty));
                 },
                 (Some((fields, open)), None) if key == "children" => {
+                  // A togi component's `children` prop is a togi
+                  // value, not a JS callback slot: infer normally.
                   let _ = (fields, open);
                   let _ = self.infer(*value, None);
                 },
@@ -888,7 +969,14 @@ impl Checker<'_> {
                   let _ = self.infer(*value, None);
                 },
                 _ => {
-                  let _ = self.infer(*value, None);
+                  // An intrinsic tag or an `Extern` component:
+                  // callback parameters are JavaScript values,
+                  // typed `Extern`.
+                  let _ = if extern_tag {
+                    self.infer_extern_arg(*value)
+                  } else {
+                    self.infer(*value, None)
+                  };
                 },
               }
             },
@@ -931,6 +1019,7 @@ impl Checker<'_> {
           }
           self.add_row(&row, id);
         }
+        self.extern_arg_depth = saved_extern_arg_depth;
         (Type::jsx(), false)
       },
       Expr::Block { statements, tail } => self.infer_block(statements, *tail, expected),

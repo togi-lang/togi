@@ -7,6 +7,9 @@ use oxc_ast::ast::{
   Expression,
   IdentifierName,
   LogicalOperator,
+  RegExp,
+  RegExpFlags,
+  RegExpPattern,
   Statement,
   VariableDeclarationKind,
 };
@@ -259,6 +262,9 @@ impl<'a> Emitter<'a> {
         if let Some(expr) = self.try_lower_int_from(callee, &all_args, span, body, map, sink) {
           return expr;
         }
+        if let Some(expr) = self.try_lower_int_parse(callee, &all_args, span, body, map, sink) {
+          return expr;
+        }
         if let Some(expr) =
           self.try_lower_ieee_equals(right, callee, &all_args, span, body, map, sink)
         {
@@ -334,6 +340,17 @@ impl<'a> Emitter<'a> {
       let value = self.lower_expr(body, map, inner, sink);
       self.pop_scope();
       value
+    } else if self.is_int_parse_path_expr(right, body) {
+      let temp = self.fresh_temp();
+      let value_span = span_of(map.expr_range(left));
+      let value = self.lower_expr(body, map, left, sink);
+      sink.push(self.variable_statement(
+        value_span,
+        VariableDeclarationKind::Const,
+        &temp,
+        Some(value),
+      ));
+      self.int_parse_expr(span, &temp)
     } else if self.is_int_from_path_expr(right, body) {
       let temp = self.fresh_temp();
       let value_span = span_of(map.expr_range(left));
@@ -870,6 +887,125 @@ impl<'a> Emitter<'a> {
       second,
       self.undefined_expr(span),
       &self.builder,
+    )
+  }
+
+  /// Lowers the built-in `Int::parse(s)` to
+  /// `/^-?[0-9]+$/.test(v) && Number.isSafeInteger(Number(v))
+  /// ? Number(v) : undefined`, where `v` is the argument evaluated
+  /// once into a temporary: strict base-10 only (empty, whitespace,
+  /// floats and trailing garbage fail the pattern; out-of-safe-range
+  /// values fail the second test). `None` for any other callee (a
+  /// user-defined `Int::parse` method records a classification).
+  pub fn try_lower_int_parse(
+    &mut self,
+    callee: ExprId,
+    args: &[CallArg],
+    span: Span,
+    body: &Body,
+    map: &BodySourceMap,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Option<Expression<'a>> {
+    if self.expr_resolved.contains_key(&callee.0) {
+      return None;
+    }
+    let Expr::Path(segments) = body.exprs.get(callee.index())? else {
+      return None;
+    };
+    if !(segments.len() == 2 && segments[0] == "Int" && segments[1] == "parse") {
+      return None;
+    }
+    // A spread argument lowers over the spread expression itself,
+    // mirroring `Int::from` (inference rejects the spread).
+    let spread_owned: Vec<CallArg>;
+    let args = match args.first() {
+      Some(CallArg::Spread(inner)) => {
+        spread_owned = vec![CallArg::Positional(*inner)];
+        &spread_owned
+      },
+      _ => args,
+    };
+    Self::call_arg_expr(args, 0)?;
+    let temp = self.arg_temp(args, 0, span, body, map, sink);
+    Some(self.int_parse_expr(span, &temp))
+  }
+
+  /// The `Int::parse` body over the pure name `name` (a temporary or
+  /// an arrow parameter): the strict-integer test above.
+  pub fn int_parse_expr(&self, span: Span, name: &str) -> Expression<'a> {
+    // A regex literal (`/^-?[0-9]+$/`), not a per-call `new RegExp(…)`.
+    let regexp = Expression::new_reg_exp_literal(
+      span,
+      RegExp {
+        pattern: RegExpPattern {
+          text: self.alloc("^-?[0-9]+$").into(),
+          pattern: None,
+        },
+        flags: RegExpFlags::empty(),
+      },
+      Some(self.alloc("/^-?[0-9]+$/").into()),
+      &self.builder,
+    );
+    let mut test_args = ArenaVec::new_in(&self.builder);
+    test_args.push(Argument::from(self.ident_expr(span, name)));
+    let shape_ok = Expression::new_call_expression(
+      span,
+      self.member_expr(span, regexp, "test"),
+      None,
+      test_args,
+      false,
+      &self.builder,
+    );
+    let mut number_args = ArenaVec::new_in(&self.builder);
+    number_args.push(Argument::from(self.ident_expr(span, name)));
+    let number = Expression::new_call_expression(
+      span,
+      self.ident_expr(span, "Number"),
+      None,
+      number_args,
+      false,
+      &self.builder,
+    );
+    let mut safe_args = ArenaVec::new_in(&self.builder);
+    safe_args.push(Argument::from(number));
+    let safe = Expression::new_call_expression(
+      span,
+      self.member_expr(span, self.ident_expr(span, "Number"), "isSafeInteger"),
+      None,
+      safe_args,
+      false,
+      &self.builder,
+    );
+    let test =
+      Expression::new_logical_expression(span, shape_ok, LogicalOperator::And, safe, &self.builder);
+    let mut result_args = ArenaVec::new_in(&self.builder);
+    result_args.push(Argument::from(self.ident_expr(span, name)));
+    let result = Expression::new_call_expression(
+      span,
+      self.ident_expr(span, "Number"),
+      None,
+      result_args,
+      false,
+      &self.builder,
+    );
+    Expression::new_conditional_expression(
+      span,
+      test,
+      result,
+      self.undefined_expr(span),
+      &self.builder,
+    )
+  }
+
+  /// Whether expression `id` is the built-in `Int::parse` path with
+  /// no resolution classification of its own.
+  pub fn is_int_parse_path_expr(&self, id: ExprId, body: &Body) -> bool {
+    if self.expr_resolved.contains_key(&id.0) {
+      return false;
+    }
+    matches!(
+      body.exprs.get(id.index()),
+      Some(Expr::Path(segments)) if segments.len() == 2 && segments[0] == "Int" && segments[1] == "parse"
     )
   }
 

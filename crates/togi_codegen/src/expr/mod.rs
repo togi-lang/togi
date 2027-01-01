@@ -109,6 +109,9 @@ impl<'a> Emitter<'a> {
     if let Some(expr) = self.try_lower_int_from(callee, args, span, body, map, sink) {
       return expr;
     }
+    if let Some(expr) = self.try_lower_int_parse(callee, args, span, body, map, sink) {
+      return expr;
+    }
     if let Some(expr) = self.try_lower_ref_new(callee, args, span, body, map, sink) {
       return expr;
     }
@@ -350,6 +353,21 @@ impl<'a> Emitter<'a> {
           calls::JsConversion::ArrayFromJsUnchecked | calls::JsConversion::MapFromJsUnchecked =>
             value,
         };
+        Expression::new_arrow_function_expression(
+          span,
+          false,
+          None,
+          formal,
+          None,
+          ArrowFunctionBody::from(body_expr),
+          &self.builder,
+        )
+      },
+      Expr::Path(_) if self.is_int_parse_path_expr(id, body) => {
+        // `Int::parse` as a value: `(v) => …strict test… ? Number(v) : undefined`.
+        let param = self.fresh_temp();
+        let formal = self.formal_params(std::slice::from_ref(&param), &[], span);
+        let body_expr = self.int_parse_expr(span, &param);
         Expression::new_arrow_function_expression(
           span,
           false,

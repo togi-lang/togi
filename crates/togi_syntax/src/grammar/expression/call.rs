@@ -73,20 +73,27 @@ pub(super) fn path_last_segment_uppercase(p: &TogiParser, range: TextRange) -> b
 /// constructor, not a condition variable) and the first thing inside is
 /// a named or shorthand field, a spread, or nothing. A block after
 /// `if`/`while`/`match` fails one of the two halves.
+///
+/// In a header (struct literals banned, where a `{` would clash with the
+/// body block) the bar is higher: only a named field (`ident :`), a
+/// multi-field shorthand run (`ident ,`), a spread, or nothing counts.
+/// A single shorthand word (`{ Paused }` after `if mode == Spinning`) or
+/// a lone literal (`{ 1 }`) is the body block there, not a literal —
+/// outside a header the weaker test still reads `Point { x }` as
+/// construction, where no block could follow.
 pub(super) fn at_brace_constructor(p: &mut TogiParser, callee_range: TextRange) -> bool {
   if !path_last_segment_uppercase(p, callee_range) {
     return false;
   }
+  let banned = p.struct_literal_banned();
   match p.lookahead(1) {
     T!['}'] | T![...] | T![..] => true,
-    first if first == IDENT || first.is_plain_string_literal() || first.is_keyword() => {
-      matches!(p.lookahead(2), T![:] | T![,] | T!['}'])
-    },
+    first if first == IDENT || first.is_plain_string_literal() || first.is_keyword() =>
+      matches!(p.lookahead(2), T![:] | T![,]) || (!banned && p.lookahead(2) == T!['}']),
     // A positional literal (`P { 1, 2 }`) is construction too, so the
     // unnamed-construction diagnostic can name its fields.
-    TOGI_NUMBER_LITERAL | T![true] | T![false] => {
-      matches!(p.lookahead(2), T![,] | T!['}'])
-    },
+    TOGI_NUMBER_LITERAL | T![true] | T![false] =>
+      p.lookahead(2) == T![,] || (!banned && p.lookahead(2) == T!['}']),
     _ => false,
   }
 }
