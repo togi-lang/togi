@@ -157,6 +157,9 @@ impl<'a> Emitter<'a> {
       }
     }
     self.load_eq_shapes(db);
+    self.load_ord_shapes(db);
+    self.load_inspect_nominals(db);
+    self.compute_bound_specs(db, file, item, types);
     self.load_plain_object_nominals(db);
     // The copy plan (ADR-0006): this body's written shapes unioned
     // with the module-wide union, plus call retentions for the

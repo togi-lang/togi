@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "fn double(x) = x * 2\n\nfn add(a, b) = a + b\n\nlet triple = fn(x) = x * 3\nlet inc = fn(x) { x + 1 }\n\nconsole.log(3 |> double)\nconsole.log(4 |> add(5))\nconsole.log(triple(10))\nconsole.log(inc(41))\n\nfn greet(name, n) = 'hello {name}, {n} times'\n\nconsole.log(greet('Ada', 2))\nconsole.log('sum: {1 + 2}')\nconsole.log('{[double(10), triple(10)]}')\n\nlet shout = fn(word) {\n  let loud = word + '!'\n  loud\n}\n\nconsole.log(shout('hi'))\n"
+description: "fn double(x: Int) = x * 2\n\nfn add(a: Int, b: Int) = a + b\n\nlet triple = x => x * 3\nlet inc = x => { x + 1 }\n\nconsole.log(3 |> double)\nconsole.log(4 |> add(5))\nconsole.log(triple(10))\nconsole.log(inc(41))\n\nfn greet(name: String, n: Int) = 'hello {name}, {n} times'\n\nconsole.log(greet('Ada', 2))\nconsole.log('sum: {1 + 2}')\nconsole.log('{[double(10), triple(10)]}')\n\nlet shout = word => {\n  let loud = word + '!'\n  loud\n}\n\nconsole.log(shout('hi'))\n"
 input_file: crates/togi_codegen/tests/fixtures/run/closures_templates.tg
 ---
 ## JavaScript
@@ -24,7 +24,7 @@ function greet(name, n) {
 }
 console.log(greet('Ada', 2));
 console.log(`sum: ${1 + 2}`);
-console.log(`${[double(10), triple(10)]}`);
+console.log(`${((_t0) => '[' + _t0.map((_t1) => String(_t1)).join(', ') + ']')([double(10), triple(10)])}`);
 const shout = (word) => {
   const loud = word + '!';
   return loud;
@@ -44,7 +44,7 @@ stdout:
 42
 hello Ada, 2 times
 sum: 3
-20,30
+[20, 30]
 hi!
 ```
 

@@ -57,6 +57,9 @@ pub(super) fn derives_prefix(derives: togi_hir::DeriveFlags) -> String {
   if derives.eq {
     traits.push("Eq");
   }
+  if derives.ord {
+    traits.push("Ord");
+  }
   if derives.inspect {
     traits.push("Inspect");
   }

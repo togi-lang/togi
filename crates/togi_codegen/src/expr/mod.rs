@@ -196,6 +196,9 @@ impl<'a> Emitter<'a> {
       {
         return self.ctl_request_expr(span, &target, args, body, map, sink);
       }
+      if let Some(expr) = self.try_lower_sort_no_cmp(id, callee, args, body, map, sink) {
+        return expr;
+      }
       if let Some(expr) = self.try_lower_array_hom(id, callee, args, body, map, sink) {
         return expr;
       }
@@ -244,6 +247,7 @@ impl<'a> Emitter<'a> {
         let arg_ids: Vec<ExprId> = args.iter().map(crate::copies::call_arg_value).collect();
         self.bind_js_sink_args(span, &arg_ids, &mut arguments, false);
       }
+      self.append_bound_evidence(span, id, &mut arguments);
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
         span,
@@ -272,6 +276,7 @@ impl<'a> Emitter<'a> {
     let span = span_of(map.expr_range(id));
     let value = self.lower_expr_inner(body, map, id, sink);
     let value = self.result_copy(body, span, id, value);
+    let value = self.wrap_bound_value(span, id, value);
     let value = self.adapt_evidence_value(span, id, value, body);
     self.adapt_function_value(span, id, value, sink)
   }

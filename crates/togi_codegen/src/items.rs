@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, fmt::Write as _, path::PathBuf};
+use std::{
+  collections::{BTreeMap, BTreeSet},
+  fmt::Write as _,
+  path::PathBuf,
+};
 
 use oxc_allocator::ArenaVec;
 use oxc_ast::{
@@ -993,6 +997,58 @@ impl<'a> Emitter<'a> {
       crate::emitter::variant_name(&resolved, mode, concrete)
     };
     let public_name = crate::emitter::variant_name(&item.js_name(), mode, concrete);
+    // Built-in bound evidence (ADR-0007 style): one trailing
+    // parameter per `(generic parameter, bound)` pair — the
+    // receiver type's parameters first (a method's context), then
+    // the function's own — holding a plain function (`(a, b) =>
+    // a === b`); placed before `$h`. A method's own parameter
+    // shadows a same-named type parameter (dedupe by name).
+    let mut bound_pairs: Vec<(String, togi_hir::BuiltinBound)> = Vec::new();
+    if let Some(receiver) = &item.receiver {
+      for decl in &tree.items {
+        let type_bounds = match decl {
+          Item::Struct(decl) if decl.name == receiver.base_name() =>
+            Some((&decl.generic_params, &decl.generic_bounds)),
+          Item::Enum(decl) if decl.name == receiver.base_name() =>
+            Some((&decl.generic_params, &decl.generic_bounds)),
+          _ => None,
+        };
+        if let Some((params, bounds)) = type_bounds {
+          for (index, param) in params.iter().enumerate() {
+            if let Some(declared) = bounds.get(index) {
+              bound_pairs.extend(declared.iter().map(|bound| (param.clone(), *bound)));
+            }
+          }
+          break;
+        }
+      }
+    }
+    for (index, param) in item.generic_params.iter().enumerate() {
+      if let Some(declared) = item.generic_bounds.get(index) {
+        bound_pairs.extend(declared.iter().map(|bound| (param.clone(), *bound)));
+      }
+    }
+    let mut bound_param_names: BTreeMap<(String, &'static str), String> = BTreeMap::new();
+    let mut bound_params: Vec<String> = Vec::new();
+    {
+      let mut taken: BTreeSet<String> = self.all_user_names.clone();
+      for (param, bound) in bound_pairs {
+        if bound_param_names.contains_key(&(param.clone(), bound.as_str())) {
+          continue;
+        }
+        let base = format!("${}_{param}", bound.as_str().to_ascii_lowercase());
+        let mut candidate = base.clone();
+        let mut suffix = 2_u32;
+        while taken.contains(&candidate) {
+          candidate = format!("{base}${suffix}");
+          suffix += 1;
+        }
+        taken.insert(candidate.clone());
+        bound_params.push(candidate.clone());
+        bound_param_names.insert((param, bound.as_str()), candidate);
+      }
+    }
+    let saved_bound_names = std::mem::replace(&mut self.bound_param_names, bound_param_names);
     self.push_scope();
     let (params, skip, destructured_params) = self.bind_and_formal_params(
       &body.params,
@@ -1001,6 +1057,7 @@ impl<'a> Emitter<'a> {
       body,
       &body.statements,
       evidence_param.as_deref(),
+      &bound_params,
       jsx_eligible,
     );
     let jsx_props_js = if jsx_eligible {
@@ -1077,6 +1134,7 @@ impl<'a> Emitter<'a> {
     self.in_gen = saved_gen;
     self.variant = saved_variant;
     self.in_async_gen = saved_async_gen;
+    self.bound_param_names = saved_bound_names;
     self.evidence = saved_evidence;
     self.force_bind_evidence = saved_force;
     self.tco = saved_tco;

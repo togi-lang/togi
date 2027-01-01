@@ -99,6 +99,7 @@ impl Ctx<'_> {
     generic_params: &[String],
     derives: togi_hir::DeriveFlags,
   ) -> Vec<String> {
+    use std::fmt::Write as _;
     let owner = format!("{}#{name}", self.module);
     let args: Vec<Type> = generic_params
       .iter()
@@ -140,6 +141,25 @@ impl Ctx<'_> {
       let int_text = self.ty(&Type::int(), false);
       blocks.push(format!(
         "export function {name}$hash{generics}(value: {nominal_text}): {int_text};"
+      ));
+    }
+    if derives.ord {
+      let int_text = self.ty(&Type::int(), false);
+      let mut params = format!("a: {nominal_text}, b: {nominal_text}");
+      for (index, generic) in generic_params.iter().enumerate() {
+        let arg = Type::param(
+          owner.clone(),
+          u32::try_from(index).unwrap_or(u32::MAX),
+          generic.clone(),
+        );
+        let text = self.ty(&arg, false);
+        let _ = write!(
+          params,
+          ", $ord_{generic}: (a: {text}, b: {text}) => {int_text}"
+        );
+      }
+      blocks.push(format!(
+        "export function {name}$cmp{generics}({params}): {int_text};"
       ));
     }
     blocks
@@ -240,6 +260,73 @@ impl Ctx<'_> {
     blocks
   }
 
+  /// The bound-evidence parameter texts for `signature` (see
+  /// `fn_decl`): one per `(generic parameter, bound)` pair, the
+  /// receiver type's parameters first, then the function's own,
+  /// named `$eq_T` and so on, disambiguated against every user
+  /// name exactly as codegen names them.
+  fn bound_param_texts(&self, signature: &togi_types::FnSignature) -> Vec<String> {
+    let mut param_text: Vec<String> = Vec::new();
+    // Built-in bound evidence parameters (before `handlers`):
+    // one per `(generic parameter, bound)` pair — the receiver
+    // type's parameters first, then the function's own — named
+    // `$eq_T` and so on, disambiguated against every user name
+    // exactly as codegen names them.
+    {
+      let int_text = self.ty(&Type::int(), false);
+      let mut taken: std::collections::BTreeSet<String> = self.all_user_names.clone();
+      let mut seen: std::collections::BTreeSet<(String, &'static str)> =
+        std::collections::BTreeSet::new();
+      for (names, all_bounds, owner) in [
+        (
+          &signature.type_generic_params,
+          &signature.type_generic_bounds,
+          &signature.type_owner,
+        ),
+        (
+          &signature.generic_params,
+          &signature.generic_bounds,
+          &signature.owner,
+        ),
+      ] {
+        for (index, generic) in names.iter().enumerate() {
+          let Some(bounds) = all_bounds.get(index) else {
+            continue;
+          };
+          let param_ty = Type::param(
+            owner.clone(),
+            u32::try_from(index).unwrap_or(u32::MAX),
+            generic.clone(),
+          );
+          let text = self.ty(&param_ty, false);
+          for bound in bounds {
+            if !seen.insert((generic.clone(), bound.as_str())) {
+              continue;
+            }
+            let base = format!("${}_{generic}", bound.as_str().to_ascii_lowercase());
+            let mut candidate = base.clone();
+            let mut suffix = 2_u32;
+            while taken.contains(&candidate) {
+              candidate = format!("{base}${suffix}");
+              suffix += 1;
+            }
+            taken.insert(candidate.clone());
+            let fn_text = match bound {
+              togi_hir::BuiltinBound::Eq => format!("(a: {text}, b: {text}) => boolean"),
+              togi_hir::BuiltinBound::Ord => {
+                format!("(a: {text}, b: {text}) => {int_text}")
+              },
+              togi_hir::BuiltinBound::Hash => format!("(a: {text}) => {int_text}"),
+              togi_hir::BuiltinBound::Inspect => format!("(a: {text}) => string"),
+            };
+            param_text.push(format!("{candidate}: {fn_text}"));
+          }
+        }
+      }
+    }
+    param_text
+  }
+
   /// One exported function/method declaration (`exported` is false
   /// for the internal-name declaration behind a reserved-word alias).
   pub(super) fn fn_decl(
@@ -282,6 +369,7 @@ impl Ctx<'_> {
       taken.insert(name.clone());
       param_text.push(format!("{}: {}", name, self.ty(&ty, false)));
     }
+    param_text.extend(self.bound_param_texts(signature));
     let row = togi_types::fn_effect_row(self.db, self.package, self.file, item.id);
     if let Some(handlers) = self.handlers_type(&row) {
       let handlers_name = if param_text.iter().any(|text| text.starts_with("handlers:")) {

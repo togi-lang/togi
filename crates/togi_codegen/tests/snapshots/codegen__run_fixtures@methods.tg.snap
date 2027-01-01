@@ -1,6 +1,5 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-assertion_line: 235
 description: "enum Shape {\n  Circle { radius: Number },\n  Rect { width: Number, height: Number },\n  Empty,\n}\n\nexport fn Shape::area(self) -> Number = match self {\n  Circle { radius } => radius * radius\n  Rect { width, height } => width * height\n  Empty => 0\n}\n\nfn Shape::label(self) -> String = 'area {self.area()}'\n\nstruct Point { x: Number, y: Number }\n\nfn Point::origin() -> Point = Point { x: 0, y: 0 }\n\nfn Point::moveBy(self, dx: Number, dy: Number) -> Point =\n  Point { x: self.x + dx, y: self.y + dy }\n\nfn Point::lengthSq(self: Point) -> Number = self.x * self.x + self.y * self.y\n\nfn Point::sum(self) = self.x + self.y\n\n#[derive(Inspect)]\nstruct UserId(String)\n\nfn UserId::display(self) -> String = 'user {self}'\n\nstruct Pair<T> { first: T, second: T }\n\nfn Pair::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }\n\nfn Pair::mapFirst<U>(self, f: fn(T) -> U) -> (U, T) =\n  (f(self.first), self.second)\n\nstruct Counter { value: Int }\n\nfn Counter::value(self) -> Int = self.value + 100\n\nfn Counter::step(self, n: Int) -> Int =\n  if n == 0 { self.value } else { self.step(n - 1) }\n\nlet circle = Shape::Circle { radius: 3 }\nlet rect = Rect { width: 2, height: 4 }\nconsole.log(circle.area())\nconsole.log(rect.area())\nconsole.log(Shape::Empty.area())\nconsole.log(Shape::area(circle))\nconsole.log(circle.label())\nconsole.log([circle, rect].map(Shape::area))\nlet boundArea = rect.area\nconsole.log(boundArea())\n\nlet p = Point::origin().moveBy(3, 4)\nconsole.log(JSON.stringify(p))\nconsole.log(p.lengthSq())\nconsole.log(p.sum())\nconsole.log(Point::lengthSq(p))\n\nlet id = UserId('u-1')\nconsole.log(id.display())\n\nlet pair = Pair { first: 1, second: 2 }\nlet swapped = pair.swap()\nconsole.log(JSON.stringify(swapped))\nconsole.log(JSON.stringify(Pair::swap(pair)))\nconsole.log(JSON.stringify(pair.mapFirst(n => n * 10)))\nconsole.log(JSON.stringify(pair.mapFirst::<String>(n => 'n{n}')))\n\nlet counter = Counter { value: 5 }\nconsole.log(counter.value)\nconsole.log(counter.value())\nconsole.log(counter.step(3))\n\nlet moved = p.moveBy\nconsole.log(JSON.stringify(moved(10, 20)))\n"
 input_file: crates/togi_codegen/tests/fixtures/run/methods.tg
 ---
@@ -40,7 +39,7 @@ function Point$sum(self) {
   return self.x + self.y;
 }
 function UserId$display(self) {
-  return `user ${self}`;
+  return `user ${UserId$inspect(self)}`;
 }
 function Pair$swap(self) {
   return {
@@ -109,7 +108,7 @@ console.log(Counter$value(counter));
 console.log(Counter$step(counter, 3));
 const moved = (_t2, _t3) => Point$moveBy(p, _t2, _t3);
 console.log(JSON.stringify(moved(10, 20)));
-function UserId$inspect(value) {
+export function UserId$inspect(value) {
   return value;
 }
 //# sourceMappingURL=methods.js.map

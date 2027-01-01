@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use togi_db::{Db, Package};
 use togi_hir::{self, Item};
+pub mod bounds;
 pub mod decode;
 pub mod default_hash;
 pub mod derived;
@@ -10,6 +11,7 @@ pub mod eq;
 pub mod eq_expr;
 pub mod eq_helper;
 pub mod inspect;
+pub mod ord_helper;
 
 use crate::{derive::eq::EqShape, emitter::is_valid_ident};
 
@@ -130,11 +132,26 @@ pub fn substitute_type_params(
 
 /// The [`EqShape`] of `decl` when it derives `Eq` (ADR-0009).
 pub fn eq_shape_of(db: &dyn Db, package: Package, decl: &togi_types::DeclKey) -> Option<EqShape> {
+  shape_of(db, package, decl, false)
+}
+
+/// The [`EqShape`] of `decl` when it derives `Ord` (built-in bounds).
+pub fn ord_shape_of(db: &dyn Db, package: Package, decl: &togi_types::DeclKey) -> Option<EqShape> {
+  shape_of(db, package, decl, true)
+}
+
+fn shape_of(
+  db: &dyn Db,
+  package: Package,
+  decl: &togi_types::DeclKey,
+  ord: bool,
+) -> Option<EqShape> {
+  let has = |flags: togi_hir::DeriveFlags| if ord { flags.ord } else { flags.eq };
   let file = togi_db::package_file(db, package, decl.module.clone())?;
   let tree = togi_hir::module_item_tree(db, file);
   for item in &tree.items {
     match item {
-      Item::Struct(item) if item.name == decl.name && item.derives.eq => {
+      Item::Struct(item) if item.name == decl.name && has(item.derives) => {
         let fields = togi_types::struct_fields(db, package, file, item.id);
         let shape_fields = fields
           .fields
@@ -146,7 +163,7 @@ pub fn eq_shape_of(db: &dyn Db, package: Package, decl: &togi_types::DeclKey) ->
           fields: shape_fields,
         });
       },
-      Item::Enum(item) if item.name == decl.name && item.derives.eq => {
+      Item::Enum(item) if item.name == decl.name && has(item.derives) => {
         let variants = togi_types::enum_variants(db, package, file, item.id);
         let shape_variants = variants
           .variants
@@ -318,6 +335,7 @@ pub fn decl_derives_kind(
     "inspect" => flags.inspect,
     "default" => flags.default,
     "hash" => flags.hash,
+    "cmp" | "ord" => flags.ord,
     _ => false,
   })
 }

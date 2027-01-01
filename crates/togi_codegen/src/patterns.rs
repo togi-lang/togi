@@ -351,10 +351,11 @@ impl<'a> Emitter<'a> {
   /// destructuring pattern is emitted as one (and its synthetic
   /// prologue `let` in `statements` is reported in the returned
   /// skip set); every other parameter binds its (possibly fresh
-  /// `$param<index>`) name plainly and keeps the prologue. When
-  /// `evidence_param` is given, it is appended as a trailing plain
-  /// parameter and reserved in the current scope (evidence passing,
-  /// ADR-0007).
+  /// `$param<index>`) name plainly and keeps the prologue. The
+  /// `bound_params` (built-in bound evidence, `$eq_T` and so on)
+  /// follow as plain trailing parameters, before `evidence_param`
+  /// (the `$h` handlers parameter, ADR-0007) when given; both are
+  /// reserved in the current scope.
   #[allow(
     clippy::too_many_arguments,
     reason = "the parameter parts bundled like the other lowering helpers"
@@ -367,6 +368,7 @@ impl<'a> Emitter<'a> {
     body: &Body,
     statements: &[HirStatement],
     evidence_param: Option<&str>,
+    bound_params: &[String],
     plain_params: bool,
   ) -> (
     oxc_allocator::ArenaBox<'a, FormalParameters<'a>>,
@@ -396,6 +398,14 @@ impl<'a> Emitter<'a> {
         BindingPattern::new_binding_identifier(param_span, self.ident(&js), &self.builder)
       };
       formal.push(FormalParameter::new_plain(fallback, binding, &self.builder));
+    }
+    for bound in bound_params {
+      let binding =
+        BindingPattern::new_binding_identifier(fallback, self.ident(bound), &self.builder);
+      formal.push(FormalParameter::new_plain(fallback, binding, &self.builder));
+      if let Some(scope) = self.scopes.last_mut() {
+        scope.js_names.insert(bound.clone());
+      }
     }
     if let Some(evidence) = evidence_param {
       let binding =

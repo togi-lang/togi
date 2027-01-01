@@ -68,6 +68,21 @@ impl<'a> Emitter<'a> {
           .unwrap_or_else(togi_types::Type::unknown);
         self.eq_option_expr(span, &inner, l, r, depth)
       },
+      // A bounded generic parameter compares through the
+      // evidence parameter in scope (`$eq_T`); anything else
+      // (an unbounded parameter in an ill-typed program) keeps
+      // the reference fallback.
+      TypeData::Param { name, .. } => self
+        .bound_param_name(name, togi_hir::BuiltinBound::Eq)
+        .map_or_else(
+          || self.strict_eq_expr(span, l, r),
+          |evidence| {
+            self.call_expr(span, self.ident_expr(span, &evidence), vec![
+              self.eq_operand_expr(span, l),
+              self.eq_operand_expr(span, r),
+            ])
+          },
+        ),
       TypeData::Nominal { decl, args, .. } if decl.module == "core" && decl.name == "Result" => {
         let ok_ty = args
           .first()
@@ -676,7 +691,19 @@ impl<'a> Emitter<'a> {
       return Expression::new_null_literal(span, &self.builder);
     };
     let negated = op == BinaryOp::NotEqual;
-    if Self::is_non_nan_literal(body, left) || Self::is_non_nan_literal(body, right) {
+    // A bounded generic parameter compares through its `$eq`
+    // evidence even against a literal (the instantiated type is
+    // not necessarily the literal's), so the literal shortcut
+    // below does not apply to it.
+    let param_eq = [&left.0, &right.0].iter().any(|id| {
+      self.expr_types.get(*id).is_some_and(|ty| {
+        self
+          .param_bound_name(ty, togi_hir::BuiltinBound::Eq)
+          .is_some()
+      })
+    });
+    if !param_eq && (Self::is_non_nan_literal(body, left) || Self::is_non_nan_literal(body, right))
+    {
       let mut lowered = self
         .lower_exprs_seq(&[left, right], body, map, sink)
         .into_iter();
@@ -740,6 +767,26 @@ impl<'a> Emitter<'a> {
     };
     if let Some((ext, opt, inner)) = extern_option {
       let equality = self.eq_extern_option_expr(span, &inner, &ext, &opt);
+      return if negated {
+        Expression::new_unary_expression(span, UnaryOperator::LogicalNot, equality, &self.builder)
+      } else {
+        equality
+      };
+    }
+    // A bounded generic parameter compares through its `$eq_T`
+    // evidence parameter (the instantiated type may be a struct
+    // the evidence compares structurally).
+    let param_evidence = [&left.0, &right.0].iter().find_map(|id| {
+      self
+        .expr_types
+        .get(*id)
+        .and_then(|ty| self.param_bound_name(ty, togi_hir::BuiltinBound::Eq))
+    });
+    if let Some(evidence) = param_evidence {
+      let equality = self.call_expr(span, self.ident_expr(span, &evidence), vec![
+        self.ident_expr(span, &l),
+        self.ident_expr(span, &r),
+      ]);
       return if negated {
         Expression::new_unary_expression(span, UnaryOperator::LogicalNot, equality, &self.builder)
       } else {

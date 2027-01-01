@@ -548,3 +548,53 @@ fn effect_polymorphic_handlers_parameter_is_optional() {
     "concrete handlers stay required:\n{dts}"
   );
 }
+
+#[test]
+fn derive_ord_and_bound_evidence_parameters() {
+  // Decision 1 (Slice 3): `#[derive(Ord)]` gains the `Ord` derive
+  // tag and a `$cmp` declaration; an exported bounded generic
+  // function carries one trailing evidence parameter per bound
+  // before `handlers`.
+  let dts = emit(
+    "#[derive(Ord)]\n\
+     export struct Rank { score: Int }\n\
+     #[derive(Ord)]\n\
+     export struct Wrap<T: Ord> { v: T }\n\
+     export effect Ask { fn ask() -> Int }\n\
+     export fn maxOf<T: Ord>(a: T, b: T) -> T with Ask = if ask() > 0 { a } else { b }\n\
+     export fn contains<T: Eq + Hash>(xs: Array<T>, x: T) -> Bool = true\n\
+     export fn show<T: Inspect>(x: T) -> String = 'x'\n",
+    &[],
+  )
+  .expect("module emits a .d.ts");
+  assert!(
+    dts.contains("@togi #[derive(Ord)] struct Rank"),
+    "Ord derive tag missing:\n{dts}"
+  );
+  assert!(
+    dts.contains("export function Rank$cmp(a: Rank, b: Rank): number;"),
+    "$cmp declaration missing:\n{dts}"
+  );
+  assert!(
+    dts.contains(
+      "export function Wrap$cmp<T>(a: Wrap<T>, b: Wrap<T>, $ord_T: (a: T, b: T) => number): number;"
+    ),
+    "generic $cmp declaration missing:\n{dts}"
+  );
+  assert!(
+    dts.contains(
+      "export function maxOf<T>(a: T, b: T, $ord_T: (a: T, b: T) => number, handlers: { Ask: Ask }): T;"
+    ),
+    "bound evidence must precede handlers:\n{dts}"
+  );
+  assert!(
+    dts.contains(
+      "export function contains<T>(xs: Array<T>, x: T, $eq_T: (a: T, b: T) => boolean, $hash_T: (a: T) => number): boolean;"
+    ),
+    "multi-bound evidence missing:\n{dts}"
+  );
+  assert!(
+    dts.contains("export function show<T>(x: T, $inspect_T: (a: T) => string): string;"),
+    "inspect evidence missing:\n{dts}"
+  );
+}

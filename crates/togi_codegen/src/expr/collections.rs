@@ -297,7 +297,18 @@ impl<'a> Emitter<'a> {
   ) -> Expression<'a> {
     let values = self.lower_exprs_seq(exprs, body, map, sink);
     let mut lowered_exprs = ArenaVec::new_in(&self.builder);
-    for value in values {
+    for (value, expr_id) in values.into_iter().zip(exprs.iter()) {
+      // A non-scalar interpolation routes through `Inspect`
+      // evidence (`Type$inspect(x)` / `$inspect_T(x)`) instead of
+      // JavaScript's `[object Object]`; scalars interpolate
+      // directly, as before.
+      let value = match self.expr_types.get(&expr_id.0) {
+        Some(ty) if self.template_needs_inspect(ty) => {
+          let ty = ty.clone();
+          self.inspect_call(span, &ty, value)
+        },
+        _ => value,
+      };
       lowered_exprs.push(value);
     }
     let mut lowered_quasis = ArenaVec::new_in(&self.builder);
@@ -526,6 +537,12 @@ impl<'a> Emitter<'a> {
     let saved_decode_temps = std::mem::take(&mut self.decode_temps);
     let saved_handle_effects = std::mem::take(&mut self.handle_effects);
     let saved_ctl_handle_effects = std::mem::take(&mut self.ctl_handle_effects);
+    let saved_bound_calls = std::mem::take(&mut self.bound_calls);
+    let saved_bound_values = std::mem::take(&mut self.bound_values);
+    let saved_bound_param_names = std::mem::take(&mut self.bound_param_names);
+    let saved_ord_shapes = std::mem::take(&mut self.ord_shapes);
+    let saved_inspect_nominals = std::mem::take(&mut self.inspect_nominals);
+    let saved_hash_nominals = std::mem::take(&mut self.hash_nominals);
     for inv_text in &target.invariants {
       if let Some(with) = togi_hir::lower_expr_snippet(inv_text)
         && let Some(tail) = with.body.tail
@@ -545,6 +562,12 @@ impl<'a> Emitter<'a> {
     self.decode_temps = saved_decode_temps;
     self.handle_effects = saved_handle_effects;
     self.ctl_handle_effects = saved_ctl_handle_effects;
+    self.bound_calls = saved_bound_calls;
+    self.bound_values = saved_bound_values;
+    self.bound_param_names = saved_bound_param_names;
+    self.ord_shapes = saved_ord_shapes;
+    self.inspect_nominals = saved_inspect_nominals;
+    self.hash_nominals = saved_hash_nominals;
     self.pop_scope();
     self.contract_fn_name = saved_fn_name;
     self.ident_expr(span, &temp)

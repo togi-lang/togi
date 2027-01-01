@@ -318,6 +318,31 @@ pub struct Emitter<'a> {
   /// current body (ADR-0009), keyed by `(module, name)`: structural
   /// equality reads its fields from here.
   pub eq_shapes: BTreeMap<(String, String), EqShape>,
+  /// `#[derive(Ord)]` shapes of the nominal types in the current
+  /// body, keyed like [`Self::eq_shapes`]: structural comparison
+  /// reads its fields/variants from here.
+  pub ord_shapes: BTreeMap<(String, String), EqShape>,
+  /// Nominals among the current body's types deriving `Inspect`,
+  /// keyed `(module, name)`: interpolation wraps them in
+  /// `Type$inspect`.
+  pub inspect_nominals: BTreeSet<(String, String)>,
+  /// Nominals among the current body's types deriving `Hash`,
+  /// keyed `(module, name)`: hash evidence forwards to `Type$hash`.
+  pub hash_nominals: BTreeSet<(String, String)>,
+  /// Built-in bound evidence to pass at each call site of the
+  /// current body, by call-expression arena index: one
+  /// `(bound, instantiated type)` per trailing evidence argument,
+  /// in emission order (before any `$h` handlers argument).
+  pub bound_calls: BTreeMap<u32, Vec<(togi_hir::BuiltinBound, togi_types::Type)>>,
+  /// Bound evidence for method values of the current body, by
+  /// expression arena index, shaped like [`Self::bound_calls`].
+  pub bound_values: BTreeMap<u32, Vec<(togi_hir::BuiltinBound, togi_types::Type)>>,
+  /// The bound-evidence parameter names in scope for the function
+  /// currently being lowered, keyed `(generic parameter name,
+  /// bound)`: `$eq_T` for `T: Eq`, and so on. Set by
+  /// `lower_function` (captured lexically by nested closures) and
+  /// restored afterwards.
+  pub bound_param_names: BTreeMap<(String, &'static str), String>,
   /// Struct declarations (by `(module, name)`) whose runtime value is
   /// a plain object — every struct except a one-field newtype — among
   /// the nominal types in the current body: binding or assigning one

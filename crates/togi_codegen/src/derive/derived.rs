@@ -14,12 +14,13 @@ use crate::{
     js_key,
     js_prop,
     js_sq,
+    ord_helper::{emit_enum_ord, emit_struct_ord},
   },
   scope::{collect_user_names, final_module_scope},
 };
 
 /// The synthesized `Type$encode` / `Type$decode` / `Type$inspect` /
-/// `Type$default` / `Type$hash` / `Type$eq` functions for every type this module
+/// `Type$default` / `Type$hash` / `Type$eq` / `Type$cmp` functions for every type this module
 /// declares with those derives (ADR-0009), plus the cross-module
 /// imports they need. Static
 /// nested-`None` depths the generated decode code references are
@@ -66,19 +67,20 @@ pub fn derived_functions(
       || derives.inspect
       || derives.default
       || derives.hash
-      || derives.eq)
+      || derives.eq
+      || derives.ord)
     {
       continue;
     }
     let exported = exported || listed.contains(name.as_str());
     let prefix = if exported { "export " } else { "" };
-    // `$eq`/`$hash` helpers are always exported, even for an
-    // unexported type: another module may reference them for a
-    // value whose type it never names (e.g. `make() == make()` for
-    // a private type leaked through an exported function's return
-    // type), and the import must link. JS-side only; `$eq` has no
-    // `.d.ts` declaration and `$hash`'s is emitted only for
-    // exported types, as before.
+    // `$eq`/`$hash`/`$cmp`/`$inspect` helpers are always exported,
+    // even for an unexported type: another module may reference them
+    // for a value whose type it never names (e.g. `make() == make()`
+    // or interpolating `make()` for a private type leaked through an
+    // exported function's return type), and the import must link.
+    // JS-side only; `$eq` has no `.d.ts` declaration and `$hash`'s is
+    // emitted only for exported types, as before.
     match item {
       Item::Struct(struct_item) => {
         let fields = togi_types::struct_fields(db, package, file, struct_item.id).fields;
@@ -96,7 +98,7 @@ pub fn derived_functions(
           );
         }
         if derives.inspect {
-          ctx.struct_inspect(&mut out, name, prefix, &fields);
+          ctx.struct_inspect(&mut out, name, "export ", &fields);
         }
         if derives.default {
           emit_struct_default(
@@ -137,6 +139,19 @@ pub fn derived_functions(
             &mut out,
           );
         }
+        if derives.ord {
+          emit_struct_ord(
+            db,
+            package,
+            name,
+            "export ",
+            &fields,
+            &struct_item.generic_params,
+            &ctx.current.clone(),
+            &mut ctx.imports,
+            &mut out,
+          );
+        }
       },
       Item::Enum(enum_item) => {
         let variants = togi_types::enum_variants(db, package, file, enum_item.id).variants;
@@ -147,7 +162,7 @@ pub fn derived_functions(
           ctx.enum_decode(&mut out, name, prefix, &enum_item.tag, &variants);
         }
         if derives.inspect {
-          ctx.enum_inspect(&mut out, name, prefix, &enum_item.tag, &variants);
+          ctx.enum_inspect(&mut out, name, "export ", &enum_item.tag, &variants);
         }
         if derives.default {
           emit_enum_default(
@@ -189,6 +204,20 @@ pub fn derived_functions(
             &mut out,
           );
         }
+        if derives.ord {
+          emit_enum_ord(
+            db,
+            package,
+            name,
+            "export ",
+            &enum_item.tag,
+            &variants,
+            &enum_item.generic_params,
+            &ctx.current.clone(),
+            &mut ctx.imports,
+            &mut out,
+          );
+        }
       },
       _ => {},
     }
@@ -216,6 +245,7 @@ pub fn reserve_local_derived_names(tree: &togi_hir::ModuleItemTree, imports: &mu
       ("default", derives.default),
       ("hash", derives.hash),
       ("eq", derives.eq),
+      ("cmp", derives.ord),
     ] {
       if derives_kind {
         imports.reserve(&format!("{name}${kind}"));

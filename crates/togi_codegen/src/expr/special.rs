@@ -360,6 +360,7 @@ impl<'a> Emitter<'a> {
     if self.poly_targets.contains_key(&callee_id.0) {
       self.adapt_call_args_to_mode(span, args, &mut arguments, skip_first, mode, sink);
     }
+    self.append_bound_evidence(span, call_id, &mut arguments);
     self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee_id));
     let call = Expression::new_call_expression(span, callee, None, arguments, false, &self.builder);
     self.delegate_call(span, call_id, callee_id, call)
@@ -390,7 +391,12 @@ impl<'a> Emitter<'a> {
       .or_else(|| self.slot_mode(id))
       .unwrap_or(value.concrete);
     let variant_js = crate::emitter::variant_name(&value.js_name, mode, value.concrete);
-    if value.receiver.is_none() {
+    // A bounded generic method's value forwards the evidence for
+    // its instantiated types (computed where the receiver/type is
+    // known, at this value site) between its explicit parameters
+    // and any `$h` — captured by the forwarding arrow.
+    let bound_specs = self.bound_values.get(&id.0).cloned();
+    if value.receiver.is_none() && bound_specs.is_none() {
       return self.method_fn_expr(span, &variant_js, &value.module);
     }
     let receiver = value
@@ -417,8 +423,17 @@ impl<'a> Emitter<'a> {
     if let Some(receiver) = receiver {
       arguments.push(Argument::from(receiver));
     }
-    for name in &names {
+    for name in &names[.. param_count] {
       arguments.push(Argument::from(self.ident_expr(span, name)));
+    }
+    if let Some(specs) = &bound_specs {
+      for (bound, ty) in specs {
+        let evidence = self.bound_evidence_expr(span, *bound, ty);
+        arguments.push(Argument::from(evidence));
+      }
+    }
+    if needs_evidence {
+      arguments.push(Argument::from(self.ident_expr(span, &names[param_count])));
     }
     let call = Expression::new_call_expression(span, callee, None, arguments, false, &self.builder);
     match mode {

@@ -608,7 +608,7 @@ impl<'a> Emitter<'a> {
       _ => &[],
     };
     let (_formal, _skip, _destructured) =
-      self.bind_and_formal_params(params, &[], span, body, block_statements, None, true);
+      self.bind_and_formal_params(params, &[], span, body, block_statements, None, &[], true);
     let mut sources = sources.into_iter();
     for param in params {
       let js = self.lookup(&param.name);

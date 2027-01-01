@@ -144,6 +144,7 @@ impl<'a> Emitter<'a> {
       body,
       block_statements,
       evidence_param.as_deref(),
+      &[],
       jsx_eligible,
     );
     let jsx_props_js = if jsx_eligible {
@@ -305,6 +306,7 @@ impl<'a> Emitter<'a> {
       body,
       block_statements,
       evidence_param,
+      &[],
       jsx_eligible,
     );
     let jsx_props_js = if jsx_eligible {

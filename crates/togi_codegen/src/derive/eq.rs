@@ -12,7 +12,13 @@ use oxc_span::Span;
 use togi_db::Db;
 
 use crate::{
-  derive::{collect_nominals, eq_shape_of, substitute_type_params},
+  derive::{
+    collect_nominals,
+    decl_derives_kind,
+    eq_shape_of,
+    ord_shape_of,
+    substitute_type_params,
+  },
   emitter::Emitter,
 };
 
@@ -52,7 +58,42 @@ impl<'a> Emitter<'a> {
   /// current body, transitively through their field types
   /// (ADR-0009).
   pub fn load_eq_shapes(&mut self, db: &dyn Db) {
-    self.eq_shapes = BTreeMap::new();
+    self.eq_shapes = self.load_shapes(db, false);
+  }
+
+  /// Loads the `#[derive(Ord)]` shapes of the nominal types in the
+  /// current body, transitively, like [`Self::load_eq_shapes`].
+  pub fn load_ord_shapes(&mut self, db: &dyn Db) {
+    self.ord_shapes = self.load_shapes(db, true);
+  }
+
+  /// Nominals among the current body's types deriving `Inspect`
+  /// (interpolation wraps their values in `Type$inspect`) or
+  /// `Hash` (hash evidence forwards to `Type$hash`).
+  pub fn load_inspect_nominals(&mut self, db: &dyn Db) {
+    self.inspect_nominals.clear();
+    self.hash_nominals.clear();
+    let mut queue: Vec<togi_types::DeclKey> = Vec::new();
+    for ty in self.expr_types.values() {
+      collect_nominals(ty, &mut queue, 0);
+    }
+    for decl in queue {
+      if decl.module == "core" {
+        continue;
+      }
+      if decl_derives_kind(db, self.package, &decl, "inspect") {
+        self
+          .inspect_nominals
+          .insert((decl.module.clone(), decl.name.clone()));
+      }
+      if decl_derives_kind(db, self.package, &decl, "hash") {
+        self.hash_nominals.insert((decl.module, decl.name));
+      }
+    }
+  }
+
+  fn load_shapes(&self, db: &dyn Db, ord: bool) -> BTreeMap<(String, String), EqShape> {
+    let mut shapes = BTreeMap::new();
     let mut queue: Vec<togi_types::DeclKey> = Vec::new();
     for ty in self.expr_types.values() {
       collect_nominals(ty, &mut queue, 0);
@@ -62,7 +103,12 @@ impl<'a> Emitter<'a> {
       if decl.module == "core" || !seen.insert((decl.module.clone(), decl.name.clone())) {
         continue;
       }
-      if let Some(shape) = eq_shape_of(db, self.package, &decl) {
+      let found = if ord {
+        ord_shape_of(db, self.package, &decl)
+      } else {
+        eq_shape_of(db, self.package, &decl)
+      };
+      if let Some(shape) = found {
         let mut nested: Vec<togi_types::DeclKey> = Vec::new();
         match &shape {
           EqShape::Struct { fields, .. } =>
@@ -77,11 +123,10 @@ impl<'a> Emitter<'a> {
             },
         }
         queue.extend(nested);
-        self
-          .eq_shapes
-          .insert((decl.module.clone(), decl.name.clone()), shape);
+        shapes.insert((decl.module, decl.name), shape);
       }
     }
+    shapes
   }
 
   /// The `#[derive(Eq)]` shape of `ty`'s nominal declaration, if any,
@@ -89,48 +134,13 @@ impl<'a> Emitter<'a> {
   /// generic parameters (so `Box<Array<Int>>` compares its field
   /// structurally, not by reference).
   pub fn eq_shape_for(&self, ty: &togi_types::Type) -> Option<EqShape> {
-    let togi_types::TypeData::Nominal { decl, args, .. } = ty.data() else {
-      return None;
-    };
-    let shape = self
-      .eq_shapes
-      .get(&(decl.module.clone(), decl.name.clone()))?
-      .clone();
-    let generic_params = match &shape {
-      EqShape::Struct { generic_params, .. } | EqShape::Enum { generic_params, .. } =>
-        generic_params.clone(),
-    };
-    if generic_params.is_empty() || args.is_empty() {
-      return Some(shape);
-    }
-    let subst_params = generic_params.clone();
-    let substitute =
-      |field_ty: &togi_types::Type| substitute_type_params(field_ty, &subst_params, args, 0);
-    Some(match shape {
-      EqShape::Struct { fields, .. } => EqShape::Struct {
-        generic_params,
-        fields: fields
-          .iter()
-          .map(|(key, field_ty)| (key.clone(), substitute(field_ty)))
-          .collect(),
-      },
-      EqShape::Enum { tag, variants, .. } => EqShape::Enum {
-        generic_params,
-        tag,
-        variants: variants
-          .iter()
-          .map(|(variant, fields)| {
-            (
-              variant.clone(),
-              fields
-                .iter()
-                .map(|(key, field_ty)| (key.clone(), substitute(field_ty)))
-                .collect(),
-            )
-          })
-          .collect(),
-      },
-    })
+    substituted_shape(&self.eq_shapes, ty)
+  }
+
+  /// The `#[derive(Ord)]` shape of `ty`'s nominal declaration, if
+  /// any, with type arguments substituted like [`Self::eq_shape_for`].
+  pub fn ord_shape_for(&self, ty: &togi_types::Type) -> Option<EqShape> {
+    substituted_shape(&self.ord_shapes, ty)
   }
 
   /// Whether `ty` compares structurally under `==`: a core
@@ -255,4 +265,53 @@ impl<'a> Emitter<'a> {
       &self.builder,
     )
   }
+}
+
+/// `shape` with the use's type arguments substituted for the
+/// declaration's generic parameters (see [`Emitter::eq_shape_for`]).
+fn substituted_shape(
+  shapes: &BTreeMap<(String, String), EqShape>,
+  ty: &togi_types::Type,
+) -> Option<EqShape> {
+  let togi_types::TypeData::Nominal { decl, args, .. } = ty.data() else {
+    return None;
+  };
+  let shape = shapes
+    .get(&(decl.module.clone(), decl.name.clone()))?
+    .clone();
+  let generic_params = match &shape {
+    EqShape::Struct { generic_params, .. } | EqShape::Enum { generic_params, .. } =>
+      generic_params.clone(),
+  };
+  if generic_params.is_empty() || args.is_empty() {
+    return Some(shape);
+  }
+  let subst_params = generic_params.clone();
+  let substitute =
+    |field_ty: &togi_types::Type| substitute_type_params(field_ty, &subst_params, args, 0);
+  Some(match shape {
+    EqShape::Struct { fields, .. } => EqShape::Struct {
+      generic_params,
+      fields: fields
+        .iter()
+        .map(|(key, field_ty)| (key.clone(), substitute(field_ty)))
+        .collect(),
+    },
+    EqShape::Enum { tag, variants, .. } => EqShape::Enum {
+      generic_params,
+      tag,
+      variants: variants
+        .iter()
+        .map(|(variant, fields)| {
+          (
+            variant.clone(),
+            fields
+              .iter()
+              .map(|(key, field_ty)| (key.clone(), substitute(field_ty)))
+              .collect(),
+          )
+        })
+        .collect(),
+    },
+  })
 }

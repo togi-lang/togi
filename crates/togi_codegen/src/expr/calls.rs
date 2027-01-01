@@ -315,6 +315,7 @@ impl<'a> Emitter<'a> {
       {
         self.adapt_call_args_to_mode(span, &args, &mut arguments, true, mode, sink);
       }
+      self.append_bound_evidence(span, right, &mut arguments);
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(callee));
       let call = Expression::new_call_expression(
         span,
@@ -359,6 +360,7 @@ impl<'a> Emitter<'a> {
       let first = self.lower_expr(body, map, left, sink);
       let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
       let mut arguments = self.lower_args(body, map, &[], sink, Some(first));
+      self.append_bound_evidence(span, right, &mut arguments);
       self.append_evidence_argument(span, &mut arguments, self.callee_needs_evidence(right));
       let call = Expression::new_call_expression(
         span,
@@ -446,6 +448,23 @@ impl<'a> Emitter<'a> {
           sink.push(build_if(self, left_id, then_sink, right_sink));
         }
         self.ident_expr(span, &temp)
+      },
+      BinaryOp::LessThan
+      | BinaryOp::LessOrEqual
+      | BinaryOp::GreaterThan
+      | BinaryOp::GreaterOrEqual => {
+        if let Some(expr) = self.try_lower_ordering(span, op, left, right, body, map, sink) {
+          expr
+        } else {
+          let mut lowered = self
+            .lower_exprs_seq(&[left, right], body, map, sink)
+            .into_iter();
+          let (left, right) = (
+            lowered.next().expect("two operands lowered"),
+            lowered.next().expect("two operands lowered"),
+          );
+          Expression::new_binary_expression(span, left, binary_operator(op), right, &self.builder)
+        }
       },
       _ => {
         let mut lowered = self
