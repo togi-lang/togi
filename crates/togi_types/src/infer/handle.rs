@@ -335,7 +335,9 @@ impl Checker<'_> {
       }
       // S5: a clause whose expected type is `()` discards its tail
       // value instead of mismatching it.
-      if self.is_unit_ty(&body_expected) {
+      let issues_before = self.issues.len();
+      let body_is_unit = self.is_unit_ty(&body_expected);
+      if body_is_unit {
         let ty = self.infer_as_unit(clause.body);
         let unit = self.discard_to_unit(&ty);
         if !unit.is_never() {
@@ -343,6 +345,9 @@ impl Checker<'_> {
         }
       } else {
         let _ = self.infer(clause.body, Some(&body_expected));
+      }
+      if clause.operation.ctl && !body_is_unit {
+        self.annotate_ctl_clause_hint(issues_before, clause.body);
       }
       if track_clause {
         self.check_fn_clause_exits(&clause.operation, clause.body);

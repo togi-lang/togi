@@ -179,6 +179,9 @@ fn a_type_test_names_a_javascript_class() {
     "Array(xs)",
     "Date(d)",
     "Map(m)",
+    "CSSUnitValue(u)",
+    "IDBDatabase(db)",
+    "CSSStyleValue(v)",
   ] {
     accepts(&arm(pattern));
   }

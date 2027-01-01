@@ -993,8 +993,24 @@ impl Checker<'_> {
         if !children.is_empty() {
           provided.insert("children".to_owned());
         }
+        let is_component = matches!(tag, togi_hir::JsxTag::Component(_));
         for child in children {
-          self.infer(*child, None);
+          // An `Extern`-typed component's render-prop child
+          // (`<For each={xs}>{item => …}</For>`) is a JavaScript
+          // callback slot like its callback attributes: a direct
+          // closure child infers its parameters `Extern`. A togi
+          // component (known props or unresolved) keeps normal
+          // inference, so its closure parameters still owe
+          // annotations. Intrinsic tags keep normal inference here.
+          let is_closure = matches!(
+            self.body.exprs.get(child.index()),
+            Some(Expr::Closure { .. })
+          );
+          if is_component && extern_tag && is_closure {
+            self.infer_extern_arg(*child);
+          } else {
+            self.infer(*child, None);
+          }
         }
         if let Some((fields, _)) = &props
           && !has_spread

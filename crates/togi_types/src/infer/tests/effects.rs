@@ -97,6 +97,73 @@ fn ctl_closure_handed_to_javascript_is_rejected() {
 }
 
 #[test]
+fn ctl_clause_mismatch_hints_at_resume_but_fn_clause_does_not() {
+  // A5: returning from a `ctl` clause without `resume(...)` aborts
+  // the whole `handle`; the mismatch hint says so.
+  let diagnostics = check(
+    "effect Charge { ctl charge(cost: Int) -> Bool }\n\
+     fn run(left: Int) -> Array<String> with Charge {\n  \
+       handle charge(1) {\n  \
+         charge(cost) => { if cost <= left { resume(true) } else { false } }\n  \
+       }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| {
+      d.contains("togi/type-mismatch")
+        && d.contains("expected Array<String>, found Bool")
+        && d
+          .contains("returning from a `ctl` clause without `resume(...)` aborts the whole `handle`")
+    }),
+    "{diagnostics:?}"
+  );
+  // An `fn` clause returns to its caller, so its mismatch carries
+  // no `resume(...)` hint.
+  let diagnostics = check(
+    "effect Check { fn check(cost: Int) -> Bool }\n\
+     fn run(left: Int) -> Bool with Check {\n  \
+       handle check(1) {\n  \
+         check(cost) => { if cost <= left { true } else { 'x' } }\n  \
+       }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")
+      && d.contains("expected Bool, found String")
+      && !d.contains("resume(...)")),
+    "{diagnostics:?}"
+  );
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("aborts the whole `handle`")),
+    "{diagnostics:?}"
+  );
+  // An unrelated mismatch inside a `ctl` clause body (not its tail)
+  // must NOT get the abort/resume hint.
+  let diagnostics = check(
+    "effect Charge { ctl charge(cost: Int) -> Bool }\n\
+     fn run() -> Array<String> with Charge {\n  \
+       handle charge(1) {\n  \
+         charge(cost) => { let n: Int = 'x'\n resume(true) }\n  \
+       }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/type-mismatch") && d.contains("expected Int, found String")),
+    "{diagnostics:?}"
+  );
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("aborts the whole `handle`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn ctl_and_async_closures_handed_to_extern_imports_are_rejected() {
   // The `.d.ts` extern seam (ADR-0016): `ctl` never crosses;
   // `Async` crosses only where the declared return accepts a

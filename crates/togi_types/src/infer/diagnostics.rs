@@ -117,6 +117,52 @@ impl Checker<'_> {
     }
   }
 
+  /// Collects the result-producing tail expression IDs of `expr`
+  /// (walking through blocks, `if` branches, and `match` arms, plus
+  /// `expr` itself) so `ctl`-clause mismatch hints attach only to
+  /// clause-result mismatches and never to unrelated inner statements.
+  fn collect_tail_exprs(&self, expr: super::ExprId, out: &mut Vec<super::ExprId>) {
+    out.push(expr);
+    match self.body.exprs.get(expr.index()) {
+      Some(togi_hir::Expr::Block { tail: Some(t), .. }) => self.collect_tail_exprs(*t, out),
+      Some(togi_hir::Expr::If {
+        then_branch,
+        else_branch,
+        ..
+      }) => {
+        self.collect_tail_exprs(*then_branch, out);
+        if let Some(el) = else_branch {
+          self.collect_tail_exprs(*el, out);
+        }
+      },
+      Some(togi_hir::Expr::Match { arms, .. }) =>
+        for arm in arms {
+          self.collect_tail_exprs(arm.body, out);
+        },
+      _ => {},
+    }
+  }
+
+  /// Appends the `resume(...)` hint to a `ctl` clause body's
+  /// result-type mismatch issued since `since`: returning without
+  /// `resume(...)` aborts the whole `handle` with the clause value,
+  /// unlike an `fn` clause which returns to the operation caller.
+  pub(super) fn annotate_ctl_clause_hint(&mut self, since: usize, clause_body: super::ExprId) {
+    let mut tails = Vec::new();
+    self.collect_tail_exprs(clause_body, &mut tails);
+    let hint = "; hint: returning from a `ctl` clause without `resume(...)` aborts \
+      the whole `handle` with this value; call `resume(...)` to pass a value \
+      back to the operation";
+    for issue in &mut self.issues[since ..] {
+      if issue.code == TYPE_MISMATCH_CODE
+        && matches!(issue.at, IssueAt::Expr(expr) if tails.contains(&expr))
+        && !issue.message.contains("resume(...)")
+      {
+        issue.message.push_str(hint);
+      }
+    }
+  }
+
   /// The declaration a constructor candidate belongs to: the core
   /// `Option`/`Result` for the built-ins, else the enum (or struct)
   /// its local name resolves to in this module.

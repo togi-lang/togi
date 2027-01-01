@@ -135,6 +135,67 @@ fn round5_js_globals_and_import_meta_resolve() {
       "{name} missing from JS_GLOBAL_TYPES"
     );
   }
+  // A3 (round 7): IndexedDB, CSS Typed OM and common DOM/Web
+  // interfaces are JS globals usable as types; `indexedDB` itself
+  // is a value only.
+  for name in [
+    "IDBRequest",
+    "IDBOpenDBRequest",
+    "IDBDatabase",
+    "IDBTransaction",
+    "IDBObjectStore",
+    "IDBIndex",
+    "IDBCursor",
+    "IDBCursorWithValue",
+    "IDBKeyRange",
+    "IDBVersionChangeEvent",
+    "CSSStyleValue",
+    "CSSUnitValue",
+    "CSSNumericValue",
+    "CSSKeywordValue",
+    "CSSTransformValue",
+    "CSSTranslate",
+    "CSSRotate",
+    "CSSScale",
+    "CSSSkew",
+    "CSSPerspective",
+    "CSSMatrixComponent",
+    "CSSMathValue",
+    "CSSMathSum",
+    "CSSMathProduct",
+    "CSSMathMin",
+    "CSSMathMax",
+    "CSSMathClamp",
+    "CSSUnparsedValue",
+    "CSSVariableReferenceValue",
+    "Storage",
+    "Clipboard",
+    "Notification",
+    "PerformanceObserver",
+    "MutationRecord",
+    "IntersectionObserverEntry",
+    "ResizeObserverEntry",
+  ] {
+    assert!(JS_GLOBALS.contains(&name), "{name} missing from JS_GLOBALS");
+    assert!(
+      JS_GLOBAL_TYPES.contains(&name),
+      "{name} missing from JS_GLOBAL_TYPES"
+    );
+  }
+  assert!(JS_GLOBALS.contains(&"indexedDB"), "indexedDB missing");
+  assert!(
+    !JS_GLOBAL_TYPES.contains(&"indexedDB"),
+    "indexedDB must stay a value only"
+  );
+  let diagnostics = module_diagnostics(
+    "fn f(db: IDBDatabase, v: CSSUnitValue, s: Storage) -> Int {\n  let x = indexedDB\n  0\n}\n",
+  );
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unresolved-name") || d.contains("togi/unresolved-type")),
+    "{diagnostics:?}"
+  );
   // A7: `import.meta.url` resolves (no unresolved `import` name).
   let diagnostics = module_diagnostics("fn f() -> Int {\n  let u = import.meta.url\n  0\n}\n");
   assert!(

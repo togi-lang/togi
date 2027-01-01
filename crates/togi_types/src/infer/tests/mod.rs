@@ -496,6 +496,40 @@ fn extern_callback_typing_does_not_leak_across_calls() {
 }
 
 #[test]
+fn extern_jsx_render_prop_child_closure_is_extern_but_togi_child_is_not() {
+  // A7: an imported (Extern) component's direct closure child is a
+  // JS callback slot (`<For>{task => …}</For>`), so `task` is
+  // `Extern` and needs no annotation.
+  let source = "import { For } from 'solid-js'\n\
+fn f(xs: Array<{ title: String }>) -> Jsx = <For each={xs}>{task => <li>{task.title}</li>}</For>\n";
+  let db = Database::default();
+  let file = SourceFile::new(&db, "m.tgx".to_owned(), source.to_owned(), FileKind::Tgx);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = module_diagnostics(&db, package, file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect::<Vec<_>>();
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  // A togi component's closure child is togi code: `x` still owes
+  // an annotation (unresolved `fn Card(props)` like the attribute
+  // case above).
+  let source = "fn Card(props) {\n  props\n}\nfn f() -> Jsx = <Card>{x => x.bogus()}</Card>\n";
+  let db = Database::default();
+  let file = SourceFile::new(&db, "m.tgx".to_owned(), source.to_owned(), FileKind::Tgx);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = module_diagnostics(&db, package, file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect::<Vec<_>>();
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needs-type-annotation") && d.contains("`x`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn plain_refutable_let_is_rejected() {
   // Owner-approved soundness rule: a plain `let` pattern must match
   // every value of its type (see `patterns.rs` for the full matrix);
