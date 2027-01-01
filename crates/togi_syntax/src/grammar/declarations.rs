@@ -23,7 +23,7 @@ use super::{
     parse_effect_row,
     parse_effect_sum,
     parse_field,
-    parse_reference_type,
+    parse_method_receiver_type,
     parse_return_type,
     parse_type,
     parse_type_parameters,
@@ -89,10 +89,10 @@ pub(super) fn at_method_receiver(p: &mut TogiParser) -> bool {
   }
   p.lookahead(index) == T![::]
 }
-/// `Type::`, the receiver of a method declaration.
+/// `Type::`, the receiver of a method declaration (`Bag<T: Eq>::`).
 pub(super) fn parse_method_receiver(p: &mut TogiParser) -> ParsedSyntax {
   let m = p.start();
-  parse_reference_type(p);
+  parse_method_receiver_type(p);
   p.bump(T![::]);
   Present(m.complete(p, TOGI_METHOD_RECEIVER))
 }

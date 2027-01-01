@@ -75,8 +75,40 @@ pub fn item_signature(
       .params
       .first()
       .is_some_and(|param| param.name == "self");
+  // A method's own generic parameter may not reuse a receiver type
+  // parameter's name: the two would collapse into one evidence
+  // parameter by name in codegen and `.d.ts`, miscompiling calls.
+  // Reject the shadowing declaration and drop it from the method's
+  // parameters, so `T` keeps naming the receiver type's parameter.
+  let mut method_generic_params: Vec<String> = Vec::new();
+  let mut method_generic_bounds: Vec<Vec<togi_hir::BuiltinBound>> = Vec::new();
+  for (index, name) in fn_item.generic_params.iter().enumerate() {
+    if type_generic_params.contains(name) {
+      let base = receiver
+        .as_ref()
+        .map_or_else(String::new, |receiver| receiver.base_name().to_owned());
+      issues.push(TypeIssue::new(
+        INVALID_METHOD_RECEIVER_CODE,
+        format!(
+          "generic parameter `{name}` is already declared on receiver type `{base}`; \
+           put bounds on the receiver instead: `fn {base}<{name}: ...>::{}`",
+          fn_item.name
+        ),
+        IssueAt::Receiver,
+      ));
+      continue;
+    }
+    method_generic_params.push(name.clone());
+    method_generic_bounds.push(
+      fn_item
+        .generic_bounds
+        .get(index)
+        .cloned()
+        .unwrap_or_default(),
+    );
+  }
   let mut generics = generic_map(&type_owner, &type_generic_params);
-  generics.extend(generic_map(&owner, &fn_item.generic_params));
+  generics.extend(generic_map(&owner, &method_generic_params));
   let mut ctx = LowerCtx::new(db, package, file, tree, generics);
   let mut params = Vec::new();
   for (index, param) in fn_item.params.iter().enumerate() {
@@ -180,8 +212,8 @@ pub fn item_signature(
     type_generic_params,
     type_generic_bounds,
     type_owner,
-    generic_params: fn_item.generic_params.clone(),
-    generic_bounds: fn_item.generic_bounds,
+    generic_params: method_generic_params,
+    generic_bounds: method_generic_bounds,
     owner,
     params,
     return_type,
@@ -279,7 +311,8 @@ pub(super) fn receiver_info(
         Some(Item::Enum(item)) => item.generic_bounds.clone(),
         _ => Vec::new(),
       };
-      (names, type_bounds, owner, Some(decl))
+      let merged_bounds = merged_receiver_bounds(tree, receiver, &names, &type_bounds);
+      (names, merged_bounds, owner, Some(decl))
     },
     None if is_builtin_type_name(base) => {
       issues.push(TypeIssue::new(
@@ -291,6 +324,76 @@ pub(super) fn receiver_info(
     },
     None => (Vec::new(), Vec::new(), String::new(), None),
   }
+}
+
+/// The type declaration's bounds merged with the bounds written on the
+/// method's receiver (`fn Bag<T: Inspect>::describe(self)` narrows
+/// `Bag`'s `T` for this method only), parallel to
+/// `type_generic_params`.
+///
+/// A receiver bound targets a declaration parameter only when the
+/// written name is that parameter's name at that position
+/// (`receiver_bound_target`); bounds on concrete or swapped
+/// receiver arguments target nothing. Bounds are deduplicated.
+#[must_use]
+pub fn merged_receiver_bounds(
+  tree: &ModuleItemTree,
+  receiver: &togi_hir::MethodReceiver,
+  type_generic_params: &[String],
+  decl_bounds: &[Vec<togi_hir::BuiltinBound>],
+) -> Vec<Vec<togi_hir::BuiltinBound>> {
+  let mut merged: Vec<Vec<togi_hir::BuiltinBound>> = type_generic_params
+    .iter()
+    .enumerate()
+    .map(|(index, _)| decl_bounds.get(index).cloned().unwrap_or_default())
+    .collect();
+  for (position, bounds) in receiver.arg_bounds.iter().enumerate() {
+    if bounds.is_empty() {
+      continue;
+    }
+    let Some(target) = receiver_bound_target(tree, receiver, position, type_generic_params) else {
+      continue;
+    };
+    let Some(declared) = merged.get_mut(target) else {
+      continue;
+    };
+    for bound in bounds {
+      if !declared.contains(bound) {
+        declared.push(*bound);
+      }
+    }
+  }
+  merged
+}
+
+/// Which of the receiver type's parameters a bound written at receiver
+/// argument `position` targets: only the parameter at that position
+/// when the written name is exactly that parameter's name. A concrete
+/// type (`Bag<Int: Eq>`, an imported `Opaque`, `Ref`, a JS global
+/// like `Date`), a swapped name (`Pair<B: Eq>` for `Pair<A, B>`), or
+/// a nested type targets nothing — call sites instantiate receiver
+/// parameters positionally, so anything looser would attach the
+/// bound (and its evidence) to the wrong parameter.
+fn receiver_bound_target(
+  tree: &ModuleItemTree,
+  receiver: &togi_hir::MethodReceiver,
+  position: usize,
+  type_generic_params: &[String],
+) -> Option<usize> {
+  let arg_id = *receiver.args.get(position)?;
+  let togi_hir::Type::Reference { names, args } = tree.ty(arg_id) else {
+    return None;
+  };
+  let [name] = names.as_slice() else {
+    return None;
+  };
+  if !args.is_empty() {
+    return None;
+  }
+  type_generic_params
+    .get(position)
+    .filter(|param| *param == name)
+    .map(|_| position)
 }
 
 /// The receiver type pattern of a method: the written receiver type

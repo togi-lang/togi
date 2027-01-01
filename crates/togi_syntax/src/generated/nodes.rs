@@ -4000,7 +4000,7 @@ impl TogiMethodReceiver {
     }
   }
 
-  pub fn ty(&self) -> SyntaxResult<TogiReferenceType> {
+  pub fn ty(&self) -> SyntaxResult<TogiMethodReceiverType> {
     support::required_node(&self.syntax, 0usize)
   }
 
@@ -4018,8 +4018,106 @@ impl Serialize for TogiMethodReceiver {
 }
 #[derive(Serialize)]
 pub struct TogiMethodReceiverFields {
-  pub ty: SyntaxResult<TogiReferenceType>,
+  pub ty: SyntaxResult<TogiMethodReceiverType>,
   pub colon2_token: SyntaxResult<SyntaxToken>,
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct TogiMethodReceiverType {
+  pub(crate) syntax: SyntaxNode,
+}
+impl TogiMethodReceiverType {
+  /// Create an AstNode from a SyntaxNode without checking its kind
+  ///
+  /// # Safety
+  /// This function must be guarded with a call to [AstNode::can_cast]
+  /// or a match on [SyntaxNode::kind]
+  #[inline]
+  pub const fn new_unchecked(syntax: SyntaxNode) -> Self {
+    Self { syntax }
+  }
+
+  pub fn as_fields(&self) -> TogiMethodReceiverTypeFields {
+    TogiMethodReceiverTypeFields {
+      names: self.names(),
+      colon2_token: self.colon2_token(),
+      type_arguments: self.type_arguments(),
+    }
+  }
+
+  pub fn names(&self) -> TogiTypeNameList {
+    support::list(&self.syntax, 0usize)
+  }
+
+  pub fn colon2_token(&self) -> Option<SyntaxToken> {
+    support::token(&self.syntax, 1usize)
+  }
+
+  pub fn type_arguments(&self) -> Option<TogiMethodReceiverTypeArguments> {
+    support::node(&self.syntax, 2usize)
+  }
+}
+impl Serialize for TogiMethodReceiverType {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    self.as_fields().serialize(serializer)
+  }
+}
+#[derive(Serialize)]
+pub struct TogiMethodReceiverTypeFields {
+  pub names: TogiTypeNameList,
+  pub colon2_token: Option<SyntaxToken>,
+  pub type_arguments: Option<TogiMethodReceiverTypeArguments>,
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct TogiMethodReceiverTypeArguments {
+  pub(crate) syntax: SyntaxNode,
+}
+impl TogiMethodReceiverTypeArguments {
+  /// Create an AstNode from a SyntaxNode without checking its kind
+  ///
+  /// # Safety
+  /// This function must be guarded with a call to [AstNode::can_cast]
+  /// or a match on [SyntaxNode::kind]
+  #[inline]
+  pub const fn new_unchecked(syntax: SyntaxNode) -> Self {
+    Self { syntax }
+  }
+
+  pub fn as_fields(&self) -> TogiMethodReceiverTypeArgumentsFields {
+    TogiMethodReceiverTypeArgumentsFields {
+      l_angle_token: self.l_angle_token(),
+      items: self.items(),
+      r_angle_token: self.r_angle_token(),
+    }
+  }
+
+  pub fn l_angle_token(&self) -> SyntaxResult<SyntaxToken> {
+    support::required_token(&self.syntax, 0usize)
+  }
+
+  pub fn items(&self) -> TogiMethodReceiverTypeArgumentList {
+    support::list(&self.syntax, 1usize)
+  }
+
+  pub fn r_angle_token(&self) -> SyntaxResult<SyntaxToken> {
+    support::required_token(&self.syntax, 2usize)
+  }
+}
+impl Serialize for TogiMethodReceiverTypeArguments {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    self.as_fields().serialize(serializer)
+  }
+}
+#[derive(Serialize)]
+pub struct TogiMethodReceiverTypeArgumentsFields {
+  pub l_angle_token: SyntaxResult<SyntaxToken>,
+  pub items: TogiMethodReceiverTypeArgumentList,
+  pub r_angle_token: SyntaxResult<SyntaxToken>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiModule {
@@ -7796,6 +7894,26 @@ impl AnyTogiMatchArm {
   pub fn as_togi_match_arm(&self) -> Option<&TogiMatchArm> {
     match &self {
       AnyTogiMatchArm::TogiMatchArm(item) => Some(item),
+      _ => None,
+    }
+  }
+}
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum AnyTogiMethodReceiverTypeArgument {
+  AnyTogiType(AnyTogiType),
+  TogiGenericParameter(TogiGenericParameter),
+}
+impl AnyTogiMethodReceiverTypeArgument {
+  pub fn as_any_togi_type(&self) -> Option<&AnyTogiType> {
+    match &self {
+      AnyTogiMethodReceiverTypeArgument::AnyTogiType(item) => Some(item),
+      _ => None,
+    }
+  }
+
+  pub fn as_togi_generic_parameter(&self) -> Option<&TogiGenericParameter> {
+    match &self {
+      AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(item) => Some(item),
       _ => None,
     }
   }
@@ -12102,6 +12220,108 @@ impl From<TogiMethodReceiver> for SyntaxNode {
 }
 impl From<TogiMethodReceiver> for SyntaxElement {
   fn from(n: TogiMethodReceiver) -> SyntaxElement {
+    n.syntax.into()
+  }
+}
+impl AstNode for TogiMethodReceiverType {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    SyntaxKindSet::from_raw(RawSyntaxKind(TOGI_METHOD_RECEIVER_TYPE as u16));
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    kind == TOGI_METHOD_RECEIVER_TYPE
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    if Self::can_cast(syntax.kind()) {
+      Some(Self { syntax })
+    } else {
+      None
+    }
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    &self.syntax
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    self.syntax
+  }
+}
+impl std::fmt::Debug for TogiMethodReceiverType {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TogiMethodReceiverType")
+      .field("names", &self.names())
+      .field(
+        "colon2_token",
+        &support::DebugOptionalElement(self.colon2_token()),
+      )
+      .field(
+        "type_arguments",
+        &support::DebugOptionalElement(self.type_arguments()),
+      )
+      .finish()
+  }
+}
+impl From<TogiMethodReceiverType> for SyntaxNode {
+  fn from(n: TogiMethodReceiverType) -> SyntaxNode {
+    n.syntax
+  }
+}
+impl From<TogiMethodReceiverType> for SyntaxElement {
+  fn from(n: TogiMethodReceiverType) -> SyntaxElement {
+    n.syntax.into()
+  }
+}
+impl AstNode for TogiMethodReceiverTypeArguments {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    SyntaxKindSet::from_raw(RawSyntaxKind(TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS as u16));
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    kind == TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    if Self::can_cast(syntax.kind()) {
+      Some(Self { syntax })
+    } else {
+      None
+    }
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    &self.syntax
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    self.syntax
+  }
+}
+impl std::fmt::Debug for TogiMethodReceiverTypeArguments {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TogiMethodReceiverTypeArguments")
+      .field(
+        "l_angle_token",
+        &support::DebugSyntaxResult(self.l_angle_token()),
+      )
+      .field("items", &self.items())
+      .field(
+        "r_angle_token",
+        &support::DebugSyntaxResult(self.r_angle_token()),
+      )
+      .finish()
+  }
+}
+impl From<TogiMethodReceiverTypeArguments> for SyntaxNode {
+  fn from(n: TogiMethodReceiverTypeArguments) -> SyntaxNode {
+    n.syntax
+  }
+}
+impl From<TogiMethodReceiverTypeArguments> for SyntaxElement {
+  fn from(n: TogiMethodReceiverTypeArguments) -> SyntaxElement {
     n.syntax.into()
   }
 }
@@ -17152,6 +17372,77 @@ impl From<AnyTogiMatchArm> for SyntaxElement {
     node.into()
   }
 }
+impl From<TogiGenericParameter> for AnyTogiMethodReceiverTypeArgument {
+  fn from(node: TogiGenericParameter) -> AnyTogiMethodReceiverTypeArgument {
+    AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(node)
+  }
+}
+impl AstNode for AnyTogiMethodReceiverTypeArgument {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    AnyTogiType::KIND_SET.union(TogiGenericParameter::KIND_SET);
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    match kind {
+      TOGI_GENERIC_PARAMETER => true,
+      k if AnyTogiType::can_cast(k) => true,
+      _ => false,
+    }
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    let res = match syntax.kind() {
+      TOGI_GENERIC_PARAMETER =>
+        AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(TogiGenericParameter { syntax }),
+      _ => {
+        if let Some(any_togi_type) = AnyTogiType::cast(syntax) {
+          return Some(AnyTogiMethodReceiverTypeArgument::AnyTogiType(
+            any_togi_type,
+          ));
+        }
+        return None;
+      },
+    };
+    Some(res)
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    match self {
+      AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(it) => &it.syntax,
+      AnyTogiMethodReceiverTypeArgument::AnyTogiType(it) => it.syntax(),
+    }
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    match self {
+      AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(it) => it.syntax,
+      AnyTogiMethodReceiverTypeArgument::AnyTogiType(it) => it.into_syntax(),
+    }
+  }
+}
+impl std::fmt::Debug for AnyTogiMethodReceiverTypeArgument {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      AnyTogiMethodReceiverTypeArgument::AnyTogiType(it) => std::fmt::Debug::fmt(it, f),
+      AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(it) => std::fmt::Debug::fmt(it, f),
+    }
+  }
+}
+impl From<AnyTogiMethodReceiverTypeArgument> for SyntaxNode {
+  fn from(n: AnyTogiMethodReceiverTypeArgument) -> SyntaxNode {
+    match n {
+      AnyTogiMethodReceiverTypeArgument::AnyTogiType(it) => it.into(),
+      AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(it) => it.into(),
+    }
+  }
+}
+impl From<AnyTogiMethodReceiverTypeArgument> for SyntaxElement {
+  fn from(n: AnyTogiMethodReceiverTypeArgument) -> SyntaxElement {
+    let node: SyntaxNode = n.into();
+    node.into()
+  }
+}
 impl From<TogiName> for AnyTogiPathSegment {
   fn from(node: TogiName) -> AnyTogiPathSegment {
     AnyTogiPathSegment::TogiName(node)
@@ -18137,6 +18428,11 @@ impl std::fmt::Display for AnyTogiMatchArm {
     std::fmt::Display::fmt(self.syntax(), f)
   }
 }
+impl std::fmt::Display for AnyTogiMethodReceiverTypeArgument {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
 impl std::fmt::Display for AnyTogiPathSegment {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
@@ -18568,6 +18864,16 @@ impl std::fmt::Display for TogiMemberExpression {
   }
 }
 impl std::fmt::Display for TogiMethodReceiver {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
+impl std::fmt::Display for TogiMethodReceiverType {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
+impl std::fmt::Display for TogiMethodReceiverTypeArguments {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
   }
@@ -20762,6 +21068,98 @@ impl IntoIterator for &TogiMatchArmList {
 impl IntoIterator for TogiMatchArmList {
   type IntoIter = AstNodeListIterator<Language, AnyTogiMatchArm>;
   type Item = AnyTogiMatchArm;
+
+  fn into_iter(self) -> Self::IntoIter {
+    self.iter()
+  }
+}
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub struct TogiMethodReceiverTypeArgumentList {
+  syntax_list: SyntaxList,
+}
+impl TogiMethodReceiverTypeArgumentList {
+  /// Create an AstNode from a SyntaxNode without checking its kind
+  ///
+  /// # Safety
+  /// This function must be guarded with a call to [AstNode::can_cast]
+  /// or a match on [SyntaxNode::kind]
+  #[inline]
+  pub fn new_unchecked(syntax: SyntaxNode) -> Self {
+    Self {
+      syntax_list: syntax.into_list(),
+    }
+  }
+}
+impl AstNode for TogiMethodReceiverTypeArgumentList {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> = SyntaxKindSet::from_raw(RawSyntaxKind(
+    TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST as u16,
+  ));
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    kind == TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<TogiMethodReceiverTypeArgumentList> {
+    if Self::can_cast(syntax.kind()) {
+      Some(TogiMethodReceiverTypeArgumentList {
+        syntax_list: syntax.into_list(),
+      })
+    } else {
+      None
+    }
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    self.syntax_list.node()
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    self.syntax_list.into_node()
+  }
+}
+impl Serialize for TogiMethodReceiverTypeArgumentList {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    let mut seq = serializer.serialize_seq(Some(self.len()))?;
+    for e in self.iter() {
+      seq.serialize_element(&e)?;
+    }
+    seq.end()
+  }
+}
+impl AstSeparatedList for TogiMethodReceiverTypeArgumentList {
+  type Language = Language;
+  type Node = AnyTogiMethodReceiverTypeArgument;
+
+  fn syntax_list(&self) -> &SyntaxList {
+    &self.syntax_list
+  }
+
+  fn into_syntax_list(self) -> SyntaxList {
+    self.syntax_list
+  }
+}
+impl Debug for TogiMethodReceiverTypeArgumentList {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    f.write_str("TogiMethodReceiverTypeArgumentList ")?;
+    f.debug_list().entries(self.elements()).finish()
+  }
+}
+impl IntoIterator for TogiMethodReceiverTypeArgumentList {
+  type IntoIter = AstSeparatedListNodesIterator<Language, AnyTogiMethodReceiverTypeArgument>;
+  type Item = SyntaxResult<AnyTogiMethodReceiverTypeArgument>;
+
+  fn into_iter(self) -> Self::IntoIter {
+    self.iter()
+  }
+}
+impl IntoIterator for &TogiMethodReceiverTypeArgumentList {
+  type IntoIter = AstSeparatedListNodesIterator<Language, AnyTogiMethodReceiverTypeArgument>;
+  type Item = SyntaxResult<AnyTogiMethodReceiverTypeArgument>;
 
   fn into_iter(self) -> Self::IntoIter {
     self.iter()

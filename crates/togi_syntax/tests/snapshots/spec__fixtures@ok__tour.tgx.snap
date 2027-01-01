@@ -510,11 +510,12 @@ input_file: crates/togi_syntax/tests/fixtures/ok/tour.tgx
       1: EXPORT_KW@1460..1859 "export" [Newline("\n"), Newline("\n"), Comments("// ── Methods, pa ..."), Newline("\n"), Newline("\n"), Comments("// Methods are functi ..."), Newline("\n"), Comments("// patterns resolve a ..."), Newline("\n"), Comments("// pattern binds the  ..."), Newline("\n")] [Whitespace(" ")]
       2: FN_KW@1859..1862 "fn" [] [Whitespace(" ")]
       3: TOGI_METHOD_RECEIVER@1862..1869
-        0: TOGI_REFERENCE_TYPE@1862..1867
+        0: TOGI_METHOD_RECEIVER_TYPE@1862..1867
           0: TOGI_TYPE_NAME_LIST@1862..1867
             0: TOGI_NAME@1862..1867
               0: IDENT@1862..1867 "Shape" [] []
           1: (empty)
+          2: (empty)
         1: COLON2@1867..1869 "::" [] []
       4: TOGI_NAME@1869..1873
         0: IDENT@1869..1873 "area" [] []

@@ -4,7 +4,7 @@ use togi_db::{Package, SourceFile};
 use togi_syntax::FileKind;
 
 use super::{decode_jsx_entities, decode_string_literal, function_body, module_exports};
-use crate::{BuiltinBound, Item, ItemId};
+use crate::{BuiltinBound, Item, ItemId, Type};
 
 /// A database that records salsa events, for the backdating test.
 #[salsa::db]
@@ -253,6 +253,88 @@ fn generic_bounds_lower_onto_items_body_and_ord_derive() {
     vec![BuiltinBound::Eq, BuiltinBound::Ord],
     Vec::new()
   ]);
+}
+
+#[test]
+fn method_receiver_bounds_lower_onto_receiver() {
+  let db = togi_db::Database::default();
+  let file = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Inspect>::describe(self) -> String = 'x'\n\
+     fn Bag<Int>::sum(self) -> Int = 0\n\
+     struct Pair<A, B> { first: A }\n\
+     fn Pair<A: Eq + Ord, B: Hash>::check(self) -> Bool = true\n"
+      .to_owned(),
+    FileKind::Tg,
+  );
+  let package = Package::new(&db, String::new(), vec![file]);
+  let messages: Vec<String> = crate::module_diagnostics(&db, package, file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect();
+  assert!(messages.is_empty(), "unexpected diagnostics: {messages:?}");
+
+  let tree = crate::module_item_tree(&db, file);
+  let Item::Function(describe) = &tree.items[1] else {
+    panic!("expected a method, got {:?}", tree.items[1]);
+  };
+  let receiver = describe.receiver.as_ref().expect("a receiver");
+  assert_eq!(receiver.base_name(), "Bag");
+  assert_eq!(receiver.arg_bounds, [vec![BuiltinBound::Inspect]]);
+  // The receiver type itself stays `Bag<T>`: the bound is not part of it.
+  let Type::Reference { args, .. } = tree.ty(receiver.ty) else {
+    panic!(
+      "receiver ty must be a reference, got {:?}",
+      tree.ty(receiver.ty)
+    );
+  };
+  assert_eq!(receiver.args, *args);
+  let Item::Function(sum) = &tree.items[2] else {
+    panic!("expected a method, got {:?}", tree.items[2]);
+  };
+  let receiver = sum.receiver.as_ref().expect("a receiver");
+  assert_eq!(receiver.arg_bounds, [Vec::new()]);
+  let Item::Function(check) = &tree.items[4] else {
+    panic!("expected a method, got {:?}", tree.items[4]);
+  };
+  let receiver = check.receiver.as_ref().expect("a receiver");
+  assert_eq!(receiver.arg_bounds, [
+    vec![BuiltinBound::Eq, BuiltinBound::Ord],
+    vec![BuiltinBound::Hash]
+  ]);
+}
+
+#[test]
+fn unknown_receiver_bound_is_diagnosed_once() {
+  let db = togi_db::Database::default();
+  let file = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Foo + Eq>::describe(self) -> String = 'x'\n"
+      .to_owned(),
+    FileKind::Tg,
+  );
+  let package = Package::new(&db, String::new(), vec![file]);
+  // Force the body to lower too: re-lowering must not duplicate the
+  // receiver's unknown-bound diagnostic.
+  let tree = crate::module_item_tree(&db, file);
+  let _body = crate::function_body(&db, file, tree.items[1].id());
+  let diagnostics = crate::module_diagnostics(&db, package, file);
+  let unknown = diagnostics
+    .iter()
+    .filter(|diagnostic| diagnostic.code() == "togi/unknown-bound")
+    .count();
+  assert_eq!(unknown, 1, "diagnostics: {diagnostics:?}");
+  let Item::Function(describe) = &tree.items[1] else {
+    panic!("expected a method, got {:?}", tree.items[1]);
+  };
+  assert_eq!(
+    describe.receiver.as_ref().expect("a receiver").arg_bounds,
+    [vec![BuiltinBound::Eq]]
+  );
 }
 
 #[test]

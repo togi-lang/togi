@@ -20,8 +20,9 @@ use super::{
 /// generic names map to rigid parameters owned by the item signature.
 ///
 /// For a method, the receiver type's parameters are in scope too
-/// (owned by the type declaration); a method generic of the same
-/// name shadows the type's.
+/// (owned by the type declaration). A method generic reusing a
+/// receiver type parameter's name is rejected in `item_signature`
+/// (and dropped from `generic_params`), so it never shadows here.
 #[must_use]
 pub fn body_generics(signature: &FnSignature) -> BTreeMap<String, Type> {
   let mut generics = generic_map(&signature.type_owner, &signature.type_generic_params);

@@ -40,13 +40,10 @@ pub fn collect_usages(root: &TogiSyntaxNode, state: &mut State) {
           state.references.push(name_info(name_node));
         }
       },
-      TogiSyntaxKind::TOGI_REFERENCE_TYPE => {
-        if let Some(ty) = togi_syntax::TogiReferenceType::cast(node.clone())
-          && let Some(Ok(name_node)) = first_type_name(&ty)
-        {
+      TogiSyntaxKind::TOGI_REFERENCE_TYPE | TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE =>
+        if let Some(Ok(name_node)) = first_type_or_receiver_name(&node) {
           state.references.push(name_info(&name_node));
-        }
-      },
+        },
       TogiSyntaxKind::TOGI_SHORTHAND_RECORD_FIELD => {
         if let Some(field) = togi_syntax::TogiShorthandRecordField::cast(node.clone())
           && let Ok(name_node) = field.name()
@@ -187,6 +184,24 @@ fn first_type_name(
 ) -> Option<togi_syntax::SyntaxResult<TogiName>> {
   let names = ty.names();
   (&names).into_iter().next()
+}
+
+fn first_receiver_type_name(
+  ty: &togi_syntax::TogiMethodReceiverType,
+) -> Option<togi_syntax::SyntaxResult<TogiName>> {
+  let names = ty.names();
+  (&names).into_iter().next()
+}
+
+fn first_type_or_receiver_name(
+  node: &TogiSyntaxNode,
+) -> Option<togi_syntax::SyntaxResult<TogiName>> {
+  if node.kind() == TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE {
+    togi_syntax::TogiMethodReceiverType::cast(node.clone())
+      .and_then(|ty| first_receiver_type_name(&ty))
+  } else {
+    togi_syntax::TogiReferenceType::cast(node.clone()).and_then(|ty| first_type_name(&ty))
+  }
 }
 
 fn assignment_root_name(target: &TogiSyntaxNode) -> Option<(String, TextRange)> {

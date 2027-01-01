@@ -42,6 +42,16 @@ fn generic_parameter_bounds_are_spaced() {
 }
 
 #[test]
+fn method_receiver_bounds_are_spaced() {
+  let source = "fn Bag<T:Eq+Ord>::describe(self)->String='x'\n\
+                fn Pair<A:Eq+Ord,B:Hash>::check(self)->Bool=true\n";
+  let expected = "fn Bag<T: Eq + Ord>::describe(self) -> String = 'x'\n\
+                  fn Pair<A: Eq + Ord, B: Hash>::check(self) -> Bool = true\n";
+  assert_eq!(fmt(source), expected);
+  assert_eq!(fmt(&fmt(source)), expected, "formatting is idempotent");
+}
+
+#[test]
 fn else_joins_closing_brace() {
   let source = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  }\n  else if x == 0 {\n    'z'\n  }\n  else {\n    'n'\n  }\n}\n";
   let expected = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  } else if x == 0 {\n    'z'\n  } else {\n    'n'\n  }\n}\n";

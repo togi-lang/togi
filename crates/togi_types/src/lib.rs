@@ -85,6 +85,7 @@ pub use crate::{
     effect_has_ctl,
     enum_variants,
     item_signature,
+    merged_receiver_bounds,
     methods_of_decl,
     resolve_effect_origin,
     struct_fields,

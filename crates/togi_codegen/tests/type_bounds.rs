@@ -556,6 +556,56 @@ export fn shadowedOnly() -> Int {
 }
 
 #[test]
+fn receiver_bounds_evidence_at_definition_and_call_sites() {
+  if !has_node() {
+    eprintln!("skipping node receiver-bounds test: no node on PATH");
+    return;
+  }
+  let source = "\
+export struct Bag<T> { items: Array<T>, v: T }
+
+export fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`
+export fn Bag<T: Eq>::contains(self, x: T) -> Bool = self.items.some(y => y == x)
+export fn Bag<T: Ord>::isMax(self, other: T) -> Bool = self.v >= other
+export fn Bag<T: Hash>::hasV(self, other: T) -> Bool = new Set([other]).has(self.v)
+export fn Bag<T: Eq + Ord>::maxOf(self, other: T) -> T = if self.v < other { other } else { self.v }
+
+export fn runDescribeInts() -> String = Bag { items: [1, 2], v: 0 }.describe()
+export fn runDescribeStrings() -> String = Bag { items: ['a'], v: 'x' }.describe()
+export fn runAssoc() -> String = Bag::describe(Bag { items: [7], v: 0 })
+export fn runContains() -> Bool = Bag { items: [1, 2, 3], v: 0 }.contains(2) && !Bag { items: [1], v: 0 }.contains(9)
+export fn runIsMax() -> Bool = Bag { items: [], v: 3 }.isMax(2) && !Bag { items: [], v: 1 }.isMax(2)
+export fn runHash() -> Bool = Bag { items: [], v: 2 }.hasV(2) && !Bag { items: [], v: 2 }.hasV(3)
+export fn runMaxOf() -> Int = Bag { items: [], v: 3 }.maxOf(9)
+";
+  let code = emit(source);
+  for signature in [
+    "function Bag$describe(self, $inspect_T)",
+    "function Bag$contains(self, x, $eq_T)",
+    "function Bag$isMax(self, other, $ord_T)",
+    "function Bag$hasV(self, other, $hash_T)",
+    "function Bag$maxOf(self, other, $eq_T, $ord_T)",
+  ] {
+    assert!(
+      code.contains(signature),
+      "bound evidence parameter missing ({signature}):\n{code}"
+    );
+  }
+  let stdout = run_node(
+    "bounds-receiver",
+    &code,
+    "import * as m from './m.js';\n\
+     console.log(m.runDescribeInts(), m.runDescribeStrings(), m.runAssoc());\n\
+     console.log(m.runContains(), m.runIsMax(), m.runHash(), m.runMaxOf());\n",
+  );
+  assert_eq!(
+    stdout.trim(),
+    "[1, 2] [a] [7]\ntrue true true 9",
+    "{stdout}\n{code}"
+  );
+}
+
+#[test]
 fn cross_module_namespace_call_and_inspect_interpolation() {
   if !has_node() {
     eprintln!("skipping node cross-module test: no node on PATH");

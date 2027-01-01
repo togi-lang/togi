@@ -164,6 +164,80 @@ pub fn parse_type_arguments(p: &mut TogiParser) {
   m.complete(p, TOGI_TYPE_ARGUMENTS);
 }
 
+/// A method receiver type: `Bag`, `Bag<T: Eq>`, `Pair<Int, String>`.
+/// Unlike a reference type, a receiver argument may be a bounded generic
+/// parameter (`T: Eq + Ord`); `Bag::<T>::empty()` (the Rust habit) is
+/// diagnosed here and recovered by dropping the stray `::` before `<`.
+pub fn parse_method_receiver_type(p: &mut TogiParser) -> CompletedMarker {
+  let m = p.start();
+  let names = p.start();
+  parse_name(p).ok();
+  while p.at(T![.]) {
+    p.bump(T![.]);
+    parse_name(p).or_add_diagnostic(p, |p, range| expected_node("type name", range, p));
+  }
+  names.complete(p, TOGI_TYPE_NAME_LIST);
+  if p.at(T![::]) && p.lookahead(1) == T![<] {
+    let habit_range = p.cur_range();
+    p.error(
+      p.err_builder("`::` before `<` is not togi syntax", habit_range)
+        .with_hint(
+          "write the receiver arguments directly: `fn Bag<T>::empty()` has no `::` before `<`",
+        ),
+    );
+    p.add_fix(habit_range, Fix {
+      safety: FixSafety::Exact,
+      message: "remove the `::` before `<`".to_owned(),
+      edits: vec![TextEdit {
+        range: habit_range,
+        replacement: String::new(),
+      }],
+    });
+    p.bump(T![::]);
+  }
+  if p.at(T![<]) {
+    parse_method_receiver_type_arguments(p);
+  }
+  m.complete(p, TOGI_METHOD_RECEIVER_TYPE)
+}
+
+/// `<T: Eq, Int>`: receiver type arguments, bounded generic parameters
+/// alongside plain types.
+pub fn parse_method_receiver_type_arguments(p: &mut TogiParser) {
+  if !p.at(T![<]) {
+    p.error(expected_node("type arguments", p.cur_range(), p));
+    return;
+  }
+  let m = p.start();
+  p.bump(T![<]);
+  p.with_type_arguments(|p| {
+    p.with_newlines(false, |p| {
+      p.with_pipe_parameters(false, |p| {
+        Delimited {
+          list_kind: TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST,
+          close: T![>],
+          element_name: "type",
+          bogus_kind: TOGI_BOGUS_TYPE,
+          parse_element: parse_method_receiver_type_argument,
+        }
+        .parse_list(p);
+      });
+    });
+  });
+  p.expect(T![>]);
+  m.complete(p, TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS);
+}
+
+fn parse_method_receiver_type_argument(p: &mut TogiParser) -> ParsedSyntax {
+  // A bare name followed by a single `:` carries bounds (`T: Eq`); any
+  // other argument (a concrete type, a nested reference, a plain `T`)
+  // is an ordinary type.
+  if p.at(IDENT) && p.lookahead(1) == T![:] {
+    return parse_generic_parameter(p);
+  }
+  parse_type(p)
+}
+
 /// `(A, B)`, `(A,)` and `()` are tuples; `(A)` groups.
 pub(super) fn parse_tuple_or_parenthesized_type(p: &mut TogiParser) -> CompletedMarker {
   let m = p.start();

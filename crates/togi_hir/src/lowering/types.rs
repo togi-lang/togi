@@ -243,7 +243,7 @@ pub(super) fn lower_generic_params(
 /// The bounds of one generic parameter (`Eq + Ord`, in source order).
 /// An unknown bound name is a `togi/unknown-bound` diagnostic at the
 /// name and contributes no bound; known bounds around it still lower.
-fn lower_generic_bounds(
+pub(super) fn lower_generic_bounds(
   parameter: &togi_syntax::TogiGenericParameter,
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<BuiltinBound> {

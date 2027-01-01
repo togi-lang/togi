@@ -1028,16 +1028,28 @@ fn type_is_copyable(
         .ty()
         .is_ok_and(|inner| type_is_copyable(inner.syntax(), ctx, visited))
     },
-    TogiSyntaxKind::TOGI_REFERENCE_TYPE => {
-      let Some(reference) = togi_syntax::TogiReferenceType::cast(ty.clone()) else {
-        return false;
-      };
+    TogiSyntaxKind::TOGI_REFERENCE_TYPE | TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE => {
       let mut segments = Vec::new();
-      for name in &reference.names() {
-        let Ok(name) = name else {
+      if ty.kind() == TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE {
+        let Some(receiver) = togi_syntax::TogiMethodReceiverType::cast(ty.clone()) else {
           return false;
         };
-        segments.push(name_info(&name).0);
+        for name in &receiver.names() {
+          let Ok(name) = name else {
+            return false;
+          };
+          segments.push(name_info(&name).0);
+        }
+      } else {
+        let Some(reference) = togi_syntax::TogiReferenceType::cast(ty.clone()) else {
+          return false;
+        };
+        for name in &reference.names() {
+          let Ok(name) = name else {
+            return false;
+          };
+          segments.push(name_info(&name).0);
+        }
       }
       if segments.len() == 1 {
         let head = &segments[0];

@@ -588,11 +588,12 @@ input_file: crates/togi_syntax/tests/fixtures/ok/pattern_parameters.tg
       1: (empty)
       2: FN_KW@707..712 "fn" [Newline("\n"), Newline("\n")] [Whitespace(" ")]
       3: TOGI_METHOD_RECEIVER@712..719
-        0: TOGI_REFERENCE_TYPE@712..717
+        0: TOGI_METHOD_RECEIVER_TYPE@712..717
           0: TOGI_TYPE_NAME_LIST@712..717
             0: TOGI_NAME@712..717
               0: IDENT@712..717 "Point" [] []
           1: (empty)
+          2: (empty)
         1: COLON2@717..719 "::" [] []
       4: TOGI_NAME@719..724
         0: IDENT@719..724 "shift" [] []

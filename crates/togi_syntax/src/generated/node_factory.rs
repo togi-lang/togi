@@ -1887,7 +1887,7 @@ impl TogiMemberExpressionBuilder {
   }
 }
 pub fn togi_method_receiver(
-  ty: TogiReferenceType,
+  ty: TogiMethodReceiverType,
   colon2_token: SyntaxToken,
 ) -> TogiMethodReceiver {
   TogiMethodReceiver::unwrap_cast(SyntaxNode::new_detached(
@@ -1895,6 +1895,56 @@ pub fn togi_method_receiver(
     [
       Some(SyntaxElement::Node(ty.into_syntax())),
       Some(SyntaxElement::Token(colon2_token)),
+    ],
+  ))
+}
+pub fn togi_method_receiver_type(names: TogiTypeNameList) -> TogiMethodReceiverTypeBuilder {
+  TogiMethodReceiverTypeBuilder {
+    names,
+    colon2_token: None,
+    type_arguments: None,
+  }
+}
+pub struct TogiMethodReceiverTypeBuilder {
+  names: TogiTypeNameList,
+  colon2_token: Option<SyntaxToken>,
+  type_arguments: Option<TogiMethodReceiverTypeArguments>,
+}
+impl TogiMethodReceiverTypeBuilder {
+  pub fn with_colon2_token(mut self, colon2_token: SyntaxToken) -> Self {
+    self.colon2_token = Some(colon2_token);
+    self
+  }
+
+  pub fn with_type_arguments(mut self, type_arguments: TogiMethodReceiverTypeArguments) -> Self {
+    self.type_arguments = Some(type_arguments);
+    self
+  }
+
+  pub fn build(self) -> TogiMethodReceiverType {
+    TogiMethodReceiverType::unwrap_cast(SyntaxNode::new_detached(
+      TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE,
+      [
+        Some(SyntaxElement::Node(self.names.into_syntax())),
+        self.colon2_token.map(|token| SyntaxElement::Token(token)),
+        self
+          .type_arguments
+          .map(|token| SyntaxElement::Node(token.into_syntax())),
+      ],
+    ))
+  }
+}
+pub fn togi_method_receiver_type_arguments(
+  l_angle_token: SyntaxToken,
+  items: TogiMethodReceiverTypeArgumentList,
+  r_angle_token: SyntaxToken,
+) -> TogiMethodReceiverTypeArguments {
+  TogiMethodReceiverTypeArguments::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS,
+    [
+      Some(SyntaxElement::Token(l_angle_token)),
+      Some(SyntaxElement::Node(items.into_syntax())),
+      Some(SyntaxElement::Token(r_angle_token)),
     ],
   ))
 }
@@ -3226,6 +3276,30 @@ where
     items
       .into_iter()
       .map(|item| Some(item.into_syntax().into())),
+  ))
+}
+pub fn togi_method_receiver_type_argument_list<I, S>(
+  items: I,
+  separators: S,
+) -> TogiMethodReceiverTypeArgumentList
+where
+  I: IntoIterator<Item = AnyTogiMethodReceiverTypeArgument>,
+  I::IntoIter: ExactSizeIterator,
+  S: IntoIterator<Item = TogiSyntaxToken>,
+  S::IntoIter: ExactSizeIterator,
+{
+  let mut items = items.into_iter();
+  let mut separators = separators.into_iter();
+  let length = items.len() + separators.len();
+  TogiMethodReceiverTypeArgumentList::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST,
+    (0 .. length).map(|index| {
+      if index % 2 == 0 {
+        Some(items.next()?.into_syntax().into())
+      } else {
+        Some(separators.next()?.into())
+      }
+    }),
   ))
 }
 pub fn togi_parameter_list<I, S>(items: I, separators: S) -> TogiParameterList

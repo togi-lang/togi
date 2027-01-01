@@ -112,6 +112,9 @@ pub const TYPE_KINDS: &[TogiSyntaxKind] = &[
   TogiSyntaxKind::TOGI_RETURN_TYPE,
   TogiSyntaxKind::TOGI_TYPE_NAME_LIST,
   TogiSyntaxKind::TOGI_METHOD_RECEIVER,
+  TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE,
+  TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS,
+  TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST,
 ];
 
 pub const JSX_KINDS: &[TogiSyntaxKind] = &[

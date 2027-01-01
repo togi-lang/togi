@@ -249,6 +249,12 @@ pub struct MethodReceiver {
   pub names: Vec<String>,
   /// The receiver's written type arguments, in the item tree's arena.
   pub args: Vec<TypeId>,
+  /// The bounds written on each receiver type argument
+  /// (`fn Bag<T: Inspect>::describe(self)`), parallel to
+  /// [`MethodReceiver::args`] (empty for an unbounded argument). These
+  /// are the method's own narrowing of its receiver type's parameters;
+  /// `togi_types` merges them with the type declaration's bounds.
+  pub arg_bounds: Vec<Vec<BuiltinBound>>,
 }
 
 impl MethodReceiver {

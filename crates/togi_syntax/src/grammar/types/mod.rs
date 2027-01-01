@@ -20,7 +20,7 @@ use biome_parser::{
 use self::primary::parse_primary_type;
 pub use self::{
   function::{parse_effect_row, parse_effect_sum, parse_return_type},
-  primary::{parse_reference_type, parse_type_arguments, parse_type_parameters},
+  primary::{parse_method_receiver_type, parse_type_arguments, parse_type_parameters},
   record::{parse_field, parse_field_name},
 };
 use super::parse_expression;

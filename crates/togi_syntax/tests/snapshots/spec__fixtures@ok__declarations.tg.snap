@@ -347,11 +347,12 @@ input_file: crates/togi_syntax/tests/fixtures/ok/declarations.tg
       1: EXPORT_KW@449..458 "export" [Newline("\n"), Newline("\n")] [Whitespace(" ")]
       2: FN_KW@458..461 "fn" [] [Whitespace(" ")]
       3: TOGI_METHOD_RECEIVER@461..468
-        0: TOGI_REFERENCE_TYPE@461..466
+        0: TOGI_METHOD_RECEIVER_TYPE@461..466
           0: TOGI_TYPE_NAME_LIST@461..466
             0: TOGI_NAME@461..466
               0: IDENT@461..466 "Shape" [] []
           1: (empty)
+          2: (empty)
         1: COLON2@466..468 "::" [] []
       4: TOGI_NAME@468..472
         0: IDENT@468..472 "area" [] []
@@ -383,13 +384,14 @@ input_file: crates/togi_syntax/tests/fixtures/ok/declarations.tg
       1: (empty)
       2: FN_KW@492..496 "fn" [Newline("\n")] [Whitespace(" ")]
       3: TOGI_METHOD_RECEIVER@496..505
-        0: TOGI_REFERENCE_TYPE@496..503
+        0: TOGI_METHOD_RECEIVER_TYPE@496..503
           0: TOGI_TYPE_NAME_LIST@496..500
             0: TOGI_NAME@496..500
               0: IDENT@496..500 "Pair" [] []
-          1: TOGI_TYPE_ARGUMENTS@500..503
+          1: (empty)
+          2: TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS@500..503
             0: L_ANGLE@500..501 "<" [] []
-            1: TOGI_TYPE_ARGUMENT_LIST@501..502
+            1: TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST@501..502
               0: TOGI_REFERENCE_TYPE@501..502
                 0: TOGI_TYPE_NAME_LIST@501..502
                   0: TOGI_NAME@501..502

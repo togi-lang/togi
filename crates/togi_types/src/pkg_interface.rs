@@ -841,10 +841,10 @@ fn source_file_exports(
           }
         }
       },
-      TogiSyntaxKind::TOGI_EXPORT_DEFAULT_DECLARATION => {
-        if TogiExportDefaultDeclaration::cast(node).is_some() {
-          out.insert("default".to_owned());
-        }
+      TogiSyntaxKind::TOGI_EXPORT_DEFAULT_DECLARATION
+        if TogiExportDefaultDeclaration::cast(node).is_some() =>
+      {
+        out.insert("default".to_owned());
       },
       _ => {},
     }

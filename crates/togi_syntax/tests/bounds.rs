@@ -2,7 +2,13 @@
 //! recovery from a bound missing after `:` or `+`.
 
 use biome_rowan::{AstNodeList, AstSeparatedList};
-use togi_syntax::{AnyTogiItem, FileKind, TogiGenericParameter, parse};
+use togi_syntax::{
+  AnyTogiItem,
+  AnyTogiMethodReceiverTypeArgument,
+  FileKind,
+  TogiGenericParameter,
+  parse,
+};
 
 fn name_text(parameter: &TogiGenericParameter) -> String {
   parameter
@@ -115,6 +121,221 @@ fn bounds_parse_on_type_declarations() {
       .collect();
     assert_eq!(parameters, [expected]);
   }
+}
+
+#[test]
+#[allow(
+  clippy::type_complexity,
+  reason = "the table is (source, expected (name, bounds) pairs)"
+)]
+fn bounds_parse_on_method_receivers() {
+  let cases: &[(&str, &[(&str, &[&str])])] = &[
+    ("fn Bag<T: Inspect>::describe(self) -> String = 'x'\n", &[(
+      "T",
+      &["Inspect"],
+    )]),
+    (
+      "fn Pair<A: Eq + Ord, B: Hash>::check(self) -> Bool = true\n",
+      &[("A", &["Eq", "Ord"]), ("B", &["Hash"])],
+    ),
+    ("fn Bag<T:Eq+Ord>::describe(self) -> String = 'x'\n", &[(
+      "T",
+      &["Eq", "Ord"],
+    )]),
+  ];
+  for (source, expected) in cases {
+    let parsed = parse(source, FileKind::Tg);
+    assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics());
+    let items: Vec<_> = parsed.tree().items().iter().collect();
+    let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+      panic!("expected one function for {source:?}, got {items:?}");
+    };
+    let receiver = function.receiver().expect("a method receiver");
+    let receiver_type = receiver.ty().expect("the receiver type");
+    let arguments = receiver_type
+      .type_arguments()
+      .expect("receiver type arguments")
+      .items();
+    let parameters: Vec<_> = (&arguments)
+      .into_iter()
+      .map(|argument| {
+        let Ok(AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(parameter)) = argument
+        else {
+          panic!("expected a bounded generic parameter in {source:?}");
+        };
+        (name_text(&parameter), bounds_text(&parameter))
+      })
+      .collect();
+    let expected_owned: Vec<(String, Vec<String>)> = expected
+      .iter()
+      .map(|(name, bounds)| {
+        (
+          (*name).to_owned(),
+          bounds.iter().map(|bound| (*bound).to_owned()).collect(),
+        )
+      })
+      .collect();
+    assert_eq!(parameters, expected_owned, "source: {source}");
+    assert_eq!(
+      function.name().expect("method name").to_string(),
+      if source.contains("check") {
+        "check"
+      } else {
+        "describe"
+      }
+    );
+  }
+}
+
+#[test]
+fn specialized_method_receivers_still_parse_as_types() {
+  for source in [
+    "fn Bag<Int>::sum(self) -> Int = 0\n",
+    "fn Pair<Int, String>::show(self) -> String = 'x'\n",
+    "fn Pair<Array<Int>, String>::show(self) -> String = 'x'\n",
+  ] {
+    let parsed = parse(source, FileKind::Tg);
+    assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics());
+    let items: Vec<_> = parsed.tree().items().iter().collect();
+    let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+      panic!("expected one function for {source:?}");
+    };
+    let receiver = function.receiver().expect("a method receiver");
+    let receiver_type = receiver.ty().expect("the receiver type");
+    assert!(
+      receiver_type
+        .type_arguments()
+        .expect("receiver type arguments")
+        .items()
+        .iter()
+        .all(|argument| matches!(
+          argument,
+          Ok(AnyTogiMethodReceiverTypeArgument::AnyTogiType(_))
+        )),
+      "specialized receiver arguments stay plain types: {source}"
+    );
+  }
+}
+
+#[test]
+fn rust_habit_colon2_before_angle_on_receiver_recovers() {
+  let source = "fn Bag::<T>::empty() -> Int = 0\n";
+  let parsed = parse(source, FileKind::Tg);
+  assert!(parsed.has_errors(), "the habit must be diagnosed");
+  let messages: Vec<String> = parsed
+    .diagnostics()
+    .iter()
+    .map(|diagnostic| diagnostic.message().to_owned())
+    .collect();
+  assert!(
+    messages
+      .iter()
+      .any(|message| message.contains("`::` before `<` is not togi syntax")),
+    "expected the ::< habit diagnostic, got {messages:?}"
+  );
+  let fixes: Vec<String> = parsed
+    .diagnostics()
+    .iter()
+    .flat_map(|diagnostic| diagnostic.fixes().iter().map(|fix| fix.message.clone()))
+    .collect();
+  assert!(
+    fixes
+      .iter()
+      .any(|message| message.contains("remove the `::`")),
+    "expected a removal fix, got {fixes:?}"
+  );
+  // Recovery: the method declaration (receiver, name, params) survives
+  // as one function item instead of cascading into a bogus path.
+  let items: Vec<_> = parsed.tree().items().iter().collect();
+  let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+    panic!("expected the method to survive, got {items:?}");
+  };
+  assert!(function.receiver().is_some(), "receiver: {function:?}");
+  assert_eq!(function.name().expect("method name").to_string(), "empty");
+  assert!(
+    function.parameters().is_ok(),
+    "parameters survive: {function:?}"
+  );
+}
+
+#[test]
+fn nested_generic_receiver_closes_both_angles() {
+  let parsed = parse("fn Box<Array<Int>>::f(self) -> Int = 0\n", FileKind::Tg);
+  assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics());
+  let items: Vec<_> = parsed.tree().items().iter().collect();
+  let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+    panic!("expected one function, got {items:?}");
+  };
+  let receiver = function.receiver().expect("a method receiver");
+  let receiver_type = receiver.ty().expect("the receiver type");
+  assert_eq!(
+    receiver_type.names().len(),
+    1,
+    "receiver names: {receiver_type:?}"
+  );
+  assert!(
+    receiver_type
+      .type_arguments()
+      .expect("receiver type arguments")
+      .items()
+      .iter()
+      .all(|argument| matches!(
+        argument,
+        Ok(AnyTogiMethodReceiverTypeArgument::AnyTogiType(_))
+      )),
+    "nested `Array<Int>` stays a plain type argument"
+  );
+  assert_eq!(function.name().expect("method name").to_string(), "f");
+}
+
+#[test]
+fn dotted_receiver_with_bounds_parses() {
+  let parsed = parse("fn m.Bag<T: Eq>::f(self) -> Bool = true\n", FileKind::Tg);
+  assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics());
+  let items: Vec<_> = parsed.tree().items().iter().collect();
+  let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+    panic!("expected one function, got {items:?}");
+  };
+  let receiver = function.receiver().expect("a method receiver");
+  let receiver_type = receiver.ty().expect("the receiver type");
+  assert_eq!(
+    receiver_type.names().len(),
+    2,
+    "dotted receiver keeps both name segments: {receiver_type:?}"
+  );
+  let arguments = receiver_type
+    .type_arguments()
+    .expect("receiver type arguments")
+    .items();
+  let parameters: Vec<_> = (&arguments)
+    .into_iter()
+    .map(|argument| {
+      let Ok(AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(parameter)) = argument else {
+        panic!("expected a bounded generic parameter");
+      };
+      (name_text(&parameter), bounds_text(&parameter))
+    })
+    .collect();
+  assert_eq!(parameters, [("T".to_owned(), vec!["Eq".to_owned()])]);
+}
+
+#[test]
+fn missing_bound_on_receiver_recovers() {
+  let parsed = parse("fn Bag<T:>::f(self) -> Bool = true\n", FileKind::Tg);
+  assert!(parsed.has_errors(), "must not parse cleanly");
+  assert!(
+    parsed
+      .diagnostics()
+      .iter()
+      .any(|diagnostic| diagnostic.message().contains("type bound")),
+    "expected a missing-bound diagnostic, got {:?}",
+    parsed.diagnostics()
+  );
+  let items: Vec<_> = parsed.tree().items().iter().collect();
+  let [AnyTogiItem::TogiFnDeclaration(function)] = items.as_slice() else {
+    panic!("expected the method to survive, got {items:?}");
+  };
+  assert_eq!(function.name().expect("method name").to_string(), "f");
 }
 
 #[test]

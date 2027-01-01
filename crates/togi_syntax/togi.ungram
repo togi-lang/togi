@@ -157,10 +157,29 @@ TogiFnDeclaration =
   effects: TogiEffectRow?
   body: AnyTogiFunctionBody
 
-// Type::  -- the receiver of a method declaration
+// Type::  -- the receiver of a method declaration. The receiver type
+// is its own node (not a TogiReferenceType) because its type arguments
+// may carry bounds: `fn Bag<T: Inspect>::describe(self)`. A bounded
+// argument is a TogiGenericParameter; any other argument is a type.
 TogiMethodReceiver =
-  ty: TogiReferenceType
+  ty: TogiMethodReceiverType
   '::'
+
+TogiMethodReceiverType =
+  names: TogiTypeNameList
+  '::'?
+  type_arguments: TogiMethodReceiverTypeArguments?
+
+TogiMethodReceiverTypeArguments =
+  '<'
+  items: TogiMethodReceiverTypeArgumentList
+  '>'
+
+TogiMethodReceiverTypeArgumentList = (AnyTogiMethodReceiverTypeArgument (',' AnyTogiMethodReceiverTypeArgument)* ','?)
+
+AnyTogiMethodReceiverTypeArgument =
+  TogiGenericParameter
+  | AnyTogiType
 
 // '<T, e>'
 TogiTypeParameters =

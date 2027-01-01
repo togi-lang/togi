@@ -162,6 +162,7 @@ use self::{
     brace_delimited,
     lower_effect_terms,
     lower_fields,
+    lower_generic_bounds,
     lower_generic_params,
     lower_opt_fields,
     lower_parameter,

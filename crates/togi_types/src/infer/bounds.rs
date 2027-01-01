@@ -152,6 +152,10 @@ impl Checker<'_> {
   /// owned by `module path#Type::method`) declares `bound`. The
   /// declaration is traced through the item trees, so parameters of
   /// the body being checked and of any declared type resolve alike.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "the exact fast path, fallback scan, and method-owner scan read alike"
+  )]
   pub(super) fn param_declares_bound(&self, owner: &str, index: u32, bound: BuiltinBound) -> bool {
     fn declares(bounds: &[Vec<BuiltinBound>], index: usize, bound: BuiltinBound) -> bool {
       bounds
@@ -184,15 +188,26 @@ impl Checker<'_> {
             .as_ref()
             .is_some_and(|receiver| receiver.base_name() == item_name)
           {
+            // The type's own parameters as narrowed by this method:
+            // bounds written on the receiver (`fn Bag<T: Eq>::…`)
+            // merge with the declaration's, as in `receiver_info`.
+            let receiver = item.receiver.as_ref().expect("checked above");
             for candidate in &self.tree.items {
-              let bounds = match candidate {
+              let decl = match candidate {
                 togi_hir::Item::Struct(item) if item.name == item_name =>
-                  Some(&item.generic_bounds),
-                togi_hir::Item::Enum(item) if item.name == item_name => Some(&item.generic_bounds),
+                  Some((&item.generic_params, &item.generic_bounds)),
+                togi_hir::Item::Enum(item) if item.name == item_name =>
+                  Some((&item.generic_params, &item.generic_bounds)),
                 _ => None,
               };
-              if let Some(bounds) = bounds {
-                return declares(bounds, index, bound);
+              if let Some((params, decl_bounds)) = decl {
+                let merged = crate::signatures::merged_receiver_bounds(
+                  self.tree,
+                  receiver,
+                  params,
+                  decl_bounds,
+                );
+                return declares(&merged, index, bound);
               }
             }
             return false;
@@ -231,7 +246,34 @@ impl Checker<'_> {
             .as_ref()
             .is_some_and(|receiver| receiver.base_name() == first)
         {
-          return declares(&item.generic_bounds, index, bound);
+          if declares(&item.generic_bounds, index, bound) {
+            return true;
+          }
+          // Receiver bounds also count, by (exact) parameter name,
+          // as in the fast path's receiver merge: a bound written on
+          // the receiver (`fn Bag<T: Eq>::…`) merges with the type
+          // declaration's for this method's parameters.
+          if let Some(receiver) = &item.receiver {
+            for candidate in &tree.items {
+              let decl = match candidate {
+                togi_hir::Item::Struct(item) if item.name == first =>
+                  Some((&item.generic_params, &item.generic_bounds)),
+                togi_hir::Item::Enum(item) if item.name == first =>
+                  Some((&item.generic_params, &item.generic_bounds)),
+                _ => None,
+              };
+              if let Some((params, decl_bounds)) = decl {
+                let merged =
+                  crate::signatures::merged_receiver_bounds(tree, receiver, params, decl_bounds);
+                return item
+                  .generic_params
+                  .get(index)
+                  .and_then(|name| params.iter().position(|param| param == name))
+                  .is_some_and(|position| declares(&merged, position, bound));
+              }
+            }
+          }
+          return false;
         }
       }
       return false;

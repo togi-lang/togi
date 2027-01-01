@@ -299,10 +299,108 @@ fn handles_and_bool_reject_ord() {
 }
 
 #[test]
+fn receiver_bounds_admit_bounded_operations_inside_the_body() {
+  // The bound written on the receiver (`Bag<T: Inspect>`) is in scope
+  // for the method body, exactly as a bound on the struct would be.
+  accepts(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`\n\
+     fn f(b: Bag<Int>) -> String = b.describe()\n",
+  );
+  accepts(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Eq>::contains(self, x: T) -> Bool = self.items.some(y => y == x)\n\
+     fn f(b: Bag<Int>) -> Bool = b.contains(1)\n",
+  );
+  // An associated function shares the shape: `Bag<T: Eq>::eqOf`.
+  accepts(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Eq>::eqOf(a: T, b: T) -> Bool = a == b\n\
+     fn f() -> Bool = Bag::eqOf(1, 2)\n",
+  );
+  // Without the receiver bound the same bodies are rejected.
+  let diagnostics = check(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T>::describe(self) -> String = `${self.items}`\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsatisfied-bound") && d.contains("`Inspect`")),
+    "{diagnostics:?}"
+  );
+  let diagnostics = check(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T>::contains(self, x: T) -> Bool = self.items.some(y => y == x)\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("`==` cannot compare")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn receiver_method_calls_check_receiver_bounds() {
+  // `Bag<Int>` satisfies `Inspect`; a non-deriving payload does not,
+  // through both the method-call and the `Bag::describe(bag)` forms.
+  accepts(
+    "struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`\n\
+     fn f(b: Bag<Int>) -> String = b.describe()\n\
+     fn g(b: Bag<Int>) -> String = Bag::describe(b)\n",
+  );
+  rejects_with(
+    "struct Opaque { x: Int }\n\
+     struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`\n\
+     fn f(b: Bag<Opaque>) -> String = b.describe()\n",
+    "does not satisfy bound `Inspect` required by parameter `T` of `Bag::describe`",
+  );
+  rejects_with(
+    "struct Opaque { x: Int }\n\
+     struct Bag<T> { items: Array<T> }\n\
+     fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`\n\
+     fn f(b: Bag<Opaque>) -> String = Bag::describe(b)\n",
+    "does not satisfy bound `Inspect` required by parameter `T` of `Bag::describe`",
+  );
+}
+
+#[test]
+fn receiver_bounds_merge_with_declared_bounds() {
+  // The struct declares `Eq`; the receiver adds (and repeats) `Ord`:
+  // the method body may use both, and call sites must satisfy both.
+  accepts(
+    "struct Bag<T: Eq> { v: T }\n\
+     fn Bag<T: Eq + Ord>::max(self, other: T) -> T = if self.v < other { other } else { self.v }\n\
+     fn f(b: Bag<Int>) -> Int = b.max(2)\n",
+  );
+  rejects_with(
+    "#[derive(Eq)]\nstruct E { x: Int }\n\
+     struct Bag<T: Eq> { v: T }\n\
+     fn Bag<T: Eq + Ord>::max(self, other: T) -> T = if self.v < other { other } else { self.v }\n\
+     fn f(b: Bag<E>, e: E) -> E = b.max(e)\n",
+    "does not satisfy bound `Ord` required by parameter `T` of `Bag::max`",
+  );
+  // A second, unbounded method on the same type does not inherit the
+  // first method's receiver bound inside its own body.
+  let diagnostics = check(
+    "struct Bag<T> { v: T }\n\
+     fn Bag<T: Ord>::max(self, other: T) -> T = if self.v < other { other } else { self.v }\n\
+     fn Bag<T>::alsoMax(self, other: T) -> T = if self.v < other { other } else { self.v }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn method_calls_check_their_own_bounds() {
   accepts(
     "struct Box<T> { v: T }\n\
-     fn Box::hasEq<T: Eq>(self: Box<T>, other: T) -> Bool = self.v == other\n\
+     fn Box::hasEq<U: Eq>(self: Box<T>, other: U) -> Bool = other == other\n\
      fn f(b: Box<Int>) -> Bool = b.hasEq(1)\n",
   );
   rejects_with(
@@ -311,5 +409,77 @@ fn method_calls_check_their_own_bounds() {
      fn Box::hasEq<U: Eq>(self: Box<T>, other: U) -> Bool = other == other\n\
      fn f(b: Box<Int>, p: P) -> Bool = b.hasEq(p)\n",
     "does not satisfy bound `Eq` required by parameter `U` of `Box::hasEq`",
+  );
+}
+
+#[test]
+fn method_generic_cannot_shadow_receiver_type_parameter() {
+  // The method's own `<T>` would shadow `Bag`'s `<T>` and collapse
+  // their bound evidence by name; bounds belong on the receiver.
+  for source in [
+    "struct Bag<T> { v: T }\n\
+     fn Bag<T: Eq>::same<T: Eq>(a: T, b: T) -> Bool = a == b\n",
+    "struct Bag<T> { v: T }\n\
+     fn Bag::describe<T: Inspect>(self) -> String = 'x'\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/invalid-method-receiver")
+          && d.contains("generic parameter `T` is already declared on receiver type `Bag`")
+          && d.contains("put bounds on the receiver instead")
+          && d.contains("fn Bag<T: ...>::")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn receiver_bounds_only_target_matching_type_parameters() {
+  // A bound written on a concrete receiver argument — an imported
+  // name, `Ref`, or a JS global — never attaches to `Bag`'s `T`:
+  // `x == x` inside the body stays unbounded, and no `Eq` is
+  // demanded of a payload at call sites.
+  for concrete in ["Opaque", "Ref", "Date"] {
+    let diagnostics = check(&format!(
+      "struct Bag<T> {{ v: T }}\n\
+       fn Bag<{concrete}: Eq>::same(self, x: T) -> Bool = x == x\n"
+    ));
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("`==` cannot compare values of generic type `T`")),
+      "{concrete}: {diagnostics:?}"
+    );
+    let diagnostics = check(&format!(
+      "struct P {{ x: Int }}\n\
+       struct Bag<T> {{ v: T }}\n\
+       fn Bag<{concrete}: Eq>::same(self, x: T) -> Bool = true\n\
+       fn f(b: Bag<P>, p: P) -> Bool = b.same(p)\n"
+    ));
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/unsatisfied-bound")
+          && d.contains("required by parameter `T`")
+          && d.contains("`Eq`")),
+      "{concrete}: {diagnostics:?}"
+    );
+  }
+  // Swapped receiver parameter names target nothing either: call
+  // sites instantiate receiver parameters positionally, so `B: Eq`
+  // at position 0 must not bind `$eq_B` to the `A` field.
+  let diagnostics = check(
+    "struct P { x: Int }\n\
+     struct Pair<A, B> { a: A, b: B }\n\
+     fn Pair<B: Eq, A: Ord>::f(self) -> Bool = true\n\
+     fn g(p: Pair<P, P>) -> Bool = p.f()\n",
+  );
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unsatisfied-bound")),
+    "{diagnostics:?}"
   );
 }

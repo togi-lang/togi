@@ -330,6 +330,14 @@ macro_rules! map_syntax_node {
           let $pattern = $crate::TogiMethodReceiver::new_unchecked(node);
           $body
         },
+        $crate::TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE => {
+          let $pattern = $crate::TogiMethodReceiverType::new_unchecked(node);
+          $body
+        },
+        $crate::TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS => {
+          let $pattern = $crate::TogiMethodReceiverTypeArguments::new_unchecked(node);
+          $body
+        },
         $crate::TogiSyntaxKind::TOGI_MODULE => {
           let $pattern = $crate::TogiModule::new_unchecked(node);
           $body
@@ -664,6 +672,10 @@ macro_rules! map_syntax_node {
         },
         $crate::TogiSyntaxKind::TOGI_MATCH_ARM_LIST => {
           let $pattern = $crate::TogiMatchArmList::new_unchecked(node);
+          $body
+        },
+        $crate::TogiSyntaxKind::TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST => {
+          let $pattern = $crate::TogiMethodReceiverTypeArgumentList::new_unchecked(node);
           $body
         },
         $crate::TogiSyntaxKind::TOGI_PARAMETER_LIST => {

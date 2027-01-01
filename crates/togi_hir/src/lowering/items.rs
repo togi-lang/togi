@@ -33,6 +33,7 @@ use super::{
   lower_export_default,
   lower_export_named,
   lower_fields,
+  lower_generic_bounds,
   lower_generic_params,
   lower_import,
   lower_opt_fields,
@@ -214,19 +215,9 @@ pub(super) fn lower_fn_header(
   // lowered into the item tree's arena like any signature type.
   // Whether it names a `struct`/`enum` of this module is a type-level
   // question `togi_types` answers; lowering stays neutral.
-  let receiver = decl.receiver().and_then(|receiver| {
-    let ty_node = receiver.ty().ok()?;
-    let ty = types.lower_type(&togi_syntax::AnyTogiType::TogiReferenceType(ty_node));
-    map.receiver = types.ranges.get(ty.index()).copied();
-    match types.types.get(ty.index()) {
-      Some(Type::Reference { names, args }) => Some(MethodReceiver {
-        ty,
-        names: names.clone(),
-        args: args.clone(),
-      }),
-      _ => None,
-    }
-  });
+  let receiver = decl
+    .receiver()
+    .and_then(|receiver| lower_method_receiver(&receiver, types, diagnostics, map));
   let mut is_test = false;
   let mut is_total = false;
   let mut decreases = None;
@@ -284,6 +275,77 @@ pub(super) fn lower_fn_header(
     is_test,
     is_total,
     decreases,
+  })
+}
+
+/// Lowers a method receiver (`Bag<T: Eq>::`) into the item tree's arena.
+/// The receiver type lowers by hand (it is not a reference type): its
+/// names are the reference's, each plain argument lowers as a type, and
+/// each bounded argument (`Bag<T: Eq>`) lowers as the bare reference
+/// `T` plus its bounds on `MethodReceiver::arg_bounds`. Bounds lower
+/// only here, in the item tree; body lowering does not re-lower the
+/// receiver, so an unknown bound is reported once.
+fn lower_method_receiver(
+  receiver: &togi_syntax::TogiMethodReceiver,
+  types: &mut TypeBuilder,
+  diagnostics: &mut Vec<Diagnostic>,
+  map: &mut ItemSourceMap,
+) -> Option<MethodReceiver> {
+  let ty_node = receiver.ty().ok()?;
+  let mut names = Vec::new();
+  let mut first_range = None;
+  for segment in &ty_node.names() {
+    let Ok(name) = segment else {
+      continue;
+    };
+    if first_range.is_none() {
+      first_range = Some(name_range(&name));
+    }
+    names.push(name_text(&name));
+  }
+  let mut args = Vec::new();
+  let mut arg_bounds = Vec::new();
+  if let Some(arguments) = ty_node.type_arguments() {
+    let list = arguments.items();
+    for argument in &list {
+      let Ok(argument) = argument else {
+        continue;
+      };
+      match argument {
+        togi_syntax::AnyTogiMethodReceiverTypeArgument::TogiGenericParameter(parameter) => {
+          let Ok(name) = parameter.name() else {
+            continue;
+          };
+          let arg = types.push(
+            Type::Reference {
+              names: vec![name_text(&name)],
+              args: Vec::new(),
+            },
+            name_range(&name),
+          );
+          args.push(arg);
+          arg_bounds.push(lower_generic_bounds(&parameter, diagnostics));
+        },
+        togi_syntax::AnyTogiMethodReceiverTypeArgument::AnyTogiType(argument_ty) => {
+          args.push(types.lower_type(&argument_ty));
+          arg_bounds.push(Vec::new());
+        },
+      }
+    }
+  }
+  let ty = types.push(
+    Type::Reference {
+      names: names.clone(),
+      args: args.clone(),
+    },
+    first_range.unwrap_or_else(|| ty_node.range()),
+  );
+  map.receiver = types.ranges.get(ty.index()).copied();
+  Some(MethodReceiver {
+    ty,
+    names,
+    args,
+    arg_bounds,
   })
 }
 

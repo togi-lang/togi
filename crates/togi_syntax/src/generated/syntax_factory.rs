@@ -2735,7 +2735,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         let mut slots: RawNodeSlots<2usize> = RawNodeSlots::default();
         let mut current_element = elements.next();
         if let Some(element) = &current_element {
-          if TogiReferenceType::can_cast(element.kind()) {
+          if TogiMethodReceiverType::can_cast(element.kind()) {
             slots.mark_present();
             current_element = elements.next();
           }
@@ -2755,6 +2755,72 @@ impl SyntaxFactory for TogiSyntaxFactory {
           );
         }
         slots.into_node(TOGI_METHOD_RECEIVER, children)
+      },
+      TOGI_METHOD_RECEIVER_TYPE => {
+        let mut elements = (&children).into_iter();
+        let mut slots: RawNodeSlots<3usize> = RawNodeSlots::default();
+        let mut current_element = elements.next();
+        if let Some(element) = &current_element {
+          if TogiTypeNameList::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if element.kind() == T ! [::] {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if TogiMethodReceiverTypeArguments::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if current_element.is_some() {
+          return RawSyntaxNode::new(
+            TOGI_METHOD_RECEIVER_TYPE.to_bogus(),
+            children.into_iter().map(Some),
+          );
+        }
+        slots.into_node(TOGI_METHOD_RECEIVER_TYPE, children)
+      },
+      TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS => {
+        let mut elements = (&children).into_iter();
+        let mut slots: RawNodeSlots<3usize> = RawNodeSlots::default();
+        let mut current_element = elements.next();
+        if let Some(element) = &current_element {
+          if element.kind() == T ! [<] {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if TogiMethodReceiverTypeArgumentList::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if element.kind() == T ! [>] {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if current_element.is_some() {
+          return RawSyntaxNode::new(
+            TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS.to_bogus(),
+            children.into_iter().map(Some),
+          );
+        }
+        slots.into_node(TOGI_METHOD_RECEIVER_TYPE_ARGUMENTS, children)
       },
       TOGI_MODULE => {
         let mut elements = (&children).into_iter();
@@ -4675,6 +4741,13 @@ impl SyntaxFactory for TogiSyntaxFactory {
         Self::make_node_list_syntax(kind, children, AnyTogiJsxAttribute::can_cast),
       TOGI_JSX_CHILD_LIST => Self::make_node_list_syntax(kind, children, AnyTogiJsxChild::can_cast),
       TOGI_MATCH_ARM_LIST => Self::make_node_list_syntax(kind, children, AnyTogiMatchArm::can_cast),
+      TOGI_METHOD_RECEIVER_TYPE_ARGUMENT_LIST => Self::make_separated_list_syntax(
+        kind,
+        children,
+        AnyTogiMethodReceiverTypeArgument::can_cast,
+        T ! [,],
+        true,
+      ),
       TOGI_PARAMETER_LIST =>
         Self::make_separated_list_syntax(kind, children, TogiParameter::can_cast, T ! [,], true),
       TOGI_PATH_SEGMENT_LIST => Self::make_separated_list_syntax(

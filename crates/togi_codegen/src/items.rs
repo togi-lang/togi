@@ -1002,8 +1002,11 @@ impl<'a> Emitter<'a> {
     // receiver type's parameters first (a method's context), then
     // the function's own — holding a plain function (`(a, b) =>
     // a === b`); placed before `$h`. A method's own parameter
-    // shadows a same-named type parameter (dedupe by name).
+    // reusing a receiver type parameter's name is rejected by
+    // `togi_types` and dropped from the signature, so it contributes
+    // no evidence here either (dedupe by name as a backstop).
     let mut bound_pairs: Vec<(String, togi_hir::BuiltinBound)> = Vec::new();
+    let mut receiver_type_params: Vec<String> = Vec::new();
     if let Some(receiver) = &item.receiver {
       for decl in &tree.items {
         let type_bounds = match decl {
@@ -1014,8 +1017,14 @@ impl<'a> Emitter<'a> {
           _ => None,
         };
         if let Some((params, bounds)) = type_bounds {
+          // Bounds written on this method's receiver merge with the
+          // type declaration's, as they do in `FnSignature` (the call
+          // site's view): definition and call sites must agree on the
+          // evidence parameters, in the same order.
+          receiver_type_params.clone_from(params);
+          let merged = togi_types::merged_receiver_bounds(tree, receiver, params, bounds);
           for (index, param) in params.iter().enumerate() {
-            if let Some(declared) = bounds.get(index) {
+            if let Some(declared) = merged.get(index) {
               bound_pairs.extend(declared.iter().map(|bound| (param.clone(), *bound)));
             }
           }
@@ -1024,6 +1033,9 @@ impl<'a> Emitter<'a> {
       }
     }
     for (index, param) in item.generic_params.iter().enumerate() {
+      if receiver_type_params.contains(param) {
+        continue;
+      }
       if let Some(declared) = item.generic_bounds.get(index) {
         bound_pairs.extend(declared.iter().map(|bound| (param.clone(), *bound)));
       }

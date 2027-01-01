@@ -66,7 +66,7 @@ pub use decls::{
   target_module,
 };
 pub use effects::{EffectDecl, OperationSig, effect_decl, effect_has_ctl, resolve_effect_origin};
-pub use item::item_signature;
+pub use item::{item_signature, merged_receiver_bounds};
 pub use lower::LowerCtx;
 pub use methods::{
   MethodDecl,

@@ -2063,7 +2063,7 @@ impl TogiMemberExpression {
   }
 }
 impl TogiMethodReceiver {
-  pub fn with_ty(self, element: TogiReferenceType) -> Self {
+  pub fn with_ty(self, element: TogiMethodReceiverType) -> Self {
     Self::unwrap_cast(
       self
         .syntax
@@ -2076,6 +2076,54 @@ impl TogiMethodReceiver {
       self
         .syntax
         .splice_slots(1usize ..= 1usize, once(Some(element.into()))),
+    )
+  }
+}
+impl TogiMethodReceiverType {
+  pub fn with_names(self, element: TogiTypeNameList) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(0usize ..= 0usize, once(Some(element.into_syntax().into()))),
+    )
+  }
+
+  pub fn with_colon2_token(self, element: Option<SyntaxToken>) -> Self {
+    Self::unwrap_cast(self.syntax.splice_slots(
+      1usize ..= 1usize,
+      once(element.map(|element| element.into())),
+    ))
+  }
+
+  pub fn with_type_arguments(self, element: Option<TogiMethodReceiverTypeArguments>) -> Self {
+    Self::unwrap_cast(self.syntax.splice_slots(
+      2usize ..= 2usize,
+      once(element.map(|element| element.into_syntax().into())),
+    ))
+  }
+}
+impl TogiMethodReceiverTypeArguments {
+  pub fn with_l_angle_token(self, element: SyntaxToken) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(0usize ..= 0usize, once(Some(element.into()))),
+    )
+  }
+
+  pub fn with_items(self, element: TogiMethodReceiverTypeArgumentList) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(1usize ..= 1usize, once(Some(element.into_syntax().into()))),
+    )
+  }
+
+  pub fn with_r_angle_token(self, element: SyntaxToken) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(2usize ..= 2usize, once(Some(element.into()))),
     )
   }
 }
