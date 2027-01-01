@@ -386,7 +386,8 @@ impl Builder<'_> {
         self.text.push(')');
         true
       },
-      Expr::Try(inner) | Expr::Unsafe(inner) => self.emit_expr(*inner),
+      Expr::Try(inner) => self.emit_try(*inner),
+      Expr::Unsafe(inner) => self.emit_expr(*inner),
       Expr::Propagate(inner) => self.emit_propagate(id, *inner),
       Expr::Spread(inner) => {
         self.text.push_str("...");
@@ -795,6 +796,35 @@ impl Builder<'_> {
     self.record(start, self.ctx.range(id));
   }
 
+  /// The shadow spelling of `inner.try`: the full `Result` shadow
+  /// union, so assigning (or returning) it where a `Result<T, E>`
+  /// is expected type-checks for a togi call exactly as it does for
+  /// an extern one, and unannotated bindings keep both arms
+  /// (`parsed.error`, `parsed.ok == false`). Spelling the inner
+  /// operand transparently instead made `let r: Result<Config,
+  /// Unknown> = loadConfig(path).await.try` read as a bare `Config`
+  /// in the shadow program (TS2322); spelling only the ok arm drops
+  /// the `error` arm (TS2339/TS2367 on downstream uses). The
+  /// `boolean`-typed IIFE parameter makes tsrs infer the union of
+  /// both object shapes while `<inner>` is still emitted (and so
+  /// type-checked) once, as the IIFE argument; spelling the
+  /// condition as a literal cast instead would trip TS2873
+  /// (always-falsy) on the ternary.
+  pub(super) fn emit_try(&mut self, inner: ExprId) -> bool {
+    let cp = self.checkpoint();
+    self.text.push_str(
+      "((__t, __c: boolean) => __c ? \
+       { ok: true as const, value: __t } : \
+       { ok: false as const, error: (undefined as unknown) })(",
+    );
+    if !self.emit_expr(inner) {
+      self.rollback(cp);
+      return false;
+    }
+    self.text.push_str(", undefined as unknown as boolean)");
+    true
+  }
+
   pub(super) fn emit_propagate(&mut self, id: ExprId, inner: ExprId) -> bool {
     // Inference's recorded `PropagateKind` decides the branch;
     // the operand-type re-derivation below is only the fallback
@@ -1078,7 +1108,9 @@ impl Builder<'_> {
     // spells the same test on a G3f-refined receiver too (its
     // recorded type is the payload, not the declared `Option`).
     // Any other intrinsic/method call still bails to the typed
-    // placeholder below, except refined receivers (next block).
+    // placeholder below, except refined receivers (next block). A
+    // resolved callee is a user method (e.g. a nominal struct's own
+    // `fn S::isSome`): never hijack it for the null-test spelling.
     let recorded_call = self
       .ctx
       .types
@@ -1089,12 +1121,14 @@ impl Builder<'_> {
     let recorded_option_intrinsic = recorded_call.is_some_and(|record| !record.is_result);
     let recorded_kind = recorded_call.map(|record| record.kind);
     if args.is_empty()
+      && !self.ctx.resolved.contains_key(&callee)
       && let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
       && matches!(
         recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name)),
         Some(IntrinsicCallKind::IsSome | IntrinsicCallKind::IsNone)
       )
       && (recorded_option_intrinsic
+        || self.checker.is_nullable_extern(self.ctx_index, object, id)
         || self
           .ctx
           .expr_type(object)
@@ -1116,6 +1150,55 @@ impl Builder<'_> {
         },
       );
       return true;
+    }
+    // `unwrap()`/`expect(msg)` on a nullable extern receiver
+    // (`Element | null` from `document.querySelector`, …) spells
+    // the non-null assertion, not a literal `.unwrap()` call the
+    // shadow type does not have (TS2339 on the guarded value;
+    // friction-r3-web #4). Like `unwrapOr` above, this is the
+    // same predicate the interaction walk uses, so an annotated
+    // `Option<T>` binding over an extern initializer takes the
+    // spelling too, while a genuine `Option`/`Result` receiver
+    // keeps its intrinsic handling. A recorded `Result` intrinsic
+    // is excluded outright: `r.unwrap()` on a `Result<Int, String>`
+    // bound to an extern initializer (`let r: Result<Int, String> =
+    // externResult()`) must keep its normal `Result` intrinsic
+    // emission, not degrade to the non-null assertion over the
+    // whole union.
+    if !recorded_call.is_some_and(|record| record.is_result)
+      && !self.ctx.resolved.contains_key(&callee)
+      && let Some(Expr::Member { object, name }) = self.ctx.body.exprs.get(callee.index()).cloned()
+      && matches!(
+        recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name)),
+        Some(IntrinsicCallKind::Unwrap | IntrinsicCallKind::Expect)
+      )
+      && self.checker.is_nullable_extern(self.ctx_index, object, id)
+    {
+      let kind = recorded_kind.or_else(|| IntrinsicCallKind::from_method(&name));
+      let arity_ok = match kind {
+        Some(IntrinsicCallKind::Unwrap) => args.is_empty(),
+        Some(IntrinsicCallKind::Expect) => args.len() == 1,
+        _ => false,
+      };
+      if arity_ok {
+        let cp = self.checkpoint();
+        self.text.push('(');
+        if kind == Some(IntrinsicCallKind::Expect)
+          && let Some(arg) = args.first()
+        {
+          // Evaluate (and so check) the message, discarding its type.
+          self.text.push_str("void (");
+          self.emit_arg(call_arg_value(arg));
+          self.text.push_str("), ");
+        }
+        self.text.push('(');
+        if !self.emit_expr(object) {
+          self.rollback(cp);
+          return false;
+        }
+        self.text.push_str(")!)");
+        return true;
+      }
     }
     // G3g: an intrinsic combinator on a G3f-refined receiver
     // (recorded type is the payload `T`, declared type is

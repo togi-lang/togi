@@ -3488,3 +3488,237 @@ fn usestate_destructured_filter_param_inferred() {
     "destructured useState filter param must be inferred, got {diagnostics:?}"
   );
 }
+
+/// friction-r3-server #4: `.await.try` on a togi async function
+/// must emit a `Result`-shaped shadow value, not the bare awaited
+/// payload (TS2322 against a `Result<...>` target).
+#[test]
+fn try_on_togi_async_call_emits_result_shape() {
+  let dts = "export declare function takeResult(r: { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown }): void;\n\
+             export declare function readText(path: string): Promise<string>;\n";
+  // The togi-call form from the friction report, handed straight
+  // to a `Result`-typed extern parameter.
+  let diagnostics = check_with_libpkg_dts(
+    "import { takeResult } from 'libpkg'\n\
+     fn loadConfig(path: String) -> String with Async + Js = path\n\
+     export fn f(path: String) -> () with Async + Js {\n\
+     \x20 takeResult(loadConfig(path).await.try)\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`.await.try` on a togi async call must satisfy a Result parameter, got {diagnostics:?}"
+  );
+
+  // The annotated-binding form, returned from a `Result` function.
+  let diagnostics = check_with_libpkg_dts(
+    "import { takeResult } from 'libpkg'\n\
+     fn loadConfig(path: String) -> String with Async + Js = path\n\
+     export fn f(path: String) -> Result<String, Unknown> with Async + Js {\n\
+     \x20 let loaded: Result<String, Unknown> = loadConfig(path).await.try\n\
+     \x20 takeResult(loaded)\n\
+     \x20 loaded\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "annotated `Result` binding from `.await.try` must pass, got {diagnostics:?}"
+  );
+
+  // The extern-call form keeps working through the same spelling.
+  let diagnostics = check_with_libpkg_dts(
+    "import { readText, takeResult } from 'libpkg'\n\
+     export fn f(path: String) -> () with Async + Js {\n\
+     \x20 takeResult(readText(path).await.try)\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`.await.try` on an extern call must still pass, got {diagnostics:?}"
+  );
+
+  // The wrapper is real, not a cast through `any`: a wrong-typed
+  // awaited payload still reports against the `Result` parameter.
+  let diagnostics = check_with_libpkg_dts(
+    "import { takeResult } from 'libpkg'\n\
+     fn loadNum(path: String) -> Int with Async + Js = path.length\n\
+     export fn f(path: String) -> () with Async + Js {\n\
+     \x20 takeResult(loadNum(path).await.try)\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.code() == EXTERN_TYPE_ERROR_CODE),
+    "wrong-typed `.try` payload must report, got {diagnostics:?}"
+  );
+}
+
+/// friction-r3-web #4: `unwrap()`/`expect(msg)` after an
+/// `isSome()` guard on a nullable extern value spell the non-null
+/// assertion, not a literal `.unwrap()` call (TS2339).
+#[test]
+fn unwrap_on_nullable_extern_emits_non_null_assertion() {
+  // The guarded form from the friction report.
+  let diagnostics = check(
+    "export fn f() -> String with Js {\n\
+     \x20 let el = document.querySelector('#app')\n\
+     \x20 if el.isSome() { el.unwrap().id } else { 'no' }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`unwrap()` inside an `isSome()` guard must pass, got {diagnostics:?}"
+  );
+
+  // `expect(msg)` takes the same spelling.
+  let diagnostics = check(
+    "export fn f() -> String with Js {\n\
+     \x20 let el = document.querySelector('#app')\n\
+     \x20 if el.isSome() { el.expect('present').id } else { 'no' }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`expect()` inside an `isSome()` guard must pass, got {diagnostics:?}"
+  );
+
+  // After an `isNone()` early exit, and as a direct chain.
+  let diagnostics = check(
+    "export fn f() -> String with Js {\n\
+     \x20 let el = document.querySelector('#app')\n\
+     \x20 if el.isNone() { return 'no' }\n\
+     \x20 el.unwrap().id\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`unwrap()` after an `isNone()` exit must pass, got {diagnostics:?}"
+  );
+  let diagnostics =
+    check("export fn f() -> String with Js = document.querySelector('#app').unwrap().id\n");
+  assert!(
+    diagnostics.is_empty(),
+    "direct `querySelector(...).unwrap()` chain must pass, got {diagnostics:?}"
+  );
+
+  // The assertion is real, not a permissive placeholder: a wrong
+  // member on the unwrapped value still reports TS2339.
+  let diagnostics = check(
+    "export fn f() -> String with Js {\n\
+     \x20 let el = document.querySelector('#app')\n\
+     \x20 if el.isSome() { el.unwrap().missingProp } else { 'no' }\n\
+     }\n",
+  );
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert!(
+    diagnostics[0].message().contains("TS2339") && diagnostics[0].message().contains("missingProp"),
+    "expected TS2339 for missingProp, got {}",
+    diagnostics[0].message()
+  );
+}
+
+/// friction-r3-server #6: a TS2769 overload failure must carry
+/// the nested per-overload reasons (here, which property clashed),
+/// not stop at "The last overload gave the following error."
+#[test]
+fn overload_error_flattens_nested_message_chain() {
+  let dts = "export declare function pick(o: { handler: { url: string } }): void;\n\
+             export declare function pick(o: { handler: { url: number } }): void;\n";
+  let source = "import { pick } from 'libpkg'\n\
+                export fn f() -> () with Js {\n\
+                \x20 pick({ handler: { url: true } })\n\
+                }\n";
+  let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+  let diagnostic = diagnostics
+    .iter()
+    .find(|d| d.message().contains("TS2769"))
+    .unwrap_or_else(|| panic!("expected a TS2769 diagnostic, got {diagnostics:?}"));
+  assert_eq!(diagnostic.code(), EXTERN_TYPE_ERROR_CODE);
+  assert!(
+    diagnostic
+      .message()
+      .contains("Type 'boolean' is not assignable to type 'number'"),
+    "overload error must include the nested overload reason, got {}",
+    diagnostic.message()
+  );
+}
+
+/// Regression: the outer `Result<String, Unknown>` expected type of
+/// an annotated `.try` binding must not be forwarded into the
+/// awaited extern operand (bogus inner `Result` boundary, TS2322).
+#[test]
+fn try_on_extern_await_annotated_result_binding_passes() {
+  let dts = "export declare function readText(path: string): Promise<string>;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { readText } from 'libpkg'\n\
+     export fn f(p: String) -> Result<String, Unknown> with Async + Js {\n\
+     \x20 let r: Result<String, Unknown> = readText(p).await.try\n\
+     \x20 r\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`let r: Result<String, Unknown> = readText(p).await.try` must pass, got {diagnostics:?}"
+  );
+}
+
+/// Regression: an unannotated `.try` binding keeps the full
+/// `Result` union, so `parsed.ok` narrows and `parsed.error` is
+/// reachable in the else branch (TS2339/TS2367 with an ok-only
+/// spelling).
+#[test]
+fn try_unannotated_binding_keeps_error_arm() {
+  let diagnostics = check(
+    "export fn f(s: String) -> Unknown with Js {\n\
+     \x20 let parsed = JSON.parse(s).try\n\
+     \x20 if parsed.ok { parsed.value } else { parsed.error }\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "unannotated `.try` binding must expose both arms, got {diagnostics:?}"
+  );
+}
+
+/// Regression: a recorded `Result` intrinsic `unwrap()` must not be
+/// hijacked by the nullable-extern non-null-assertion spelling when
+/// the `Result` binding is initialized from an extern call.
+#[test]
+fn result_unwrap_on_extern_initialized_binding_keeps_intrinsic() {
+  // The `value` carries the shadow `Int` brand, so the annotated
+  // binding itself is an integer source (a plain `number` would
+  // trip the fraction check on the binding, not on `unwrap()`).
+  let dts = "export type DecInt = number & { readonly __togi_int_brand: true };\n\
+             export declare function externResult(): { readonly ok: true; readonly value: DecInt } | { readonly ok: false; readonly error: string };\n\
+             export declare function takeNumber(n: number): void;\n";
+  let diagnostics = check_with_libpkg_dts(
+    "import { externResult, takeNumber } from 'libpkg'\n\
+     export fn f() -> () with Js {\n\
+     \x20 let r: Result<Int, String> = externResult()\n\
+     \x20 takeNumber(r.unwrap())\n\
+     }\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`Result.unwrap()` on an extern-initialized binding must pass, got {diagnostics:?}"
+  );
+}

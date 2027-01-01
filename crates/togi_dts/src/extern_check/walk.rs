@@ -120,10 +120,13 @@ impl ModuleChecker<'_> {
       // `await`/`?` node itself (against the awaited/unwrapped
       // value); recursing with it would re-check the inner
       // promise/`Result` against that type as a second,
-      // differently-spanned boundary.
-      Expr::Await(inner) | Expr::Propagate(inner) =>
+      // differently-spanned boundary. `.try` likewise wraps its
+      // operand in a fresh `Result`, so a `Result<T, E>` expected
+      // type must not be forwarded into the operand either.
+      // `unsafe` below is transparent, so it keeps the expected type.
+      Expr::Await(inner) | Expr::Propagate(inner) | Expr::Try(inner) =>
         self.walk_expr_ret(index, inner, covered, found, depth + 1, ret, None),
-      Expr::Try(inner) | Expr::Unsafe(inner) =>
+      Expr::Unsafe(inner) =>
         self.walk_expr_ret(index, inner, covered, found, depth + 1, ret, expected),
       Expr::Spread(inner) => self.walk_expr(index, inner, covered, found, depth + 1),
       Expr::Binary { left, right, .. } => {

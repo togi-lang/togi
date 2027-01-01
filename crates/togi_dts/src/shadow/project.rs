@@ -51,10 +51,7 @@ pub(super) fn shadow_diagnostic(
   let end = diagnostic.end().map_or(start, |end| end as usize);
   let (line, column) = line_column(source, start);
   let mut message = diagnostic.localize();
-  for chained in diagnostic.message_chain() {
-    message.push_str(": ");
-    message.push_str(&chained.localize());
-  }
+  flatten_message_chain(diagnostic.message_chain(), &mut message, 0);
   ShadowDiagnostic {
     code: u32::try_from(diagnostic.code()).unwrap_or(0),
     message,
@@ -62,6 +59,23 @@ pub(super) fn shadow_diagnostic(
     end,
     line,
     column,
+  }
+}
+
+/// Appends every nested message in `chain` to `message`, recursing
+/// into each entry's own chain: an overload failure (TS2769) nests
+/// the per-overload reasons several levels deep, and stopping at
+/// the first level left only "The last overload gave the following
+/// error.", hiding which property clashed. Depth-capped so a
+/// malformed chain cannot loop the formatter.
+fn flatten_message_chain(chain: &[P<tsrs_ast::Diagnostic>], message: &mut String, depth: usize) {
+  if depth > MAX_DEPTH {
+    return;
+  }
+  for chained in chain {
+    message.push_str(": ");
+    message.push_str(&chained.localize());
+    flatten_message_chain(chained.message_chain(), message, depth + 1);
   }
 }
 
