@@ -10,7 +10,7 @@ A side-by-side reference for TypeScript developers picking up **togi** (`.tg` / 
 | --- | --- | --- |
 | Immutable binding | `const x = 1;` | `let x = 1` |
 | Mutable binding | `let n = 0; n++;` | `let mut n = 0` then `n += 1` |
-| Change a field, element or collection | `const c = …; c.n = 1; c.items.push(2);` | `let mut c = …` then `c.n = 1` and `c.items.push(2)` |
+| Change a field, element or collection | `const c = …; c.n = 1; c.items.push(2);` | `let mut c = …` then `c.n = 1` and `c.items.push(2)`; fields/indexes of JS values (`Extern`, `JsArray`, `JsMap`) need no `mut`: `let el = document.querySelector('div')` then `el.textContent = 'hi'` |
 | Equality | `a === b` (reference for objects/arrays) | `a == b` (SameValueZero for `Number`; structural for `Array`, `Tuple`, `Record`, `Set`, `Map`, `Option`, `Result`, `#[derive(Eq)]`) |
 | Inequality | `a !== b` | `a != b` |
 | NaN test | `Number.isNaN(x)` (or `x !== x`) | `Number.isNaN(x)` — `x != x` warns `togi/nan-self-comparison` and is always false under SameValueZero (`NaN == NaN`) |
@@ -50,7 +50,7 @@ let items = [3, -1, 2]
 let out = items.filter(_ > 0).map(add(1, _))      // `_` capture
 
 // Free functions read left-to-right with `|>`:
-fn parse(s: String) -> Int = Int::from(parseInt(s)).unwrapOr(0)
+fn parse(s: String) -> Int = Int::parse(s).unwrapOr(0)
 fn clamp(n: Int, lo: Int, hi: Int) -> Int =
   if n < lo { lo } else if n > hi { hi } else { n }
 fn format(n: Int) -> String = `${n}`
@@ -181,7 +181,7 @@ let squares = (1..=4).map(n => n * n)                // ranges are values
 console.log(label, area, squares, firstUser())
 ```
 
-Plain `let` needs an irrefutable pattern (one matching every value): a refutable one (`let Some(x) = opt`) is an error — use `let ... else`, `if let`, or `match`. A `-> ()` body, an `if`/`match` branch in `()` position, and a handler clause for a `()` operation may end in a value of any type; it is discarded.
+Plain `let` needs an irrefutable pattern (one matching every value): a refutable one (`let Some(x) = opt`) is an error — use `let ... else`, `if let`, or `match`. A `-> ()` body, an `if`/`match` branch in `()` position, and a handler clause for a `()` operation may end in a value of any type; it is discarded. A tail `if` without `else` at the end of an inferred-return function or closure types as `()` (diverging `return`/`panic` branches included); in a value position (`let x = if cond { 1 }`) or against a concrete non-`()` return type it is still an error.
 
 ```togi build
 let mut counts: Map<String, Int> = Map::new()
@@ -248,6 +248,8 @@ export fn loadName(url: String) -> Result<String, String> with Async + Js {
 | Optional value | `T \| undefined` | `Option<T>` (`Some(v)` / `None`; flat `v` / `undefined` at runtime) |
 | Fallback value | `opt ?? fallback` | `opt.unwrapOr(fallback)` or `match opt { Some(v) => v, None => fallback }` |
 | Map optional | `user?.city` | `user.map(u => u.city)` |
+| Parse an integer | `parseInt(s, 10)` | `Int::parse(s)` → `Option<Int>` (strict base-10 safe integer: no whitespace, decimals, `+` prefix, or out-of-range values); `Int::from(n)` narrows a `Number` |
+| Effectful combinator callback | `opt.map(async x => …)` | `opt.map(load).await`: `map`/`mapErr`/`andThen`/`orElse`/`unwrapOrElse` callbacks may perform `Async`, `Js`, handled `fn`, `ctl`, or `<e>` effects, like `Array` methods |
 | Catch JS throw | `try { JSON.parse(s) } catch (e) { ... }` | `JSON.parse(s).try` → `Result<Unknown, Unknown>` |
 | Early error return | `if (!r.ok) return r` | `r?` (works on both `Option` and `Result`) |
 | Unrecoverable bug | `throw new Error('bug')` | `panic('bug')` / `unreachable()` |
@@ -380,6 +382,8 @@ export fn Badge(props: Props) -> Jsx = <span>{props.title}</span>
 
 export fn App() -> Jsx = <Badge title="togi" />
 ```
+
+JS globals are recognized by their bare names — the MDN Web APIs (`CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket`, the typed arrays, etc.) and the runtime globals `Bun`/`Deno` included — with no `globalThis.` workaround. Unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes infer from the callback body when it pins them (`x => x + 1`) and otherwise bind to `Extern`, so no fake structural annotations are needed on JS/DOM/framework callbacks.
 
 ---
 

@@ -136,8 +136,13 @@ if let Some(mut group) = groups.get('a') {
 console.log(groups.get('a').unwrapOr([]).length)
 ```
 
-`Ref<T>` and values from JavaScript are references. Writing them
-needs no `mut`, and writing a JavaScript object performs `Js`.
+`Ref<T>` and values from JavaScript are references. Writing a field
+or index of a JavaScript value (`Extern`, `JsArray`, `JsMap`) needs
+no `mut` — `let el = document.querySelector('div')` then
+`el.textContent = 'hi'` is legal, and the write performs `Js`.
+Rebinding the name itself still does, so `let mut el` is needed for
+`el = other`, and a plain local binding still needs `mut` for any
+write along its path.
 
 A closure may read a `let mut` binding from an enclosing function
 or the module, but it cannot write to it (ADR-0006): neither
@@ -552,6 +557,23 @@ console.log((-2) ** 2)
 console.log(2 ** -1)
 ```
 
+`Int::from(n: Number) -> Option<Int>` narrows a `Number` to an
+`Int` when it is a safe integer, and is a failure (`None`) otherwise.
+`Int::parse(s: String) -> Option<Int>` parses a string the strict
+way: an optional `-`, then digits, and nothing else — whitespace,
+decimals, scientific notation, a `+` prefix, trailing characters and
+out-of-safe-range integers are all `None`:
+
+```togi build
+console.log(Int::from(42).unwrapOr(0))
+console.log(Int::from(1.5).unwrapOr(-1))
+console.log(Int::parse('-42').unwrapOr(0))
+console.log(Int::parse(' 42').unwrapOr(-1))
+console.log(Int::parse('+42').unwrapOr(-1))
+console.log(Int::parse('1.5').unwrapOr(-1))
+console.log(Int::parse('9007199254740993').unwrapOr(-1))
+```
+
 ## Records, arrays, and tuples
 
 A record is a set of named fields in braces. A field with no value
@@ -730,8 +752,13 @@ console.log(JSON.stringify(wrap(Ok(3))))
 `let`. `else` can sit on the line after the closing `}`. Used as a
 value, an `if` needs an `else`: without one the untaken path
 produces `undefined`, not the then-branch value, so the compiler
-rejects it (`togi/type-mismatch`). As a statement, where the value
-is thrown away, no `else` is needed.
+rejects it (`togi/type-mismatch`) — `let x = if cond { 1 }` is an
+error. As a statement, where the value is thrown away, no `else` is
+needed. The same holds at the tail of an inferred-return function
+or closure, where the expected type is `()`: a tail `if` without
+`else` types as `()` and the then-branch value is discarded, even
+when the branch diverges with `return` or `panic`. An expected
+concrete non-`()` return type still rejects it:
 
 ```togi build
 fn sign(x: Int) {
@@ -747,6 +774,23 @@ fn sign(x: Int) {
 console.log(sign(1))
 console.log(sign(0))
 console.log(sign(-1))
+```
+
+```togi build
+fn maybeLog(flag: Bool) {
+  if flag { console.log('on') }
+}
+fn bail(flag: Bool) {
+  if flag { panic('off') }
+}
+maybeLog(true)
+bail(false)
+console.log('done')
+```
+
+```togi error
+let x = if true { 1 }
+console.log(x)
 ```
 
 `if let pattern = expr { ... } else { ... }` runs the first block
@@ -1383,6 +1427,24 @@ console.log(firstOrZero(None))
 console.log(doubled(Some(21)).unwrapOr(0))
 ```
 
+The five combinators that invoke a callback — `map`, `mapErr`,
+`andThen`, `orElse` and `unwrapOrElse` — are effect-polymorphic,
+like the `Array` higher-order methods (see Effects): the callback
+may perform `Async`, `Js`, a handled `fn` effect, a `ctl` effect,
+or an effect variable `<e>`, and the call carries those effects
+instead of storing a promise or generator as the payload. An
+`Async` callback makes the call need `.await`; a `ctl` callback
+performs in place, inside the enclosing `handle`. The callback runs
+only on the branch that needs it: `None` skips `map`/`andThen` on an
+`Option`, `Err` skips them on a `Result`. `unwrapOr` and `okOr` take
+plain values, not callbacks, so their rows are unaffected:
+
+```togi build
+fn load(n: Int) -> Int with Async + Js = Promise.resolve(n * 2).await
+console.log(Some(21).map(load).await.unwrapOr(-1))
+console.log(Err('abcd').mapErr(e => e.length).unwrapOr(0))
+```
+
 The field `result.ok` says which one a `Result` is. Its `value` can
 be read only after a check with `isOk()` or `.ok`, and its `error`
 only after `isErr()`, unless the payload type is `Unknown`. A field
@@ -1491,7 +1553,11 @@ Values that come from JavaScript are checked by TypeScript
 itself (ADR-0019): togi values stay `Extern` inside togi, but
 every member, call, index, and `new` on an `Extern` value —
 JS globals such as `Math`, `JSON`, `URL`, `Headers`, `fetch`,
-`RegExp`, `Promise`, and `console`, plus npm and `node:`
+`RegExp`, `Promise`, and `console`, the MDN Web APIs (`CSS`,
+`Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket`, the
+typed arrays, and the rest of the standard library), and the
+runtime globals `Bun` and `Deno` — are recognized by their bare
+names, with no `globalThis.` workaround — plus npm and `node:`
 imports — is re-checked as shadow TypeScript against the
 bundled standard libraries and the installed `node_modules`
 (including `@types/*`). A mismatch is reported back at the
@@ -1512,6 +1578,21 @@ built-in table (the common JS members are typed, including
 `Unknown` — a value whose type is not known, such as a caught
 error from `.try` — stays strict: only patterns and type tests
 narrow it. The table at the end repeats this split.
+
+An unannotated callback parameter passed directly to an `Extern`
+call, a `new`, or an intrinsic/`Extern` JSX attribute is inferred
+from the callback body when the body pins it (`x => x + 1`) and
+binds to `Extern` when nothing pins it, so JS, DOM and framework
+callbacks need no fake structural annotations. The inference does
+not cross a nested togi call or component boundary, where parameters
+infer normally:
+
+```togi build
+fn watch(el: HTMLElement) {
+  el.addEventListener('click', e => console.log(e.type))
+  requestAnimationFrame(t => console.log(t))
+}
+```
 
 ## Postfix `?`, `.try`, and `.await`
 
@@ -1768,11 +1849,18 @@ early. `reduce` without a seed starts from element 0, and on an
 empty array throws the `TypeError` the native method throws. Inside
 an effect-polymorphic function each variant gets its own form: the
 plain variant calls the native method, the others loop. An
-effectful closure handed to `sort`, to `Map`/`Set` `forEach`, or to
-an `Option`/`Result` combinator is still `togi/effect-mismatch` —
-those are not among the nine — and `xs.map` taken as a value and
-called later with an effectful closure stays an error: there is no
-loop to lower the detached call to.
+effectful closure handed to `sort` or to `Map`/`Set` `forEach` is
+still `togi/effect-mismatch` — those are not among the nine — and
+`xs.map` taken as a value and called later with an effectful closure
+stays an error: there is no loop to lower the detached call to.
+
+The five `Option`/`Result` combinators that invoke a callback —
+`map`, `mapErr`, `andThen`, `orElse` and `unwrapOrElse` — are
+effect-polymorphic in the same way (see `Option` and `Result`):
+their callbacks may perform `Async`, `Js`, a handled `fn` effect, a
+`ctl` effect, or an effect variable `<e>`, and the call carries
+those effects. Pure callbacks keep the compact inline emission;
+`unwrapOr`/`okOr` take values, not callbacks, and are unaffected.
 
 An operation may declare the native effects its handler can
 perform, after its return type. Only `Async` and `Js` may be
@@ -1849,7 +1937,8 @@ member call on an `Extern` value performs `Js` — `console.log`
 included — except the pure built-ins: `Math.*`,
 `JSON.stringify`, `Number.isNaN` and friends, and the
 non-mutating `String`/`Array` methods. Reading a member does
-not perform `Js`, and `Option`/`Result` method calls are pure.
+not perform `Js`, and `Option`/`Result` method calls are pure
+apart from the effects their callbacks perform.
 Module top-level code may perform `Js` and `Async`; anything
 else at top level must be handled.
 
@@ -2161,7 +2250,7 @@ Apply the fix and the code parses.
 | `\|x\| x * 2` closures | `x => x * 2` (arrows) |
 | `Option<T>`, `Result<T, E>`, `if let`, `let ... else`, `a..b`, `a..=b` | the same |
 | `Vec<T>`, `HashMap<K, V>` | `Array<T>`, `Map<K, V>` (JS names; `Map::new()` / `Set::new()` construct them) |
-| `String::from(...)`, `Int::parse(...)` | qualified constructor paths and associated functions on user types build (`Shape::Circle { ... }`, `Point::origin()`); the built-in associated paths `Map::new()` / `Set::new()` build too |
+| `String::from(...)` | qualified constructor paths and associated functions on user types build (`Shape::Circle { ... }`, `Point::origin()`); the built-in associated paths `Map::new()` / `Set::new()` and the built-in `Int::from` / `Int::parse` build too |
 
 ## Project lint rules and codemods (ast-grep YAML)
 
@@ -2222,10 +2311,10 @@ the form (usually with a diagnostic that shows the togi form).
 | Functions (`fn name = expr`, block bodies), closures, recursion, generic `<T>` parameters on functions, structs, enums, and type aliases; `mut self` in methods (a mutable local copy); `()`-expected block, `if`/`match` branch and handler-clause tails discard a trailing value | Compiles |
 | Built-in type parameter bounds (`<T: Eq>`, `<T: Eq + Ord>`, `Hash`, `Inspect`) on functions, methods and generic types; `#[derive(Ord)]` (`Type::cmp`, ordering comparisons); comparator-free `Array.sort()`/`toSorted()` ordered by `Ord` (`[10, 9, 1].toSorted()` is `[1, 9, 10]`); `Inspect` bound on untagged `` `${x}` `` interpolation | Compiles — an unsatisfied bound is `togi/unsatisfied-bound`, an unknown bound name `togi/unknown-bound` |
 | Strings (plain `'...'` with no interpolation, backtick templates with `${expr}`, tagged templates), escapes (`\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`, `\xNN`, `\uNNNN`, `\u{...}`) | Compiles |
-| Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN` (SameValueZero; `x == x`/`x != x` on a number warns `togi/nan-self-comparison` — use `Number.isNaN(x)`), `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values | Compiles (one warning) |
+| Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN` (SameValueZero; `x == x`/`x != x` on a number warns `togi/nan-self-comparison` — use `Number.isNaN(x)`), `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values, `Int::from(n: Number) -> Option<Int>`, `Int::parse(s: String) -> Option<Int>` (strict base-10 safe-integer parsing) | Compiles (one warning) |
 | Records, arrays, tuples (tuples are arrays at runtime), spread (`...`) in records, arrays, calls, and struct construction (`Point { ...p, x: 5 }`) | Compiles |
 | Braces: record after `=`; block as a body or after `=>`; `({ ... })` for a record body | Compiles |
-| `if` expressions, `if let`, `let ... else`, `while let` | Compiles |
+| `if` expressions (a value `if` needs `else`; a tail `if` without `else` in an inferred-return function or closure types as `()`), `if let`, `let ... else`, `while let` | Compiles |
 | `match` arms on one line (commas) or many lines, a body starting on the line after `=>`, `return`/`break`/`continue` as arm bodies; patterns: literals, bindings, punning, `field: name`, single-field positional, `..` rest, record, tuple, array with `..rest`, or-patterns, ranges `a..b` / `a..=b`, guards, type tests (`String(s)`, `Int(n)` with `Number.isSafeInteger` semantics), `Number::NaN` | Compiles |
 | Loops: `for x in xs`, `for i in 0..n`, `for i in 1..=n`, `while`, `while let`, `break`, `continue` (also as arm bodies inside a loop); typed `Map<K, V>` iteration (`for [k, v] in map`, `for (k, v) in map` bind `(K, V)`) | Compiles |
 | Indexing `xs[i]` on `Array<T>`/`JsArray<T>` (panics out of range; the check is elided in `for i in 0..xs.length` when the array is not written in the loop), `xs.at(i)` returning `Option<T>` | Compiles |
@@ -2236,7 +2325,7 @@ the form (usually with a diagnostic that shows the togi form).
 | `struct`, `enum`, `type` declarations; construction (braces for named fields (multi-field and single named), punning a bare field-named argument, parentheses positional for a single unnamed field, a leading spread updating a multi-field struct, an unnamed single variant field stored under `value`, constructor as a value, qualified `Shape::Circle { ... }`; a bare variant named like a JS global is the global with parentheses, but the variant with braces) | Compiles |
 | `panic(message)` / `unreachable()` (inline `throw new Error(…)`; `return`/`break`/`continue` as `Never` expressions in arm and `= expr` bodies) | Compiles |
 | `Option` / `Result` construction and matching (`Some`, `None`, `Ok`, `Err`) | Compiles |
-| `Option` / `Result` methods (`.unwrapOr`, `.unwrapOrElse`, `.unwrap`, `.expect`, `.map`, `.mapErr`, `.andThen`, `.orElse`, `.isSome`, `.isNone`, `.isOk`, `.isErr`, `.ok`, `.err`, `.okOr`) | Compiles — each call is emitted inline (temporaries and conditionals, no helpers, ADR-0014); `expect`/`unwrap` panic with `throw new Error(...)` |
+| `Option` / `Result` methods (`.unwrapOr`, `.unwrapOrElse`, `.unwrap`, `.expect`, `.map`, `.mapErr`, `.andThen`, `.orElse`, `.isSome`, `.isNone`, `.isOk`, `.isErr`, `.ok`, `.err`, `.okOr`) | Compiles — pure calls are emitted inline (temporaries and conditionals, no helpers, ADR-0014); the five invoking combinators (`map`, `mapErr`, `andThen`, `orElse`, `unwrapOrElse`) are effect-polymorphic like the `Array` higher-order methods (`Async`, `Js`, handled `fn`, `ctl`, `<e>`); `expect`/`unwrap` panic with `throw new Error(...)` |
 | Value semantics / copying (ADR-0006: mutating `a` after `let b = a` never changes `b`) | Compiles — arrays, maps, sets, records and plain-object structs are copied when they are bound or stored; every write needs a `mut` name (see Bindings) |
 | `.d.ts` output (TypeScript declaration files, ADR-0001) | Compiles — `togi build` writes `<stem>.d.ts` alongside each `.js` (and `.js.map`), for a single file and for a package; a failed build removes the stale `.d.ts` too. Types map as `Number`/`Int` → `number`, `Option<T>` → `T \| undefined`, `Result<T, E>` → `{ readonly ok: true; readonly value: T } \| { readonly ok: false; readonly error: E }`, a one-field `struct` → a branded type, an `enum` → a discriminated union, `Async` → `Promise<…>`, handled effects → a trailing `handlers` parameter; `Extern` becomes `unknown` (never `any`) |
 | Postfix `.try`, `.await`, and `?` inside a function; chains such as `fetch(...).await.try?` | Compiles |
@@ -2255,7 +2344,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Ranges as values (`let r = 1..3` is an `Array<Int>`; `1..=3` includes the end; in a `for` they stay counting loops) | Compiles |
 | Nested `None` (`Some(None)`, matching `Some(None)`, `Map<K, Option<V>>` lookups, a generic `wrap<T>(x: T) -> Option<T>`) | Compiles — a nested absence is stored as `Symbol.for('togi.none:n')` and wrapped/unwrapped inline (ADR-0015, see the `Option` section) |
 | Type checking of togi's own types: parameter annotations required, exported return types required (private returns inferred), mismatches (`togi/type-mismatch`, naming the parameter at a call), record excess/missing fields and unknown field access (`togi/excess-field`, `togi/no-field`), nominal `struct`/`enum` construction and patterns, generics and turbofish, `Int` rules, `==` same-type rule, compile-time `match` exhaustiveness, method resolution, `?` against the return type | Compiles — a violation is a compile error (see Type checking) |
-| Values from JavaScript: JS globals, npm and `node:` imports, and members, calls, indexes, and `new` on such values; `Array`/`String`/`Map`/`Set` members outside the built-in table; `undefined` | Compiles — typed `Extern` inside togi, but every such interaction is shadow-checked by TypeScript (ADR-0019, `togi/extern-type-error`) against the bundled libraries and installed `node_modules`/`@types/*`; a package that is not installed is skipped until it is; `Unknown` is checked strictly (only patterns and type tests narrow it) |
+| Values from JavaScript: JS globals (MDN Web APIs such as `CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket` and the typed arrays, plus `Bun`/`Deno`, recognized bare with no `globalThis.` workaround), npm and `node:` imports, and members, calls, indexes, and `new` on such values; `Array`/`String`/`Map`/`Set` members outside the built-in table; `undefined`; direct field/index writes on `Extern`/`JsArray`/`JsMap` values need no `let mut`; unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes infer from the body or bind to `Extern` | Compiles — typed `Extern` inside togi, but every such interaction is shadow-checked by TypeScript (ADR-0019, `togi/extern-type-error`) against the bundled libraries and installed `node_modules`/`@types/*`; a package that is not installed is skipped until it is; `Unknown` is checked strictly (only patterns and type tests narrow it) |
 | Optional or default parameters | Not syntax |
 | Irrefutable patterns as function parameters (`fn f((a, b): (Int, Int))`); a refutable one is `togi/refutable-parameter` | Compiles |
 | Local `fn` declarations inside a block (hoisted; `export` there is an error) | Compiles |
