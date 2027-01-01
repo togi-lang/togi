@@ -479,19 +479,19 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// Evaluates call argument `index` once into a temporary
-  /// declared in `sink` (before any branch the method emits, so
-  /// eager arguments stay eager and closures are created once),
-  /// and returns the temporary's name.
   /// The argument list of an intrinsic combinator's callback call:
   /// `leading` (the decoded payload, when the-shaped callback
-  /// takes one) plus the evidence argument when the callback at
-  /// argument 0 needs it (ADR-0007) — the combinator runs at this
-  /// call site, so the evidence nearest it applies. A callback
-  /// already bound at its slot ignores the extra argument.
+  /// takes one) truncated to the callback's declared parameter
+  /// count before the evidence argument (when the callback at
+  /// argument 0 needs it, ADR-0007) is appended — the combinator
+  /// runs at this call site, so the evidence nearest it applies,
+  /// and a zero-parameter callback must receive the evidence in
+  /// its own (first) slot, not after a payload it never declared
+  /// (mirrors [`Self::array_callback_leading`]).
   pub fn combinator_call_args(
     &self,
     span: Span,
+    body: &Body,
     args: &[CallArg],
     mut leading: Vec<Expression<'a>>,
   ) -> Vec<Expression<'a>> {
@@ -502,12 +502,67 @@ impl<'a> Emitter<'a> {
           .get(&arg.0)
           .is_some_and(|vc| vc.own_needs_evidence)
     });
+    if let Some(cb) = Self::call_arg_expr(args, 0) {
+      let count = self.array_callback_leading(body, cb);
+      leading.truncate(count);
+    }
     if needs_evidence {
       leading.push(self.evidence_argument(span));
     }
     leading
   }
 
+  /// Calls a non-inlined intrinsic-combinator callback at its own
+  /// convention (ADR-0007), like [`Self::try_lower_array_hom`]'s apply:
+  /// `await` for `Async`, `yield*` delegation for `Gen`/`AsyncGen` in
+  /// generator context (a plain `yield` in a sync generator, which
+  /// cannot delegate into an async generator). The callback's mode is
+  /// its recorded value convention against this variant — for a
+  /// concrete callback its row, for an effect-variable row the
+  /// variant's own convention — so a pure callback emits the plain
+  /// call, byte-identical to before.
+  pub fn combinator_apply(
+    &self,
+    span: Span,
+    body: &Body,
+    call_id: ExprId,
+    args: &[CallArg],
+    func: Expression<'a>,
+    leading: Vec<Expression<'a>>,
+  ) -> Expression<'a> {
+    let call = self.call_expr(
+      span,
+      func,
+      self.combinator_call_args(span, body, args, leading),
+    );
+    let mode = Self::call_arg_expr(args, 0)
+      .and_then(|cb| self.array_callback_mode(call_id, cb))
+      .unwrap_or(togi_types::ConcreteMode::Direct);
+    match mode {
+      togi_types::ConcreteMode::Direct => call,
+      togi_types::ConcreteMode::Async =>
+        Expression::new_await_expression(span, call, &self.builder),
+      togi_types::ConcreteMode::Gen =>
+        if self.in_gen {
+          self.yield_expr(span, true, call)
+        } else {
+          call
+        },
+      togi_types::ConcreteMode::AsyncGen =>
+        if self.in_async_gen {
+          self.yield_expr(span, true, call)
+        } else if self.in_gen {
+          self.yield_expr(span, false, call)
+        } else {
+          call
+        },
+    }
+  }
+
+  /// Evaluates call argument `index` once into a temporary
+  /// declared in `sink` (before any branch the method emits, so
+  /// eager arguments stay eager and closures are created once),
+  /// and returns the temporary's name.
   pub fn arg_temp(
     &mut self,
     args: &[CallArg],

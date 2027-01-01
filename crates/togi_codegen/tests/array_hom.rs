@@ -517,11 +517,13 @@ fn rejected_shapes() {
     ),
     "not optional chaining",
   );
-  // An async closure to `Option.map` would store a promise: rejected.
+  // `Option.map` is effect-polymorphic too (see
+  // `option_result_effects`): an async closure without `.await` is a
+  // missing-await error, not a stored promise.
   reject(
     "option-map-async",
     &format!("{DELAYED}console.log(Some(2).map(i => delayed(i * 3).await))\n"),
-    "effect-mismatch",
+    "missing-await",
   );
   // `flatMap` returning a non-array is a type error.
   reject(

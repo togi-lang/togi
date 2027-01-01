@@ -378,11 +378,7 @@ impl<'a> Emitter<'a> {
             is_none(self),
             vec![assign(
               self,
-              self.call_expr(
-                span,
-                func,
-                self.combinator_call_args(span, args, Vec::new()),
-              ),
+              self.combinator_apply(span, body, id, args, func, Vec::new()),
             )],
             vec![assign(self, decode(self))],
             sink,
@@ -462,11 +458,7 @@ impl<'a> Emitter<'a> {
           );
         } else {
           let func = self.arg_value_expr(args, 0, span, body, map, sink);
-          let call = self.call_expr(
-            span,
-            func,
-            self.combinator_call_args(span, args, vec![decode(self)]),
-          );
+          let call = self.combinator_apply(span, body, id, args, func, vec![decode(self)]);
           let mut else_sink = Vec::new();
           let value = self.encode_some_value(span, &out_ty, call, &mut else_sink);
           else_sink.push(assign(self, value));
@@ -523,11 +515,7 @@ impl<'a> Emitter<'a> {
             vec![assign(self, self.undefined_expr(span))],
             vec![assign(
               self,
-              self.call_expr(
-                span,
-                func,
-                self.combinator_call_args(span, args, vec![decode(self)]),
-              ),
+              self.combinator_apply(span, body, id, args, func, vec![decode(self)]),
             )],
             sink,
           );
@@ -556,11 +544,7 @@ impl<'a> Emitter<'a> {
             is_none(self),
             vec![assign(
               self,
-              self.call_expr(
-                span,
-                func,
-                self.combinator_call_args(span, args, Vec::new()),
-              ),
+              self.combinator_apply(span, body, id, args, func, Vec::new()),
             )],
             vec![assign(self, self.ident_expr(span, recv))],
             sink,

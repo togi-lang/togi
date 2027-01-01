@@ -114,7 +114,11 @@ impl<'a> Emitter<'a> {
   /// generator function whose row also carries `Async` — an
   /// `async function*` the sync wrapper cannot `yield*` into, even
   /// where the call site carries no syntactic `.await` (the row-only
-  /// route to an async trampoline).
+  /// route to an async trampoline) — or an `Option`/`Result`
+  /// combinator whose callback is invoked at an async convention
+  /// (`Async` plain or `AsyncGen`): the branch emits `await`/
+  /// delegation with no syntactic `.await` at this call site, so the
+  /// wrapper must be async too.
   #[allow(
     clippy::too_many_lines,
     reason = "one arm per expression kind, like the other analysis walks"
@@ -129,6 +133,17 @@ impl<'a> Emitter<'a> {
     match expr {
       Expr::Call { callee, args, .. } =>
         (self.callee_is_gen(*callee) && self.callee_row_is_async(*callee))
+          || (self.intrinsic_calls.contains_key(&id.0) && {
+            // An `Option`/`Result` combinator whose callback is an
+            // async generator: the branch delegates into it, so the
+            // handle drives an async generator.
+            let cb = args.iter().find_map(|arg| match arg {
+              CallArg::Positional(value) => Some(*value),
+              _ => None,
+            });
+            cb.and_then(|cb| self.array_callback_mode(id, cb))
+              .is_some_and(togi_types::ConcreteMode::is_async)
+          })
           || self.expr_calls_async_gen(body, *callee, depth + 1)
           || args.iter().any(|arg| match arg {
             CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } =>

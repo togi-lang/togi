@@ -283,7 +283,10 @@ impl<'a> Emitter<'a> {
   }
 
   /// The convention of an effectful `Array` higher-order call at
-  /// `id`, when the callee is one of the nine hom methods.
+  /// `id`, when the callee is one of the nine hom methods, or of an
+  /// effect-polymorphic `Option`/`Result` combinator call (recorded
+  /// intrinsic): its callback is invoked at its own convention in
+  /// the branch, exactly like an `Array` callback in the loop.
   fn hom_mode(
     &self,
     body: &Body,
@@ -294,10 +297,25 @@ impl<'a> Emitter<'a> {
     let Expr::Member { name, .. } = body.exprs.get(callee.index())? else {
       return None;
     };
-    if !matches!(
-      name.as_str(),
-      "map" | "filter" | "forEach" | "find" | "findIndex" | "some" | "every" | "flatMap" | "reduce"
-    ) {
+    let is_intrinsic_combinator = self.intrinsic_calls.contains_key(&id.0)
+      && matches!(
+        name.as_str(),
+        "map" | "mapErr" | "andThen" | "orElse" | "unwrapOrElse"
+      );
+    if !is_intrinsic_combinator
+      && !matches!(
+        name.as_str(),
+        "map"
+          | "filter"
+          | "forEach"
+          | "find"
+          | "findIndex"
+          | "some"
+          | "every"
+          | "flatMap"
+          | "reduce"
+      )
+    {
       return None;
     }
     let cb = args.iter().find_map(|arg| match arg {

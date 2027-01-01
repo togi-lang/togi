@@ -782,13 +782,27 @@ fn hom_mode(
   callee: ExprId,
   args: &[CallArg],
 ) -> Option<togi_types::ConcreteMode> {
-  let Expr::Member { name, .. } = body.exprs.get(callee.index())? else {
+  let Expr::Member { object, name } = body.exprs.get(callee.index())? else {
     return None;
   };
-  if !matches!(
-    name.as_str(),
-    "map" | "filter" | "forEach" | "find" | "findIndex" | "some" | "every" | "flatMap" | "reduce"
-  ) {
+  // An `Option`/`Result` combinator (its receiver's settled type is
+  // an `Option`/`Result`) invokes its callback at the callback's own
+  // convention in the branch, exactly like an `Array` hom callback.
+  let is_option_result = input
+    .expr_types
+    .get(&object.0)
+    .is_some_and(|ty| ty.option_inner().is_some() || ty.result_args().is_some());
+  let is_intrinsic_combinator = is_option_result
+    && matches!(
+      name.as_str(),
+      "map" | "mapErr" | "andThen" | "orElse" | "unwrapOrElse"
+    );
+  if !is_intrinsic_combinator
+    && !matches!(
+      name.as_str(),
+      "map" | "filter" | "forEach" | "find" | "findIndex" | "some" | "every" | "flatMap" | "reduce"
+    )
+  {
     return None;
   }
   let cb = args.iter().find_map(|arg| match arg {
@@ -798,9 +812,21 @@ fn hom_mode(
   array_callback_mode(input, id, cb)
 }
 
+/// Which conventions [`first_gen_call`] reports: async generators
+/// only (the async-generator-delegation checks), any generator
+/// (a `ctl` operation included), or any async convention
+/// (`Async` or `AsyncGen`, an async handle's check — a combinator
+/// callback invoked with `await` has no syntactic `.await`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenCallFilter {
+  AsyncGenOnly,
+  AnyGen,
+  Async,
+}
+
 /// The first own-level call in `id` calling a generator/async
-/// generator (`async_gen_only`: async generators only), a `ctl`
-/// operation included unless `async_gen_only`.
+/// generator per `filter`, a `ctl` operation included only for
+/// [`GenCallFilter::AnyGen`].
 #[allow(
   clippy::too_many_lines,
   reason = "one arm per expression kind, like the inline walk"
@@ -809,22 +835,20 @@ fn first_gen_call(
   input: &DriverInput<'_>,
   body: &Body,
   id: ExprId,
-  async_gen_only: bool,
+  filter: GenCallFilter,
   depth: usize,
 ) -> Option<ExprId> {
   if depth > 512 {
     return None;
   }
   let expr = body.exprs.get(id.index()).cloned()?;
-  let any = |mode: &togi_types::ConcreteMode| {
-    if async_gen_only {
-      *mode == togi_types::ConcreteMode::AsyncGen
-    } else {
-      matches!(
-        mode,
-        togi_types::ConcreteMode::Gen | togi_types::ConcreteMode::AsyncGen
-      )
-    }
+  let any = |mode: &togi_types::ConcreteMode| match filter {
+    GenCallFilter::AsyncGenOnly => *mode == togi_types::ConcreteMode::AsyncGen,
+    GenCallFilter::AnyGen => matches!(
+      mode,
+      togi_types::ConcreteMode::Gen | togi_types::ConcreteMode::AsyncGen
+    ),
+    GenCallFilter::Async => mode.is_async(),
   };
   match expr {
     Expr::Call { callee, args, .. } => {
@@ -834,90 +858,90 @@ fn first_gen_call(
       );
       let mode_hit = hom_mode(input, body, id, callee, &args).is_some_and(|mode| any(&mode))
         || call_mode(input, id, callee).is_some_and(|mode| any(&mode))
-        || (!async_gen_only && callee_is_gen(input, callee));
+        || (filter == GenCallFilter::AnyGen && callee_is_gen(input, callee));
       let is_op = matches!(input.expr_resolved.get(&callee.0), Some(ResolvedExpr::Operation(_)));
-      if (!is_op && mode_hit) || (!async_gen_only && is_ctl_op) {
+      if (!is_op && mode_hit) || (filter == GenCallFilter::AnyGen && is_ctl_op) {
         return Some(id);
       }
-      first_gen_call(input, body, callee, async_gen_only, depth + 1)
+      first_gen_call(input, body, callee, filter, depth + 1)
         .or_else(|| {
           args.iter().find_map(|arg| match arg {
             CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } =>
-              first_gen_call(input, body, *value, async_gen_only, depth + 1),
+              first_gen_call(input, body, *value, filter, depth + 1),
           })
         })
     },
     Expr::Block { statements, tail } => statements
       .iter()
-      .find_map(|stmt| first_gen_stmt(input, body, stmt, async_gen_only, depth + 1))
-      .or_else(|| tail.and_then(|tail| first_gen_call(input, body, tail, async_gen_only, depth + 1))),
+      .find_map(|stmt| first_gen_stmt(input, body, stmt, filter, depth + 1))
+      .or_else(|| tail.and_then(|tail| first_gen_call(input, body, tail, filter, depth + 1))),
     Expr::If { condition, then_branch, else_branch } => {
       let in_condition = match condition {
-        IfCondition::Expr(c) => first_gen_call(input, body, c, async_gen_only, depth + 1),
-        IfCondition::Let { value, .. } => first_gen_call(input, body, value, async_gen_only, depth + 1),
+        IfCondition::Expr(c) => first_gen_call(input, body, c, filter, depth + 1),
+        IfCondition::Let { value, .. } => first_gen_call(input, body, value, filter, depth + 1),
       };
       in_condition
-        .or_else(|| first_gen_call(input, body, then_branch, async_gen_only, depth + 1))
-        .or_else(|| else_branch.and_then(|e| first_gen_call(input, body, e, async_gen_only, depth + 1)))
+        .or_else(|| first_gen_call(input, body, then_branch, filter, depth + 1))
+        .or_else(|| else_branch.and_then(|e| first_gen_call(input, body, e, filter, depth + 1)))
     },
     Expr::Match { subject, arms } =>
-      first_gen_call(input, body, subject, async_gen_only, depth + 1).or_else(|| {
+      first_gen_call(input, body, subject, filter, depth + 1).or_else(|| {
         arms.iter().find_map(|arm| {
           arm.guard
-            .and_then(|g| first_gen_call(input, body, g, async_gen_only, depth + 1))
-            .or_else(|| first_gen_call(input, body, arm.body, async_gen_only, depth + 1))
+            .and_then(|g| first_gen_call(input, body, g, filter, depth + 1))
+            .or_else(|| first_gen_call(input, body, arm.body, filter, depth + 1))
         })
       }),
-    Expr::Unsafe(inner) => first_gen_call(input, body, inner, async_gen_only, depth + 1),
-    Expr::Handle { expr: handled, .. } => first_gen_call(input, body, handled, async_gen_only, depth + 1),
+    Expr::Unsafe(inner) => first_gen_call(input, body, inner, filter, depth + 1),
+    Expr::Handle { expr: handled, .. } => first_gen_call(input, body, handled, filter, depth + 1),
     Expr::Binary { left, right, .. } | Expr::Pipe { left, right } =>
-      first_gen_call(input, body, left, async_gen_only, depth + 1)
-        .or_else(|| first_gen_call(input, body, right, async_gen_only, depth + 1)),
+      first_gen_call(input, body, left, filter, depth + 1)
+        .or_else(|| first_gen_call(input, body, right, filter, depth + 1)),
     Expr::Unary { arg, .. }
     | Expr::Try(arg)
     | Expr::Propagate(arg)
     | Expr::Await(arg)
-    | Expr::Spread(arg) => first_gen_call(input, body, arg, async_gen_only, depth + 1),
+    | Expr::Spread(arg) => first_gen_call(input, body, arg, filter, depth + 1),
     Expr::Return(value) =>
-      value.and_then(|value| first_gen_call(input, body, value, async_gen_only, depth + 1)),
+      value.and_then(|value| first_gen_call(input, body, value, filter, depth + 1)),
     Expr::Array(elements) | Expr::Tuple(elements) => elements
       .iter()
-      .find_map(|e| first_gen_call(input, body, *e, async_gen_only, depth + 1)),
+      .find_map(|e| first_gen_call(input, body, *e, filter, depth + 1)),
     Expr::Record { fields } => fields
       .iter()
-      .find_map(|f| first_gen_call(input, body, f.value(), async_gen_only, depth + 1)),
+      .find_map(|f| first_gen_call(input, body, f.value(), filter, depth + 1)),
     Expr::New { callee, args } =>
-      first_gen_call(input, body, callee, async_gen_only, depth + 1).or_else(|| {
+      first_gen_call(input, body, callee, filter, depth + 1).or_else(|| {
         args.iter()
-          .find_map(|a| first_gen_call(input, body, *a, async_gen_only, depth + 1))
+          .find_map(|a| first_gen_call(input, body, *a, filter, depth + 1))
       }),
     Expr::Index { object, index } =>
-      first_gen_call(input, body, object, async_gen_only, depth + 1)
-        .or_else(|| first_gen_call(input, body, index, async_gen_only, depth + 1)),
-    Expr::Member { object, .. } => first_gen_call(input, body, object, async_gen_only, depth + 1),
+      first_gen_call(input, body, object, filter, depth + 1)
+        .or_else(|| first_gen_call(input, body, index, filter, depth + 1)),
+    Expr::Member { object, .. } => first_gen_call(input, body, object, filter, depth + 1),
     Expr::Template { exprs, tag, .. } => tag
       .iter()
       .chain(exprs.iter())
-      .find_map(|e| first_gen_call(input, body, *e, async_gen_only, depth + 1)),
+      .find_map(|e| first_gen_call(input, body, *e, filter, depth + 1)),
     Expr::Range { start, end, .. } =>
-      first_gen_call(input, body, start, async_gen_only, depth + 1)
-        .or_else(|| first_gen_call(input, body, end, async_gen_only, depth + 1)),
+      first_gen_call(input, body, start, filter, depth + 1)
+        .or_else(|| first_gen_call(input, body, end, filter, depth + 1)),
     Expr::Jsx { tag, attributes, children } =>
-      (matches!(tag, JsxTag::Component(c) if first_gen_call(input, body, c, async_gen_only, depth + 1).is_some())
+      (matches!(tag, JsxTag::Component(c) if first_gen_call(input, body, c, filter, depth + 1).is_some())
         .then(|| match tag {
-          JsxTag::Component(c) => first_gen_call(input, body, c, async_gen_only, depth + 1),
+          JsxTag::Component(c) => first_gen_call(input, body, c, filter, depth + 1),
           _ => None,
         })
         .flatten())
       .or_else(|| {
         attributes
           .iter()
-          .find_map(|a| first_gen_call(input, body, a.value(), async_gen_only, depth + 1))
+          .find_map(|a| first_gen_call(input, body, a.value(), filter, depth + 1))
       })
       .or_else(|| {
         children
           .iter()
-          .find_map(|c| first_gen_call(input, body, *c, async_gen_only, depth + 1))
+          .find_map(|c| first_gen_call(input, body, *c, filter, depth + 1))
       }),
     Expr::Closure { .. }
     | Expr::Name(_)
@@ -935,45 +959,42 @@ fn first_gen_stmt(
   input: &DriverInput<'_>,
   body: &Body,
   stmt: &HirStatement,
-  async_gen_only: bool,
+  filter: GenCallFilter,
   depth: usize,
 ) -> Option<ExprId> {
   match stmt {
     HirStatement::Let {
       init, else_block, ..
-    } => first_gen_call(input, body, *init, async_gen_only, depth + 1).or_else(|| {
-      else_block.and_then(|e| first_gen_call(input, body, e, async_gen_only, depth + 1))
-    }),
+    } => first_gen_call(input, body, *init, filter, depth + 1)
+      .or_else(|| else_block.and_then(|e| first_gen_call(input, body, e, filter, depth + 1))),
     HirStatement::Assign { target, value, .. } =>
-      first_gen_call(input, body, *target, async_gen_only, depth + 1)
-        .or_else(|| first_gen_call(input, body, *value, async_gen_only, depth + 1)),
-    HirStatement::Expr(expr) => first_gen_call(input, body, *expr, async_gen_only, depth + 1),
+      first_gen_call(input, body, *target, filter, depth + 1)
+        .or_else(|| first_gen_call(input, body, *value, filter, depth + 1)),
+    HirStatement::Expr(expr) => first_gen_call(input, body, *expr, filter, depth + 1),
     HirStatement::Return(value) =>
-      value.and_then(|value| first_gen_call(input, body, value, async_gen_only, depth + 1)),
+      value.and_then(|value| first_gen_call(input, body, value, filter, depth + 1)),
     HirStatement::For {
       iterable,
       body: loop_body,
       ..
     } => {
       let in_iterable = match iterable {
-        togi_hir::ForIterable::Expr(e) =>
-          first_gen_call(input, body, *e, async_gen_only, depth + 1),
+        togi_hir::ForIterable::Expr(e) => first_gen_call(input, body, *e, filter, depth + 1),
         togi_hir::ForIterable::Range { start, end, .. } =>
-          first_gen_call(input, body, *start, async_gen_only, depth + 1)
-            .or_else(|| first_gen_call(input, body, *end, async_gen_only, depth + 1)),
+          first_gen_call(input, body, *start, filter, depth + 1)
+            .or_else(|| first_gen_call(input, body, *end, filter, depth + 1)),
       };
-      in_iterable.or_else(|| first_gen_call(input, body, *loop_body, async_gen_only, depth + 1))
+      in_iterable.or_else(|| first_gen_call(input, body, *loop_body, filter, depth + 1))
     },
     HirStatement::While {
       condition,
       body: loop_body,
     } => {
       let in_condition = match condition {
-        IfCondition::Expr(c) => first_gen_call(input, body, *c, async_gen_only, depth + 1),
-        IfCondition::Let { value, .. } =>
-          first_gen_call(input, body, *value, async_gen_only, depth + 1),
+        IfCondition::Expr(c) => first_gen_call(input, body, *c, filter, depth + 1),
+        IfCondition::Let { value, .. } => first_gen_call(input, body, *value, filter, depth + 1),
       };
-      in_condition.or_else(|| first_gen_call(input, body, *loop_body, async_gen_only, depth + 1))
+      in_condition.or_else(|| first_gen_call(input, body, *loop_body, filter, depth + 1))
     },
     HirStatement::LocalFn { .. }
     | HirStatement::Break
@@ -1017,7 +1038,7 @@ fn single_handled_call(input: &DriverInput<'_>, body: &Body, mut id: ExprId) -> 
         }
         let args_pure = args.iter().all(|arg| match arg {
           CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } =>
-            first_gen_call(input, body, *value, false, 0).is_none()
+            first_gen_call(input, body, *value, GenCallFilter::AnyGen, 0).is_none()
               && !expr_contains_await(body, *value, 0),
         });
         return args_pure.then_some(id);
@@ -1040,11 +1061,11 @@ fn handle_is_async(
   clauses: &[HandlerClause],
 ) -> bool {
   expr_contains_await(body, expr, 0)
-    || first_gen_call(input, body, expr, true, 0).is_some()
+    || first_gen_call(input, body, expr, GenCallFilter::Async, 0).is_some()
     || clauses.iter().any(|clause| {
       let clause_body = clause_body_of(clause);
       expr_contains_await(body, clause_body, 0)
-        || first_gen_call(input, body, clause_body, true, 0).is_some()
+        || first_gen_call(input, body, clause_body, GenCallFilter::Async, 0).is_some()
     })
 }
 
@@ -1138,7 +1159,7 @@ pub fn handle_driver_needs(
   }
   if single_handled_call(input, body, expr).is_none()
     && !is_async
-    && let Some(at) = first_gen_call(input, body, expr, true, 0)
+    && let Some(at) = first_gen_call(input, body, expr, GenCallFilter::AsyncGenOnly, 0)
   {
     return vec![make(None, at, DriverReason::HandledCallsAsyncGenerator)];
   }
@@ -1166,7 +1187,7 @@ pub fn handle_driver_needs(
     let clause_body = clause_body_of(clause);
     if !ctx.in_gen
       && !ctx.in_async_gen
-      && let Some(at) = first_gen_call(input, body, clause_body, false, 0)
+      && let Some(at) = first_gen_call(input, body, clause_body, GenCallFilter::AnyGen, 0)
     {
       return vec![make(
         Some(clause_body),
@@ -1176,7 +1197,7 @@ pub fn handle_driver_needs(
     }
     if ctx.in_gen
       && !ctx.in_async_gen
-      && let Some(at) = first_gen_call(input, body, clause_body, true, 0)
+      && let Some(at) = first_gen_call(input, body, clause_body, GenCallFilter::AsyncGenOnly, 0)
     {
       return vec![make(
         Some(clause_body),

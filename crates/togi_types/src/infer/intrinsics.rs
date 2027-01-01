@@ -1,7 +1,6 @@
 use super::{
   ArgRef,
   Checker,
-  EFFECT_MISMATCH_CODE,
   EffectRow,
   EffectVar,
   Expr,
@@ -218,68 +217,32 @@ impl Checker<'_> {
       self.option_intrinsic(kind, &ok_ty, arg_refs, expected)
     };
     // The intrinsic itself is pure (spec), but a callback it invokes
-    // performs its own effects here.
-    if let Some(param_ty) = &param
+    // performs its own effects here: the callback row is
+    // effect-polymorphic (a fresh row variable, unified with the
+    // argument's row), so `Async`, handled `fn` effects, `ctl`
+    // effects and effect variables all propagate into this call's
+    // row — exactly like the `Array` higher-order methods. Codegen
+    // inlines literal closures into the branch and otherwise applies
+    // the callback at its own convention (`await`/`yield*`), so no
+    // promise or generator is ever stored as a payload.
+    // Only the invoking combinators propagate their callback's row:
+    // `unwrapOr`/`okOr` take a plain value (whose own row, e.g. an
+    // `Async` function payload, must not make the call awaitable).
+    if matches!(
+      kind,
+      IntrinsicCallKind::Map
+        | IntrinsicCallKind::MapErr
+        | IntrinsicCallKind::AndThen
+        | IntrinsicCallKind::OrElse
+        | IntrinsicCallKind::UnwrapOrElse
+    ) && let Some(param_ty) = &param
       && let Some(row) = self.resolve(param_ty).effect_row()
     {
-      // A callback whose row concretely performs `Async` can only be
-      // emitted by calling it, which would store the promise as the
-      // `Option`/`Result` payload — a wrong value. (A literal closure
-      // is never inlined here: its `.await` escapes the enclosing
-      // function.) The same holds for a concrete `ctl` callback that
-      // is not a literal closure (those inline into the branch, where
-      // the enclosing generator drives them). Effect-variable rows
-      // stay accepted: each variant inlines or delegates statically.
-      let is_function = matches!(self.resolve(param_ty).data(), TypeData::Function { .. });
-      let arg = arg_refs.first().filter(|arg| !arg.spread);
-      let literal_closure = arg.is_some_and(|arg| {
-        matches!(
-          self.body.exprs.get(arg.expr.index()),
-          Some(Expr::Closure { .. })
-        )
-      });
-      let ctl_names: Vec<String> = row
-        .effects
-        .iter()
-        .filter(|app| crate::signatures::effect_has_ctl(self.db, self.package, &app.decl))
-        .map(|app| app.name.clone())
-        .collect();
-      // Only kinds that invoke the argument have this problem:
-      // `unwrapOr` merely returns its default value, function or not.
-      let invokes = matches!(
-        kind,
-        IntrinsicCallKind::Map
-          | IntrinsicCallKind::MapErr
-          | IntrinsicCallKind::AndThen
-          | IntrinsicCallKind::OrElse
-          | IntrinsicCallKind::UnwrapOrElse
-      );
-      let rejected = invokes
-        && is_function
-        && arg.is_some()
-        && (self.row_definitely_async(&row) || (!ctl_names.is_empty() && !literal_closure));
-      if rejected {
-        let what = if self.row_definitely_async(&row) {
-          "an `Async` function".to_owned()
-        } else {
-          format!(
-            "a function performing ctl effect{} {}",
-            if ctl_names.len() == 1 { "" } else { "s" },
-            ctl_names.join(", ")
-          )
-        };
-        self.issues.push(TypeIssue::new(
-          EFFECT_MISMATCH_CODE,
-          format!(
-            "{what} cannot be passed to `{name}` here: the {owner} would \
-             hold its promise or generator as a value; map over an \
-             `Array`, or handle the effect inside the callback",
-            owner = if is_result { "Result" } else { "Option" },
-          ),
-          IssueAt::Expr(arg.expect("checked above").expr),
-        ));
-      }
       self.trace_builtin(call_id, &row, arg_refs);
+      // Recorded per call so a following `.await` is the combinator's
+      // await (not needless, and its absence is missing-await), like
+      // an `Array` hom call's row.
+      self.call_rows.insert(call_id, row.clone());
       self.add_row(&row, call_id);
     }
     let params = param.map_or_else(Vec::new, |param| vec![param]);

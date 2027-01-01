@@ -736,6 +736,81 @@ fn waiting_std_operations_declare_async() {
 }
 
 #[test]
+fn option_result_combinators_are_effect_polymorphic() {
+  let delayed = "fn delayed(v: Int) = new Promise(resolve => { setTimeout(() => resolve(v), 1) })\n\
+    fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\n";
+  // A named `Async` callback: the combinator call performs `Async`
+  // and must be awaited, like an `Array` hom call.
+  let awaited = check(&format!(
+    "{delayed}export fn f(opt: Option<Int>) -> Option<Int> with Async + Js = opt.map(load).await\n"
+  ));
+  assert!(awaited.is_empty(), "{awaited:?}");
+  let bare = check(&format!(
+    "{delayed}export fn f(opt: Option<Int>) -> Option<Int> with Async + Js = opt.map(load)\n"
+  ));
+  assert!(
+    bare.iter().any(|d| d.contains("togi/missing-await")),
+    "{bare:?}"
+  );
+  let undeclared = check(&format!(
+    "{delayed}export fn f(opt: Option<Int>) -> Option<Int> = opt.map(load).await\n"
+  ));
+  assert!(
+    undeclared
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("Async")),
+    "{undeclared:?}"
+  );
+  // A literal `Async` closure and an `Async` `unwrapOrElse` fallback.
+  let literal = check(&format!(
+    "{delayed}export fn f(opt: Option<Int>) -> Int with Async + Js = opt.unwrapOrElse(() => delayed(9).await).await\n\
+     export fn g(res: Result<Int, String>) -> Int with Async + Js = res.unwrapOrElse(e => delayed(e.length).await).await\n\
+     export fn h(opt: Option<Int>) -> Option<Int> with Async + Js = opt.andThen(x => Some(delayed(x).await)).await\n"
+  ));
+  assert!(literal.is_empty(), "{literal:?}");
+  // A `ctl` callback (named and literal) performed by the combinator
+  // inside its handle.
+  let ctl = check(
+    "effect Ask { ctl ask() -> Int }\n\
+     fn step(n: Int) -> Int with Ask = n + ask()\n\
+     export fn f(opt: Option<Int>) -> Option<Int> with Ask = handle opt.map(step) { ask() => resume(10) }\n\
+     export fn g(opt: Option<Int>) -> Option<Int> with Ask = handle opt.map(x => x + ask()) { ask() => resume(10) }\n\
+     export fn h(res: Result<Int, String>) -> Result<Int, String> with Ask = handle res.andThen(x => Ok(x + ask())) { ask() => resume(10) }\n\
+     export fn i(res: Result<Int, String>) -> Result<Int, Int> with Ask = handle res.mapErr(e => e.length + ask()) { ask() => resume(10) }\n",
+  );
+  assert!(ctl.is_empty(), "{ctl:?}");
+  // Unhandled, the `ctl` effect is reported at the combinator.
+  let unhandled = check(
+    "effect Ask { ctl ask() -> Int }\n\
+     fn step(n: Int) -> Int with Ask = n + ask()\n\
+     export fn f(opt: Option<Int>) -> Option<Int> = opt.map(step)\n",
+  );
+  assert!(unhandled.iter().any(|d| d.contains("Ask")), "{unhandled:?}");
+  // An effect variable flows through the combinator.
+  let poly = check(
+    "export fn f<e>(opt: Option<Int>, g: fn(Int) -> Int with e) -> Option<Int> with e = opt.map(g)\n\
+     export fn h<e>(res: Result<Int, String>, g: fn(Int) -> Result<Int, String> with e) -> Result<Int, String> with e = res.andThen(g)\n",
+  );
+  assert!(poly.is_empty(), "{poly:?}");
+}
+
+#[test]
+fn unwrap_or_and_ok_or_do_not_propagate_a_value_rows() {
+  // `unwrapOr`/`okOr` take a plain value, not a callback they
+  // invoke: an `Async` function stored as the payload/default must
+  // not make the combinator call itself require `.await`.
+  let diagnostics = check(
+    "export fn f(opt: Option<fn() -> Int with Async>, fallback: fn() -> Int with Async) -> fn() -> Int with Async = opt.unwrapOr(fallback)\n\
+     export fn g(opt: Option<Int>, err: fn() -> Int with Async) -> Result<Int, fn() -> Int with Async> = opt.okOr(err)\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  assert!(
+    !diagnostics.iter().any(|d| d.contains("togi/missing-await")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn spawn_keeps_the_async_of_its_task() {
   // ADR-0030: the task's `Async` stops at `spawn`; its other effects
   // reach the caller, and there is nothing to await.
