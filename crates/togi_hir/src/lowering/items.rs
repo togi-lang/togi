@@ -280,6 +280,7 @@ pub(super) fn lower_fn_header(
     return_type: signature.return_type,
     effects: signature.effects,
     generic_params: signature.generic_params,
+    generic_bounds: signature.generic_bounds,
     is_test,
     is_total,
     decreases,
@@ -313,7 +314,8 @@ pub(super) fn lower_struct_header(
       kind: "bogus items".to_owned(),
     });
   };
-  let (generic_params, generic_ranges) = lower_generic_params(decl.type_parameters());
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(decl.type_parameters(), diagnostics);
   map.generic_params = generic_ranges;
   let (fields, field_ranges) = lower_opt_fields(decl.fields(), types);
   map.field_ranges = vec![field_ranges];
@@ -322,6 +324,7 @@ pub(super) fn lower_struct_header(
     name: name_text(&name_node),
     exported: decl.export_token().is_some(),
     generic_params,
+    generic_bounds,
     fields,
     derives,
     invariants,
@@ -361,7 +364,8 @@ pub(super) fn lower_enum_header(
       kind: "bogus items".to_owned(),
     });
   };
-  let (generic_params, generic_ranges) = lower_generic_params(decl.type_parameters());
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(decl.type_parameters(), diagnostics);
   map.generic_params = generic_ranges;
   let mut variants = Vec::new();
   let mut variant_ranges = Vec::new();
@@ -397,6 +401,7 @@ pub(super) fn lower_enum_header(
     name: name_text(&name_node),
     exported: decl.export_token().is_some(),
     generic_params,
+    generic_bounds,
     tag,
     variants,
     derives,
@@ -426,7 +431,8 @@ pub(super) fn lower_alias_header(
       kind: "bogus items".to_owned(),
     });
   };
-  let (generic_params, generic_ranges) = lower_generic_params(decl.type_parameters());
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(decl.type_parameters(), diagnostics);
   map.generic_params = generic_ranges;
   let ty = types.lower_type(&ty_node);
   Item::TypeAlias(TypeAliasItem {
@@ -434,6 +440,7 @@ pub(super) fn lower_alias_header(
     name: name_text(&name_node),
     exported: decl.export_token().is_some(),
     generic_params,
+    generic_bounds,
     ty,
   })
 }
@@ -455,7 +462,8 @@ pub(super) fn lower_effect_header(
       kind: "bogus items".to_owned(),
     });
   };
-  let (generic_params, generic_ranges) = lower_generic_params(decl.type_parameters());
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(decl.type_parameters(), diagnostics);
   map.generic_params = generic_ranges;
   let mut operations = Vec::new();
   // Manual child scan, not the generated list accessor: mutated CST
@@ -541,6 +549,7 @@ pub(super) fn lower_effect_header(
     name: name_text(&name_node),
     exported: decl.export_token().is_some(),
     generic_params,
+    generic_bounds,
     operations,
   })
 }
@@ -562,7 +571,8 @@ pub(super) fn lower_effect_alias_header(
       kind: "bogus items".to_owned(),
     });
   };
-  let (generic_params, generic_ranges) = lower_generic_params(decl.type_parameters());
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(decl.type_parameters(), diagnostics);
   map.generic_params = generic_ranges;
   let effects = decl
     .effects()
@@ -573,6 +583,7 @@ pub(super) fn lower_effect_alias_header(
     name: name_text(&name_node),
     exported: decl.export_token().is_some(),
     generic_params,
+    generic_bounds,
     effects,
   })
 }

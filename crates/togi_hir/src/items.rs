@@ -1,4 +1,4 @@
-use crate::{DeriveFlags, ItemId, Param, TypeId};
+use crate::{BuiltinBound, DeriveFlags, ItemId, Param, TypeId};
 
 /// One local binding an `import` introduces.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -92,6 +92,9 @@ pub struct StructItem {
   pub exported: bool,
   /// Generic parameter names.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to `generic_params`.
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// Fields, in declaration order; a bare field type (newtype) has no name.
   pub fields: Vec<TypeField>,
   /// The `#[derive(...)]` traits requested on this struct.
@@ -112,6 +115,9 @@ pub struct EnumItem {
   pub exported: bool,
   /// Generic parameter names.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to `generic_params`.
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// The discriminant key for variants with data: `type` by default, or
   /// the `#[tag('…')]` argument (ADR-0020).
   pub tag: String,
@@ -150,6 +156,9 @@ pub struct TypeAliasItem {
   pub exported: bool,
   /// Generic parameter names.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to `generic_params`.
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// The aliased type, in the item tree's type arena.
   pub ty: TypeId,
 }
@@ -177,6 +186,9 @@ pub struct EffectItem {
   pub exported: bool,
   /// Generic parameter names (`<S>`) if the effect is generic.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to `generic_params`.
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// Operations, in declaration order.
   pub operations: Vec<EffectOperation>,
 }
@@ -210,6 +222,9 @@ pub struct EffectAliasItem {
   pub exported: bool,
   /// Generic parameter names (`<S>`), if the alias is generic.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to `generic_params`.
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// The aliased row terms, in the item tree's arena.
   pub effects: Vec<EffectTermHir>,
 }

@@ -210,8 +210,16 @@ pub fn needs_space(prev: &Tok, cur: &Tok) -> bool {
   if prev.is_binary_op || cur.is_binary_op {
     return true;
   }
-  if (prev.kind == K::PLUS && prev.parent == Some(K::TOGI_EFFECT_SUM))
-    || (cur.kind == K::PLUS && cur.parent == Some(K::TOGI_EFFECT_SUM))
+  if (prev.kind == K::PLUS
+    && matches!(
+      prev.parent,
+      Some(K::TOGI_EFFECT_SUM | K::TOGI_TYPE_BOUND_LIST)
+    ))
+    || (cur.kind == K::PLUS
+      && matches!(
+        cur.parent,
+        Some(K::TOGI_EFFECT_SUM | K::TOGI_TYPE_BOUND_LIST)
+      ))
   {
     return true;
   }

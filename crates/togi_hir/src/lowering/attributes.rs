@@ -51,7 +51,7 @@ pub(super) struct ParsedAttributes {
 
 /// Parses an item's attributes (ADR-0009, ADR-0020, ADR-0029,
 /// ADR-0032), recognizing only what the flags allow:
-/// `#[derive(Eq, Inspect, Decode, Encode, Default, Hash, Arbitrary)]` on
+/// `#[derive(Eq, Ord, Inspect, Decode, Encode, Default, Hash, Arbitrary)]` on
 /// `struct`/`enum`, `#[tag('…')]` on `enum`, `#[test]` /
 /// `#[requires(...)]` / `#[ensures(...)]` / `#[decreases(...)]` /
 /// `#[total]` on `fn`, and `#[invariant(...)]` on `struct` (ADR-0029).
@@ -108,22 +108,12 @@ pub(super) fn parse_attributes(
               .to_string()
               .trim()
               .to_owned();
-            match text.as_str() {
-              "Eq" => parsed.derives.eq = true,
-              "Inspect" => parsed.derives.inspect = true,
-              "Decode" => parsed.derives.decode = true,
-              "Encode" => parsed.derives.encode = true,
-              "Default" => parsed.derives.default = true,
-              "Hash" => parsed.derives.hash = true,
-              "Arbitrary" => parsed.derives.arbitrary = true,
-              _ => diagnostics.push(Diagnostic::new(
-                "togi/unknown-derive",
-                format!(
-                  "unknown derive `{text}`: expected Eq, Inspect, Decode, Encode, Default, Hash or Arbitrary"
-                ),
-                argument.syntax().text_trimmed_range(),
-              )),
-            }
+            apply_derive_argument(
+              &mut parsed.derives,
+              &text,
+              argument.syntax().text_trimmed_range(),
+              diagnostics,
+            );
           }
         } else {
           parsed.others = true;
@@ -179,6 +169,35 @@ pub(super) fn parse_attributes(
     }
   }
   parsed
+}
+
+/// Records one `#[derive(…)]` argument: a known derive name sets its
+/// flag; anything else is a `togi/unknown-derive` diagnostic.
+fn apply_derive_argument(
+  derives: &mut crate::DeriveFlags,
+  text: &str,
+  range: TextRange,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  match text {
+    "Eq" => derives.eq = true,
+    "Ord" => derives.ord = true,
+    "Inspect" => derives.inspect = true,
+    "Decode" => derives.decode = true,
+    "Encode" => derives.encode = true,
+    "Default" => derives.default = true,
+    "Hash" => derives.hash = true,
+    "Arbitrary" => derives.arbitrary = true,
+    _ => diagnostics.push(
+      Diagnostic::new(
+        "togi/unknown-derive",
+        format!(
+          "unknown derive `{text}`: expected Eq, Ord, Inspect, Decode, Encode, Default, Hash or Arbitrary"
+        ),
+        range,
+      ),
+    ),
+  }
 }
 
 /// The written text of an attribute's first argument, trimmed.

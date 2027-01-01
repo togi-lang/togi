@@ -32,6 +32,16 @@ fn effect_operation_rows_are_kept() {
 }
 
 #[test]
+fn generic_parameter_bounds_are_spaced() {
+  let source = "fn contains<T:Eq>(xs:Array<T>,x:T)->Bool=true\n\
+                fn maxOf<T:Eq+Ord,U:Hash+Inspect>(xs:Array<T>)=xs[0]\n";
+  let expected = "fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = true\n\
+                  fn maxOf<T: Eq + Ord, U: Hash + Inspect>(xs: Array<T>) = xs[0]\n";
+  assert_eq!(fmt(source), expected);
+  assert_eq!(fmt(&fmt(source)), expected, "formatting is idempotent");
+}
+
+#[test]
 fn else_joins_closing_brace() {
   let source = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  }\n  else if x == 0 {\n    'z'\n  }\n  else {\n    'n'\n  }\n}\n";
   let expected = "fn sign(x: Int) {\n  if x > 0 {\n    'p'\n  } else if x == 0 {\n    'z'\n  } else {\n    'n'\n  }\n}\n";

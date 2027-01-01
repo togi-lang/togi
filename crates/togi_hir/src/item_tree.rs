@@ -104,6 +104,9 @@ pub struct FnItem {
   /// Generic parameter names (`<T, E>`), which bind in the type namespace
   /// for this item's signature and body.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to [`FnItem::generic_params`] (empty for an unbounded parameter).
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// Whether declared `#[test]` (ADR-0032): a test function, omitted
   /// from normal emission and emitted by `togi test`.
   pub is_test: bool,
@@ -114,16 +117,61 @@ pub struct FnItem {
   pub decreases: Option<String>,
 }
 
+/// A built-in bound a generic parameter may declare (`<T: Eq + Ord>`).
+///
+/// The same four names as the corresponding derives. A type satisfies a
+/// bound when it is a scalar, a collection of satisfying types, or
+/// derives it (checked in `togi_types`, not here).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BuiltinBound {
+  /// `Eq`: structural `==`/`!=`.
+  Eq,
+  /// `Ord`: total ordering (`<`, `<=`, `>`, `>=`, sorting).
+  Ord,
+  /// `Hash`: usable as a hash key.
+  Hash,
+  /// `Inspect`: renderable as a string (`Type::inspect`).
+  Inspect,
+}
+
+impl BuiltinBound {
+  /// The bound named `Eq`, `Ord`, `Hash` or `Inspect`, if `name` is one.
+  #[must_use]
+  pub fn from_name(name: &str) -> Option<Self> {
+    match name {
+      "Eq" => Some(Self::Eq),
+      "Ord" => Some(Self::Ord),
+      "Hash" => Some(Self::Hash),
+      "Inspect" => Some(Self::Inspect),
+      _ => None,
+    }
+  }
+
+  /// The name as written in source (`Eq`, `Ord`, `Hash` or `Inspect`).
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Eq => "Eq",
+      Self::Ord => "Ord",
+      Self::Hash => "Hash",
+      Self::Inspect => "Inspect",
+    }
+  }
+}
+
 /// The built-in derives a `#[derive(...)]` attribute requested
 /// (ADR-0009): a fixed set, no user-defined derives.
 #[allow(
   clippy::struct_excessive_bools,
-  reason = "seven independent derive traits, one flag each"
+  reason = "eight independent derive traits, one flag each"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct DeriveFlags {
   /// `Eq`: structural `==`/`!=`.
   pub eq: bool,
+  /// `Ord`: total ordering (fields in order, variants in declaration
+  /// order); recorded here, emitted by codegen.
+  pub ord: bool,
   /// `Inspect`: `Type::inspect(value) -> String`.
   pub inspect: bool,
   /// `Decode`: `Type::decode(raw) -> Result<Type, String>`.

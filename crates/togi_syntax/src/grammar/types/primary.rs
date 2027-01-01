@@ -231,5 +231,20 @@ pub(super) fn parse_generic_parameter(p: &mut TogiParser) -> ParsedSyntax {
   }
   let m = p.start();
   parse_name(p).ok();
+  if p.at(T![:]) {
+    // `: Eq + Ord`: built-in bounds (validated in HIR lowering). A bound
+    // missing after `:` or `+` is a diagnostic, and the (possibly empty)
+    // list still completes so the enclosing `<…>` recovers at `>`/`,`.
+    let bounds = p.start();
+    p.bump(T![:]);
+    let list = p.start();
+    parse_name(p).or_add_diagnostic(p, |p, range| expected_node("type bound", range, p));
+    while p.at(T![+]) {
+      p.bump(T![+]);
+      parse_name(p).or_add_diagnostic(p, |p, range| expected_node("type bound", range, p));
+    }
+    list.complete(p, TOGI_TYPE_BOUND_LIST);
+    bounds.complete(p, TOGI_TYPE_BOUNDS);
+  }
   Present(m.complete(p, TOGI_GENERIC_PARAMETER))
 }

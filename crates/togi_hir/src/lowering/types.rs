@@ -3,6 +3,7 @@ use super::{
   AnyTogiPattern,
   AnyTogiType,
   AstNode,
+  BuiltinBound,
   Diagnostic,
   EffectTermHir,
   Param,
@@ -25,6 +26,7 @@ pub(super) struct Signature {
   pub(super) params: Vec<Param>,
   pub(super) param_ranges: Vec<TextRange>,
   pub(super) generic_params: Vec<String>,
+  pub(super) generic_bounds: Vec<Vec<BuiltinBound>>,
   pub(super) generic_ranges: Vec<TextRange>,
   pub(super) return_type: Option<TypeId>,
   pub(super) effects: Option<Vec<EffectTermHir>>,
@@ -50,11 +52,13 @@ pub(super) fn lower_signature_parts(
   let effects = effects
     .and_then(|row| row.effects().ok())
     .map(|term| lower_effect_terms(&term, types));
-  let (generic_params, generic_ranges) = lower_generic_params(type_parameters);
+  let (generic_params, generic_bounds, generic_ranges) =
+    lower_generic_params(type_parameters, &mut types.diagnostics);
   Signature {
     params,
     param_ranges,
     generic_params,
+    generic_bounds,
     generic_ranges,
     return_type,
     effects,
@@ -213,12 +217,14 @@ pub(super) fn lower_parameter(
 
 pub(super) fn lower_generic_params(
   type_parameters: Option<TogiTypeParameters>,
-) -> (Vec<String>, Vec<TextRange>) {
+  diagnostics: &mut Vec<Diagnostic>,
+) -> (Vec<String>, Vec<Vec<BuiltinBound>>, Vec<TextRange>) {
   let Some(type_parameters) = type_parameters else {
-    return (Vec::new(), Vec::new());
+    return (Vec::new(), Vec::new(), Vec::new());
   };
   let list = type_parameters.parameters();
   let mut names = Vec::new();
+  let mut bounds = Vec::new();
   let mut ranges = Vec::new();
   for parameter in &list {
     let Ok(parameter) = parameter else {
@@ -229,8 +235,44 @@ pub(super) fn lower_generic_params(
     };
     ranges.push(name_range(&name));
     names.push(name_text(&name));
+    bounds.push(lower_generic_bounds(&parameter, diagnostics));
   }
-  (names, ranges)
+  (names, bounds, ranges)
+}
+
+/// The bounds of one generic parameter (`Eq + Ord`, in source order).
+/// An unknown bound name is a `togi/unknown-bound` diagnostic at the
+/// name and contributes no bound; known bounds around it still lower.
+fn lower_generic_bounds(
+  parameter: &togi_syntax::TogiGenericParameter,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<BuiltinBound> {
+  let Some(bounds) = parameter.bounds() else {
+    return Vec::new();
+  };
+  let list = bounds.bounds();
+  let mut lowered = Vec::new();
+  for bound in &list {
+    let Ok(bound) = bound else {
+      continue;
+    };
+    let text = name_text(&bound);
+    match BuiltinBound::from_name(&text) {
+      Some(bound) =>
+        if !lowered.contains(&bound) {
+          lowered.push(bound);
+        },
+      None => diagnostics.push(
+        Diagnostic::new(
+          "togi/unknown-bound",
+          format!("unknown bound `{text}`: expected Eq, Ord, Hash or Inspect"),
+          name_range(&bound),
+        )
+        .with_hint("write `Eq`, `Ord`, `Hash` or `Inspect`"),
+      ),
+    }
+  }
+  lowered
 }
 
 /// Whether a `( … )` / `{ … }` run opens with a brace: named-field

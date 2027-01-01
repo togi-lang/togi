@@ -170,7 +170,17 @@ TogiTypeParameters =
 
 TogiGenericParameterList = (TogiGenericParameter (',' TogiGenericParameter)* ','?)
 
-TogiGenericParameter = name: TogiName
+TogiGenericParameter =
+  name: TogiName
+  bounds: TogiTypeBounds?
+
+// ': Eq + Ord' -- the built-in bounds a generic parameter may declare
+// (Eq, Ord, Hash, Inspect; validated in HIR lowering, not here).
+TogiTypeBounds =
+  ':'
+  bounds: TogiTypeBoundList
+
+TogiTypeBoundList = (TogiName ('+' TogiName)*)
 
 // '->' Type
 TogiReturnType =

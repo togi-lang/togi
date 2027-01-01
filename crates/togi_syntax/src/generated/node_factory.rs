@@ -1126,11 +1126,30 @@ pub fn togi_function_type_parameters(
     ],
   ))
 }
-pub fn togi_generic_parameter(name: TogiName) -> TogiGenericParameter {
-  TogiGenericParameter::unwrap_cast(SyntaxNode::new_detached(
-    TogiSyntaxKind::TOGI_GENERIC_PARAMETER,
-    [Some(SyntaxElement::Node(name.into_syntax()))],
-  ))
+pub fn togi_generic_parameter(name: TogiName) -> TogiGenericParameterBuilder {
+  TogiGenericParameterBuilder { name, bounds: None }
+}
+pub struct TogiGenericParameterBuilder {
+  name: TogiName,
+  bounds: Option<TogiTypeBounds>,
+}
+impl TogiGenericParameterBuilder {
+  pub fn with_bounds(mut self, bounds: TogiTypeBounds) -> Self {
+    self.bounds = Some(bounds);
+    self
+  }
+
+  pub fn build(self) -> TogiGenericParameter {
+    TogiGenericParameter::unwrap_cast(SyntaxNode::new_detached(
+      TogiSyntaxKind::TOGI_GENERIC_PARAMETER,
+      [
+        Some(SyntaxElement::Node(self.name.into_syntax())),
+        self
+          .bounds
+          .map(|token| SyntaxElement::Node(token.into_syntax())),
+      ],
+    ))
+  }
 }
 pub fn togi_handle_expression(
   handle_token: SyntaxToken,
@@ -2747,6 +2766,15 @@ pub fn togi_type_arguments(
     ],
   ))
 }
+pub fn togi_type_bounds(colon_token: SyntaxToken, bounds: TogiTypeBoundList) -> TogiTypeBounds {
+  TogiTypeBounds::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_TYPE_BOUNDS,
+    [
+      Some(SyntaxElement::Token(colon_token)),
+      Some(SyntaxElement::Node(bounds.into_syntax())),
+    ],
+  ))
+}
 pub fn togi_type_parameters(
   l_angle_token: SyntaxToken,
   parameters: TogiGenericParameterList,
@@ -3392,6 +3420,27 @@ where
   let length = items.len() + separators.len();
   TogiTypeArgumentList::unwrap_cast(SyntaxNode::new_detached(
     TogiSyntaxKind::TOGI_TYPE_ARGUMENT_LIST,
+    (0 .. length).map(|index| {
+      if index % 2 == 0 {
+        Some(items.next()?.into_syntax().into())
+      } else {
+        Some(separators.next()?.into())
+      }
+    }),
+  ))
+}
+pub fn togi_type_bound_list<I, S>(items: I, separators: S) -> TogiTypeBoundList
+where
+  I: IntoIterator<Item = TogiName>,
+  I::IntoIter: ExactSizeIterator,
+  S: IntoIterator<Item = TogiSyntaxToken>,
+  S::IntoIter: ExactSizeIterator,
+{
+  let mut items = items.into_iter();
+  let mut separators = separators.into_iter();
+  let length = items.len() + separators.len();
+  TogiTypeBoundList::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_TYPE_BOUND_LIST,
     (0 .. length).map(|index| {
       if index % 2 == 0 {
         Some(items.next()?.into_syntax().into())

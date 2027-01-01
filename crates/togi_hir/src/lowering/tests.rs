@@ -4,7 +4,7 @@ use togi_db::{Package, SourceFile};
 use togi_syntax::FileKind;
 
 use super::{decode_jsx_entities, decode_string_literal, function_body, module_exports};
-use crate::ItemId;
+use crate::{BuiltinBound, Item, ItemId};
 
 /// A database that records salsa events, for the backdating test.
 #[salsa::db]
@@ -217,6 +217,83 @@ fn jsx_entities_decode_named_references() {
   );
   assert_eq!(decode_jsx_entities("&#65;&#x42;"), "AB");
   assert_eq!(decode_jsx_entities("&no-such-entity;"), "&no-such-entity;");
+}
+
+#[test]
+fn generic_bounds_lower_onto_items_body_and_ord_derive() {
+  let db = togi_db::Database::default();
+  let file = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "fn contains<T: Eq + Ord, U>(xs: Array<T>, x: T) -> Bool = true\n\
+     struct Pair<T: Hash> { first: T }\n\
+     #[derive(Ord, Eq)]\n\
+     struct Ordered { v: Int }\n"
+      .to_owned(),
+    FileKind::Tg,
+  );
+  let package = Package::new(&db, String::new(), vec![file]);
+  let messages: Vec<String> = crate::module_diagnostics(&db, package, file)
+    .iter()
+    .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
+    .collect();
+  assert!(messages.is_empty(), "unexpected diagnostics: {messages:?}");
+
+  let tree = crate::module_item_tree(&db, file);
+  let Item::Function(function) = &tree.items[0] else {
+    panic!("expected a function, got {:?}", tree.items[0]);
+  };
+  assert_eq!(function.generic_params, ["T", "U"]);
+  assert_eq!(function.generic_bounds, [
+    vec![BuiltinBound::Eq, BuiltinBound::Ord],
+    Vec::new()
+  ]);
+  let Item::Struct(pair) = &tree.items[1] else {
+    panic!("expected a struct, got {:?}", tree.items[1]);
+  };
+  assert_eq!(pair.generic_bounds, [vec![BuiltinBound::Hash]]);
+  let Item::Struct(ordered) = &tree.items[2] else {
+    panic!("expected a struct, got {:?}", tree.items[2]);
+  };
+  assert!(
+    ordered.derives.ord,
+    "`#[derive(Ord)]` records the `ord` flag"
+  );
+  assert!(ordered.derives.eq, "`#[derive(Eq)]` still records `eq`");
+
+  let body = function_body(&db, file, tree.items[0].id());
+  assert_eq!(body.generic_bounds, [
+    vec![BuiltinBound::Eq, BuiltinBound::Ord],
+    Vec::new()
+  ]);
+}
+
+#[test]
+fn unknown_generic_bound_is_diagnosed_and_skipped() {
+  let db = togi_db::Database::default();
+  let file = SourceFile::new(
+    &db,
+    "m.tg".to_owned(),
+    "fn f<T: Foo + Eq>(x: T) = x\n".to_owned(),
+    FileKind::Tg,
+  );
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = crate::module_diagnostics(&db, package, file);
+  let unknown: Vec<_> = diagnostics
+    .iter()
+    .filter(|diagnostic| diagnostic.code() == "togi/unknown-bound")
+    .collect();
+  assert_eq!(unknown.len(), 1, "diagnostics: {diagnostics:?}");
+  assert!(
+    unknown[0].message().contains("unknown bound `Foo`"),
+    "message: {}",
+    unknown[0].message()
+  );
+  let tree = crate::module_item_tree(&db, file);
+  let Item::Function(function) = &tree.items[0] else {
+    panic!("expected a function, got {:?}", tree.items[0]);
+  };
+  assert_eq!(function.generic_bounds, [vec![BuiltinBound::Eq]]);
 }
 
 /// F7: a tree truncated at the sink's depth cap (deep postfix chains

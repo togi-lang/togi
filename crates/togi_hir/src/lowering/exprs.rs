@@ -217,6 +217,7 @@ impl BodyBuilder {
       body: Body {
         params: signature.params,
         generic_params: signature.generic_params,
+        generic_bounds: signature.generic_bounds,
         return_type: signature.return_type,
         effects: signature.effects,
         requires: self.requires,

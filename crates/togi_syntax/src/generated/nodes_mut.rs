@@ -1224,6 +1224,13 @@ impl TogiGenericParameter {
         .splice_slots(0usize ..= 0usize, once(Some(element.into_syntax().into()))),
     )
   }
+
+  pub fn with_bounds(self, element: Option<TogiTypeBounds>) -> Self {
+    Self::unwrap_cast(self.syntax.splice_slots(
+      1usize ..= 1usize,
+      once(element.map(|element| element.into_syntax().into())),
+    ))
+  }
 }
 impl TogiHandleExpression {
   pub fn with_handle_token(self, element: SyntaxToken) -> Self {
@@ -3188,6 +3195,23 @@ impl TogiTypeArguments {
       self
         .syntax
         .splice_slots(2usize ..= 2usize, once(Some(element.into()))),
+    )
+  }
+}
+impl TogiTypeBounds {
+  pub fn with_colon_token(self, element: SyntaxToken) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(0usize ..= 0usize, once(Some(element.into()))),
+    )
+  }
+
+  pub fn with_bounds(self, element: TogiTypeBoundList) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(1usize ..= 1usize, once(Some(element.into_syntax().into()))),
     )
   }
 }

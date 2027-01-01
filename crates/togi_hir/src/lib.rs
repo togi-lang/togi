@@ -50,6 +50,7 @@ pub use crate::{
   },
   expr::{BinaryOp, Expr, HandlerClause, JsxAttribute, JsxTag, MatchArm, RecordField, UnaryOp},
   item_tree::{
+    BuiltinBound,
     DeriveFlags,
     FnItem,
     Item,

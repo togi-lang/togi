@@ -74,6 +74,7 @@ use crate::{
   Body,
   BodySourceMap,
   BodyWithSourceMap,
+  BuiltinBound,
   CallArg,
   EffectAliasItem,
   EffectItem,

@@ -2,6 +2,7 @@ use togi_db::Diagnostic;
 use togi_syntax::TextRange;
 
 use crate::{
+  BuiltinBound,
   EffectTermHir,
   Expr,
   ExprId,
@@ -29,6 +30,9 @@ pub struct Body {
   /// Generic parameter names of the owning `fn`, which bind type names in
   /// annotations inside the body.
   pub generic_params: Vec<String>,
+  /// The built-in bounds declared on each generic parameter, parallel
+  /// to [`Body::generic_params`].
+  pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// The `->` return type, if any, in this body's type arena.
   pub return_type: Option<TypeId>,
   /// The owning `fn`'s declared effect row (`with …`), if written; its
@@ -80,6 +84,7 @@ impl Body {
     Self {
       params,
       generic_params: Vec::new(),
+      generic_bounds: Vec::new(),
       return_type: None,
       effects: None,
       requires: Vec::new(),

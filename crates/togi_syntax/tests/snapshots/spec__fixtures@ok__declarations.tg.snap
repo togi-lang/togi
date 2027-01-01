@@ -92,6 +92,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/declarations.tg
           0: TOGI_GENERIC_PARAMETER@111..112
             0: TOGI_NAME@111..112
               0: IDENT@111..112 "T" [] []
+            1: (empty)
         2: R_ANGLE@112..114 ">" [] [Whitespace(" ")]
       5: TOGI_STRUCT_FIELDS@114..126
         0: L_CURLY@114..116 "{" [] [Whitespace(" ")]
@@ -259,6 +260,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/declarations.tg
           0: TOGI_GENERIC_PARAMETER@343..344
             0: TOGI_NAME@343..344
               0: IDENT@343..344 "T" [] []
+            1: (empty)
         2: R_ANGLE@344..346 ">" [] [Whitespace(" ")]
       5: L_CURLY@346..347 "{" [] []
       6: TOGI_VARIANT_LIST@347..376
@@ -314,6 +316,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/declarations.tg
           0: TOGI_GENERIC_PARAMETER@421..422
             0: TOGI_NAME@421..422
               0: IDENT@421..422 "T" [] []
+            1: (empty)
         2: R_ANGLE@422..424 ">" [] [Whitespace(" ")]
       5: EQ@424..426 "=" [] [Whitespace(" ")]
       6: TOGI_RECORD_TYPE@426..449

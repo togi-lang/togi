@@ -526,6 +526,10 @@ macro_rules! map_syntax_node {
           let $pattern = $crate::TogiTypeArguments::new_unchecked(node);
           $body
         },
+        $crate::TogiSyntaxKind::TOGI_TYPE_BOUNDS => {
+          let $pattern = $crate::TogiTypeBounds::new_unchecked(node);
+          $body
+        },
         $crate::TogiSyntaxKind::TOGI_TYPE_PARAMETERS => {
           let $pattern = $crate::TogiTypeParameters::new_unchecked(node);
           $body
@@ -700,6 +704,10 @@ macro_rules! map_syntax_node {
         },
         $crate::TogiSyntaxKind::TOGI_TYPE_ARGUMENT_LIST => {
           let $pattern = $crate::TogiTypeArgumentList::new_unchecked(node);
+          $body
+        },
+        $crate::TogiSyntaxKind::TOGI_TYPE_BOUND_LIST => {
+          let $pattern = $crate::TogiTypeBoundList::new_unchecked(node);
           $body
         },
         $crate::TogiSyntaxKind::TOGI_TYPE_NAME_LIST => {

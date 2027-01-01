@@ -1944,10 +1944,12 @@ input_file: crates/togi_syntax/tests/fixtures/ok/tour.tgx
           0: TOGI_GENERIC_PARAMETER@5267..5268
             0: TOGI_NAME@5267..5268
               0: IDENT@5267..5268 "T" [] []
+            1: (empty)
           1: COMMA@5268..5270 "," [] [Whitespace(" ")]
           2: TOGI_GENERIC_PARAMETER@5270..5271
             0: TOGI_NAME@5270..5271
               0: IDENT@5270..5271 "e" [] []
+            1: (empty)
         2: R_ANGLE@5271..5272 ">" [] []
       6: TOGI_PARAMETERS@5272..5330
         0: L_PAREN@5272..5273 "(" [] []
