@@ -246,6 +246,7 @@ impl ModuleChecker<'_> {
       | Expr::Return(None)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
     }
   }

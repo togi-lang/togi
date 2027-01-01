@@ -572,6 +572,7 @@ impl ModuleChecker<'_> {
               && !ctx.declared_names.contains(name))
             || name_extern_init(self, index, root, id);
         },
+        Some(Expr::ImportMeta) => return true,
         Some(Expr::Path(segments)) if segments.len() == 1 => {
           let name = &segments[0];
           return self.imported_locals.contains(name)
@@ -598,6 +599,7 @@ impl ModuleChecker<'_> {
       Some(Expr::Name(_) | Expr::Path(_)) if name_extern_init(self, index, id, id) => {
         return true;
       },
+      Some(Expr::ImportMeta) => return true,
       _ => {},
     }
     super::walk::expr_children(ctx, id)

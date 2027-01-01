@@ -254,7 +254,10 @@ pub(super) fn at_item_line_start(p: &mut TogiParser) -> bool {
     // `export fn` does not end the block: inside a block it is the
     // local-`fn` diagnostic (ticket 04), handled as a statement.
     T![export] => p.lookahead(1) != T![fn],
-    T![struct] | T![enum] | T![type] | T![effect] | T![import] => true,
+    T![struct] | T![enum] | T![type] | T![effect] => true,
+    // `import.meta…` at statement position is an expression statement,
+    // not an import declaration, so it does not end the block.
+    T![import] => p.lookahead(1) != T![.],
     // An attribute at column zero starts the next item after a missing
     // `}`; an indented one annotates a statement in this block
     // (`#[invariant(…)]` on a `while`, ADR-0029).

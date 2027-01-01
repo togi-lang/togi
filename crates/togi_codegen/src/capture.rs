@@ -145,6 +145,7 @@ pub fn expr_captures_param(
     | Expr::BooleanLiteral(_)
     | Expr::Break
     | Expr::Continue
+    | Expr::ImportMeta
     | Expr::Unsupported { .. } => false,
   }
 }
@@ -302,6 +303,7 @@ pub fn expr_escapes_enclosing_fn(body: &Body, id: ExprId, loop_depth: usize, dep
     | Expr::StringLiteral(_)
     | Expr::NumberLiteral(_)
     | Expr::BooleanLiteral(_)
+    | Expr::ImportMeta
     | Expr::Unsupported { .. } => false,
   }
 }

@@ -1,0 +1,24 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "console.log(import.meta.url.endsWith('import_meta.js'))\nconsole.log(new URL('./worker.mjs', import.meta.url).pathname.endsWith('worker.mjs'))\n"
+input_file: crates/togi_codegen/tests/fixtures/run/import_meta.tg
+---
+## JavaScript
+
+console.log(import.meta.url.endsWith('import_meta.js'));
+console.log(new URL('./worker.mjs', import.meta.url).pathname.endsWith('worker.mjs'));
+//# sourceMappingURL=import_meta.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+true
+true
+```
+
+stderr:
+```
+```

@@ -51,7 +51,8 @@ pub fn hir_references(body: &Body, id: ExprId, target: &str) -> bool {
   match body.expr(id) {
     togi_hir::Expr::Name(name) => name == target,
     togi_hir::Expr::Path(segments) => segments.iter().any(|segment| segment == target),
-    togi_hir::Expr::StringLiteral(_)
+    togi_hir::Expr::ImportMeta
+    | togi_hir::Expr::StringLiteral(_)
     | togi_hir::Expr::NumberLiteral(_)
     | togi_hir::Expr::BooleanLiteral(_)
     | togi_hir::Expr::Break

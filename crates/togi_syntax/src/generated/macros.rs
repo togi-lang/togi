@@ -214,6 +214,10 @@ macro_rules! map_syntax_node {
           let $pattern = $crate::TogiImportDefaultSpecifier::new_unchecked(node);
           $body
         },
+        $crate::TogiSyntaxKind::TOGI_IMPORT_META_EXPRESSION => {
+          let $pattern = $crate::TogiImportMetaExpression::new_unchecked(node);
+          $body
+        },
         $crate::TogiSyntaxKind::TOGI_IMPORT_SPECIFIER => {
           let $pattern = $crate::TogiImportSpecifier::new_unchecked(node);
           $body

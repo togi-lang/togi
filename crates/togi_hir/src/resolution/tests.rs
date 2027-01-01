@@ -111,6 +111,40 @@ fn missing_js_globals_resolve_as_values() {
   );
 }
 
+#[test]
+fn round5_js_globals_and_import_meta_resolve() {
+  // A1: media/graphics/RTC/DOM-event classes are JS globals usable
+  // as types as well as values.
+  for name in [
+    "AudioContext",
+    "OfflineAudioContext",
+    "GainNode",
+    "WebGL2RenderingContext",
+    "OffscreenCanvas",
+    "DOMRect",
+    "RTCPeerConnection",
+    "MediaRecorder",
+    "MouseEvent",
+    "PointerEvent",
+    "HTMLCanvasElement",
+    "SVGElement",
+  ] {
+    assert!(JS_GLOBALS.contains(&name), "{name} missing from JS_GLOBALS");
+    assert!(
+      JS_GLOBAL_TYPES.contains(&name),
+      "{name} missing from JS_GLOBAL_TYPES"
+    );
+  }
+  // A7: `import.meta.url` resolves (no unresolved `import` name).
+  let diagnostics = module_diagnostics("fn f() -> Int {\n  let u = import.meta.url\n  0\n}\n");
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unresolved-name")),
+    "{diagnostics:?}"
+  );
+}
+
 /// The classifications of every bare `fetch` name in `source`, plus
 /// the diagnostic codes of the bodies that use it.
 fn fetch_classifications(source: &str) -> (Vec<Option<ResolvedExpr>>, Vec<String>) {

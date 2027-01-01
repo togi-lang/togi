@@ -2507,6 +2507,7 @@ impl ScopeWalk<'_> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
     }
   }

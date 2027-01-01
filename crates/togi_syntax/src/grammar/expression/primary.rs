@@ -108,6 +108,8 @@ pub(super) fn parse_primary(
     T![|] | T![||] => parse_pipe_closure(p),
     T![class] | T![impl] => parse_foreign_expression(p),
     T![new] => parse_new(p),
+    // `import.meta`: a primary (further `.url` etc. are postfix members).
+    T![import] if p.lookahead(1) == T![.] => parse_import_meta(p),
     T![...] => parse_spread_expression(p),
     T![unsafe] => parse_unsafe_expression(p),
     T![<] if is_jsx_start(p) => parse_jsx_tag(p, true),
@@ -164,6 +166,23 @@ pub(in crate::grammar) fn literal(p: &mut TogiParser, kind: TogiSyntaxKind) -> C
   let m = p.start();
   p.bump_any();
   m.complete(p, kind)
+}
+/// `import.meta`: only `meta` may follow `import.` (member accesses on
+/// the result, like `.url`, parse as ordinary postfix members).
+pub(super) fn parse_import_meta(p: &mut TogiParser) -> CompletedMarker {
+  let m = p.start();
+  p.bump(T![import]);
+  p.bump(T![.]);
+  let name_range = p.cur_range();
+  let is_meta = p.cur_text() == "meta";
+  parse_member_name(p);
+  if !is_meta {
+    p.error(
+      p.err_builder("expected `meta` after `import.`", name_range)
+        .with_hint("write `import.meta` for the module metadata object"),
+    );
+  }
+  m.complete(p, TOGI_IMPORT_META_EXPRESSION)
 }
 /// `name`, `Type::item`, `self`, with an optional turbofish. After
 /// `new` (`allow_dotted_turbofish`) there is no comparison reading of

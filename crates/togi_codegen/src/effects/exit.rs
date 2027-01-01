@@ -667,6 +667,7 @@ impl<'a> Emitter<'a> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => false,
     }
   }
@@ -895,6 +896,7 @@ impl<'a> Emitter<'a> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
     }
   }

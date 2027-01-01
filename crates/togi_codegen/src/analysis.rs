@@ -120,6 +120,7 @@ pub fn assigns_in_expr(body: &Body, id: ExprId, name: &str, depth: usize) -> boo
     | Expr::BooleanLiteral(_)
     | Expr::Break
     | Expr::Continue
+    | Expr::ImportMeta
     | Expr::Unsupported { .. } => false,
   }
 }
@@ -273,6 +274,7 @@ pub fn expr_contains_await(body: &Body, id: ExprId, depth: usize) -> bool {
     | Expr::BooleanLiteral(_)
     | Expr::Break
     | Expr::Continue
+    | Expr::ImportMeta
     | Expr::Unsupported { .. } => false,
   }
 }

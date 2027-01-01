@@ -1681,6 +1681,7 @@ fn analyze_body_poly_refs(input: &BodyAnalysisInput<'_>) -> BodyAnalysis {
         | togi_hir::Expr::BooleanLiteral(_)
         | togi_hir::Expr::Break
         | togi_hir::Expr::Continue
+        | togi_hir::Expr::ImportMeta
         | togi_hir::Expr::Unsupported { .. } => {},
       }
     }

@@ -250,6 +250,7 @@ pub(super) fn contract_impure_form(body: &Body, root: ExprId) -> bool {
         stack.extend(children.iter().copied());
       },
       Expr::Closure { .. }
+      | Expr::ImportMeta
       | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)

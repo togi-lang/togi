@@ -210,7 +210,7 @@ pub(super) fn parse_item(p: &mut TogiParser) -> ParsedSyntax {
       }],
     });
   }
-  if p.at(T![import]) {
+  if p.at(T![import]) && p.lookahead(1) != T![.] {
     return Present(parse_import_declaration(p));
   }
   let m = p.start();

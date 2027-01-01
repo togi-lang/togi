@@ -432,6 +432,7 @@ impl ResumeWalker<'_> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
     }
   }
@@ -951,6 +952,7 @@ fn first_gen_call(
     | Expr::BooleanLiteral(_)
     | Expr::Break
     | Expr::Continue
+    | Expr::ImportMeta
     | Expr::Unsupported { .. } => None,
   }
 }

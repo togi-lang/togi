@@ -817,7 +817,8 @@ impl Resolver<'_> {
           self.search_expr(*tail, target, stack, depth + 1, found);
         }
       },
-      Expr::Name(_)
+      Expr::ImportMeta
+      | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)

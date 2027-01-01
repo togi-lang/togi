@@ -166,6 +166,7 @@ pub(super) fn starts_operand(p: &mut TogiParser, lookahead: usize) -> bool {
     | T![unsafe]
     | T![...]
     | T![handle] => true,
+    T![import] => p.lookahead(lookahead + 1) == T![.],
     T![fn] => p.lookahead(lookahead + 1) == T!['('],
     _ => false,
   }

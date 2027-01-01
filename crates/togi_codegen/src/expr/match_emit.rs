@@ -331,6 +331,7 @@ impl<'a> Emitter<'a> {
       | Expr::NumberLiteral(_)
       | Expr::BooleanLiteral(_)
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => false,
     }
   }

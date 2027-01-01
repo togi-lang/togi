@@ -29,6 +29,16 @@ fn check(source: &str) -> Vec<togi_db::Diagnostic> {
 }
 
 #[test]
+fn import_meta_emits_in_shadow() {
+  // A7: `import.meta` emits verbatim in the shadow TS, so the
+  // real `URL` signature validates the base argument.
+  let diagnostics = check(
+    "fn f() with Js {\n  let u = new URL('./worker.mjs', import.meta.url)\n  console.log(u.pathname)\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn outflow_number_into_int_setter_reports() {
   // The outflow direction: a value that may have a fraction into
   // a setter whose parameter type stems from the `Int` given to

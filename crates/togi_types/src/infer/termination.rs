@@ -926,7 +926,8 @@ impl CallWalk<'_> {
           depth + 1,
         );
       },
-      Expr::Name(_)
+      Expr::ImportMeta
+      | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)
@@ -1116,6 +1117,7 @@ fn expr_has_own_break(body: &Body, id: ExprId, nested: usize, depth: usize) -> b
     },
     // A `break` inside a closure body belongs to no loop here.
     Expr::Closure { .. }
+    | Expr::ImportMeta
     | Expr::Name(_)
     | Expr::Path(_)
     | Expr::StringLiteral(_)

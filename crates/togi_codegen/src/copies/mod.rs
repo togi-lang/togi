@@ -429,6 +429,7 @@ pub fn expr_children(body: &Body, id: ExprId) -> Vec<ExprId> {
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)
       | Expr::BooleanLiteral(_)
+      | Expr::ImportMeta
       | Expr::Unsupported { .. },
     )
     | None => {},

@@ -356,7 +356,8 @@ fn stmt_expr_children(stmt: &Statement) -> Vec<ExprId> {
 pub(super) fn expr_children(body: &Body, expr: &Expr) -> Vec<ExprId> {
   let _ = body;
   match expr {
-    Expr::Name(_)
+    Expr::ImportMeta
+    | Expr::Name(_)
     | Expr::Path(_)
     | Expr::StringLiteral(_)
     | Expr::NumberLiteral(_)

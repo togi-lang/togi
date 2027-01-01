@@ -368,7 +368,8 @@ impl Checker<'_> {
           self.slot_expr(*child, None, ret, depth + 1);
         }
       },
-      Expr::Name(_)
+      Expr::ImportMeta
+      | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)

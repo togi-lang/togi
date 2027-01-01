@@ -593,6 +593,7 @@ AnyTogiExpression =
   | TogiTaggedTemplateExpression
   | TogiBooleanLiteralExpression
   | TogiPathExpression
+  | TogiImportMetaExpression
   | TogiParenthesizedExpression
   | TogiTupleExpression
   | TogiArrayExpression
@@ -651,6 +652,12 @@ TogiTemplateElement =
 TogiTaggedTemplateExpression =
   tag: AnyTogiExpression
   template: TogiTemplateExpression
+
+// import.meta (a primary; further `.url` etc. parse as member accesses)
+TogiImportMetaExpression =
+  'import'
+  '.'
+  meta: TogiName
 
 // name, Type::item, Int::parse::<Int>
 TogiPathExpression =

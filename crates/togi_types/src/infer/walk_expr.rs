@@ -139,6 +139,7 @@ pub(super) fn walk_expr(
       },
     // Closure/Block/If/Match/Handle were handled by walk_scoped_expr above.
     Expr::Closure { .. }
+    | Expr::ImportMeta
     | Expr::Block { .. }
     | Expr::If { .. }
     | Expr::Match { .. }

@@ -415,6 +415,7 @@ impl<'a> Emitter<'a> {
         Expr::StringLiteral(_)
         | Expr::NumberLiteral(_)
         | Expr::BooleanLiteral(_)
+        | Expr::ImportMeta
         | Expr::Closure { .. }
         | Expr::Path(_),
       ) => true,

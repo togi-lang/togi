@@ -453,6 +453,20 @@ impl Checker<'_> {
       self.add_effect(native_js_app(), target);
       self.trace_native(target, EffectOriginKind::ExternWrite, target, native_js_app);
     }
+    // A property assignment on an `Extern` (JS-reference) object
+    // (`channel.onmessage = e => …`, `pc.onicecandidate = e => …`)
+    // is an extern callback slot, exactly like an `Extern` call
+    // argument: infer the RHS in that context so an unannotated
+    // closure parameter binds to `Extern` when the body leaves it
+    // unsolved, instead of demanding `togi/needs-type-annotation`.
+    // A plain togi struct/record field is not a JS reference, so
+    // its assignment keeps the ordinary expected-type inference.
+    let extern_member_write = operator.is_none()
+      && object_is_js
+      && matches!(
+        self.body.exprs.get(target.index()),
+        Some(Expr::Member { .. })
+      );
     let mut assigned_value_ty: Option<Type> = None;
     match operator {
       Some(op) => {
@@ -473,6 +487,9 @@ impl Checker<'_> {
         if !self.resolve(&target_ty).is_extern()
           && !matches!(self.resolve(&target_ty).data(), TypeData::Var(_))
         {
+          // A concrete target type (e.g. `Int` for `JsArray<Int>.length`)
+          // is always checked, even on a `JsArray`/`JsMap`/`Extern`
+          // object: `a.length = 1.5` must mismatch against `Int`.
           let expected = target_ty.clone();
           let found = self.infer(value, None);
           assigned_value_ty = Some(found.clone());
@@ -482,6 +499,11 @@ impl Checker<'_> {
             // Re-run for real to bind/record precisely once.
             self.mismatch(IssueAt::Expr(value), &expected, &found);
           }
+        } else if extern_member_write {
+          // Only an `Extern`/unresolved-`Var` target may take the
+          // extern-callback inference above (the `channel.onmessage`
+          // shape); it must not bypass concrete checking.
+          assigned_value_ty = Some(self.infer_extern_arg(value));
         } else {
           assigned_value_ty = Some(self.infer(value, None));
         }

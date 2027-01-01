@@ -253,6 +253,7 @@ impl Lowerer<'_> {
 
 const fn expr_kind_name(expr: &togi_hir::Expr) -> &'static str {
   match expr {
+    togi_hir::Expr::ImportMeta => "import.meta",
     togi_hir::Expr::Name(_) => "name",
     togi_hir::Expr::Path(_) => "path",
     togi_hir::Expr::StringLiteral(_) => "string literal",

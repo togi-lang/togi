@@ -446,6 +446,7 @@ impl<'a> Emitter<'a> {
         },
         Some(ResolvedExpr::Never(_)) | None => Expression::new_null_literal(span, &self.builder),
       },
+      Expr::ImportMeta => Expression::new_import_meta(span, &self.builder),
       Expr::StringLiteral(value) =>
         Expression::new_string_literal(span, self.alloc(&value), None, &self.builder),
       Expr::BooleanLiteral(value) => Expression::new_boolean_literal(span, value, &self.builder),

@@ -83,7 +83,11 @@ where
         }
         if p.at(self.close)
           || p.at(T![,])
-          || (p.has_preceding_line_break() && p.at_ts(ITEM_KEYWORD_LINE_START))
+          || (p.has_preceding_line_break()
+            && p.at_ts(ITEM_KEYWORD_LINE_START)
+            // `import.meta…` is an expression, not an import declaration,
+            // so a line starting with it does not start the next item.
+            && !(p.at(T![import]) && p.lookahead(1) == T![.]))
         {
           // Already at a point where the caller can proceed (the close
           // bracket, a separator, or the next item): report the missing

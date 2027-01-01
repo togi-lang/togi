@@ -751,6 +751,7 @@ impl ShadowSearch<'_> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
     }
   }
@@ -1440,7 +1441,8 @@ impl LocalWalk<'_> {
       Expr::Unsupported { .. } => {
         self.incomplete = true;
       },
-      Expr::Path(_)
+      Expr::ImportMeta
+      | Expr::Path(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)
       | Expr::BooleanLiteral(_)

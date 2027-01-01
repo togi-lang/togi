@@ -193,6 +193,7 @@ pub(super) const fn expr_label(expr: &AnyTogiExpression) -> &'static str {
     | AnyTogiExpression::TogiNumberLiteralExpression(_)
     | AnyTogiExpression::TogiParenthesizedExpression(_)
     | AnyTogiExpression::TogiPathExpression(_)
+    | AnyTogiExpression::TogiImportMetaExpression(_)
     | AnyTogiExpression::TogiPipeExpression(_)
     | AnyTogiExpression::TogiRangeExpression(_)
     | AnyTogiExpression::TogiRecordExpression(_)

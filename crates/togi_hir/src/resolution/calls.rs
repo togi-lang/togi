@@ -176,7 +176,8 @@ impl Resolver<'_> {
         let (condition, then_branch, else_branch) = (*condition, *then_branch, *else_branch);
         self.if_expr(condition, then_branch, else_branch);
       },
-      Expr::BooleanLiteral(_)
+      Expr::ImportMeta
+      | Expr::BooleanLiteral(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)
       | Expr::Return(None)

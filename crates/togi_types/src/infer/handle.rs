@@ -521,6 +521,7 @@ impl Checker<'_> {
     };
     match expr {
       Expr::Closure { .. }
+      | Expr::ImportMeta
       | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)

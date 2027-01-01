@@ -1084,7 +1084,8 @@ impl<'a> Checker<'a> {
         );
         scopes.pop();
       },
-      Expr::Name(_)
+      Expr::ImportMeta
+      | Expr::Name(_)
       | Expr::Path(_)
       | Expr::StringLiteral(_)
       | Expr::NumberLiteral(_)

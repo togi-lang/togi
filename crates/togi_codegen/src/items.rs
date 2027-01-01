@@ -541,6 +541,7 @@ impl<'a> Emitter<'a> {
       | Expr::BooleanLiteral(_)
       | Expr::Break
       | Expr::Continue
+      | Expr::ImportMeta
       | Expr::Unsupported { .. } => {},
       Expr::Block { statements, tail } => {
         let mut block_shadowed = shadowed.clone();

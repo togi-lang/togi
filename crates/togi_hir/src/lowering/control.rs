@@ -221,6 +221,7 @@ impl BodyBuilder {
         },
         None => self.unsupported_expr("bogus expressions".to_owned(), range, true),
       },
+      AnyTogiExpression::TogiImportMetaExpression(_) => self.push_expr(Expr::ImportMeta, range),
       AnyTogiExpression::TogiPathExpression(path) => self.lower_path(path, range, false),
       AnyTogiExpression::TogiClosureExpression(closure) => self.lower_closure(closure, range),
       AnyTogiExpression::TogiMemberExpression(member) => self.lower_member(member, range, false),

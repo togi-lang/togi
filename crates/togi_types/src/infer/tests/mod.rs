@@ -261,6 +261,78 @@ fn extern_callback_parameters_are_extern_not_unknown() {
 }
 
 #[test]
+fn extern_on_property_assignment_callbacks_infer_without_annotation() {
+  // A4: `on*=` property assignment on an `Extern` object is an
+  // extern callback slot, like `addEventListener`: the closure's
+  // unannotated parameter binds to `Extern` when the body leaves
+  // it unsolved, so no `togi/needs-type-annotation` is owed.
+  for source in [
+    "fn f() {\n  let channel = new BroadcastChannel('x')\n  channel.onmessage = e => console.log(e.data)\n}\n",
+    "fn f(pc: RTCPeerConnection) {\n  pc.onicecandidate = e => console.log(e.type)\n}\n",
+    "fn f(el: HTMLElement) {\n  el.onclick = e => console.log(e.bogus)\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/needs-type-annotation") || d.contains("togi/unresolved-name")),
+      "{source:?}: {diagnostics:?}"
+    );
+  }
+  // A plain togi struct field is not a JS callback slot: the same
+  // shape still owes a type annotation for `e` (an `Extern` binding
+  // would wave `e.bogus` through, as above).
+  let diagnostics =
+    check("struct S { cb: Unknown }\nfn f(mut s: S) {\n  s.cb = e => console.log(e.bogus)\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needs-type-annotation") && d.contains("`e`")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn js_array_concrete_member_write_still_checks_expected_type() {
+  // Regression (B2): `extern_member_write` (A4) must not bypass
+  // concrete target-type checking on `JsArray`/`JsMap` objects:
+  // `length` has the concrete type `Int`, so `1.5` mismatches
+  // instead of being inferred as an extern callback argument.
+  let diagnostics = check("fn f() with Js {\n  let a = [1].toJs()\n  a.length = 1.5\n}\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // The `on*=` extern callback slot that A4 exists for still
+  // infers its closure parameter as `Extern` (no annotation owed).
+  let diagnostics = check(
+    "fn f() {\n  let channel = new BroadcastChannel('x')\n  channel.onmessage = e => console.log(e.data)\n}\n",
+  );
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/needs-type-annotation") || d.contains("togi/unresolved-name")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn import_meta_is_extern_and_performs_js() {
+  // `import.meta` is the JS module metadata object: it types as
+  // `Extern` and reading it performs `Js`, so a `with Js` reader
+  // is clean while a pure reader is an effect mismatch.
+  let diagnostics = check("fn f() with Js {\n  let u = import.meta.url\n  console.log(u)\n}\n");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  let diagnostics = check("fn f() -> Int with Async {\n  let u = import.meta.url\n  0\n}\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/missing-effects") && d.contains("performs effects Js")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn tail_if_without_else_in_inferred_unit_closure_is_legal() {
   // A tail `if` without `else` in a closure/function whose return type
   // is inferred (not a concrete non-`()` type) types as `()` instead

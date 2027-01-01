@@ -1295,6 +1295,20 @@ pub fn togi_import_default_specifier(name: TogiName) -> TogiImportDefaultSpecifi
     [Some(SyntaxElement::Node(name.into_syntax()))],
   ))
 }
+pub fn togi_import_meta_expression(
+  import_token: SyntaxToken,
+  dot_token: SyntaxToken,
+  meta: TogiName,
+) -> TogiImportMetaExpression {
+  TogiImportMetaExpression::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_IMPORT_META_EXPRESSION,
+    [
+      Some(SyntaxElement::Token(import_token)),
+      Some(SyntaxElement::Token(dot_token)),
+      Some(SyntaxElement::Node(meta.into_syntax())),
+    ],
+  ))
+}
 pub fn togi_import_specifier(name: TogiName) -> TogiImportSpecifierBuilder {
   TogiImportSpecifierBuilder {
     name,

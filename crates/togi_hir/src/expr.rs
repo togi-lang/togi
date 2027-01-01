@@ -155,6 +155,8 @@ impl JsxAttribute {
 /// An expression in a body arena.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Expr {
+  /// `import.meta`: the JS module metadata object (e.g. `.url`).
+  ImportMeta,
   /// A bare name.
   Name(String),
   /// A `::` path (`Shape::Circle`, `Number::NaN`, a namespace path):

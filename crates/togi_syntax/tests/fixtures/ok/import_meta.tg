@@ -1,0 +1,9 @@
+fn workerUrl() -> String = import.meta.url
+fn here() -> String = import.meta.dirname
+let meta = import.meta
+import.meta.url |> console.log
+fn block() {
+  let x = 1
+  import.meta.url
+  x
+}

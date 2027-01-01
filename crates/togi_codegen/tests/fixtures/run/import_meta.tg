@@ -1,0 +1,2 @@
+console.log(import.meta.url.endsWith('import_meta.js'))
+console.log(new URL('./worker.mjs', import.meta.url).pathname.endsWith('worker.mjs'))

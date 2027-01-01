@@ -22,6 +22,7 @@ use super::{
   TypeIssue,
   UnaryOp,
   method_suggestion,
+  native_js_app,
 };
 
 /// The built-in collection conversions (ADR-0024): `Array::from` /
@@ -762,6 +763,13 @@ impl Checker<'_> {
       return result;
     }
     match expr {
+      Expr::ImportMeta => {
+        // `import.meta` is the JS module metadata object: reading
+        // it is a JavaScript interaction, so it performs `Js`
+        // (like an extern call/new), and its type is `Extern`.
+        self.add_effect(native_js_app(), id);
+        (Type::extern_(), false)
+      },
       Expr::Name(name) => {
         // A bare-package `@togi` interface import (ADR-0028) carries
         // its real function type (params/return/effect row); a local

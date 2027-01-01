@@ -2601,6 +2601,55 @@ pub struct TogiImportDefaultSpecifierFields {
   pub name: SyntaxResult<TogiName>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
+pub struct TogiImportMetaExpression {
+  pub(crate) syntax: SyntaxNode,
+}
+impl TogiImportMetaExpression {
+  /// Create an AstNode from a SyntaxNode without checking its kind
+  ///
+  /// # Safety
+  /// This function must be guarded with a call to [AstNode::can_cast]
+  /// or a match on [SyntaxNode::kind]
+  #[inline]
+  pub const fn new_unchecked(syntax: SyntaxNode) -> Self {
+    Self { syntax }
+  }
+
+  pub fn as_fields(&self) -> TogiImportMetaExpressionFields {
+    TogiImportMetaExpressionFields {
+      import_token: self.import_token(),
+      dot_token: self.dot_token(),
+      meta: self.meta(),
+    }
+  }
+
+  pub fn import_token(&self) -> SyntaxResult<SyntaxToken> {
+    support::required_token(&self.syntax, 0usize)
+  }
+
+  pub fn dot_token(&self) -> SyntaxResult<SyntaxToken> {
+    support::required_token(&self.syntax, 1usize)
+  }
+
+  pub fn meta(&self) -> SyntaxResult<TogiName> {
+    support::required_node(&self.syntax, 2usize)
+  }
+}
+impl Serialize for TogiImportMetaExpression {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    self.as_fields().serialize(serializer)
+  }
+}
+#[derive(Serialize)]
+pub struct TogiImportMetaExpressionFields {
+  pub import_token: SyntaxResult<SyntaxToken>,
+  pub dot_token: SyntaxResult<SyntaxToken>,
+  pub meta: SyntaxResult<TogiName>,
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiImportSpecifier {
   pub(crate) syntax: SyntaxNode,
 }
@@ -7192,6 +7241,7 @@ pub enum AnyTogiExpression {
   TogiFnClosureExpression(TogiFnClosureExpression),
   TogiHandleExpression(TogiHandleExpression),
   TogiIfExpression(TogiIfExpression),
+  TogiImportMetaExpression(TogiImportMetaExpression),
   TogiIndexExpression(TogiIndexExpression),
   TogiJsxElementExpression(TogiJsxElementExpression),
   TogiJsxFragmentExpression(TogiJsxFragmentExpression),
@@ -7312,6 +7362,13 @@ impl AnyTogiExpression {
   pub fn as_togi_if_expression(&self) -> Option<&TogiIfExpression> {
     match &self {
       AnyTogiExpression::TogiIfExpression(item) => Some(item),
+      _ => None,
+    }
+  }
+
+  pub fn as_togi_import_meta_expression(&self) -> Option<&TogiImportMetaExpression> {
+    match &self {
+      AnyTogiExpression::TogiImportMetaExpression(item) => Some(item),
       _ => None,
     }
   }
@@ -10788,6 +10845,54 @@ impl From<TogiImportDefaultSpecifier> for SyntaxNode {
 }
 impl From<TogiImportDefaultSpecifier> for SyntaxElement {
   fn from(n: TogiImportDefaultSpecifier) -> SyntaxElement {
+    n.syntax.into()
+  }
+}
+impl AstNode for TogiImportMetaExpression {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    SyntaxKindSet::from_raw(RawSyntaxKind(TOGI_IMPORT_META_EXPRESSION as u16));
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    kind == TOGI_IMPORT_META_EXPRESSION
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    if Self::can_cast(syntax.kind()) {
+      Some(Self { syntax })
+    } else {
+      None
+    }
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    &self.syntax
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    self.syntax
+  }
+}
+impl std::fmt::Debug for TogiImportMetaExpression {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TogiImportMetaExpression")
+      .field(
+        "import_token",
+        &support::DebugSyntaxResult(self.import_token()),
+      )
+      .field("dot_token", &support::DebugSyntaxResult(self.dot_token()))
+      .field("meta", &support::DebugSyntaxResult(self.meta()))
+      .finish()
+  }
+}
+impl From<TogiImportMetaExpression> for SyntaxNode {
+  fn from(n: TogiImportMetaExpression) -> SyntaxNode {
+    n.syntax
+  }
+}
+impl From<TogiImportMetaExpression> for SyntaxElement {
+  fn from(n: TogiImportMetaExpression) -> SyntaxElement {
     n.syntax.into()
   }
 }
@@ -15895,6 +16000,11 @@ impl From<TogiIfExpression> for AnyTogiExpression {
     AnyTogiExpression::TogiIfExpression(node)
   }
 }
+impl From<TogiImportMetaExpression> for AnyTogiExpression {
+  fn from(node: TogiImportMetaExpression) -> AnyTogiExpression {
+    AnyTogiExpression::TogiImportMetaExpression(node)
+  }
+}
 impl From<TogiIndexExpression> for AnyTogiExpression {
   fn from(node: TogiIndexExpression) -> AnyTogiExpression {
     AnyTogiExpression::TogiIndexExpression(node)
@@ -16032,6 +16142,7 @@ impl AstNode for AnyTogiExpression {
     .union(TogiFnClosureExpression::KIND_SET)
     .union(TogiHandleExpression::KIND_SET)
     .union(TogiIfExpression::KIND_SET)
+    .union(TogiImportMetaExpression::KIND_SET)
     .union(TogiIndexExpression::KIND_SET)
     .union(TogiJsxElementExpression::KIND_SET)
     .union(TogiJsxFragmentExpression::KIND_SET)
@@ -16074,6 +16185,7 @@ impl AstNode for AnyTogiExpression {
         | TOGI_FN_CLOSURE_EXPRESSION
         | TOGI_HANDLE_EXPRESSION
         | TOGI_IF_EXPRESSION
+        | TOGI_IMPORT_META_EXPRESSION
         | TOGI_INDEX_EXPRESSION
         | TOGI_JSX_ELEMENT_EXPRESSION
         | TOGI_JSX_FRAGMENT_EXPRESSION
@@ -16128,6 +16240,8 @@ impl AstNode for AnyTogiExpression {
       TOGI_HANDLE_EXPRESSION =>
         AnyTogiExpression::TogiHandleExpression(TogiHandleExpression { syntax }),
       TOGI_IF_EXPRESSION => AnyTogiExpression::TogiIfExpression(TogiIfExpression { syntax }),
+      TOGI_IMPORT_META_EXPRESSION =>
+        AnyTogiExpression::TogiImportMetaExpression(TogiImportMetaExpression { syntax }),
       TOGI_INDEX_EXPRESSION =>
         AnyTogiExpression::TogiIndexExpression(TogiIndexExpression { syntax }),
       TOGI_JSX_ELEMENT_EXPRESSION =>
@@ -16195,6 +16309,7 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiFnClosureExpression(it) => &it.syntax,
       AnyTogiExpression::TogiHandleExpression(it) => &it.syntax,
       AnyTogiExpression::TogiIfExpression(it) => &it.syntax,
+      AnyTogiExpression::TogiImportMetaExpression(it) => &it.syntax,
       AnyTogiExpression::TogiIndexExpression(it) => &it.syntax,
       AnyTogiExpression::TogiJsxElementExpression(it) => &it.syntax,
       AnyTogiExpression::TogiJsxFragmentExpression(it) => &it.syntax,
@@ -16238,6 +16353,7 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiFnClosureExpression(it) => it.syntax,
       AnyTogiExpression::TogiHandleExpression(it) => it.syntax,
       AnyTogiExpression::TogiIfExpression(it) => it.syntax,
+      AnyTogiExpression::TogiImportMetaExpression(it) => it.syntax,
       AnyTogiExpression::TogiIndexExpression(it) => it.syntax,
       AnyTogiExpression::TogiJsxElementExpression(it) => it.syntax,
       AnyTogiExpression::TogiJsxFragmentExpression(it) => it.syntax,
@@ -16282,6 +16398,7 @@ impl std::fmt::Debug for AnyTogiExpression {
       AnyTogiExpression::TogiFnClosureExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiHandleExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiIfExpression(it) => std::fmt::Debug::fmt(it, f),
+      AnyTogiExpression::TogiImportMetaExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiIndexExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiJsxElementExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiJsxFragmentExpression(it) => std::fmt::Debug::fmt(it, f),
@@ -16326,6 +16443,7 @@ impl From<AnyTogiExpression> for SyntaxNode {
       AnyTogiExpression::TogiFnClosureExpression(it) => it.into(),
       AnyTogiExpression::TogiHandleExpression(it) => it.into(),
       AnyTogiExpression::TogiIfExpression(it) => it.into(),
+      AnyTogiExpression::TogiImportMetaExpression(it) => it.into(),
       AnyTogiExpression::TogiIndexExpression(it) => it.into(),
       AnyTogiExpression::TogiJsxElementExpression(it) => it.into(),
       AnyTogiExpression::TogiJsxFragmentExpression(it) => it.into(),
@@ -18719,6 +18837,11 @@ impl std::fmt::Display for TogiImportDeclaration {
   }
 }
 impl std::fmt::Display for TogiImportDefaultSpecifier {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
+impl std::fmt::Display for TogiImportMetaExpression {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
   }

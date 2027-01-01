@@ -336,6 +336,10 @@ impl Builder<'_> {
         self.text.push_str(if *value { "true" } else { "false" });
         true
       },
+      Expr::ImportMeta => {
+        self.text.push_str("import.meta");
+        true
+      },
       Expr::Name(name) => self.emit_name(id, name),
       Expr::Path(segments) => self.emit_path(id, segments),
       Expr::Member { object, name } => self.emit_member(*object, name),

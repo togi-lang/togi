@@ -815,7 +815,7 @@ impl<'a> Emitter<'a> {
       | Expr::Break
       | Expr::Continue => false,
       // Anything unexpected blocks elision (see the doc comment).
-      Expr::Unsupported { .. } => true,
+      Expr::ImportMeta | Expr::Unsupported { .. } => true,
     }
   }
 
