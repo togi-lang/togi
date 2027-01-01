@@ -152,9 +152,23 @@ mod fuzz {
     Closure(Vec<(String, Ty)>, Box<Block>),
     Await(Box<Expr>),
     Handle(Box<Expr>, i64),
+    HandleFx {
+      call: Box<Expr>,
+      op: &'static str,
+      mode: FxMode,
+      src: Box<Expr>,
+      ret: u8,
+    },
     Call(String, Vec<Expr>),
     CallClosure(Box<Expr>, Vec<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
+  }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  enum FxMode {
+    Resume,
+    Clause,
+    Take,
+    Put,
   }
   #[derive(Clone, Debug)]
   enum ArrayElem {
@@ -309,7 +323,7 @@ mod fuzz {
     units: Vec<UnitSpec>,
   }
   fn unit_strategy() -> impl Strategy<Value = UnitSpec> {
-    (0u8 .. 20, any::<u64>()).prop_map(|(kind, seed)| UnitSpec { kind, seed })
+    (0u8 .. 21, any::<u64>()).prop_map(|(kind, seed)| UnitSpec { kind, seed })
   }
   fn program_strategy() -> impl Strategy<Value = ProgramSpec> {
     (
@@ -324,12 +338,57 @@ mod fuzz {
 export effect Ask {
   ctl ask() -> Int
 }
+export effect AskAI { ctl askAI() -> Array<Int> }
+export effect AskAS { ctl askAS() -> Array<S> }
+export effect AskGrid { ctl askGrid() -> Array<Array<Int>> }
+export effect TakeAI { ctl takeAI(p: Array<Int>) -> Int }
+export effect TakeAS { ctl takeAS(p: Array<S>) -> Int }
+export effect TakeGrid { ctl takeGrid(p: Array<Array<Int>>) -> Int }
+export effect GiveAI { fn giveAI() -> Array<Int> }
+export effect GiveAS { fn giveAS() -> Array<S> }
+export effect GiveGrid { fn giveGrid() -> Array<Array<Int>> }
+export effect PutAI { fn putAI(p: Array<Int>) -> Int }
+export effect PutAS { fn putAS(p: Array<S>) -> Int }
+export effect PutGrid { fn putGrid(p: Array<Array<Int>>) -> Int }
 
 export fn tick(v: Int) -> Int with Async = v
 export fn asyncIdS(p: S) -> S with Async = p
 export fn asyncIdAI(p: Array<Int>) -> Array<Int> with Async = p
 export fn asyncIdAS(p: Array<S>) -> Array<S> with Async = p
 export fn askOnce() -> Int with Ask = ask()
+export fn probeAI() -> Array<Int> with AskAI = askAI()
+export fn probeAS() -> Array<S> with AskAS = askAS()
+export fn probeGrid() -> Array<Array<Int>> with AskGrid = askGrid()
+export fn probeGiveAI() -> Array<Int> with GiveAI = giveAI()
+export fn probeGiveAS() -> Array<S> with GiveAS = giveAS()
+export fn probeGiveGrid() -> Array<Array<Int>> with GiveGrid = giveGrid()
+export fn probeTakeAI(p: Array<Int>) -> Int with TakeAI {
+  let k = takeAI(p)
+  if p.length > 0 { p[0] * 10 + k } else { k }
+}
+export fn probeTakeAS(p: Array<S>) -> Int with TakeAS {
+  let k = takeAS(p)
+  if p.length > 0 { p[0].xs.length * 10 + k } else { k }
+}
+export fn probeTakeGrid(p: Array<Array<Int>>) -> Int with TakeGrid {
+  let k = takeGrid(p)
+  if p.length > 0 { p[0].length * 10 + k } else { k }
+}
+export fn probePutAI(mut p: Array<Int>) -> Array<Int> with PutAI {
+  let k = putAI(p)
+  p.push(k)
+  p
+}
+export fn probePutAS(mut p: Array<S>) -> Array<S> with PutAS {
+  let k = putAS(p)
+  p.push(S { n: k, xs: [], ys: [] })
+  p
+}
+export fn probePutGrid(mut p: Array<Array<Int>>) -> Array<Array<Int>> with PutGrid {
+  let k = putGrid(p)
+  p.push([k])
+  p
+}
 
 export fn ctlBetweenS(p: S) -> Array<S> with Ask {
   let mut q = p
@@ -458,6 +517,18 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
   // ---------- printing ----------
   const HELPER_FNS: &[&str] = &[
     "askOnce",
+    "probeAI",
+    "probeAS",
+    "probeGrid",
+    "probeGiveAI",
+    "probeGiveAS",
+    "probeGiveGrid",
+    "probeTakeAI",
+    "probeTakeAS",
+    "probeTakeGrid",
+    "probePutAI",
+    "probePutAS",
+    "probePutGrid",
     "tick",
     "asyncIdS",
     "asyncIdAI",
@@ -508,6 +579,25 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
     if body.contains("handle ") || body.contains("ask()") {
       names.push("Ask");
       names.push("ask");
+    }
+    for (op, effect) in [
+      ("askAI", "AskAI"),
+      ("askAS", "AskAS"),
+      ("askGrid", "AskGrid"),
+      ("takeAI", "TakeAI"),
+      ("takeAS", "TakeAS"),
+      ("takeGrid", "TakeGrid"),
+      ("giveAI", "GiveAI"),
+      ("giveAS", "GiveAS"),
+      ("giveGrid", "GiveGrid"),
+      ("putAI", "PutAI"),
+      ("putAS", "PutAS"),
+      ("putGrid", "PutGrid"),
+    ] {
+      if body.contains(&format!("{op}(")) {
+        names.push(effect);
+        names.push(op);
+      }
     }
     format!(
       "import {{ {} }} from './helper.tg'\n{body}",
@@ -722,6 +812,53 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
       },
       ExprKind::Await(x) => format!("{}.await", pp(x)),
       ExprKind::Handle(x, k) => format!("handle {} {{ ask() => resume({k}) }}", print_expr(x)),
+      ExprKind::HandleFx {
+        call,
+        op,
+        mode,
+        src,
+        ret,
+      } => {
+        let ty = src.ty;
+        let fresh = match ty {
+          Ty::AI => "9".to_owned(),
+          Ty::AS => "S { n: 7, xs: [7], ys: [] }".to_owned(),
+          _ => "[7]".to_owned(),
+        };
+        let ret_clause = match ret {
+          1 => "\n    return(r) => r".to_owned(),
+          2 => format!("\n    return(r) => {{ let mut q = r\n      q.push({fresh})\n      q }}"),
+          _ => String::new(),
+        };
+        let head = print_expr(call);
+        match mode {
+          FxMode::Resume => {
+            format!(
+              "handle {head} {{ {op}() => resume({}){ret_clause} }}",
+              print_expr(src)
+            )
+          },
+          FxMode::Clause => {
+            format!(
+              "handle {head} {{ {op}() => {}{ret_clause} }}",
+              print_expr(src)
+            )
+          },
+          FxMode::Take | FxMode::Put => {
+            let mutate = match ty {
+              Ty::AI => "pa.push(9)".to_owned(),
+              Ty::AS => "if pa.length > 0 { pa[0].xs.push(9) }".to_owned(),
+              _ => "if pa.length > 0 { pa[0].push(9) }".to_owned(),
+            };
+            let tail = if *mode == FxMode::Take {
+              "resume(pa.length)"
+            } else {
+              "pa.length"
+            };
+            format!("handle {head} {{ {op}(mut pa) => {{ {mutate}\n    {tail} }} }}")
+          },
+        }
+      },
       ExprKind::Call(n, args) if n == "__map" => "Map::new()".to_owned(),
       ExprKind::Call(n, args) => format!(
         "{n}({})",
@@ -1226,6 +1363,37 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
           self.asks.pop();
           v
         },
+        ExprKind::HandleFx { src, mode, ret, .. } => {
+          let ty = src.ty;
+          let arg = self.eval(src, env);
+          match mode {
+            FxMode::Resume | FxMode::Clause => {
+              let mut v = arg;
+              if *ret == 2 {
+                fx_push(&mut v, ty, fx_ret_fresh(ty));
+              }
+              v
+            },
+            FxMode::Take => {
+              let mut pa = arg.clone();
+              fx_mutate(&mut pa, ty);
+              let k = fx_len(&pa) as i64;
+              Val::Int(match (&arg, ty) {
+                (Val::AI(xs), _) if !xs.is_empty() => xs[0] * 10 + k,
+                (Val::AS(rs), _) if !rs.is_empty() => rs[0].xs.len() as i64 * 10 + k,
+                (Val::Grid(rs), _) if !rs.is_empty() => rs[0].len() as i64 * 10 + k,
+                _ => k,
+              })
+            },
+            FxMode::Put => {
+              let mut pa = arg.clone();
+              fx_mutate(&mut pa, ty);
+              let mut v = arg;
+              fx_push(&mut v, ty, fx_fresh(ty, fx_len(&pa) as i64));
+              v
+            },
+          }
+        },
         ExprKind::Call(n, args) => {
           let vals: Vec<Val> = args.iter().map(|x| self.eval(x, env)).collect();
           self.call(n, vals)
@@ -1716,6 +1884,58 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
           },
         _ => panic!("unknown fn {name}"),
       }
+    }
+  }
+  fn fx_len(v: &Val) -> usize {
+    match v {
+      Val::AI(xs) => xs.len(),
+      Val::AS(rs) => rs.len(),
+      Val::Grid(rs) => rs.len(),
+      _ => panic!("fx_len on non-array"),
+    }
+  }
+  fn fx_ret_fresh(ty: Ty) -> Val {
+    match ty {
+      Ty::AI => Val::Int(9),
+      Ty::AS => Val::S(SV {
+        n: 7,
+        xs: vec![7],
+        ys: vec![],
+      }),
+      _ => Val::AI(vec![7]),
+    }
+  }
+  fn fx_fresh(ty: Ty, k: i64) -> Val {
+    match ty {
+      Ty::AI => Val::Int(k),
+      Ty::AS => Val::S(SV {
+        n: k,
+        xs: vec![],
+        ys: vec![],
+      }),
+      _ => Val::AI(vec![k]),
+    }
+  }
+  fn fx_push(v: &mut Val, ty: Ty, elem: Val) {
+    match (v, ty, elem) {
+      (Val::AI(xs), _, Val::Int(x)) => xs.push(x),
+      (Val::AS(rs), _, Val::S(x)) => rs.push(x),
+      (Val::Grid(rs), _, Val::AI(x)) => rs.push(x),
+      _ => panic!("fx_push mismatch"),
+    }
+  }
+  fn fx_mutate(pa: &mut Val, ty: Ty) {
+    match (pa, ty) {
+      (Val::AI(xs), Ty::AI) => xs.push(9),
+      (Val::AS(rs), Ty::AS) =>
+        if let Some(r) = rs.first_mut() {
+          r.xs.push(9);
+        },
+      (Val::Grid(rs), Ty::Grid) =>
+        if let Some(r) = rs.first_mut() {
+          r.push(9);
+        },
+      _ => panic!("fx_mutate mismatch"),
     }
   }
   fn exp_ai_pack(v: Val) -> Val {
@@ -2540,7 +2760,7 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
       }
       for u in spec.units.clone() {
         self.rng = Rng::new(u.seed ^ spec.seed.rotate_left(17));
-        self.unit(u.kind % 20, &mut st);
+        self.unit(u.kind % 21, &mut st);
       }
       st
     }
@@ -2565,7 +2785,8 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
         16 => self.u_if(st),
         17 => self.u_effect_await(st),
         18 => self.u_effect_ctl(st),
-        _ => self.u_effect_map(st),
+        19 => self.u_effect_map(st),
+        _ => self.u_effect_array(st),
       }
     }
 
@@ -3760,6 +3981,105 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
         self.expr(st, meth(var(&res, Ty::AI), "push", vec![i(k)], Ty::Int));
         self.expr(st, meth(var("xs", Ty::AI), "push", vec![i(k)], Ty::Int));
       }
+    }
+
+    fn fx_touch_top(&mut self, st: &mut Vec<Stmt>, name: &str, ty: Ty, k: i64) {
+      match ty {
+        Ty::AI => self.expr(st, meth(var(name, Ty::AI), "push", vec![i(k)], Ty::Int)),
+        Ty::AS => self.expr(
+          st,
+          meth(var(name, Ty::AS), "push", vec![fresh_elem(Ty::S)], Ty::Int),
+        ),
+        Ty::Grid => self.expr(
+          st,
+          meth(
+            var(name, Ty::Grid),
+            "push",
+            vec![arr(Ty::AI, vec![ArrayElem::Value(i(k))])],
+            Ty::Int,
+          ),
+        ),
+        _ => {},
+      }
+    }
+
+    fn fx_touch_nested(&mut self, st: &mut Vec<Stmt>, name: &str, ty: Ty, k: i64) {
+      let g = cmp(len(var(name, ty)), ">", i(0));
+      let recv = match ty {
+        Ty::AS => field(index(var(name, Ty::AS), i(0), Ty::S), Field::Xs),
+        Ty::Grid => index(var(name, Ty::Grid), i(0), Ty::AI),
+        _ => return,
+      };
+      let inner = Stmt {
+        kind: StmtKind::Expr(meth(recv, "push", vec![i(k)], Ty::Int)),
+        log: self.log(),
+      };
+      self.guarded(st, vec![g], inner);
+    }
+
+    fn u_effect_array(&mut self, st: &mut Vec<Stmt>) {
+      let ty = self.rng.picks(&[Ty::AI, Ty::AS, Ty::Grid]);
+      let cands: Vec<Bind> = self
+        .env
+        .iter()
+        .filter(|b| b.ty == ty && b.mutable)
+        .cloned()
+        .collect();
+      if cands.is_empty() {
+        return self.let_f(st, "f", Ty::Int, false, i(0));
+      }
+      let src_bind = self.rng.picks(&cands);
+      let src = var(&src_bind.name, ty);
+      let mode = match self.rng.range(8) {
+        0 ..= 3 => FxMode::Resume,
+        4 => FxMode::Clause,
+        5 => FxMode::Take,
+        _ => FxMode::Put,
+      };
+      let (probe, op) = match (mode, ty) {
+        (FxMode::Resume, Ty::AI) => ("probeAI", "askAI"),
+        (FxMode::Resume, Ty::AS) => ("probeAS", "askAS"),
+        (FxMode::Resume, _) => ("probeGrid", "askGrid"),
+        (FxMode::Clause, Ty::AI) => ("probeGiveAI", "giveAI"),
+        (FxMode::Clause, Ty::AS) => ("probeGiveAS", "giveAS"),
+        (FxMode::Clause, _) => ("probeGiveGrid", "giveGrid"),
+        (FxMode::Take, Ty::AI) => ("probeTakeAI", "takeAI"),
+        (FxMode::Take, Ty::AS) => ("probeTakeAS", "takeAS"),
+        (FxMode::Take, _) => ("probeTakeGrid", "takeGrid"),
+        (FxMode::Put, Ty::AI) => ("probePutAI", "putAI"),
+        (FxMode::Put, Ty::AS) => ("probePutAS", "putAS"),
+        (FxMode::Put, _) => ("probePutGrid", "putGrid"),
+      };
+      let res_ty = if mode == FxMode::Take { Ty::Int } else { ty };
+      let fx_call = match mode {
+        FxMode::Take | FxMode::Put => call(probe, vec![src.clone()], res_ty),
+        _ => call(probe, vec![], res_ty),
+      };
+      let ret = if matches!(mode, FxMode::Resume | FxMode::Clause) {
+        self.rng.range(3) as u8
+      } else {
+        0
+      };
+      let init = ex(res_ty, ExprKind::HandleFx {
+        call: Box::new(fx_call),
+        op,
+        mode,
+        src: Box::new(src),
+        ret,
+      });
+      let res = self.fresh_name("fx");
+      self.let_(st, res.clone(), res_ty, true, init);
+      let k = self.rng.range(3) as i64 + 1;
+      if res_ty == Ty::Int {
+        self.assign(st, path(&res, vec![], Ty::Int), "+=", i(k), vec![]);
+      }
+      // No write to `res` itself: a later write to the bound variable
+      // makes the compiler copy at the bind, which would mask a
+      // missing copy where the value enters the handle (`resume`,
+      // clause value, operation argument). Writing the source and
+      // logging `res` exposes any aliasing instead.
+      self.fx_touch_top(st, &src_bind.name, ty, k);
+      self.fx_touch_nested(st, &src_bind.name, ty, k);
     }
   }
   trait PipeN {
