@@ -630,7 +630,7 @@ fn source_map_stack_trace_points_at_tg() {
 #[test]
 fn multiline_string_values_under_node() {
   let node = node_path();
-  let source = "let crlf = '''\r\n  a\r\n  b\r\n  '''\r\nconsole.log(JSON.stringify(crlf))\r\nlet escaped = '''\n    first\\n    x\n    '''\nconsole.log(JSON.stringify(escaped))\n";
+  let source = "let crlf = `a\r\nb`\r\nconsole.log(JSON.stringify(crlf))\r\nlet escaped = `first\\n    x`\nconsole.log(JSON.stringify(escaped))\n";
   let path = Path::new("multiline_values.tg");
   let (db, package, file) = source_file(path, source);
   let diagnostics = togi_types::module_diagnostics(&db, package, file);
@@ -867,42 +867,41 @@ fn meaning_fix_diagnostics_carry_machine_applicable_fixes() {
   }
 }
 
-/// A `{` whose interpolation parses but does not resolve (`'.btn { display }'`)
-/// is reported once, at the brace, and its fix (the raw-string rewrite)
-/// applies to source that compiles cleanly (ADR-0008).
+/// Braces are literal text in a plain string: `'.btn { display }'`
+/// compiles cleanly with no interpolation. The same text in a backtick
+/// template interpolates `display`, which does not resolve.
 #[test]
-fn brace_in_string_fix_compiles() {
+fn brace_in_string_is_literal_text() {
   let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/err");
   let path = dir.join("brace_in_string.tg");
   let source = fs::read_to_string(&path).unwrap();
   let (db, package, file) = source_file(&path, &source);
   let diagnostics = togi_types::module_diagnostics(&db, package, file);
-  assert_eq!(
-    diagnostics.len(),
-    1,
-    "brace_in_string.tg must give exactly one diagnostic, got:\n{}",
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.code() == "togi/unresolved-name"),
+    "brace_in_string.tg must report the unresolved interpolation:\n{}",
     rendered(&diagnostics, "brace_in_string.tg", &source)
   );
-  let mut edits = fix_edits(
-    &diagnostics,
-    &["togi/habit-template-brace"],
-    "brace_in_string.tg",
-  );
-  let applied = apply_fixes(&source, &mut edits);
   assert!(
-    applied.contains("r'.btn { display }'"),
-    "brace_in_string.tg: applied fix missing the raw string:\n{applied}"
+    diagnostics
+      .iter()
+      .all(|d| d.code() != "togi/habit-template-brace"),
+    "no brace habit remains:\n{}",
+    rendered(&diagnostics, "brace_in_string.tg", &source)
   );
-  let (db, package, file) = source_file(&path, &applied);
+  let plain = source.replace("`.btn ${ display }`", "'.btn { display }'");
+  let (db, package, file) = source_file(&path, &plain);
   let diagnostics = togi_types::module_diagnostics(&db, package, file);
   assert!(
     diagnostics.is_empty(),
-    "brace_in_string.tg: applied fix must compile cleanly, got:\n{}",
-    rendered(&diagnostics, "brace_in_string.tg", &applied)
+    "plain-string spelling must compile cleanly, got:\n{}",
+    rendered(&diagnostics, "brace_in_string.tg", &plain)
   );
   assert!(
     togi_codegen::emit_js(&db, package, file).code.is_some(),
-    "brace_in_string.tg: applied fix must emit code"
+    "plain-string spelling must emit code"
   );
 }
 

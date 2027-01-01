@@ -817,7 +817,7 @@ fn current_file_path(
 
 /// The decoded module specifier of a `from '…'` clause, if any.
 fn module_specifier(clause: Option<TogiModuleSourceClause>) -> Option<String> {
-  let token = clause?.source().ok()?.value().ok()?;
+  let token = clause?.source().ok()?.value_token().ok()?;
   Some(decode_string_token(token.text_trimmed()))
 }
 

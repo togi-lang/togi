@@ -465,7 +465,7 @@ fn ordinary_interop_programs_pass() {
     // 10. node:fs-shaped read returning a string.
     "import { readFile } from 'libpkg'\nexport fn f() -> Int with Js = readFile('/tmp/x').length\n",
     // 11. JSON.parse (`any`) taken as `Unknown`.
-    "export fn f() -> Int with Js {\n\x20 let u: Unknown = JSON.parse('{}')\n\x20 0\n}\n",
+    "export fn f() -> Int with Js {\n  let u: Unknown = JSON.parse(`${}`)\n  0\n}\n",
     // 12. Object.values over a literal record.
     "export fn f() -> Int with Js = Object.values({ a: 1, b: 2 }).length\n",
     // 13. Generic identity (`structuredClone`) over an extern array.
@@ -1377,6 +1377,50 @@ fn check_with_libpkg(source: &str, return_arrays_js: bool) -> Vec<togi_db::Diagn
 
 /// Like [`check_with_libpkg`], but with a custom `index.d.ts` for
 /// `libpkg` plus extra package files (`(relative path, text)`).
+#[test]
+fn tagged_template_checks_against_extern_tag_signature() {
+  // An extern tag emits verbatim into shadow TS, so tsrs checks the
+  // `TemplateStringsArray` and argument types against its signature.
+  let dts =
+    "export declare function sql(strings: TemplateStringsArray, ...values: number[]): string;\n";
+  let good = "import { sql } from 'libpkg'\n\
+              export fn q(id: Int) -> String with Js = sql`SELECT ${id}`\n";
+  let diagnostics = check_with_libpkg_dts(good, false, dts, &[]);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+  let bad = "import { sql } from 'libpkg'\n\
+             export fn q(name: String) -> String with Js = sql`SELECT ${name}`\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+}
+
+#[test]
+fn statement_position_tagged_template_checks_against_extern_tag() {
+  // An extern-tagged template in statement position is an extern
+  // interaction root, exactly like an extern call: shadow TS
+  // checks its argument types against the tag's signature even
+  // though the result is discarded.
+  let dts =
+    "export declare function sql(strings: TemplateStringsArray, ...values: number[]): string;\n";
+  let good = "import { sql } from 'libpkg'\n\
+              export fn q(id: Int) -> String with Js {\n\
+              \x20 sql`SELECT ${id}`\n\
+              \x20 'done'\n\
+              }\n";
+  let diagnostics = check_with_libpkg_dts(good, false, dts, &[]);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+  let bad = "import { sql } from 'libpkg'\n\
+             export fn q(name: String) -> String with Js {\n\
+             \x20 sql`SELECT ${name}`\n\
+             \x20 'done'\n\
+             }\n";
+  let diagnostics = check_with_libpkg_dts(bad, false, dts, &[]);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE);
+}
+
 fn check_with_libpkg_dts(
   source: &str,
   return_arrays_js: bool,

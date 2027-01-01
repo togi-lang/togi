@@ -1,0 +1,2 @@
+// Braces are literal text in a plain string.
+fn f(name) = 'hi {name} { color: red }'

@@ -516,7 +516,7 @@ fn bound_names(root: &TogiSyntaxNode) -> BTreeSet<String> {
 
 /// The decoded module specifier of a `from '…'` clause, if any.
 fn module_specifier(clause: Option<togi_syntax::TogiModuleSourceClause>) -> Option<String> {
-  let token = clause?.source().ok()?.value().ok()?;
+  let token = clause?.source().ok()?.value_token().ok()?;
   decode_string_token(token.text_trimmed())
 }
 
@@ -524,12 +524,12 @@ fn module_specifier(clause: Option<togi_syntax::TogiModuleSourceClause>) -> Opti
 /// for the relative specifiers cross-file resolution reads.
 fn decode_string_token(token: &str) -> Option<String> {
   let token = token.trim();
-  let (prefix, suffix) = if token.starts_with("'''") {
-    ("'''", "'''")
-  } else if token.starts_with('\'') {
+  let (prefix, suffix) = if token.starts_with('\'') {
     ("'", "'")
   } else if token.starts_with('"') {
     ("\"", "\"")
+  } else if token.starts_with('`') {
+    ("`", "`")
   } else {
     return None;
   };
@@ -539,7 +539,7 @@ fn decode_string_token(token: &str) -> Option<String> {
   while let Some(character) = chars.next() {
     if character == '\\' {
       match chars.next() {
-        Some(escaped @ ('\\' | '\'' | '"')) => decoded.push(escaped),
+        Some(escaped @ ('\\' | '\'' | '"' | '`')) => decoded.push(escaped),
         Some(other) => {
           decoded.push('\\');
           decoded.push(other);

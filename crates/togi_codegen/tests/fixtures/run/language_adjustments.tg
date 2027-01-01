@@ -8,7 +8,7 @@ fn classify(result: Result<Int, String>) {
   match result {
     Ok(value) =>
       value + 1
-    Err(error) => return 'err {error}'
+    Err(error) => return `err ${error}`
   }
 }
 console.log(classify(Ok(41)))
@@ -79,7 +79,7 @@ console.log(problem.message)
 let event = Event::Error('evt boom')
 console.log(JSON.stringify(event))
 let label = match event {
-  Error(text) => 'event {text}'
+  Error(text) => `event ${text}`
   Reset => 'reset'
 }
 console.log(label)

@@ -1,7 +1,7 @@
 fn stamp(label: String) -> String with Clock + Console + Random {
-  log('at {now()}')
+  log(`at ${now()}`)
   warn('w')
-  '{label} {randomInt(1, 6)}'
+  `${label} ${randomInt(1, 6)}`
 }
 
 fn page(url: String) -> Int with Net + Async {
@@ -12,17 +12,17 @@ fn page(url: String) -> Int with Net + Async {
 fn quiet() -> String with Js = handle stamp('dice') {
   now() => 42
   log(message) => {
-    console.log('log {message}')
+    console.log(`log ${message}`)
   }
   warn(message) => {
-    console.log('warn {message}')
+    console.log(`warn ${message}`)
   }
   error(message) => ()
   randomInt(min, max) => max - min
 }
 
 // A nested `handle` replaces one effect and leaves the outer ones.
-fn nested() -> String = handle handle '{now()} {randomInt(0, 9)}' {
+fn nested() -> String = handle handle `${now()} ${randomInt(0, 9)}` {
   now() => 1
 } {
   now() => 2
@@ -33,7 +33,7 @@ console.log(quiet())
 console.log(nested())
 // `Net.fetch` declares `Async`, so its clause may wait.
 console.log(handle page('abc').await {
-  fetch(url) => Promise.resolve('{url}!').await
+  fetch(url) => Promise.resolve(`${url}!`).await
 })
 // The handled expression's own `fetch` is the operation, not the global.
-console.log(handle fetch('direct').await { fetch(url) => 'got {url}' })
+console.log(handle fetch('direct').await { fetch(url) => `got ${url}` })

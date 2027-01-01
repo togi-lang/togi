@@ -474,7 +474,8 @@ impl<'a> Emitter<'a> {
             .iter()
             .all(|a| self.is_pure(body, a.value(), depth + 1))
           && children.iter().all(|e| self.is_pure(body, *e, depth + 1)),
-      Some(Expr::Template { exprs, .. }) => exprs.iter().all(|e| self.is_pure(body, *e, depth + 1)),
+      Some(Expr::Template { exprs, tag, .. }) =>
+        tag.is_none() && exprs.iter().all(|e| self.is_pure(body, *e, depth + 1)),
       Some(Expr::Pipe { left, right }) =>
         self.is_pure(body, *left, depth + 1) && self.is_pure(body, *right, depth + 1),
       Some(Expr::If { .. }) => self.ternary_parts(body, id).is_some(),

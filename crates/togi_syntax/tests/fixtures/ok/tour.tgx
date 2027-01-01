@@ -62,7 +62,7 @@ export fn Shape::area(self) -> Number = match self {
   Empty => 0
 }
 
-fn areaLabel(total: Number) -> String = 'total area: {total}'
+fn areaLabel(total: Number) -> String = `total area: ${total}`
 
 // Method syntax is the one way to call a collection method; pipes are for
 // free functions (ADR-0024).
@@ -135,7 +135,7 @@ export fn checkout(items: Array<Item>) -> Order with Abort + Log {
   if items.length == 0 {
     abort('empty cart')
   }
-  log('checking out {items.length} items')
+  log(`checking out ${items.length} items`)
   Order {
     items: items,
     total: items
@@ -182,7 +182,7 @@ effect Api = Async + Js
  * exception into a `Result` (ADR-0013); `?` then propagates the error.
  */
 export fn loadUser(id: Int) -> Result<User, LoadError> with Api {
-  let response = fetch('/users/{id}').await.try.mapErr(LoadError::Network)?
+  let response = fetch(`/users/${id}`).await.try.mapErr(LoadError::Network)?
   let json = response.json().await.try.mapErr(LoadError::Network)?
   User::decode(json).mapErr(LoadError::Shape)
 }
@@ -199,7 +199,7 @@ export fn loadAll(ids: Array<Int>) -> Array<Result<User, LoadError>> with Api + 
 // with `<` (ADR-0008), so it is never glued to the `useEffect` line above.
 export fn Counter(props: { initial: Int, label: String }) -> Jsx with Js {
   let (count, setCount) = useState(props.initial)
-  useEffect(() => { document.title = '{props.label}: {count}' }, [count])
+  useEffect(() => { document.title = `${props.label}: ${count}` }, [count])
   <button onClick={() => setCount(count + 1)}>
     {props.label}: {count}
   </button>
@@ -279,7 +279,7 @@ fn signIsNotEmpty(x: Int) -> Bool = sign(x).length > 0
 #[test]
 fn checkoutAbortsOnEmptyCart() with Js {
   let reason = match runCheckout([]) {
-    Ok(order) => 'checked out {order.total}'
+    Ok(order) => `checked out ${order.total}`
     Err(reason) => reason
   }
   inspect(reason, 'empty cart')

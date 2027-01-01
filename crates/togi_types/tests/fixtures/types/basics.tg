@@ -1,6 +1,6 @@
 fn double(x: Int) = x * 2
 
-fn greet(name: String) -> String = 'hello {name}'
+fn greet(name: String) -> String = `hello ${name}`
 
 export fn shout(word: String) -> String = greet(word)
 

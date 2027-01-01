@@ -11,7 +11,7 @@ fn load(n: Int) -> Int with Async + Js = delayed(n * 2).await
 fn incAsk(n: Int) -> Int with Ask = n + ask()
 fn inc(n: Int) -> Int = n + 1
 fn shout(n: Int) -> Int with Log {
-  log('shout {n}')
+  log(`shout ${n}`)
   n + 1
 }
 fn apply<e>(f: fn(Int) -> Int with e, x: Int) -> Int with e = f(x)
@@ -49,14 +49,14 @@ fn main() -> Int with Async + Js {
   let c = handle runGen(inc) { ask() => resume(10) }
   let d = handle runLogCtl(shout) {
     ask() => resume(0)
-    log(message) => console.log('LOG {message}')
+    log(message) => console.log(`LOG ${message}`)
   }
   let e = handle runLogCtl(x => {
-    log('closure {x}')
+    log(`closure ${x}`)
     x + 1
   }) {
     ask() => resume(0)
-    log(message) => console.log('LOG {message}')
+    log(message) => console.log(`LOG ${message}`)
   }
   let f = handle runAsyncAsk(loadAsk).await { ask() => resume(10) }
   let g = handle both(load, incAsk).await { ask() => resume(10) }

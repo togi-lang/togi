@@ -831,12 +831,12 @@ fn missing_annotation_fix_inserts_the_inferred_parameter_type() {
 
 #[test]
 fn missing_return_type_fix_inserts_the_inferred_return_type() {
-  let source = "export fn greet(name: String) = 'hi {name}'\n";
+  let source = "export fn greet(name: String) = `hi ${name}`\n";
   let diagnostics = diagnostics_of(source);
   let edited = apply_fix(source, &diagnostics, "togi/missing-return-type");
   assert_eq!(
     edited,
-    "export fn greet(name: String) -> String = 'hi {name}'\n"
+    "export fn greet(name: String) -> String = `hi ${name}`\n"
   );
   let after = diagnostics_of(&edited);
   assert!(
@@ -884,7 +884,7 @@ fn missing_annotations_are_errors() {
       .any(|d| d.contains("togi/missing-annotation")),
     "{diagnostics:?}"
   );
-  let diagnostics = check("export fn greet(name: String) = 'hi {name}'\n");
+  let diagnostics = check("export fn greet(name: String) = `hi ${name}`\n");
   assert!(
     diagnostics
       .iter()

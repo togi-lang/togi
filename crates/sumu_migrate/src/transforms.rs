@@ -207,7 +207,7 @@ fn imported_togi_names(root: &TogiSyntaxNode) -> BTreeSet<String> {
     let Some(specifier) = decl
       .source_clause()
       .and_then(|clause| clause.source().ok())
-      .and_then(|source| source.value().ok())
+      .and_then(|source| source.value_token().ok())
       .map(|token| token.text_trimmed().to_owned())
     else {
       continue;

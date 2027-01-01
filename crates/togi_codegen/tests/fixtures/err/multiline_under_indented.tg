@@ -1,6 +1,0 @@
-// The middle line is indented less than the closing `'''` (ADR-0008).
-let s = '''
-  ok
-bad
-  '''
-console.log(s)

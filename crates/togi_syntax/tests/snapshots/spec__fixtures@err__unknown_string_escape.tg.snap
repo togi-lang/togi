@@ -38,4 +38,4 @@ togi/syntax
    ╰────
   help: write `\\` for a literal backslash, then the character; known escapes
         are `\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`,
-        `\xNN`, `\u{…}`, `\{` and `\}`
+        `\xNN`, `\u{…}`

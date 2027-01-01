@@ -931,8 +931,8 @@ impl<'a> Checker<'a> {
             depth + 1,
           );
         },
-      Expr::Template { exprs, .. } =>
-        for elem in exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for elem in tag.iter().chain(exprs.iter()) {
           let elem = *elem;
           self.walk_invariant_expr(
             elem,

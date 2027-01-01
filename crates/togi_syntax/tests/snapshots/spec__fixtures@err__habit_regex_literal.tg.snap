@@ -45,7 +45,8 @@ togi/habit-regex-literal
  1 │ let r = text.split(/\s+/)
    ·                    ─────
    ╰────
-  help: build the pattern with `new RegExp(r'…')`: `new RegExp(r'\s+')`
-        fix: rewrite the regex literal as `new RegExp(r'…')`
-fix: rewrite the regex literal as `new RegExp(r'…')`
-  19..24: "/\\s+/" -> "new RegExp(r'\\s+')"
+  help: build the pattern with `new RegExp(String.raw`…`)`: `new
+        RegExp(String.raw`\s+`)`
+        fix: rewrite the regex literal as `new RegExp(String.raw`…`)`
+fix: rewrite the regex literal as `new RegExp(String.raw`…`)`
+  19..24: "/\\s+/" -> "new RegExp(String.raw`\\s+`)"

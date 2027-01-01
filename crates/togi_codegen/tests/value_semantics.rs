@@ -272,7 +272,7 @@ fn array_from_with_mapper_applies_it() {
   // string source maps its characters with their indexes.
   let stdout = compile_and_run(
     "array-from-mapper",
-    "export fn go() -> String with Js {\n  let letters = Array::from('ab', (c: String, i: Int) => '{c}{i}')\n  let doubled = Array::from([1, 2], (n: Int, i: Int) => n * 10 + i)\n  letters.join(',') + '/' + doubled.join(',')\n}\nconsole.log(go())\n",
+    "export fn go() -> String with Js {\n  let letters = Array::from('ab', (c: String, i: Int) => `${c}${i}`)\n  let doubled = Array::from([1, 2], (n: Int, i: Int) => n * 10 + i)\n  letters.join(',') + '/' + doubled.join(',')\n}\nconsole.log(go())\n",
   );
   assert_eq!(stdout, "a0,b1/10,21\n");
 }

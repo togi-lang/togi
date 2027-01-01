@@ -486,6 +486,10 @@ macro_rules! map_syntax_node {
           let $pattern = $crate::TogiStructFields::new_unchecked(node);
           $body
         },
+        $crate::TogiSyntaxKind::TOGI_TAGGED_TEMPLATE_EXPRESSION => {
+          let $pattern = $crate::TogiTaggedTemplateExpression::new_unchecked(node);
+          $body
+        },
         $crate::TogiSyntaxKind::TOGI_TEMPLATE_ELEMENT => {
           let $pattern = $crate::TogiTemplateElement::new_unchecked(node);
           $body

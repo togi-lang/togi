@@ -1,16 +1,14 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// CSS in a plain string: `{ display }` parses as an interpolation of a\n// name that does not resolve, so the brace itself is reported.\nlet css = '.btn { display }'\nconsole.log(css)\n"
+description: "// `{ display }` in a template interpolates a name that does not resolve.\nlet css = `.btn ${ display }`\nconsole.log(css)\n"
 input_file: crates/togi_codegen/tests/fixtures/err/brace_in_string.tg
 ---
-togi/habit-template-brace
+togi/unresolved-name
 
-  × `{` starts an interpolation; write `\{` for a literal brace, or use a raw
-  │ string `r'…'`
-   ╭─[brace_in_string.tg:3:18]
- 2 │ // name that does not resolve, so the brace itself is reported.
- 3 │ let css = '.btn { display }'
-   ·                  ─
- 4 │ console.log(css)
+  × unknown name `display`
+   ╭─[brace_in_string.tg:2:20]
+ 1 │ // `{ display }` in a template interpolates a name that does not resolve.
+ 2 │ let css = `.btn ${ display }`
+   ·                    ───────
+ 3 │ console.log(css)
    ╰────
-  help: fix: rewrite the string as a raw string `r'…'`

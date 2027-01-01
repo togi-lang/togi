@@ -1,1 +1,1 @@
-export fn greet(name: String) = 'hi {name}'
+export fn greet(name: String) = `hi ${name}`

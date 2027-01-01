@@ -10,9 +10,9 @@ enum Traffic {
 }
 
 fn trafficLight(t: Traffic) -> String = match t {
-  Red { seconds } => 'red {seconds}'
-  Yellow { seconds } => 'yellow {seconds}'
-  Green { seconds } => 'green {seconds}'
+  Red { seconds } => `red ${seconds}`
+  Yellow { seconds } => `yellow ${seconds}`
+  Green { seconds } => `green ${seconds}`
 }
 
 console.log(trafficLight(Red { seconds: 5 }))
@@ -44,9 +44,9 @@ enum Media {
 }
 
 fn mediaKind(m: Media) -> String = match m {
-  Image { src } => 'image {src}'
-  Audio { src } => 'audio {src}'
-  Video { src } => 'video {src}'
+  Image { src } => `image ${src}`
+  Audio { src } => `audio ${src}`
+  Video { src } => `video ${src}`
 }
 
 console.log(mediaKind(Image { src: 'a.png' }))

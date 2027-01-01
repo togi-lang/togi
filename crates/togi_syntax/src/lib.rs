@@ -22,8 +22,6 @@ pub use biome_rowan::{AstNode, SyntaxResult, TextRange, TextSize, TriviaPieceKin
 
 pub use crate::{
   diagnostics::{
-    BRACE_INTERPOLATION_CODE,
-    BRACE_INTERPOLATION_MESSAGE,
     EscapedSource,
     Fix,
     FixSafety,

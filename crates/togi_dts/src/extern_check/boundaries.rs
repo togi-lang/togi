@@ -455,6 +455,9 @@ impl ModuleChecker<'_> {
       Expr::Call { callee, .. } | Expr::New { callee, .. } =>
         ctx.expr_type(*callee).is_some_and(|ty| ty.is_extern())
           || name_extern_init(self, index, *callee, id),
+      Expr::Template { tag: Some(tag), .. } =>
+        ctx.expr_type(*tag).is_some_and(|ty| ty.is_extern())
+          || name_extern_init(self, index, *tag, id),
       Expr::Member { object, .. } | Expr::Index { object, .. } =>
         ctx.expr_type(*object).is_some_and(|ty| ty.is_extern())
           || name_extern_init(self, index, *object, id),

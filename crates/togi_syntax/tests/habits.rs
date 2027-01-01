@@ -13,7 +13,6 @@ const FIXABLE: &[&str] = &[
   "habit_fn_closure.tg",
   "habit_pipe_closure.tg",
   "habit_arrow_record_body.tg",
-  "habit_backtick_template.tg",
   "habit_double_quoted.tg",
   "habit_pub.tg",
   "habit_import_type.tg",
@@ -40,7 +39,6 @@ const FIXABLE: &[&str] = &[
   "habit_types.tg",
   "habit_at_test.tg",
   "habit_effect_comma_alias.tg",
-  "habit_template_dollar.tg",
   "habit_unary_power.tg",
   "habit_strict_equality.tg",
   "habit_throw.tg",
@@ -53,11 +51,6 @@ const FIXABLE: &[&str] = &[
   "habit_regex_literal.tg",
   "habit_type_semicolon_fields.tg",
   "habit_record_newline_fields.tg",
-  "brace_in_string_json.tg",
-  "brace_in_string_empty.tg",
-  "brace_in_string_css.tg",
-  "brace_in_string_second.tg",
-  "brace_in_string_escaped.tg",
 ];
 
 /// Fixtures diagnosed without a fix: the diagnostic says what to write
@@ -69,7 +62,6 @@ const UNFIXABLE: &[&str] = &[
   "habit_interface.tg",
   "habit_for_c_style.tg",
   "habit_optional_chain.tg",
-  "habit_template_brace.tg",
   "habit_leading_operator.tg",
   "habit_leading_operator_last.tg",
   "habit_return_newline.tg",
@@ -151,10 +143,11 @@ fn applying_every_fix_yields_a_clean_parse() {
   }
 }
 
-/// Q-2: the double-quote fix must escape literal braces, or the
-/// converted single-quoted string would interpolate `{name}`.
+/// Q-2: the double-quote fix keeps literal braces bare: a plain
+/// single-quoted string is literal, so `{name}` stays content and
+/// needs no `\{` escape.
 #[test]
-fn double_quote_fix_escapes_braces() {
+fn double_quote_fix_keeps_braces_literal() {
   let source = "let a = \"literal {name} here\"\n";
   let parsed = parse(source, FileKind::Tg);
   let edits: Vec<(TextRange, String)> = parsed
@@ -165,7 +158,7 @@ fn double_quote_fix_escapes_braces() {
     .map(|edit| (edit.range, edit.replacement.clone()))
     .collect();
   let fixed = apply_all_fixes(source, &edits);
-  assert_eq!(fixed, "let a = 'literal \\{name} here'\n");
+  assert_eq!(fixed, "let a = 'literal {name} here'\n");
   let reparsed = parse(&fixed, FileKind::Tg);
   assert!(
     !reparsed.has_errors(),
@@ -323,61 +316,26 @@ fn comparisons_before_parenthesized_operand_are_not_turbofish() {
   );
 }
 
-/// #14: a tagged template (a tag followed by a backtick string) gets
-/// the dedicated habit
-/// diagnostic, not the generic line-break error; plain togi strings and
-/// plain backtick strings keep their existing behavior.
+/// Tagged templates are first-class syntax now: a tag followed by a
+/// backtick template parses clean (no habit diagnostic), as do plain
+/// backtick templates/strings and plain strings with literal braces.
 #[test]
-fn tagged_template_is_a_habit_not_a_line_break_error() {
+fn tagged_templates_parse_clean() {
   for source in [
     "let s = css`color:red;`\n",
     "let s = css`color:${c};`\n",
     "let s = ns.css`color:red;`\n",
     "fn f() = css`color:red;`\n",
+    "let s = String.raw`\\d+`\n",
+    "let s = getTag()`x${1}`\n",
+    "let s = `plain ${'text'}`\n",
+    "let s = `multi\nline`\n",
+    "let s = '{\"a\": 1}'\n",
+    "let s = 'color: {c}'\n",
   ] {
     let parsed = parse(source, FileKind::Tg);
-    let rendered: String = parsed
-      .diagnostics()
-      .iter()
-      .map(|diagnostic| diagnostic.render("t", source))
-      .collect();
-    assert!(
-      parsed
-        .diagnostics()
-        .iter()
-        .any(|diagnostic| diagnostic.code() == "togi/habit-tagged-template"),
-      "{source}: {rendered}"
-    );
-    assert!(
-      !rendered.contains("expected a line break after the statement"),
-      "{source}: {rendered}"
-    );
-    assert!(
-      rendered.contains("css({") || rendered.contains("ns.css({"),
-      "{source}: {rendered}"
-    );
+    assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics());
   }
-  // Plain togi templates still parse clean, and a plain backtick string
-  // still gets the string-quote habit.
-  let parsed = parse("let s = 'color: {c}'\n", FileKind::Tg);
-  assert!(
-    !parsed.has_errors(),
-    "plain togi template must stay clean: {:?}",
-    parsed
-      .diagnostics()
-      .iter()
-      .map(|d| d.message().to_owned())
-      .collect::<Vec<_>>()
-  );
-  let parsed = parse("let s = `color:red;`\n", FileKind::Tg);
-  assert!(
-    parsed
-      .diagnostics()
-      .iter()
-      .any(|d| d.code() == "togi/habit-string-quote"),
-    "plain backtick string keeps habit-string-quote: {:?}",
-    parsed.diagnostics()
-  );
 }
 
 /// An async arrow (`async () => …`, bare or IIFE-shaped) is the one

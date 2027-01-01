@@ -28,16 +28,8 @@ input_file: crates/togi_syntax/tests/fixtures/err/unterminated_interpolation.tg
       8: (empty)
       9: TOGI_EXPRESSION_BODY@8..18
         0: EQ@8..10 "=" [] [Whitespace(" ")]
-        1: TOGI_TEMPLATE_EXPRESSION@10..18
-          0: TOGI_STRING_HEAD@10..17 "'x is {" [] []
-          1: TOGI_TEMPLATE_ELEMENT_LIST@17..18
-            0: TOGI_TEMPLATE_ELEMENT@17..18
-              0: TOGI_PATH_EXPRESSION@17..18
-                0: TOGI_PATH_SEGMENT_LIST@17..18
-                  0: TOGI_NAME@17..18
-                    0: IDENT@17..18 "x" [] []
-                1: (empty)
-              1: (empty)
+        1: TOGI_STRING_LITERAL_EXPRESSION@10..18
+          0: TOGI_STRING_LITERAL@10..18 "'x is {x" [] []
     1: TOGI_FN_DECLARATION@18..29
       0: (empty)
       1: (empty)

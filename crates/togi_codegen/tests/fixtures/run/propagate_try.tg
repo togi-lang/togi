@@ -8,7 +8,7 @@ console.log(firstPlusOne(None))
 
 fn greet(result: Result<String, String>) -> Result<String, String> {
   let name = result?
-  Ok('got {name}')
+  Ok(`got ${name}`)
 }
 
 console.log(greet(Ok('yes')).unwrapOr('err'))

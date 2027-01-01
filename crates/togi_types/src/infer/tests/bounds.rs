@@ -144,19 +144,33 @@ fn sort_without_comparator_needs_ord() {
 }
 
 #[test]
-fn interpolation_needs_inspect() {
-  accepts("fn f(x: Int) -> String = 'x={x}'\n");
+fn tagged_template_passes_values_without_inspect() {
+  // A tagged template hands its interpolations to the tag unchecked:
+  // a struct without `Inspect` is fine as a tag argument, both for an
+  // extern tag (`sql`, shadow-checked by TS) and a togi function tag
+  // whose remaining parameters receive the values.
   accepts(
-    "#[derive(Inspect)]\nstruct P { x: Int }\n\
-     fn f(p: P) -> String = 'p={p}'\n",
+    "import { sql } from './sql.js'\nstruct P { x: Int }\nfn f(p: P) -> Unknown with Js = sql`v=${p}`\n",
   );
+  accepts(
+    "struct P { x: Int }\nfn tag(parts: Array<String>, p: P) -> Int = p.x\nfn f(p: P) -> Int = tag`v=${p}`\n",
+  );
+  // `String.raw` is a pure built-in: no `Js` effect is performed, so a
+  // function without a `Js` row accepts it.
+  accepts("fn f() -> String = String.raw`\\d+`\n");
+}
+
+#[test]
+fn interpolation_needs_inspect() {
+  accepts("fn f(x: Int) -> String = `x=${x}`\n");
+  accepts("#[derive(Inspect)]\nstruct P { x: Int }\nfn f(p: P) -> String = `p=${p}`\n");
   rejects_with(
-    "struct P { x: Int }\nfn f(p: P) -> String = 'p={p}'\n",
+    "struct P { x: Int }\nfn f(p: P) -> String = `p=${p}`\n",
     "does not satisfy bound `Inspect` required by string interpolation",
   );
-  accepts("fn f<T: Inspect>(x: T) -> String = '{x}'\n");
+  accepts("fn f<T: Inspect>(x: T) -> String = `${x}`\n");
   rejects_with(
-    "fn f<T>(x: T) -> String = '{x}'\n",
+    "fn f<T>(x: T) -> String = `${x}`\n",
     "does not satisfy bound `Inspect` required by string interpolation",
   );
 }
@@ -233,13 +247,11 @@ fn set_new_defers_hash_until_element_settles() {
 #[test]
 fn interpolation_defers_inspect_until_type_settles() {
   rejects_with(
-    "struct P { x: Int }\n\
-     fn f(p: P) -> String {\n  let mut v = None\n  let s = 'v={v}'\n  v = Some(p)\n  s\n}\n",
+    "struct P { x: Int }\nfn f(p: P) -> String {\n  let mut v = None\n  let s = `v=${v}`\n  v = Some(p)\n  s\n}\n",
     "does not satisfy bound `Inspect` required by string interpolation",
   );
   accepts(
-    "#[derive(Inspect)]\nstruct P { x: Int }\n\
-     fn f(p: P) -> String {\n  let mut v = None\n  let s = 'v={v}'\n  v = Some(p)\n  s\n}\n",
+    "#[derive(Inspect)]\nstruct P { x: Int }\nfn f(p: P) -> String {\n  let mut v = None\n  let s = `v=${v}`\n  v = Some(p)\n  s\n}\n",
   );
 }
 
@@ -282,7 +294,7 @@ fn handles_and_bool_reject_ord() {
     "fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f(xs: JsArray<Int>) -> Bool = eq(xs, xs)\n",
     "does not satisfy bound `Eq` required by parameter `T` of `eq`",
   );
-  accepts("fn f(b: Bool) -> String = '{b}'\n");
+  accepts("fn f(b: Bool) -> String = `${b}`\n");
   accepts("fn eq<T: Eq>(a: T, b: T) -> Bool = a == b\nfn f() -> Bool = eq(true, false)\n");
 }
 

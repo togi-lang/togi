@@ -5,17 +5,15 @@ use super::{
   AnyTogiHandlerClause,
   AstNode,
   BodyBuilder,
-  Diagnostic,
   Expr,
   ExprId,
   HandlerClause,
   IfCondition,
   JsxTag,
-  MULTILINE_INDENT_CODE,
   MatchArm,
   Pattern,
   TextRange,
-  decode_string_literal_inner,
+  decode_string_literal,
   expr_label,
   lower_params,
   name_text,
@@ -216,17 +214,9 @@ impl BodyBuilder {
         Some(token) => self.push_expr(Expr::NumberLiteral(token.text_trimmed().to_owned()), range),
         None => self.unsupported_expr("bogus expressions".to_owned(), range, true),
       },
-      AnyTogiExpression::TogiStringLiteralExpression(literal) => match literal.value().ok() {
+      AnyTogiExpression::TogiStringLiteralExpression(literal) => match literal.value_token().ok() {
         Some(token) => {
-          let (value, errors) =
-            decode_string_literal_inner(token.text_trimmed(), token.text_range());
-          for error_range in errors {
-            self.diagnostics.push(Diagnostic::new(
-              MULTILINE_INDENT_CODE,
-              "this line does not start with the indentation of the closing `'''`",
-              error_range,
-            ));
-          }
+          let value = decode_string_literal(token.text_trimmed());
           self.push_expr(Expr::StringLiteral(value), range)
         },
         None => self.unsupported_expr("bogus expressions".to_owned(), range, true),
@@ -251,6 +241,8 @@ impl BodyBuilder {
       AnyTogiExpression::TogiTupleExpression(tuple) => self.lower_tuple(tuple, range),
       AnyTogiExpression::TogiRecordExpression(record) => self.lower_record(record, range),
       AnyTogiExpression::TogiTemplateExpression(template) => self.lower_template(template, range),
+      AnyTogiExpression::TogiTaggedTemplateExpression(tagged) =>
+        self.lower_tagged_template(tagged, range),
       AnyTogiExpression::TogiIfExpression(if_expr) => self.lower_if(if_expr, range),
       AnyTogiExpression::TogiPipeExpression(pipe) => self.lower_pipe(pipe, range),
       AnyTogiExpression::TogiComposeExpression(compose) => self.lower_compose(compose, range),

@@ -79,6 +79,6 @@ fn quoted(text: String) -> String = '[' + text + ']'
 
 console.log(handle (announce >> quoted)('hi') {
   log(message) => {
-    console.log('LOG {message}')
+    console.log(`LOG ${message}`)
   }
 })

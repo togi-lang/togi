@@ -10,7 +10,7 @@ export fn Shape::area(self) -> Number = match self {
   Empty => 0
 }
 
-fn Shape::label(self) -> String = 'area {self.area()}'
+fn Shape::label(self) -> String = `area ${self.area()}`
 
 struct Point { x: Number, y: Number }
 
@@ -26,7 +26,7 @@ fn Point::sum(self) = self.x + self.y
 #[derive(Inspect)]
 struct UserId(String)
 
-fn UserId::display(self) -> String = 'user {self}'
+fn UserId::display(self) -> String = `user ${self}`
 
 struct Pair<T> { first: T, second: T }
 
@@ -67,7 +67,7 @@ let swapped = pair.swap()
 console.log(JSON.stringify(swapped))
 console.log(JSON.stringify(Pair::swap(pair)))
 console.log(JSON.stringify(pair.mapFirst(n => n * 10)))
-console.log(JSON.stringify(pair.mapFirst::<String>(n => 'n{n}')))
+console.log(JSON.stringify(pair.mapFirst::<String>(n => `n${n}`)))
 
 let counter = Counter { value: 5 }
 console.log(counter.value)

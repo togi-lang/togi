@@ -760,10 +760,9 @@ fn architecture_rules_are_found_from_nearest_package_json_on_disk() {
 }
 
 #[test]
-fn decode_string_token_raw_string_keeps_backslashes() {
-  assert_eq!(decode_string_token(r"r#'foo\nbar'#"), r"foo\nbar");
-  assert_eq!(decode_string_token(r"r'foo\nbar'"), r"foo\nbar");
-  assert_eq!(decode_string_token(r"r##'a '# b'##"), "a '# b");
+fn decode_string_token_backtick_template_keeps_backslashes() {
+  assert_eq!(decode_string_token(r"`foo\nbar`"), "foo\nbar");
+  assert_eq!(decode_string_token(r"`a ${'x'} b`"), "a ${'x'} b");
 }
 
 #[test]

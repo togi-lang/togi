@@ -41,8 +41,9 @@ pub(super) fn expr_contains_await(ctx: &BodyCtx, id: ExprId, depth: usize) -> bo
     Expr::Record { fields } => fields
       .iter()
       .any(|field| expr_contains_await(ctx, field.value(), depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|expr| expr_contains_await(ctx, *expr, depth + 1)),
     Expr::If {
       condition,

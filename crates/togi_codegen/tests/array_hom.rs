@@ -141,14 +141,14 @@ fn async_find_family() {
   run(
     "async-some-early-stop",
     &format!(
-      "{DELAYED}console.log([1, 5, 2, 9].some(i => {{\n  console.log('some {{i}}')\n  delayed(if i > 3 {{ 1 }} else {{ 0 }}).await == 1\n}}).await)\n"
+      "{DELAYED}console.log([1, 5, 2, 9].some(i => {{\n  console.log(`some ${{i}}`)\n  delayed(if i > 3 {{ 1 }} else {{ 0 }}).await == 1\n}}).await)\n"
     ),
     "some 1\nsome 5\ntrue\n",
   );
   run(
     "async-every-early-stop",
     &format!(
-      "{DELAYED}console.log([1, 5, 2, 9].every(i => {{\n  console.log('every {{i}}')\n  delayed(if i < 3 {{ 1 }} else {{ 0 }}).await == 1\n}}).await)\n"
+      "{DELAYED}console.log([1, 5, 2, 9].every(i => {{\n  console.log(`every ${{i}}`)\n  delayed(if i < 3 {{ 1 }} else {{ 0 }}).await == 1\n}}).await)\n"
     ),
     "every 1\nevery 5\nfalse\n",
   );
@@ -188,7 +188,7 @@ fn async_callback_shapes() {
   run(
     "async-index-array-params",
     &format!(
-      "{DELAYED}let xs = ['a', 'b', 'c']\nconsole.log(JSON.stringify(xs.map((x, i, arr) => {{\n  let v = delayed(i).await\n  '{{x}}{{v}}:{{arr.length}}'\n}}).await))\n"
+      "{DELAYED}let xs = ['a', 'b', 'c']\nconsole.log(JSON.stringify(xs.map((x, i, arr) => {{\n  let v = delayed(i).await\n  `${{x}}${{v}}:${{arr.length}}`\n}}).await))\n"
     ),
     "[\"a0:3\",\"b1:3\",\"c2:3\"]\n",
   );
@@ -321,28 +321,28 @@ fn ctl_methods() {
   run(
     "ctl-find",
     &format!(
-      "{ASK}console.log(handle [1, 5, 2].find(n => {{\n  console.log('find {{n}}')\n  ask() == n\n}}).unwrapOr(-1) {{ ask() => resume(5) }})\n"
+      "{ASK}console.log(handle [1, 5, 2].find(n => {{\n  console.log(`find ${{n}}`)\n  ask() == n\n}}).unwrapOr(-1) {{ ask() => resume(5) }})\n"
     ),
     "find 1\nfind 5\n5\n",
   );
   run(
     "ctl-findIndex",
     &format!(
-      "{ASK}console.log(handle [9, 8].findIndex(n => {{\n  console.log('idx {{n}}')\n  ask() == n\n}}) {{ ask() => resume(9) }})\n"
+      "{ASK}console.log(handle [9, 8].findIndex(n => {{\n  console.log(`idx ${{n}}`)\n  ask() == n\n}}) {{ ask() => resume(9) }})\n"
     ),
     "idx 9\n0\n",
   );
   run(
     "ctl-some-early-stop",
     &format!(
-      "{ASK}console.log(handle [1, 5, 2].some(n => {{\n  console.log('some {{n}}')\n  ask() == n\n}}) {{ ask() => resume(5) }})\n"
+      "{ASK}console.log(handle [1, 5, 2].some(n => {{\n  console.log(`some ${{n}}`)\n  ask() == n\n}}) {{ ask() => resume(5) }})\n"
     ),
     "some 1\nsome 5\ntrue\n",
   );
   run(
     "ctl-every-early-stop",
     &format!(
-      "{ASK}console.log(handle [1, 5, 2].every(n => {{\n  console.log('every {{n}}')\n  ask() > n\n}}) {{ ask() => resume(3) }})\n"
+      "{ASK}console.log(handle [1, 5, 2].every(n => {{\n  console.log(`every ${{n}}`)\n  ask() > n\n}}) {{ ask() => resume(3) }})\n"
     ),
     "every 1\nevery 5\nfalse\n",
   );
@@ -376,7 +376,7 @@ fn ctl_abort_and_nested() {
   run(
     "ctl-map-abort-named",
     &format!(
-      "{RAISE}fn parse(n: Int) -> Int with Raise {{\n  if n < 0 {{\n    Raise::raise('neg {{n}}')\n  }} else {{\n    n * 10\n  }}\n}}\nconsole.log(JSON.stringify(handle [1, -2, 3].map(n => {{\n  console.log('m {{n}}')\n  parse(n)\n}}) {{ raise(m) => {{\n  console.log('caught {{m}}')\n  [-1]\n}} }}))\n"
+      "{RAISE}fn parse(n: Int) -> Int with Raise {{\n  if n < 0 {{\n    Raise::raise(`neg ${{n}}`)\n  }} else {{\n    n * 10\n  }}\n}}\nconsole.log(JSON.stringify(handle [1, -2, 3].map(n => {{\n  console.log(`m ${{n}}`)\n  parse(n)\n}}) {{ raise(m) => {{\n  console.log(`caught ${{m}}`)\n  [-1]\n}} }}))\n"
     ),
     "m 1\nm -2\ncaught neg -2\n[-1]\n",
   );

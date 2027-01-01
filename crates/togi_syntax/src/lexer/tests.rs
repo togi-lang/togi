@@ -60,20 +60,18 @@ fn unknown_characters_become_error_tokens() {
 
 #[test]
 fn plain_strings_are_one_token() {
-  assert_eq!(kinds(r"'it\'s {not} ok'"), [
-    TOGI_STRING_HEAD,
-    IDENT,
-    TOGI_STRING_TAIL,
-    EOF
-  ]);
+  // Plain strings never interpolate: `{` is an ordinary character.
+  assert_eq!(kinds(r"'it\'s {not} ok'"), [TOGI_STRING_LITERAL, EOF]);
   assert_eq!(kinds(r"'a \{b} c'"), [TOGI_STRING_LITERAL, EOF]);
+  assert_eq!(kinds(r#"'{"a": 1}'"#), [TOGI_STRING_LITERAL, EOF]);
 }
 
 #[test]
 fn unicode_escapes_are_not_interpolations() {
   // `\u{41}` is one string literal, never a `\u` plus an interpolation.
   assert_eq!(kinds(r"'\u{41}'"), [TOGI_STRING_LITERAL, EOF]);
-  assert_eq!(kinds(r"'a\u{1F600}b{x}c'"), [
+  assert_eq!(kinds(r"'a\u{1F600}b{x}c'"), [TOGI_STRING_LITERAL, EOF]);
+  assert_eq!(kinds(r"`a\u{1F600}b${x}c`"), [
     TOGI_STRING_HEAD,
     IDENT,
     TOGI_STRING_TAIL,
@@ -129,7 +127,7 @@ fn surrogate_escapes_pair_or_error() {
 
 #[test]
 fn interpolations_nest() {
-  assert_eq!(kinds("'a{ f({ x: 'b{c}d' }) }e'"), [
+  assert_eq!(kinds("`a${ f({ x: 'b{c}d' }) }e`"), [
     TOGI_STRING_HEAD,
     WHITESPACE,
     IDENT,
@@ -139,9 +137,7 @@ fn interpolations_nest() {
     IDENT,
     COLON,
     WHITESPACE,
-    TOGI_STRING_HEAD,
-    IDENT,
-    TOGI_STRING_TAIL,
+    TOGI_STRING_LITERAL,
     WHITESPACE,
     R_CURLY,
     R_PAREN,
@@ -164,8 +160,8 @@ fn unterminated_strings_end_at_the_line_break() {
 #[test]
 fn foreign_strings_scan_like_togi_strings() {
   // A double-quoted string is one token, braces and quotes inside included
-  // only as escapes dictate; a backtick template splits at `${…}` exactly
-  // like a togi string splits at `{…}`, and a plain backtick string is one
+  // only as escapes dictate; a backtick template splits at `${…}`, and a
+  // plain backtick string is one
   // token. The parser tells them apart by their opening character.
   assert_eq!(kinds(r#""a {not} \"b\"""#), [TOGI_STRING_LITERAL, EOF]);
   assert_eq!(kinds("`a${x}b`"), [
@@ -183,47 +179,28 @@ fn foreign_strings_scan_like_togi_strings() {
 }
 
 #[test]
-fn raw_strings_are_one_token_without_interpolation() {
-  assert_eq!(kinds(r"r'\d{2,3} \n {x}'"), [TOGI_RAW_STRING_LITERAL, EOF]);
-  assert_eq!(kinds(r"r#'it's'#"), [TOGI_RAW_STRING_LITERAL, EOF]);
-  assert_eq!(kinds(r"r##'a '# b'##"), [TOGI_RAW_STRING_LITERAL, EOF]);
-  assert_eq!(kinds("r''"), [TOGI_RAW_STRING_LITERAL, EOF]);
-  let (_, diagnostics) = tokenize("r'open\nfn");
-  assert_eq!(diagnostics.len(), 1);
-  // Only exactly `r` starts a raw string: a longer identifier followed by
-  // a quote keeps lexing as the identifier and the string it always was.
+fn removed_string_forms_are_gone() {
+  // No raw strings: `r` is an ordinary identifier and the plain string
+  // that follows is one literal token.
+  assert_eq!(kinds(r"r'\d{2,3}'"), [IDENT, TOGI_STRING_LITERAL, EOF]);
   assert_eq!(kinds("bar'x'"), [IDENT, TOGI_STRING_LITERAL, EOF]);
-  assert_eq!(kinds("r 'x'"), [
-    IDENT,
-    WHITESPACE,
+  // No triple-quoted multi-line strings: six quotes are three empty
+  // plain strings.
+  assert_eq!(kinds("''''''"), [
+    TOGI_STRING_LITERAL,
+    TOGI_STRING_LITERAL,
     TOGI_STRING_LITERAL,
     EOF
   ]);
-}
-
-#[test]
-fn multiline_strings_span_lines() {
-  assert_eq!(kinds("'''\n  a {x} b\n  '''"), [
-    TOGI_MULTILINE_STRING_HEAD,
-    IDENT,
-    TOGI_MULTILINE_STRING_TAIL,
-    EOF
-  ]);
-  assert_eq!(kinds("'''\n  plain\n  '''"), [
-    TOGI_MULTILINE_STRING_LITERAL,
-    EOF
-  ]);
-  assert_eq!(kinds("r'''\n  {raw}\n  '''"), [
-    TOGI_RAW_MULTILINE_STRING_LITERAL,
-    EOF
-  ]);
-  assert_eq!(kinds("''''''"), [TOGI_MULTILINE_STRING_LITERAL, EOF]);
-  // An interpolation expression may itself span lines in a multi-line
-  // string (its line breaks are inside the interpolation, not the text).
-  let (_, diagnostics) = tokenize("'''\n  {f(\n    1)}\n  '''");
+  // Backtick templates are multi-line like JavaScript.
+  let (_, diagnostics) = tokenize("`a\n${x}\nb`");
   assert!(diagnostics.is_empty(), "{diagnostics:?}");
-  let (_, diagnostics) = tokenize("'''\n  open\nfn");
-  assert_eq!(diagnostics.len(), 1);
+  assert_eq!(kinds("`a\n${x}\nb`"), [
+    TOGI_STRING_HEAD,
+    IDENT,
+    TOGI_STRING_TAIL,
+    EOF
+  ]);
 }
 
 #[test]
@@ -289,7 +266,7 @@ fn jsx_contexts_shape_tokens() {
   );
   assert_eq!(
     lexer.next_token(LexContext::JsxAttributeValue).kind,
-    TOGI_STRING_HEAD
+    TOGI_STRING_LITERAL
   );
 }
 

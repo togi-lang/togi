@@ -16,8 +16,8 @@ fn fmt_tgx(source: &str) -> String {
 
 #[test]
 fn fn_decl_no_space_before_paren_and_indent() {
-  let source = "fn   double( x:Int )->Int=x*2\nfn label(x: Int) {\nlet doubled = double(x)\n'result {doubled}'\n}\n";
-  let expected = "fn double(x: Int) -> Int = x * 2\nfn label(x: Int) {\n  let doubled = double(x)\n  'result {doubled}'\n}\n";
+  let source = "fn   double( x:Int )->Int=x*2\nfn label(x: Int) {\nlet doubled = double(x)\n`result ${doubled}`\n}\n";
+  let expected = "fn double(x: Int) -> Int = x * 2\nfn label(x: Int) {\n  let doubled = double(x)\n  `result ${doubled}`\n}\n";
   assert_eq!(fmt(source), expected);
 }
 
@@ -204,20 +204,20 @@ fn comments_and_blank_lines_preserved_collapsed() {
 
 #[test]
 fn tsdoc_preserved() {
-  let source = "/** Says hello.\n *\n * @example\n * ```\n * greet('Ada')\n * ```\n */\nfn greet(name: String) = 'hi {name}'\n";
+  let source = "/** Says hello.\n *\n * @example\n * ```\n * greet('Ada')\n * ```\n */\nfn greet(name: String) = `hi ${name}`\n";
   assert_eq!(fmt(source), source);
 }
 
 #[test]
 fn strings_verbatim() {
-  let source = "let a = 'it\\'s {fine}'\nlet b = r#'raw {x} \\n'#\nlet c = \"not togi\"\n";
+  let source = "let a = `it's ${fine}`\nlet b = `raw ${x} \\\\n`\nlet c = \"not togi\"\n";
   // double-quoted is not togi syntax; only the togi lines are checked here
   let _ = source;
-  let src = "let a = 'it\\'s'\nlet b = r#'raw {x}'#\nlet c = '''\n  multi\n  '''\n";
+  let src = "let a = 'it\\'s'\nlet b = `raw ${x}`\nlet c = `\nmulti`\n";
   let out = fmt(src);
   assert!(out.contains("let a = 'it\\'s'\n"), "{out}");
-  assert!(out.contains("let b = r#'raw {x}'#\n"), "{out}");
-  assert!(out.contains("'''\n  multi\n  '''"), "{out}");
+  assert!(out.contains("let b = `raw ${x}`\n"), "{out}");
+  assert!(out.contains("`\nmulti`"), "{out}");
 }
 
 #[test]
@@ -233,13 +233,13 @@ fn measured_params_not_pulled_open_by_following_body() {
   // F2: a long following body/return type on the same line must not
   // expand a parameter list that itself fits (the printer-region
   // pull-back this replaces), and the result is idempotent.
-  let tgx = "fn view(a) = <div title='{aaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'>x</div>\n";
+  let tgx = "fn view(a) = <div title=`${aaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`>x</div>\n";
   assert_eq!(assert_idempotent(tgx, FileKind::Tgx), tgx);
 
-  let source = "fn f(idx, total, joined, hasNeg, allPos, first, last, trimmed, replaced, repeated, sub) = '{idx} {total} {joined} {hasNeg} {allPos} {first} {last} {trimmed} {replaced} {repeated} {sub}'\n";
+  let source = "fn f(idx, total, joined, hasNeg, allPos, first, last, trimmed, replaced, repeated, sub) = `${idx} ${total} ${joined} ${hasNeg} ${allPos} ${first} ${last} ${trimmed} ${replaced} ${repeated} ${sub}`\n";
   let out = assert_idempotent(source, FileKind::Tg);
   assert!(out.starts_with("fn f(idx, total,"), "{out}");
-  assert!(out.contains("sub) = '"), "{out}");
+  assert!(out.contains("sub) = `"), "{out}");
 
   // Parameters that genuinely overflow still expand with a trailing
   // comma, exactly once (idempotent).
@@ -531,14 +531,14 @@ fn nested_expressions_inside_long_interpolations_do_not_break() {
   // Regression: width/pair decisions counted preceding string text and
   // inserted breaks inside single-line interpolations (round-trip error).
   for source in [
-    "let s = '{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'\n",
-    "let s = '{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {someObject.methodOne().methodTwo().methodThree()}'\n",
-    "let s = '{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {argumentNumberOne + argumentNumberTwo * argumentThree}'\n",
-    "let s = '{aaaaaaaaaaaaaaaaaaaaaaaaaaaa} {items.map(item => item.longPropertyNameHere + otherLongProperty)}'\n",
-    "let s = '{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {value |> format(argumentNumberOne, argumentNumberTwo)}'\n",
-    "let s = '{up('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')}'\n",
-    "let s = '{match value { 1 => 'aaaaaaaaaaaaaaaaaaaaaaaa', 2 => 'bbbbbbbbbbbbbbbbbbbbbbbb', _ => 'ccccccccccccccc' }}'\n",
-    "let s = 'a {f({ x: 'b{g(argumentNumberOne, argumentNumberTwo, argumentNumberThree, argumentNumberFour)}c' })} d'\n",
+    "let s = `${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`\n",
+    "let s = `${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${someObject.methodOne().methodTwo().methodThree()}`\n",
+    "let s = `${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${argumentNumberOne + argumentNumberTwo * argumentThree}`\n",
+    "let s = `${aaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${items.map(item => item.longPropertyNameHere + otherLongProperty)}`\n",
+    "let s = `${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${value |> format(argumentNumberOne, argumentNumberTwo)}`\n",
+    "let s = `${up('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')}`\n",
+    "let s = `${match value { 1 => 'aaaaaaaaaaaaaaaaaaaaaaaa', 2 => 'bbbbbbbbbbbbbbbbbbbbbbbb', _ => 'ccccccccccccccc' }}`\n",
+    "let s = `a ${f({ x: `b${g(argumentNumberOne, argumentNumberTwo, argumentNumberThree, argumentNumberFour)}c` })} d`\n",
   ] {
     assert_eq!(fmt(source), source);
   }
@@ -547,33 +547,34 @@ fn nested_expressions_inside_long_interpolations_do_not_break() {
 #[test]
 fn nested_interpolations_quotes_calls_and_records() {
   for source in [
-    "fn f(up) = 'hi {up('ada')}'\n",
-    "fn f(user) = 'name: {user.profile.displayName.toUpperCase()} ({user.address.city})'\n",
-    "let s = 'it\\'s {name} \\'fine\\''\n",
-    "let s = 'a {({ x: 1, y: 2 })} b'\n",
-    "let s = '{f(x => { x + 1 })}'\n",
-    "let s = '{if x { 'a' } else { 'b' }}'\n",
+    "fn f(up) = `hi ${up('ada')}`\n",
+    "fn f(user) = `name: ${user.profile.displayName.toUpperCase()} (${user.address.city})`\n",
+    "let s = `it's ${name} 'fine'`\n",
+    "let s = `a ${({ x: 1, y: 2 })} b`\n",
+    "let s = `${f(x => { x + 1 })}`\n",
+    "let s = `${if x { 'a' } else { 'b' }}`\n",
   ] {
     assert_eq!(fmt(source), source);
   }
   // A record field / array element / match arm holding a long template:
   // the container may break, the interpolation may not.
   let out = assert_idempotent(
-    "let r = { label: '{aaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}', count: 1 }\n",
-    FileKind::Tg,
-  );
-  assert!(
-    out
-      .contains("'{aaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'"),
-    "{out}"
-  );
-  let out = assert_idempotent(
-    "fn f(x) = match x {\n  1 => '{aaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}',\n  _ => 'other',\n}\n",
+    "let r = { label: `${aaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`, count: 1 }\n",
     FileKind::Tg,
   );
   assert!(
     out.contains(
-      "1 => '{aaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'"
+      "`${aaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`"
+    ),
+    "{out}"
+  );
+  let out = assert_idempotent(
+    "fn f(x) = match x {\n  1 => `${aaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`,\n  _ => 'other',\n}\n",
+    FileKind::Tg,
+  );
+  assert!(
+    out.contains(
+      "1 => `${aaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`"
     ),
     "{out}"
   );
@@ -581,17 +582,17 @@ fn nested_interpolations_quotes_calls_and_records() {
 
 #[test]
 fn raw_and_multiline_string_forms_verbatim() {
-  let source = "let a = r'\\d{2,3} {x}'\nlet b = r#'it's {x}'#\nlet c = r##'a '# b'##\nlet d = r'''\n  raw {x}\n  '''\n";
+  let source = "let a = String.raw`\\d{2,3} ${x}`\nlet b = `it's ${x}`\nlet c = 'plain {x}'\nlet d = String.raw`\nraw {x}`\n";
   assert_eq!(fmt(source), source);
-  let source = "let s = '''\n  first {x}\n  second {y}\n  '''\n";
+  let source = "let s = `\nfirst ${x}\nsecond ${y}`\n";
   assert_eq!(fmt(source), source);
   // A long call inside a multi-line string's interpolation is string
   // content territory: it is not broken by width.
-  let source = "let s = '''\n  {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}\n  '''\n";
+  let source = "let s = `\n${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`\n";
   assert_eq!(fmt(source), source);
   // ...but an originally multi-line call keeps its breaks (idempotently).
   let out = assert_idempotent(
-    "let s = '''\n  {format(\n    argumentNumberOne,\n    argumentNumberTwo\n  )}\n  '''\n",
+    "let s = `\n${format(\n  argumentNumberOne,\n  argumentNumberTwo\n)}`\n",
     FileKind::Tg,
   );
   assert!(out.contains("argumentNumberOne,\n"), "{out}");
@@ -600,12 +601,9 @@ fn raw_and_multiline_string_forms_verbatim() {
 
 #[test]
 fn comments_inside_interpolations() {
-  let source = "let s = 'a {x /* keep */ + y} b'\n";
+  let source = "let s = `a ${x /* keep */ + y} b`\n";
   assert_eq!(fmt(source), source);
-  let out = assert_idempotent(
-    "let s = '''\n  {a + // comment\n   b}\n  '''\n",
-    FileKind::Tg,
-  );
+  let out = assert_idempotent("let s = `\n${a + // comment\n b}`\n", FileKind::Tg);
   assert!(out.contains("// comment\n"), "{out}");
   assert!(out.contains("b}"), "{out}");
 }
@@ -615,13 +613,13 @@ fn jsx_templates_and_long_names_do_not_break_inside() {
   // Long template in an attribute string / expression container / child:
   // unchanged, one line.
   for source in [
-    "fn view(a) = <div title='{aaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'>x</div>\n",
-    "fn view(a) = <div title={'{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'}>x</div>\n",
-    "fn view(a) = <div>{'{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {format(argumentNumberOne, argumentNumberTwo)}'}</div>\n",
+    "fn view(a) = <div title=`${aaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`>x</div>\n",
+    "fn view(a) = <div title={`${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`}>x</div>\n",
+    "fn view(a) = <div>{`${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} ${format(argumentNumberOne, argumentNumberTwo)}`}</div>\n",
     // A JSX member tag name is one name, never split at the dot.
     "fn view(a) = <SomeNamespaceComponentLongNameHere.InnerComponentLongNameHere prop={a}>x</SomeNamespaceComponentLongNameHere.InnerComponentLongNameHere>\n",
-    "fn view(props) = <div {...props} className='x {y}'>hi</div>\n",
-    "fn view(a, b) = <>{'{aaaaaaaaaaaaaaaaaaaaaaaa} {bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}'}</>\n",
+    "fn view(props) = <div {...props} className=`x ${y}`>hi</div>\n",
+    "fn view(a, b) = <>{`${aaaaaaaaaaaaaaaaaaaaaaaa} ${bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}`}</>\n",
   ] {
     assert_eq!(fmt_tgx(source), source);
   }
@@ -635,11 +633,11 @@ fn jsx_templates_and_long_names_do_not_break_inside() {
     "fn view(props, a) = <><span {...props}>{a}</span> text</>\n"
   );
   let out = assert_idempotent(
-    "fn view(a, b) = <input value={someLongVariableNameHere} placeholder='a very long placeholder text {a} more text here' />\n",
+    "fn view(a, b) = <input value={someLongVariableNameHere} placeholder=`a very long placeholder text ${a} more text here` />\n",
     FileKind::Tgx,
   );
   assert!(
-    out.contains("placeholder='a very long placeholder text {a} more text here'"),
+    out.contains("placeholder=`a very long placeholder text ${a} more text here`"),
     "{out}"
   );
 }

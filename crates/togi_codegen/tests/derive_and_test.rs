@@ -659,10 +659,7 @@ fn none_marker_inside_string_literal_is_untouched() {
   // The string literal contains the very text the old post-processor
   // rewrote; with AST emission it must survive verbatim while the
   // real `Some(None)` sites reference the cached const.
-  let source = "\
-export fn label() -> String = r#'Symbol.for('togi.none:1')'#\n\
-export fn nested() -> Option<Option<Int>> = Some(None)\n\
-export fn isNested(v: Option<Option<Int>>) -> Bool = v == Some(None)\n";
+  let source = "export fn label() -> String = 'Symbol.for(\\'togi.none:1\\')'\nexport fn nested() -> Option<Option<Int>> = Some(None)\nexport fn isNested(v: Option<Option<Int>>) -> Bool = v == Some(None)\n";
   let code = emit(source, false);
   assert_eq!(
     code
@@ -807,17 +804,7 @@ fn generic_derive_codec_runs_on_node() {
   // must typecheck (`emit` asserts a clean compile) and run.
   // (`Encode`/`Decode` on a generic parameter is diagnosed
   // instead; see `derive_codec_diagnoses_unsupported_field_shapes`.)
-  let source = "\
-#[derive(Eq, Inspect)]\n\
-export struct Box<T> { value: T }\n\
-\n\
-export fn sameBox(first: Box<Int>, second: Box<Int>) -> Bool = first == second\n\
-\n\
-export fn check() -> String {\n\
-  let b = Box { value: 42 }\n\
-  inspect(Box::inspect(b), r'Box {value: 42 }')\n\
-  Box::inspect(b)\n\
-}\n";
+  let source = "#[derive(Eq, Inspect)]\nexport struct Box<T> { value: T }\n\nexport fn sameBox(first: Box<Int>, second: Box<Int>) -> Bool = first == second\n\nexport fn check() -> String {\nlet b = Box { value: 42 }\ninspect(Box::inspect(b), 'Box {value: 42 }')\nBox::inspect(b)\n}\n";
   let code = emit(source, false);
   let dir = env::temp_dir().join(format!("togi-derive-generic-{}", std::process::id()));
   let _ = fs::remove_dir_all(&dir);
@@ -989,18 +976,7 @@ fn decode_proto_field_round_trips_on_node() {
     eprintln!("skipping node proto-field test: no node on PATH");
     return;
   }
-  let source = "\
-#[derive(Decode)]
-struct K { __proto__: Array<Int>, constructor: Int }
-
-match K::decode(JSON.parse(r'{\"__proto__\": [2], \"constructor\": 3}')) {
-  Ok(k) => {
-    console.log(Object.keys(k))
-    console.log(k.__proto__)
-  },
-  Err(e) => console.log(e),
-}
-";
+  let source = "#[derive(Decode)]\nstruct K { __proto__: Array<Int>, constructor: Int }\n\nmatch K::decode(JSON.parse('{\"__proto__\": [2], \"constructor\": 3}')) {\n  Ok(k) => {\n    console.log(Object.keys(k))\n    console.log(k.__proto__)\n  },\n  Err(e) => console.log(e),\n}\n";
   let code = emit(source, false);
   let stdout = run_node("derive-proto-field", &code, "import './m.js';\n");
   assert_eq!(stdout, "[ '__proto__', 'constructor' ]\n[ 2 ]\n");

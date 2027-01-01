@@ -1,5 +1,5 @@
 struct User { name: String, age: Int }
 
-fn greet(user: User) -> String = 'hi {user.name}'
+fn greet(user: User) -> String = `hi ${user.name}`
 
 console.log(greet(User { name: 'Ada' }))

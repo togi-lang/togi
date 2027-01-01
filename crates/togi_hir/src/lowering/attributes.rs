@@ -151,7 +151,7 @@ pub(super) fn parse_attributes(
             if let Ok(AnyTogiAttributeArgument::AnyTogiExpression(
               AnyTogiExpression::TogiStringLiteralExpression(literal),
             )) = argument
-              && let Ok(token) = literal.value()
+              && let Ok(token) = literal.value_token()
             {
               parsed.tag = Some((decode_string_literal(token.text_trimmed()), literal.range()));
               found = true;

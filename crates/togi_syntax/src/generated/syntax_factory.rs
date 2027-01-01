@@ -2542,13 +2542,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         if let Some(element) = &current_element {
           if matches!(
             element.kind(),
-            TOGI_NUMBER_LITERAL
-              | TOGI_STRING_LITERAL
-              | TOGI_RAW_STRING_LITERAL
-              | TOGI_MULTILINE_STRING_LITERAL
-              | TOGI_RAW_MULTILINE_STRING_LITERAL
-              | T![true]
-              | T![false]
+            TOGI_NUMBER_LITERAL | TOGI_STRING_LITERAL | T![true] | T![false]
           ) {
             slots.mark_present();
             current_element = elements.next();
@@ -2570,13 +2564,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         if let Some(element) = &current_element {
           if matches!(
             element.kind(),
-            TOGI_STRING_LITERAL
-              | TOGI_RAW_STRING_LITERAL
-              | TOGI_MULTILINE_STRING_LITERAL
-              | TOGI_RAW_MULTILINE_STRING_LITERAL
-              | TOGI_NUMBER_LITERAL
-              | T![true]
-              | T![false]
+            TOGI_STRING_LITERAL | TOGI_NUMBER_LITERAL | T![true] | T![false]
           ) {
             slots.mark_present();
             current_element = elements.next();
@@ -3833,13 +3821,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         let mut slots: RawNodeSlots<1usize> = RawNodeSlots::default();
         let mut current_element = elements.next();
         if let Some(element) = &current_element {
-          if matches!(
-            element.kind(),
-            TOGI_STRING_LITERAL
-              | TOGI_RAW_STRING_LITERAL
-              | TOGI_MULTILINE_STRING_LITERAL
-              | TOGI_RAW_MULTILINE_STRING_LITERAL
-          ) {
+          if element.kind() == TOGI_STRING_LITERAL {
             slots.mark_present();
             current_element = elements.next();
           }
@@ -3954,6 +3936,32 @@ impl SyntaxFactory for TogiSyntaxFactory {
         }
         slots.into_node(TOGI_STRUCT_FIELDS, children)
       },
+      TOGI_TAGGED_TEMPLATE_EXPRESSION => {
+        let mut elements = (&children).into_iter();
+        let mut slots: RawNodeSlots<2usize> = RawNodeSlots::default();
+        let mut current_element = elements.next();
+        if let Some(element) = &current_element {
+          if AnyTogiExpression::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if let Some(element) = &current_element {
+          if TogiTemplateExpression::can_cast(element.kind()) {
+            slots.mark_present();
+            current_element = elements.next();
+          }
+        }
+        slots.next_slot();
+        if current_element.is_some() {
+          return RawSyntaxNode::new(
+            TOGI_TAGGED_TEMPLATE_EXPRESSION.to_bogus(),
+            children.into_iter().map(Some),
+          );
+        }
+        slots.into_node(TOGI_TAGGED_TEMPLATE_EXPRESSION, children)
+      },
       TOGI_TEMPLATE_ELEMENT => {
         let mut elements = (&children).into_iter();
         let mut slots: RawNodeSlots<2usize> = RawNodeSlots::default();
@@ -3966,13 +3974,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         }
         slots.next_slot();
         if let Some(element) = &current_element {
-          if matches!(
-            element.kind(),
-            TOGI_STRING_MIDDLE
-              | TOGI_STRING_TAIL
-              | TOGI_MULTILINE_STRING_MIDDLE
-              | TOGI_MULTILINE_STRING_TAIL
-          ) {
+          if matches!(element.kind(), TOGI_STRING_MIDDLE | TOGI_STRING_TAIL) {
             slots.mark_present();
             current_element = elements.next();
           }
@@ -3991,10 +3993,7 @@ impl SyntaxFactory for TogiSyntaxFactory {
         let mut slots: RawNodeSlots<2usize> = RawNodeSlots::default();
         let mut current_element = elements.next();
         if let Some(element) = &current_element {
-          if matches!(
-            element.kind(),
-            TOGI_STRING_HEAD | TOGI_MULTILINE_STRING_HEAD
-          ) {
+          if matches!(element.kind(), TOGI_STRING_HEAD | TOGI_STRING_LITERAL) {
             slots.mark_present();
             current_element = elements.next();
           }

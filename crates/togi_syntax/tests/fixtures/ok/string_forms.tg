@@ -1,27 +1,21 @@
-// Every string form (ADR-0008): plain, raw, multi-line and raw multi-line.
-fn plain() = 'it\'s \{fine}'
-fn json() = r'{"a": 1}'
-fn quoted() = r#'it's {fine} \n'#
-fn manyHashes() = r##'a '# b'##
-fn regex() = r'\d{2,3}'
-fn multi() = '''
-  first
-  second
-  '''
-fn multiInterp(name) = '''
-  hello {name}
-  bye {name.length}
-  '''
-fn rawMulti() = r'''
-  {"a": 1}
-  \n stays raw
-  '''
-fn escapes() = '\r\0\"\}\b\f\v'
+// The two string forms: plain single-quoted (no interpolation) and
+// backtick templates (untagged and tagged).
+fn plain() = 'it\'s {fine}'
+fn json() = '{"a": 1}'
+fn braces() = '{not} an interpolation'
+fn escapes() = '\r\0\"\}\b\f\v\x41A{42}'
 fn asPattern(value) = match value {
-  r'a{b}' => 'raw'
-  '''multi
-  line''' => 'multi'
+  'a{b}' => 'plain'
   _ => 'other'
 }
-let keyed = { r'k{v}': 1, 'plain': 2 }
-let typed: 'left' | r'right' = 'left'
+let keyed = { 'k{v}': 1, 'plain': 2 }
+let typed: 'left' | 'right' = 'left'
+fn greet(name: String) = `hello ${name}!`
+fn nested(user) = `a${ f({ x: `b${user.name}c` }) }d`
+fn several(a, b) = `${a} and ${b}`
+fn multiLine(name) = `hello ${name}
+second line`
+fn rawRegex() = String.raw`\d{2,3}`
+fn query(id) = sql`SELECT * FROM t WHERE id = ${id}`
+fn styled() = styled.div`color: ${'red'};`
+fn noInterp() = `just text`

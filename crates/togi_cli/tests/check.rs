@@ -293,7 +293,7 @@ fn check_reports_missing_annotation() {
   write(
     &dir,
     "main.tg",
-    "export fn greet(name: String) = 'hi {name}'\n",
+    "export fn greet(name: String) = `hi ${name}`\n",
   );
   let (status, _stdout, stderr) = run(&dir, &["main.tg"]);
   assert_eq!(status, 1, "a missing return type must exit 1: {stderr}");

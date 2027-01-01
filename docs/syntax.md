@@ -38,7 +38,7 @@ let mut count = 1
 count = count + 1
 count += 1
 let (first, second) = (1, 2)
-console.log('{name} {count} {first} {second}')
+console.log(`${name} ${count} ${first} ${second}`)
 ```
 
 A type annotation after the name is allowed, and the compiler
@@ -153,7 +153,7 @@ fn double(x: Int) -> Int = x * 2
 
 fn label(x: Int) {
   let doubled = double(x)
-  'value: {doubled}'
+  `value: ${doubled}`
 }
 
 console.log(double(21))
@@ -186,7 +186,7 @@ types are inferred from the body and from where they are used.
 ```togi build
 let inc = x => x + 1
 let greet = (name: String) => {
-  'hi {name}'
+  `hi ${name}`
 }
 console.log(inc(41))
 console.log(greet('Ada'))
@@ -340,16 +340,25 @@ the statement it stands for.
 
 ## Strings
 
-A string uses single quotes. Inside a string, `{expr}` is
-interpolation: the value of `expr` is written into the string.
-Single-quoted strings can nest inside an interpolation.
+There are two string forms. A plain string uses single quotes and
+never interpolates: `{` and `}` are ordinary characters, so JSON
+text like `'{"a": 1}'` is just a string. A template literal uses
+backticks (JavaScript's syntax) and interpolates `${expr}`; it may
+span lines, and templates can nest inside an interpolation.
 
 ```togi build
 fn up(text: String) = text
 let name = 'Ada'
-console.log('hi {name}')
-console.log('hi {up('ada')}')
+console.log(`hi ${name}`)
+console.log(`hi ${up('ada')}`)
 ```
+
+A template literal directly after a tag expression is a tagged
+template: `sql`SELECT ${id}``, `` styled.div`color: ${c};` ``,
+`` String.raw`\d+` ``. The tag receives the literal chunks as
+strings and the interpolated values themselves — no `Inspect`
+formatting is applied, and `` String.raw`…` `` keeps backslashes
+raw.
 
 The escape character is `\`. An escape writes a character that
 cannot be written directly. The known escapes are:
@@ -369,19 +378,17 @@ cannot be written directly. The known escapes are:
 | `\xNN` | the character with hex code `NN`, for example `\x41` |
 | `\uNNNN` | the Unicode character with hex code `NNNN` |
 | `\u{...}` | the Unicode character, for example `\u{41}` writes `A` |
-| `\{` | a literal `{` (a brace that does not start interpolation) |
-| `\}` | a literal `}` |
 
 ```togi build
 console.log('it\'s')
 console.log('tab\there')
 console.log('A is \u{41}')
-console.log('json: \{"a": 1}')
+console.log('json: {"a": 1}')
 ```
 
 An unknown escape is an error, so `'\d'` fails instead of silently
-becoming `d`. Write `\\d` for a literal backslash and a `d`, for
-example when a string holds a regular expression.
+becoming `d`. Write `\\d` for a literal backslash and a `d`, or use
+`String.raw` for a regular-expression pattern.
 
 ```togi error
 console.log('\d')
@@ -391,45 +398,34 @@ A plain string ends on the line it starts. Use `\n` for a line break
 inside a plain string. There are no regular-expression literals today:
 write a pattern as a string, for example `new RegExp('\\d+')`.
 
-A raw string has no escapes and no interpolation: every character
-between the quotes is the value, braces included. Write `r'…'`. When
-the text holds a `'`, add `#` characters after the `r` and after the
-closing quote, as many as the text needs: `r#'…'#`, `r##'…'##`. A raw
-string ends on the line it starts, like a plain string.
-
 ```togi build
-console.log(JSON.parse(r'{"a": 1}'))
-console.log(new RegExp(r'\d{2,3}').test('a12'))
-console.log(r#'it's {fine}'#)
+console.log(JSON.parse('{"a": 1}'))
+console.log(new RegExp('\\d{2,3}').test('a12'))
+console.log('it\'s {fine}')
 ```
 
-A multi-line string uses three quotes, `'''…'''`. It interpolates and
-takes escapes like a plain string. The line break right after the
-opening `'''` is not part of the value. The indentation of the line
-that holds the closing `'''` is removed from every line, so a line
-indented less than the closing `'''` is an error. `r'''…'''` is the
-raw form: no escapes and no interpolation, with the same indentation
-rule.
+A backtick template may span lines; its line breaks are part of the
+value (with the usual JavaScript line-terminator normalization).
 
 ```togi build
 let name = 'you'
-let poem = '''
-  roses are red
-  for {name}
-  '''
+let poem = `
+roses are red
+for ${name}`
 console.log(poem)
-console.log(r'''
-  {"a": 1}
-  ''')
+console.log(String.raw`
+{"a": 1}`)
 ```
 
-When an interpolation does not parse, or the name in it does not
-resolve, the compiler reports the `{` once and suggests `\{` for a
-literal brace or a raw string. The suggested fix rewrites the whole
-string as `r'…'` when it has no other interpolation or escape.
+For an untagged template, an interpolation is formatted like
+JavaScript's template literals, except values of a non-scalar type
+go through their `Inspect` evidence instead of printing
+`[object Object]`; interpolating a type without `Inspect` is an
+error. A tagged template imposes no such bound: values pass to the
+tag as they are.
 
 ```togi error
-let css = '.btn { display }'
+let css = `.btn ${ display }`
 ```
 
 ## Numbers
@@ -512,7 +508,7 @@ string that identifies the value:
 struct Point { x: Int, y: Int }
 let p = Point { x: 1, y: 2 }
 let mut names: Map<String, String> = Map::new()
-names.set('{p.x},{p.y}', 'start')
+names.set(`${p.x},${p.y}`, 'start')
 console.log(names.get('1,2').unwrapOr('none'))
 ```
 
@@ -643,7 +639,7 @@ must leave the function or loop (with `return`, `break`, or
 ```togi build
 fn label(opt: Option<Int>) {
   if let Some(value) = opt {
-    'got {value}'
+    `got ${value}`
   } else {
     'none'
   }
@@ -731,8 +727,8 @@ enum Shape {
   Empty,
 }
 fn describe(shape: Shape) = match shape {
-  Circle { radius } => 'circle {radius}'
-  Rect { width, height } => 'rect {width} by {height}'
+  Circle { radius } => `circle ${radius}`
+  Rect { width, height } => `rect ${width} by ${height}`
   Shape::Empty => 'empty'
 }
 fn widthOf(shape: Shape) = match shape {
@@ -754,17 +750,17 @@ fn classify(n: Int) = match n {
 }
 fn firstOf(xs: Array<Int>) = match xs {
   [] => 'empty'
-  [only] => 'one {only}'
-  [head, ..tail] => 'head {head}, tail {tail.length}'
+  [only] => `one ${only}`
+  [head, ..tail] => `head ${head}, tail ${tail.length}`
 }
 fn big(x: Int) = match x {
   v if v > 10 => 'big'
   _ => 'small'
 }
 fn kindOf(value: Unknown) = match value {
-  String(text) => 'string {text}'
+  String(text) => `string ${text}`
   Number::NaN => 'nan'
-  Number(n) => 'number {n}'
+  Number(n) => `number ${n}`
   _ => 'other'
 }
 console.log(classify(4))
@@ -825,7 +821,7 @@ for i in 1..=3 {
   total = total + i
 }
 for [key, value] in [['a', 1], ['b', 2]] {
-  console.log('{key}={value}')
+  console.log(`${key}=${value}`)
 }
 let mut n = 0
 while n < 2 {
@@ -1182,8 +1178,8 @@ fn first(opt: Option<Int>) = match opt {
   None => 0
 }
 fn show(result: Result<Unknown, String>) = match result {
-  Ok(value) => 'ok {value}'
-  Err(error) => 'err {error}'
+  Ok(value) => `ok ${value}`
+  Err(error) => `err ${error}`
 }
 console.log(first(Some(42)))
 console.log(first(None))
@@ -1202,7 +1198,7 @@ wrap and unwrap it symmetrically. So `Some(None)`, matching
 ```togi build
 fn label(opt: Option<Option<Int>>) -> String = match opt {
   Some(None) => 'present none'
-  Some(Some(value)) => 'present {value}'
+  Some(Some(value)) => `present ${value}`
   None => 'missing'
 }
 let nested: Option<Option<Int>> = Some(None)
@@ -1288,7 +1284,7 @@ compile errors (ADR-0003). The rules in short:
 Five mistakes a first-time user makes, and what the compiler says:
 
 ```togi error
-fn greet(name: String) -> String = 'hi {name}'
+fn greet(name: String) -> String = `hi ${name}`
 console.log(greet(42))
 ```
 
@@ -1546,13 +1542,13 @@ effect State<S> {
 effect App = Async + Js + Log
 
 fn greet(name: String) -> String with Log {
-  log('hello {name}')
-  'hi {name}'
+  log(`hello ${name}`)
+  `hi ${name}`
 }
 
 console.log(handle greet('Ada') {
   log(message) => {
-    console.log('LOG: {message}')
+    console.log(`LOG: ${message}`)
   }
 })
 ```
@@ -1624,10 +1620,10 @@ declaration: they join the row of the function containing the
 ```togi build
 effect Http { fn get(url: String) -> String with Async }
 
-fn page(id: Int) -> String with Http + Async = get('u{id}').await
+fn page(id: Int) -> String with Http + Async = get(`u${id}`).await
 
 fn main() -> String with Async + Js = handle page(1).await {
-  get(url) => Promise.resolve('got {url}').await
+  get(url) => Promise.resolve(`got ${url}`).await
 }
 
 console.log(main().await)
@@ -1664,15 +1660,15 @@ needs is allowed.
 
 ```togi build
 export fn greet(name: String) -> String with Js {
-  console.log('hello {name}')
-  'hi {name}'
+  console.log(`hello ${name}`)
+  `hi ${name}`
 }
 ```
 
 ```togi error
 export fn greet(name: String) -> String {
-  console.log('hello {name}')
-  'hi {name}'
+  console.log(`hello ${name}`)
+  `hi ${name}`
 }
 ```
 
@@ -1727,14 +1723,14 @@ effect Log {
 }
 
 fn greet(name: String) -> String with Log {
-  log('hello {name}')
-  'hi {name}'
+  log(`hello ${name}`)
+  `hi ${name}`
 }
 
 fn runTransformed() -> Result<String, String> with Js = handle greet('Cy') {
   return(text) => Ok(text)
   log(message) => {
-    console.log('T {message}')
+    console.log(`T ${message}`)
   }
 }
 
@@ -1770,14 +1766,14 @@ effect Log {
 
 fn shoutAll(names: Array<String>) -> Array<String> with Log {
   names.map(name => {
-    log('shout {name}')
+    log(`shout ${name}`)
     name
   })
 }
 
 console.log(JSON.stringify(handle shoutAll(['Di', 'Ed']) {
   log(message) => {
-    console.log('M {message}')
+    console.log(`M ${message}`)
   }
 }))
 ```
@@ -1831,13 +1827,13 @@ JavaScript global. The operations of `Task` are generic, so a clause
 for one is an error (`togi/type-mismatch`).
 
 ```togi build
-fn stamp(label: String) -> String with Clock = '{label} at {now()}'
+fn stamp(label: String) -> String with Clock = `${label} at ${now()}`
 
 fn size(url: String) -> Int with Net + Async = fetch(url).await.length
 
 console.log(handle stamp('built') { now() => 0 })
 console.log(handle size('/a').await {
-  fetch(url) => Promise.resolve('body of {url}').await
+  fetch(url) => Promise.resolve(`body of ${url}`).await
 })
 ```
 
@@ -1911,8 +1907,8 @@ Apply the fix and the code parses.
 | You wrote (TypeScript) | Write (togi) |
 |---|---|
 | `let x = 1;` | `let x = 1` (a line break ends the statement) |
-| `"text"` or a backtick template | `'text'`; interpolation is `{expr}` with no `$` |
-| `'${x}'` | `'{x}'` (drop the `$`) |
+| `"text"` | `'text'` |
+| `` `hi ${name}` `` (backtick template) | `` `hi ${name}` `` — togi templates are backtick templates; plain `'...'` strings never interpolate |
 | `fn(x) = x * 2` | `x => x * 2` (closures are arrows) |
 | `\|x\| x * 2` (Rust) | `x => x * 2` |
 | `x++`, `++x` | `x += 1` |
@@ -2040,7 +2036,7 @@ the form (usually with a diagnostic that shows the togi form).
 |---|---|
 | Bindings (`let`, `let mut`, `_`, patterns in `let`), assignment, shadowing | Compiles |
 | Functions (`fn name = expr`, block bodies), closures, recursion, generic `<T>` parameters on functions, structs, enums, and type aliases | Compiles |
-| Strings (plain, raw `r'…'`, multi-line `'''…'''`, raw multi-line), interpolation, escapes (`\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`, `\xNN`, `\uNNNN`, `\u{...}`, `\{`, `\}`) | Compiles |
+| Strings (plain `'...'` with no interpolation, backtick templates with `${expr}`, tagged templates), escapes (`\n`, `\r`, `\t`, `\0`, `\b`, `\f`, `\v`, `\'`, `\"`, `\\`, `\xNN`, `\uNNNN`, `\u{...}`) | Compiles |
 | Numbers (`1_000`, hex/octal/binary, `3.25`, `1e-9`, `10n`), `NaN == NaN`, `**` (right-associative; a unary left operand is an error), `Number::NaN` / `Number::Infinity` in patterns and values | Compiles |
 | Records, arrays, tuples (tuples are arrays at runtime), spread (`...`) in records, arrays, calls, and struct construction (`Point { ...p, x: 5 }`) | Compiles |
 | Braces: record after `=`; block as a body or after `=>`; `({ ... })` for a record body | Compiles |

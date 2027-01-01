@@ -4,15 +4,7 @@ use crate::{TogiDtsItem, parse_togi_dts_interface};
 #[test]
 fn emits_togi_interface_tags() {
   let dts = emit(
-    "export struct Point<T> { x: T, y: T }\n\
-     export struct UserId(String)\n\
-     export enum Shape { Circle(Number), Rect { width: Number }, Empty }\n\
-     export effect Log { fn log(message: String) -> () }\n\
-     export type Align = 'left' | 'center'\n\
-     export fn greet(name: String) -> String with Log {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n",
+    "export struct Point<T> { x: T, y: T }\nexport struct UserId(String)\nexport enum Shape { Circle(Number), Rect { width: Number }, Empty }\nexport effect Log { fn log(message: String) -> () }\nexport type Align = 'left' | 'center'\nexport fn greet(name: String) -> String with Log {\nlog(`hi ${name}`)\n`hi ${name}`\n}\n",
     &[],
   )
   .unwrap();
@@ -104,15 +96,7 @@ fn js_collections_emit_valid_typescript_types() {
 #[test]
 fn togi_interface_round_trips_every_exported_item() {
   let dts = emit(
-    "/** A point. */\n\
-     export struct Point<T> { x: T, y: T }\n\
-     export enum Shape { Circle(Number), Empty }\n\
-     export effect Log { fn log(message: String) -> () }\n\
-     export type Align = 'left' | 'center'\n\
-     export fn greet(name: String) -> String with Log {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n",
+    "/** A point. */\nexport struct Point<T> { x: T, y: T }\nexport enum Shape { Circle(Number), Empty }\nexport effect Log { fn log(message: String) -> () }\nexport type Align = 'left' | 'center'\nexport fn greet(name: String) -> String with Log {\nlog(`hi ${name}`)\n`hi ${name}`\n}\n",
     &[],
   )
   .unwrap();

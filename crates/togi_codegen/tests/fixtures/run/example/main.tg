@@ -14,7 +14,7 @@ fn main() {
         console.log(line)
       }
     }
-    Err(error) => console.log('error: {describeError(error)}')
+    Err(error) => console.log(`error: ${describeError(error)}`)
   }
 }
 

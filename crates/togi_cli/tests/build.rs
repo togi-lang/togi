@@ -523,16 +523,7 @@ fn build_emits_strict_clean_dts() {
   write(
     &dir,
     "src/shapes.tg",
-    "export struct Point<T> { x: T, y: T }\n\
-     export struct UserId(String)\n\
-     export enum Shape { Circle(Number), Empty }\n\
-     export effect Log { fn log(message: String) -> () }\n\
-     export fn area(shape: Shape) -> Number = match shape { Circle(r) => r, Empty => 0 }\n\
-     export fn greet(name: String) -> String with Log {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n\
-     export fn opt(x: Option<Int>) -> Result<Int, String> = match x { Some(v) => Ok(v), None => Err('none') }\n",
+    "export struct Point<T> { x: T, y: T }\nexport struct UserId(String)\nexport enum Shape { Circle(Number), Empty }\nexport effect Log { fn log(message: String) -> () }\nexport fn area(shape: Shape) -> Number = match shape { Circle(r) => r, Empty => 0 }\nexport fn greet(name: String) -> String with Log {\nlog(`hi ${name}`)\n`hi ${name}`\n}\nexport fn opt(x: Option<Int>) -> Result<Int, String> = match x { Some(v) => Ok(v), None => Err('none') }\n",
   );
   write(
     &dir,
@@ -609,11 +600,7 @@ fn build_inlines_unexported_effect_in_strict_dts() {
   write(
     &dir,
     "src/shapes.tg",
-    "effect PrivateLog { fn log(message: String) -> () }\n\
-     export fn greet(name: String) -> String with PrivateLog {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n",
+    "effect PrivateLog { fn log(message: String) -> () }\nexport fn greet(name: String) -> String with PrivateLog {\nlog(`hi ${name}`)\n`hi ${name}`\n}\n",
   );
   let (status, _stdout, stderr) = run(&dir, ".");
   assert_eq!(status, 0, "build failed: {stderr}");

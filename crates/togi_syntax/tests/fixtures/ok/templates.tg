@@ -1,3 +1,10 @@
-fn greet(name: String) = 'hello {name}!'
-fn nested(user) = 'a{ f({ x: 'b{user.name}c' }) }d'
-fn several(a, b) = '{a} and {b}'
+fn greet(name: String) = `hello ${name}!`
+fn nested(user) = `a${ f({ x: `b${user.name}c` }) }d`
+fn several(a, b) = `${a} and ${b}`
+fn multiLine(name) = `hello ${name}
+second line ${name.length}`
+fn escaped() = `literal \${not} and \` tick`
+fn tagged(id) = sql`SELECT ${id}`
+fn memberTagged(c) = styled.div`color: ${c};`
+fn raw() = String.raw`\d+`
+fn callTagged(getTag) = getTag()`x${1}`

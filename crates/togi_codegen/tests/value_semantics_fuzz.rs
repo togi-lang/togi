@@ -474,45 +474,45 @@ export fn hEarly(p: S, flag: Bool) -> S {
 }
 
 export fn logInt(id: Int, label: String, v: Int) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v))
 }
 export fn logBool(id: Int, label: String, v: Bool) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v))
 }
 export fn logS(id: Int, label: String, v: S) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify([v.n, v.xs, v.ys]))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify([v.n, v.xs, v.ys]))
 }
 export fn logAI(id: Int, label: String, v: Array<Int>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v))
 }
 export fn logAS(id: Int, label: String, v: Array<S>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v.map(e => [e.n, e.xs, e.ys])))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v.map(e => [e.n, e.xs, e.ys])))
 }
 export fn logAAI(id: Int, label: String, v: Array<Array<Int>>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v))
 }
 export fn logMap(id: Int, label: String, v: Map<String, Array<Int>>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify([v.has('a'), v.get('a').unwrapOr([]), v.has('b'), v.get('b').unwrapOr([]), v.has('c'), v.get('c').unwrapOr([])]))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify([v.has('a'), v.get('a').unwrapOr([]), v.has('b'), v.get('b').unwrapOr([]), v.has('c'), v.get('c').unwrapOr([])]))
 }
 export fn logOpt(id: Int, label: String, v: Option<Array<Int>>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify([v.isNone(), v.unwrapOr([])]))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify([v.isNone(), v.unwrapOr([])]))
 }
 export fn logRef(id: Int, label: String, v: Ref<Array<Int>>) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify(v.get()))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify(v.get()))
 }
 export fn logFn(id: Int, label: String) -> () with Js {
-  console.log('CASE {id} {label} ' + JSON.stringify('<fn>'))
+  console.log(`CASE ${id} ${label} ` + JSON.stringify('<fn>'))
 }
 export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Array<Int>>, m: Map<String, Array<Int>>, opt: Option<Array<Int>>, r: Ref<Array<Int>>, flag: Bool, n: Int) -> () with Js {
-  console.log('CASE {id} s ' + JSON.stringify([s.n, s.xs, s.ys]))
-  console.log('CASE {id} rows ' + JSON.stringify(rows.map(e => [e.n, e.xs, e.ys])))
-  console.log('CASE {id} xs ' + JSON.stringify(xs))
-  console.log('CASE {id} grid ' + JSON.stringify(grid))
-  console.log('CASE {id} m ' + JSON.stringify([m.has('a'), m.get('a').unwrapOr([]), m.has('b'), m.get('b').unwrapOr([]), m.has('c'), m.get('c').unwrapOr([])]))
-  console.log('CASE {id} opt ' + JSON.stringify([opt.isNone(), opt.unwrapOr([])]))
-  console.log('CASE {id} r ' + JSON.stringify(r.get()))
-  console.log('CASE {id} flag ' + JSON.stringify(flag))
-  console.log('CASE {id} n ' + JSON.stringify(n))
+  console.log(`CASE ${id} s ` + JSON.stringify([s.n, s.xs, s.ys]))
+  console.log(`CASE ${id} rows ` + JSON.stringify(rows.map(e => [e.n, e.xs, e.ys])))
+  console.log(`CASE ${id} xs ` + JSON.stringify(xs))
+  console.log(`CASE ${id} grid ` + JSON.stringify(grid))
+  console.log(`CASE ${id} m ` + JSON.stringify([m.has('a'), m.get('a').unwrapOr([]), m.has('b'), m.get('b').unwrapOr([]), m.has('c'), m.get('c').unwrapOr([])]))
+  console.log(`CASE ${id} opt ` + JSON.stringify([opt.isNone(), opt.unwrapOr([])]))
+  console.log(`CASE ${id} r ` + JSON.stringify(r.get()))
+  console.log(`CASE ${id} flag ` + JSON.stringify(flag))
+  console.log(`CASE ${id} n ` + JSON.stringify(n))
 }
 ";
   // ---------- printing ----------

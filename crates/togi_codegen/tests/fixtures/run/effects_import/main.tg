@@ -7,6 +7,6 @@ fn announce() -> String with Log {
 
 console.log(handle announce() {
   log(message) => {
-    console.log('imported: {message}')
+    console.log(`imported: ${message}`)
   }
 })

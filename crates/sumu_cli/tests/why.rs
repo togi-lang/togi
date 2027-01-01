@@ -63,17 +63,7 @@ fn fail(project: &Project, args: &[&str]) -> String {
   stderr
 }
 
-const FORMAT: &str = "fn formatMoney(cents: Int) -> String {
-  debugLog('cents={cents}')
-  '{cents / 100}'
-}
-
-fn debugLog(msg: String) -> () {
-  console.log(msg)
-}
-
-export { formatMoney }
-";
+const FORMAT: &str = "fn formatMoney(cents: Int) -> String {\n  debugLog(`cents=${cents}`)\n  `${cents / 100}`\n}\n\nfn debugLog(msg: String) -> () {\n  console.log(msg)\n}\n\nexport { formatMoney }\n";
 
 const PRICING: &str = "import { formatMoney } from './format.tg'
 
@@ -114,8 +104,8 @@ fn cross_module_chain_in_text_and_json() {
       r#"{"symbol":"price","file":"pricing.tg","line":3,"column":11,"effects":[{"effect":"Js","#,
       r#""truncated":false,"chains":[["#,
       r#"{"file":"pricing.tg","line":3,"column":41,"range":{"start":83,"end":101},"kind":"call","target":"formatMoney"},"#,
-      r#"{"file":"format.tg","line":2,"column":3,"range":{"start":41,"end":66},"kind":"call","target":"debugLog"},"#,
-      r#"{"file":"format.tg","line":7,"column":3,"range":{"start":123,"end":139},"kind":"extern_call","target":"console.log"}"#,
+      r#"{"file":"format.tg","line":2,"column":3,"range":{"start":41,"end":67},"kind":"call","target":"debugLog"},"#,
+      r#"{"file":"format.tg","line":7,"column":3,"range":{"start":125,"end":141},"kind":"extern_call","target":"console.log"}"#,
       "]]}]}\n"
     )
   );

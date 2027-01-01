@@ -65,64 +65,7 @@ fn compile_and_run(case: &str, source: &str) -> (String, String) {
   )
 }
 
-const SOURCE: &str = "\
-effect Fail {
-  ctl fail(msg: String) -> Never
-  ctl ask() -> Int
-}
-
-effect Log {
-  fn log(message: String) -> ()
-}
-
-fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {
-  let mut out: Array<B> = []
-  for x in xs {
-    out.push(f(x))
-  }
-  out
-}
-
-fn check(n: Int) -> Int with Fail {
-  if n < 0 {
-    Fail::fail('neg {n}')
-  } else {
-    n * 10
-  }
-}
-
-fn askOr(n: Int) -> Int with Fail {
-  if n < 0 {
-    ask()
-  } else {
-    n * 10
-  }
-}
-
-console.log(JSON.stringify(handle mapEff([-1, 2], check) {
-  fail(msg) => {
-    console.log('failed: {msg}')
-    [-1]
-  }
-  ask() => resume(0)
-}))
-
-console.log(JSON.stringify(handle mapEff([2, -1], askOr) {
-  ask() => resume(99)
-  fail(_) => [-1]
-}))
-
-console.log(JSON.stringify(mapEff([1, 2, 3], x => x * 2)))
-
-console.log(JSON.stringify(handle mapEff([1, 2], x => {
-  log('got {x}')
-  x * 3
-}) {
-  log(message) => {
-    console.log('LOG: {message}')
-  }
-}))
-";
+const SOURCE: &str = "effect Fail {\n  ctl fail(msg: String) -> Never\n  ctl ask() -> Int\n}\n\neffect Log {\n  fn log(message: String) -> ()\n}\n\nfn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e {\n  let mut out: Array<B> = []\n  for x in xs {\n    out.push(f(x))\n  }\n  out\n}\n\nfn check(n: Int) -> Int with Fail {\n  if n < 0 {\n    Fail::fail(`neg ${n}`)\n  } else {\n    n * 10\n  }\n}\n\nfn askOr(n: Int) -> Int with Fail {\n  if n < 0 {\n    ask()\n  } else {\n    n * 10\n  }\n}\n\nconsole.log(JSON.stringify(handle mapEff([-1, 2], check) {\n  fail(msg) => {\n    console.log(`failed: ${msg}`)\n    [-1]\n  }\n  ask() => resume(0)\n}))\n\nconsole.log(JSON.stringify(handle mapEff([2, -1], askOr) {\n  ask() => resume(99)\n  fail(_) => [-1]\n}))\n\nconsole.log(JSON.stringify(mapEff([1, 2, 3], x => x * 2)))\n\nconsole.log(JSON.stringify(handle mapEff([1, 2], x => {\n  log(`got ${x}`)\n  x * 3\n}) {\n  log(message) => {\n    console.log(`LOG: ${message}`)\n  }\n}))\n";
 
 #[test]
 fn poly_ctl_abort_resume_pure_and_fn_log() {
@@ -241,32 +184,7 @@ export fn mapEff<A, B, e>(xs: Array<A>, f: fn(A) -> B with e) -> Array<B> with e
   out
 }
 ";
-  let main = "\
-import { mapEff } from './lib.tg'
-
-effect Fail {
-  ctl fail(msg: String) -> Never
-  ctl ask() -> Int
-}
-
-fn check(n: Int) -> Int with Fail {
-  if n < 0 {
-    Fail::fail('neg {n}')
-  } else {
-    n * 10
-  }
-}
-
-console.log(JSON.stringify(mapEff([1, 2, 3], x => x * 2)))
-
-console.log(JSON.stringify(handle mapEff([-1, 2], check) {
-  fail(msg) => {
-    console.log('failed: {msg}')
-    [-1]
-  }
-  ask() => resume(0)
-}))
-";
+  let main = "import { mapEff } from './lib.tg'\n\neffect Fail {\n  ctl fail(msg: String) -> Never\n  ctl ask() -> Int\n}\n\nfn check(n: Int) -> Int with Fail {\n  if n < 0 {\n    Fail::fail(`neg ${n}`)\n  } else {\n    n * 10\n  }\n}\n\nconsole.log(JSON.stringify(mapEff([1, 2, 3], x => x * 2)))\n\nconsole.log(JSON.stringify(handle mapEff([-1, 2], check) {\n  fail(msg) => {\n    console.log(`failed: ${msg}`)\n    [-1]\n  }\n  ask() => resume(0)\n}))\n";
   let (_code, stdout) =
     compile_and_run_files("xmodule", &[("lib.tg", lib), ("main.tg", main)], "main.tg");
   assert_eq!(stdout, "[2,4,6]\nfailed: neg -1\n[-1]\n");
@@ -394,15 +312,7 @@ console.log(handle callEff((n: Int) => {
 #[test]
 fn poly_first_yield_js_generator_raises_done_error() {
   let source = format!(
-    "{SOURCE_PREFIX}\
-let genFn: fn(Int) -> Int = eval(r'(function* (x) {{ yield x + 100; return x + 2 }})')
-
-let r: Result<Array<Int>, Unknown> = mapEff([1], genFn).try
-console.log(r.ok)
-if r.isOk() {{ console.log(JSON.stringify(r.value)) }}
-
-console.log(JSON.stringify(mapEff([1, 2], x => x * 2)))
-"
+    "{SOURCE_PREFIX}let genFn: fn(Int) -> Int = eval(`(function* (x) {{ yield x + 100; return x + 2 }})`)\n\nlet r: Result<Array<Int>, Unknown> = mapEff([1], genFn).try\nconsole.log(r.ok)\nif r.isOk() {{ console.log(JSON.stringify(r.value)) }}\n\nconsole.log(JSON.stringify(mapEff([1, 2], x => x * 2)))\n"
   );
   let (code, stdout) = compile_and_run("first-yield", &source);
   assert_eq!(

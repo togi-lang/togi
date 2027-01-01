@@ -3,7 +3,7 @@ use super::check;
 #[test]
 fn wrong_argument_names_the_parameter() {
   let diagnostics =
-    check("fn greet(name: String) -> String = 'hi {name}'\n\nconsole.log(greet(42))\n");
+    check("fn greet(name: String) -> String = `hi ${name}`\n\nconsole.log(greet(42))\n");
   assert!(
     diagnostics.iter().any(|d| d.contains("togi/type-mismatch")
       && d.contains("expected String, found Int")

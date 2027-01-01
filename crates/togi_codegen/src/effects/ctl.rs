@@ -198,8 +198,9 @@ impl<'a> Emitter<'a> {
           || children
             .iter()
             .any(|e| self.expr_calls_async_gen(body, *e, depth + 1)),
-      Expr::Template { exprs, .. } => exprs
+      Expr::Template { exprs, tag, .. } => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.expr_calls_async_gen(body, *e, depth + 1)),
       Expr::Range { start, end, .. } =>
         self.expr_calls_async_gen(body, *start, depth + 1)

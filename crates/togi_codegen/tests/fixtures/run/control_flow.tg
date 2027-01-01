@@ -57,7 +57,7 @@ fn skipDemo() {
     if i == 4 {
       break
     }
-    s = s + '{i}'
+    s = s + `${i}`
   }
   s
 }

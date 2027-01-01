@@ -139,10 +139,17 @@ impl ModuleChecker<'_> {
         for field in &fields {
           self.walk_expr(index, field.value(), false, found, depth + 1);
         },
-      Expr::Template { exprs, .. } =>
+      Expr::Template { exprs, tag, .. } => {
+        // An extern-tagged template is an interaction root (see
+        // `is_interaction_root`): its tag and interpolations are
+        // covered by that root, exactly as an extern call's are.
+        if let Some(tag) = tag {
+          self.walk_expr(index, tag, spine_covered, found, depth + 1);
+        }
         for expr in &exprs {
-          self.walk_expr(index, *expr, false, found, depth + 1);
-        },
+          self.walk_expr(index, *expr, spine_covered, found, depth + 1);
+        }
+      },
       Expr::If {
         condition,
         then_branch,
@@ -751,7 +758,10 @@ pub(super) fn expr_children(ctx: &super::BodyCtx, id: ExprId) -> Vec<ExprId> {
     },
     Some(Expr::Array(elems) | Expr::Tuple(elems)) => children.extend(elems.iter().copied()),
     Some(Expr::Record { fields }) => children.extend(fields.iter().map(RecordField::value)),
-    Some(Expr::Template { exprs, .. }) => children.extend(exprs.iter().copied()),
+    Some(Expr::Template { exprs, tag, .. }) => {
+      children.extend(tag.iter().copied());
+      children.extend(exprs.iter().copied());
+    },
     Some(Expr::If {
       condition,
       then_branch,

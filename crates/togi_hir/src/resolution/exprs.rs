@@ -710,10 +710,14 @@ impl Resolver<'_> {
         for field in fields {
           self.search_expr(field.value(), target, stack, depth + 1, found);
         },
-      Expr::Template { exprs, .. } =>
+      Expr::Template { exprs, tag, .. } => {
+        if let Some(tag) = tag {
+          self.search_expr(*tag, target, stack, depth + 1, found);
+        }
         for expr in exprs {
           self.search_expr(*expr, target, stack, depth + 1, found);
-        },
+        }
+      },
       Expr::If {
         condition,
         then_branch,

@@ -66,8 +66,9 @@ pub fn hir_references(body: &Body, id: ExprId, target: &str) -> bool {
     togi_hir::Expr::Record { fields } => fields
       .iter()
       .any(|field| hir_references(body, field.value(), target)),
-    togi_hir::Expr::Template { exprs, .. } =>
-      exprs.iter().any(|expr| hir_references(body, *expr, target)),
+    togi_hir::Expr::Template { exprs, tag, .. } =>
+      tag.iter().any(|tag| hir_references(body, *tag, target))
+        || exprs.iter().any(|expr| hir_references(body, *expr, target)),
     togi_hir::Expr::If {
       condition,
       then_branch,

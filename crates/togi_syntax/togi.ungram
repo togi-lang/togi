@@ -499,7 +499,7 @@ TogiIdentifierPattern =
 // a leading `-` is part of the pattern and applies to numbers only.
 TogiLiteralPattern =
   '-'?
-  value: ('togi_number_literal' | 'togi_string_literal' | 'togi_raw_string_literal' | 'togi_multiline_string_literal' | 'togi_raw_multiline_string_literal' | 'true' | 'false')
+  value: ('togi_number_literal' | 'togi_string_literal' | 'true' | 'false')
 
 // (a, b)
 TogiTuplePattern =
@@ -571,6 +571,7 @@ AnyTogiExpression =
   TogiNumberLiteralExpression
   | TogiStringLiteralExpression
   | TogiTemplateExpression
+  | TogiTaggedTemplateExpression
   | TogiBooleanLiteralExpression
   | TogiPathExpression
   | TogiParenthesizedExpression
@@ -608,27 +609,29 @@ AnyTogiExpression =
 
 TogiNumberLiteralExpression = value: 'togi_number_literal'
 
-// Plain strings: `'…'`, raw `r'…'` / `r#'…'#`, multi-line `'''…'''` and raw
-// multi-line `r'''…'''` (ADR-0008). Which form a token holds is in its text;
-// lowering decodes it.
+// Plain single-quoted strings only: `'…'`, single-line, no interpolation.
 TogiStringLiteralExpression =
-  value: ('togi_string_literal' | 'togi_raw_string_literal' | 'togi_multiline_string_literal' | 'togi_raw_multiline_string_literal')
+  value: 'togi_string_literal'
 
 TogiBooleanLiteralExpression = value: ('true' | 'false')
 
-// 'text {expr} more {expr} end' (and its `'''…'''` multi-line form): the head
-// runs up to the first `{`; each element is an interpolated expression followed
-// by the text up to the next `{` (a middle chunk) or up to the closing quote
-// (the tail).
+// Backtick template literals: `text ${expr} more ${expr} end`. The head runs
+// up to the first `${`; each element is an interpolated expression followed by
+// the text up to the next `${` (a middle chunk) or the closing backtick (tail).
 TogiTemplateExpression =
-  head: ('togi_string_head' | 'togi_multiline_string_head')
+  head: ('togi_string_head' | 'togi_string_literal')
   elements: TogiTemplateElementList
 
 TogiTemplateElementList = TogiTemplateElement*
 
 TogiTemplateElement =
   expression: AnyTogiExpression
-  chunk: ('togi_string_middle' | 'togi_string_tail' | 'togi_multiline_string_middle' | 'togi_multiline_string_tail')
+  chunk: ('togi_string_middle' | 'togi_string_tail')
+
+// tag`text ${expr} …`
+TogiTaggedTemplateExpression =
+  tag: AnyTogiExpression
+  template: TogiTemplateExpression
 
 // name, Type::item, Int::parse::<Int>
 TogiPathExpression =
@@ -1099,7 +1102,7 @@ TogiField =
   ty: AnyTogiType
 
 // 'left', 200, true
-TogiLiteralType = value: ('togi_string_literal' | 'togi_raw_string_literal' | 'togi_multiline_string_literal' | 'togi_raw_multiline_string_literal' | 'togi_number_literal' | 'true' | 'false')
+TogiLiteralType = value: ('togi_string_literal' | 'togi_number_literal' | 'true' | 'false')
 
 // (String, Int), () for the unit type
 TogiTupleType =

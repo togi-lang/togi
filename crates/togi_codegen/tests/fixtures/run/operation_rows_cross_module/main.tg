@@ -1,6 +1,6 @@
 import { Http, page } from './http.tg'
 
 fn main() -> String with Async + Js = handle page(2).await {
-  get(url) => Promise.resolve('cross {url}').await
+  get(url) => Promise.resolve(`cross ${url}`).await
 }
 console.log(main().await)

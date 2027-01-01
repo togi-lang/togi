@@ -9,9 +9,9 @@ enum Shape {
 }
 
 fn describe(shape: Shape) -> String = match shape {
-  Rect { width, height } if width > 10 && height > 2 => 'big rect {width}x{height}'
-  Rect { width, height } => 'rect {width}x{height}'
-  Square { size } if size > 3 => 'big square {size}'
+  Rect { width, height } if width > 10 && height > 2 => `big rect ${width}x${height}`
+  Rect { width, height } => `rect ${width}x${height}`
+  Square { size } if size > 3 => `big square ${size}`
   _ => 'other'
 }
 
@@ -25,7 +25,7 @@ let calls = Ref::new(0)
 
 fn probe(n: Int) -> Bool {
   calls.update(c => c + 1)
-  console.log('probe {n}')
+  console.log(`probe ${n}`)
   n > 0
 }
 

@@ -8,7 +8,7 @@ fn failingWith(message: String) = new Promise((resolve, reject) => {
 
 fn greet() {
   let name = delayed('Ada').await
-  'hello {name}'
+  `hello ${name}`
 }
 
 console.log(greet().await)
@@ -47,7 +47,7 @@ console.log(JSON.stringify(settledErr))
 fn attempt(ok: Bool) -> Unknown {
   let pending = if ok { delayed('yes') } else { failingWith('nope') }
   let value = pending.await.try?
-  'got {value}'
+  `got ${value}`
 }
 
 console.log(attempt(true).await)
@@ -68,7 +68,7 @@ console.log(pick(false).await)
 
 fn unwrap(result: Unknown) = match result {
   Ok(value) => value.await
-  Err(error) => 'err {error}'
+  Err(error) => `err ${error}`
   _ => 'unknown'
 }
 

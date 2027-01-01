@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "export fn greet(name: String) = 'hi {name}'\n"
+description: "export fn greet(name: String) = `hi ${name}`\n"
 input_file: crates/togi_codegen/tests/fixtures/err/missing_return_type.tg
 ---
 togi/missing-return-type
@@ -8,7 +8,7 @@ togi/missing-return-type
   × exported function `greet` needs a return type (write `-> <type>` after
   │ the parameters)
    ╭─[missing_return_type.tg:1:11]
- 1 │ export fn greet(name: String) = 'hi {name}'
+ 1 │ export fn greet(name: String) = `hi ${name}`
    ·           ─────
    ╰────
   help: fix: add return type `-> String`

@@ -639,8 +639,9 @@ impl<'a> Emitter<'a> {
         self.clause_binds_at_own_level(body, *object, depth + 1)
           || self.clause_binds_at_own_level(body, *index, depth + 1),
       Expr::Member { object, .. } => self.clause_binds_at_own_level(body, *object, depth + 1),
-      Expr::Template { exprs, .. } => exprs
+      Expr::Template { exprs, tag, .. } => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.clause_binds_at_own_level(body, *e, depth + 1)),
       Expr::Range { start, end, .. } =>
         self.clause_binds_at_own_level(body, *start, depth + 1)
@@ -862,8 +863,8 @@ impl<'a> Emitter<'a> {
         self.collect_return_values(body, index, out, depth + 1);
       },
       Expr::Member { object, .. } => self.collect_return_values(body, object, out, depth + 1),
-      Expr::Template { exprs, .. } =>
-        for e in &exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for e in tag.iter().chain(exprs.iter()) {
           self.collect_return_values(body, *e, out, depth + 1);
         },
       Expr::Range { start, end, .. } => {

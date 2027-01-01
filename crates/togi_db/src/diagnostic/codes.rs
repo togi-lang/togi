@@ -92,6 +92,11 @@ pub const TERMINATION_CODE: &str = "togi/termination";
 /// (ADR-0003).
 pub const TYPE_MISMATCH_CODE: &str = "togi/type-mismatch";
 
+/// A tagged-template tag (or other callee position) whose type is
+/// not callable: not a function, not `Extern`, and not an unbound
+/// variable that can still be pinned to a function type.
+pub const NOT_CALLABLE_CODE: &str = "togi/not-callable";
+
 /// The code of a named-function parameter without a `: Type` annotation
 /// (ADR-0003: parameter types are required).
 pub const MISSING_ANNOTATION_CODE: &str = "togi/missing-annotation";

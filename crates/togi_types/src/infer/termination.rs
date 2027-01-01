@@ -805,8 +805,8 @@ impl CallWalk<'_> {
         for elem in elems {
           self.walk_expr(*elem, bound, shadowed, aliases, guarded, depth + 1);
         },
-      Expr::Template { exprs, .. } =>
-        for elem in exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for elem in tag.iter().chain(exprs.iter()) {
           self.walk_expr(*elem, bound, shadowed, aliases, guarded, depth + 1);
         },
       Expr::Unary { arg, .. } => self.walk_expr(*arg, bound, shadowed, aliases, guarded, depth + 1),
@@ -1066,8 +1066,9 @@ fn expr_has_own_break(body: &Body, id: ExprId, nested: usize, depth: usize) -> b
     Expr::Array(elems) | Expr::Tuple(elems) => elems
       .iter()
       .any(|elem| expr_has_own_break(body, *elem, nested, depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|elem| expr_has_own_break(body, *elem, nested, depth + 1)),
     Expr::Record { fields } => fields.iter().any(|field| match field {
       RecordField::Field { value, .. } => expr_has_own_break(body, *value, nested, depth + 1),

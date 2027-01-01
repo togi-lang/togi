@@ -80,6 +80,9 @@ pub struct Tok {
   pub in_type: bool,
   pub in_jsx: bool,
   pub in_jsx_attr_init: bool,
+  /// The head/literal token opening a tagged template's template part:
+  /// glued to its tag with no intervening space.
+  pub tagged_template_head: bool,
   pub in_jsx_namespace: bool,
   pub in_template: bool,
   pub in_template_element: bool,
@@ -207,10 +210,8 @@ pub fn bracket_depths(raw: &[TogiSyntaxToken]) -> Vec<usize> {
 /// `TogiTemplateElement` ancestor is consumed by the
 /// `TogiTemplateExpression` above it. The head token itself belongs to
 /// no element. The second result records whether any such enclosing
-/// template is single-line (its head is a `TOGI_STRING_HEAD`, backtick
-/// heads included): a line break anywhere inside its elements — between
-/// the head's `{` and the tail's `}` — terminates the string, so no
-/// break may ever be generated there.
+/// template is single-line (its text holds no line break): no break may
+/// ever be generated inside a single-line template's elements.
 pub fn template_membership(token: &TogiSyntaxToken) -> (bool, bool) {
   let mut in_element = false;
   let mut in_single = false;
@@ -221,10 +222,7 @@ pub fn template_membership(token: &TogiSyntaxToken) -> (bool, bool) {
       TogiSyntaxKind::TOGI_TEMPLATE_EXPRESSION if seen_element => {
         in_element = true;
         seen_element = false;
-        if node
-          .first_token()
-          .is_some_and(|first| first.kind() == TogiSyntaxKind::TOGI_STRING_HEAD)
-        {
+        if !node_has_newline_token(&node) {
           in_single = true;
         }
       },
@@ -232,6 +230,33 @@ pub fn template_membership(token: &TogiSyntaxToken) -> (bool, bool) {
     }
   }
   (in_element, in_single)
+}
+
+/// Whether this token opens a tagged template's template part: a head
+/// chunk or plain backtick literal directly inside a
+/// `TogiTemplateExpression` under a `TogiTaggedTemplateExpression`.
+fn is_tagged_template_head(
+  kind: TogiSyntaxKind,
+  parent: Option<TogiSyntaxKind>,
+  parent_node: Option<&TogiSyntaxNode>,
+) -> bool {
+  parent == Some(TogiSyntaxKind::TOGI_TEMPLATE_EXPRESSION)
+    && matches!(
+      kind,
+      TogiSyntaxKind::TOGI_STRING_HEAD | TogiSyntaxKind::TOGI_STRING_LITERAL
+    )
+    && parent_node
+      .and_then(TogiSyntaxNode::parent)
+      .is_some_and(|grand| grand.kind() == TogiSyntaxKind::TOGI_TAGGED_TEMPLATE_EXPRESSION)
+}
+
+/// Whether any token inside `node` has a line break in its own text:
+/// a multi-line template's head or chunk tokens span lines.
+fn node_has_newline_token(node: &TogiSyntaxNode) -> bool {
+  node.children_with_tokens().any(|element| match element {
+    TogiSyntaxElement::Token(token) => token.text_trimmed().contains('\n'),
+    TogiSyntaxElement::Node(child) => node_has_newline_token(&child),
+  })
 }
 
 pub fn collect_tokens(root: &TogiSyntaxNode) -> (Vec<Tok>, Vec<Comment>, FxHashMap<usize, usize>) {
@@ -298,6 +323,7 @@ pub fn collect_tokens(root: &TogiSyntaxNode) -> (Vec<Tok>, Vec<Comment>, FxHashM
         .as_ref()
         .and_then(TogiSyntaxNode::first_token)
         .is_some_and(|first| first.text_range().start() != range_start);
+    let tagged_template_head = is_tagged_template_head(token.kind(), parent, parent_node.as_ref());
     let boundary_start = token
       .ancestors()
       .find(|node| BOUNDARY_KINDS.contains(&node.kind()))
@@ -324,6 +350,7 @@ pub fn collect_tokens(root: &TogiSyntaxNode) -> (Vec<Tok>, Vec<Comment>, FxHashM
       in_type: contains(TYPE_KINDS),
       in_jsx: contains(JSX_KINDS),
       in_jsx_attr_init: contains(&[TogiSyntaxKind::TOGI_JSX_ATTRIBUTE_INITIALIZER_CLAUSE]),
+      tagged_template_head,
       in_jsx_namespace: contains(&[TogiSyntaxKind::TOGI_JSX_NAMESPACE_NAME]),
       in_template: contains(&[TogiSyntaxKind::TOGI_TEMPLATE_EXPRESSION]),
       in_template_element,

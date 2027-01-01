@@ -8,8 +8,8 @@ enum Shape {
 }
 
 fn describe(shape: Shape) = match shape {
-  Circle { radius } => 'circle {radius}'
-  Rect { width, height } => 'rect {width}x{height}'
+  Circle { radius } => `circle ${radius}`
+  Rect { width, height } => `rect ${width}x${height}`
   Shape::Empty => 'empty'
 }
 
@@ -20,7 +20,7 @@ console.log(describe(Shape::Empty))
 fn report(n: Int) {
   match n {
     0 => console.log('zero')
-    _ => console.log('other {n}')
+    _ => console.log(`other ${n}`)
   }
   console.log('done')
 }

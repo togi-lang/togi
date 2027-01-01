@@ -1,7 +1,7 @@
 ---
 source: crates/togi_syntax/tests/spec.rs
 description: "fn greet(name) = `hello ${name}!`\nfn plain() = `just text`\nfn quote() = `it's ${'fine'}`\n"
-input_file: crates/togi_syntax/tests/fixtures/err/habit_backtick_template.tg
+input_file: crates/togi_syntax/tests/fixtures/ok/backtick_templates.tg
 ---
 0: TOGI_MODULE@0..89
   0: (empty)
@@ -80,49 +80,3 @@ input_file: crates/togi_syntax/tests/fixtures/err/habit_backtick_template.tg
                 0: TOGI_STRING_LITERAL@80..86 "'fine'" [] []
               1: TOGI_STRING_TAIL@86..88 "}`" [] []
   2: EOF@88..89 "" [Newline("\n")] []
-
-## Diagnostics
-
-togi/habit-string-quote
-
-  × backtick template strings are not togi syntax
-   ╭─[habit_backtick_template.tg:1:18]
- 1 │ fn greet(name) = `hello ${name}!`
-   ·                  ────────────────
- 2 │ fn plain() = `just text`
-   ╰────
-  help: togi strings use single quotes: '…{expr}…'
-        fix: rewrite the template string with single quotes and `{expr}`
-fix: rewrite the template string with single quotes and `{expr}`
-  17..18: "`" -> "'"
-  24..26: "${" -> "{"
-  32..33: "`" -> "'"
-togi/habit-string-quote
-
-  × backtick template strings are not togi syntax
-   ╭─[habit_backtick_template.tg:2:14]
- 1 │ fn greet(name) = `hello ${name}!`
- 2 │ fn plain() = `just text`
-   ·              ───────────
- 3 │ fn quote() = `it's ${'fine'}`
-   ╰────
-  help: togi strings use single quotes: '…{expr}…'
-        fix: rewrite the string with single quotes
-fix: rewrite the string with single quotes
-  47..48: "`" -> "'"
-  57..58: "`" -> "'"
-togi/habit-string-quote
-
-  × backtick template strings are not togi syntax
-   ╭─[habit_backtick_template.tg:3:14]
- 2 │ fn plain() = `just text`
- 3 │ fn quote() = `it's ${'fine'}`
-   ·              ────────────────
-   ╰────
-  help: togi strings use single quotes: '…{expr}…'
-        fix: rewrite the template string with single quotes and `{expr}`
-fix: rewrite the template string with single quotes and `{expr}`
-  72..73: "`" -> "'"
-  75..76: "'" -> "\\'"
-  78..80: "${" -> "{"
-  87..88: "`" -> "'"

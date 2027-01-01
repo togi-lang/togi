@@ -8,8 +8,8 @@ effect State<S> {
 }
 
 fn greet(name: String) -> String with Log {
-  log('hello {name}')
-  'hi {name}'
+  log(`hello ${name}`)
+  `hi ${name}`
 }
 
 fn qualified() -> String with Log {
@@ -24,14 +24,14 @@ fn innerLog() -> String with Log {
 
 fn nested() -> String with Log + Js = handle innerLog() {
   log(message) => {
-    console.log('inner {message}')
+    console.log(`inner ${message}`)
   }
 }
 
 fn runTransformed() -> Result<String, String> with Js = handle greet('Cy') {
   return(text) => Ok(text)
   log(message) => {
-    console.log('T {message}')
+    console.log(`T ${message}`)
   }
 }
 
@@ -39,7 +39,7 @@ fn apply<T, e>(action: fn(T) -> T with e, value: T) -> T with e = action(value)
 
 fn shoutAll(names: Array<String>) -> Array<String> with Log {
   names.map(name => {
-    log('shout {name}')
+    log(`shout ${name}`)
     name
   })
 }
@@ -55,7 +55,7 @@ fn withLocal() -> String with Log {
 struct Counter { start: Int }
 
 fn Counter::announce(self) -> Int with Log {
-  log('count {self.start}')
+  log(`count ${self.start}`)
   self.start
 }
 
@@ -72,31 +72,31 @@ fn delayed(value: String) = new Promise(resolve => {
 
 fn fetchAndLog(id: String) -> String with Log + Async + Js {
   let value = delayed(id).await
-  log('fetched {value}')
+  log(`fetched ${value}`)
   value
 }
 
 console.log(handle greet('Ada') {
   log(message) => {
-    console.log('LOG: {message}')
+    console.log(`LOG: ${message}`)
   }
 })
 
 console.log(handle greet('Bo') {
   log(message) => {
-    console.log('fake: {message}')
+    console.log(`fake: ${message}`)
   }
 })
 
 console.log(handle qualified() {
   log(message) => {
-    console.log('Q: {message}')
+    console.log(`Q: ${message}`)
   }
 })
 
 console.log(handle nested() {
   log(message) => {
-    console.log('outer {message}')
+    console.log(`outer ${message}`)
   }
 })
 
@@ -107,38 +107,38 @@ console.log(handle apply(text => {
   text
 }, 'via-apply') {
   log(message) => {
-    console.log('apply: {message}')
+    console.log(`apply: ${message}`)
   }
 })
 
 console.log(JSON.stringify(handle shoutAll(['Di', 'Ed']) {
   log(message) => {
-    console.log('M {message}')
+    console.log(`M ${message}`)
   }
 }))
 
 console.log(handle withLocal() {
   log(message) => {
-    console.log('local: {message}')
+    console.log(`local: ${message}`)
   }
 })
 
 let counter = Counter { start: 7 }
 console.log(handle counter.announce() {
   log(message) => {
-    console.log('method: {message}')
+    console.log(`method: ${message}`)
   }
 })
 
 console.log(handle fetchAndLog('Fi').await {
   log(message) => {
-    console.log('A {message}')
+    console.log(`A ${message}`)
   }
 })
 
 console.log(handle bump() {
   get() => 41
   set(s) => {
-    console.log('state set to {s}')
+    console.log(`state set to ${s}`)
   }
 })

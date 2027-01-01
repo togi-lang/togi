@@ -11,8 +11,8 @@ console.log(JSON.stringify(Ok(3)))
 console.log(JSON.stringify(Err('bad')))
 
 fn describe(result: Result<String, String>) = match result {
-  Ok(value) => 'ok {value}'
-  Err(error) => 'err {error}'
+  Ok(value) => `ok ${value}`
+  Err(error) => `err ${error}`
 }
 
 console.log(describe(Ok('yes')))

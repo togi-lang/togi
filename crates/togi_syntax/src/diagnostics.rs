@@ -19,15 +19,6 @@ use biome_rowan::TextRange;
 /// The code of a generic syntax error with no more specific habit.
 pub const SYNTAX_CODE: &str = "togi/syntax";
 
-/// The message of the diagnostic at a `{` whose interpolation does not parse
-/// (or, in `togi_hir`, does not resolve): the brace was probably meant as
-/// literal text. Shared so both stages read identically.
-pub const BRACE_INTERPOLATION_MESSAGE: &str =
-  "`{` starts an interpolation; write `\\{` for a literal brace, or use a raw string `r'…'`";
-
-/// The stable code of [`BRACE_INTERPOLATION_MESSAGE`].
-pub const BRACE_INTERPOLATION_CODE: &str = "togi/habit-template-brace";
-
 /// A text replacement that is part of a [`Fix`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextEdit {
@@ -738,14 +729,6 @@ pub const HABIT_CODES: &[(&str, &str)] = &[
   (
     "`|x|` closures are not togi syntax",
     "togi/habit-pipe-closure",
-  ),
-  (
-    "backtick template strings are not togi syntax",
-    "togi/habit-string-quote",
-  ),
-  (
-    "tagged template strings are not togi syntax",
-    "togi/habit-tagged-template",
   ),
   (
     "double-quoted strings are not togi syntax",

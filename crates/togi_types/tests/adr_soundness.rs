@@ -488,7 +488,7 @@ fn imported_extern_class_is_usable_in_type_annotations() {
 
 #[test]
 fn unknown_interpolation_in_string_is_rejected() {
-  let source = "fn f(u: Unknown) -> String = 'val={u}'\n";
+  let source = "fn f(u: Unknown) -> String = `val=${u}`\n";
   assert_has_code(source, "togi/type-mismatch");
   assert!(
     rendered(source).contains("decode it first"),
@@ -496,8 +496,8 @@ fn unknown_interpolation_in_string_is_rejected() {
     rendered(source)
   );
   // The `Extern` hole still interpolates unchecked.
-  assert_clean("fn f() -> String = 'val={JSON.parse('1')}'\n");
-  assert_clean("fn f(n: Int) -> String = 'val={n}'\n");
+  assert_clean("fn f() -> String = `val=${JSON.parse('1')}`\n");
+  assert_clean("fn f(n: Int) -> String = `val=${n}`\n");
 }
 
 #[test]
@@ -541,7 +541,7 @@ fn pure_number_parse_int_and_parse_float_return_number() {
 fn unknown_alias_interpolation_in_string_is_rejected() {
   // `let v = u` aliases the `Unknown` parameter; interpolating the
   // alias must be rejected just like interpolating `u` directly.
-  let source = "export fn f(u: Unknown) -> String {\n  let v = u\n  'val={v}'\n}\n";
+  let source = "export fn f(u: Unknown) -> String {\n  let v = u\n  `val=${v}`\n}\n";
   assert_has_code(source, "togi/type-mismatch");
   assert!(
     rendered(source).contains("decode it first"),
@@ -549,7 +549,7 @@ fn unknown_alias_interpolation_in_string_is_rejected() {
     rendered(source)
   );
   // A second alias hop stays tainted.
-  let chained = "fn f(u: Unknown) -> String {\n  let v = u\n  let w = v\n  'val={w}'\n}\n";
+  let chained = "fn f(u: Unknown) -> String {\n  let v = u\n  let w = v\n  `val=${w}`\n}\n";
   assert_has_code(chained, "togi/type-mismatch");
 }
 
@@ -969,4 +969,60 @@ fn handler_op_clause_captures_call_site_facts_across_scopes_pipes_and_nested_han
        }\n\
      }\n",
   );
+}
+
+#[test]
+fn non_callable_template_tag_is_rejected() {
+  // A tagged template's tag must be callable: a literal `Int` tag
+  // and a `let`-bound `Int` tag are not.
+  let literal = "fn f() -> String = 123`hi`\n";
+  assert_has_code(literal, "togi/not-callable");
+  assert!(
+    rendered(literal).contains("expected a function (template tag), found Int"),
+    "{}",
+    rendered(literal)
+  );
+  let bound = "fn f() -> String {\n  let x = 123\n  x`hi`\n}\n";
+  assert_has_code(bound, "togi/not-callable");
+}
+
+#[test]
+fn unknown_template_tag_is_rejected() {
+  // ADR-0004: an undecoded `Unknown` cannot be a template tag,
+  // exactly as it cannot be called.
+  let source = "fn f(u: Unknown) -> String = u`hi`\n";
+  assert_has_code(source, "togi/not-callable");
+  assert!(
+    rendered(source).contains("expected a function (template tag), found Unknown"),
+    "{}",
+    rendered(source)
+  );
+}
+
+#[test]
+fn effectful_togi_template_tag_propagates_its_row() {
+  // A togi tag's effect row is performed by the tagged template:
+  // an exported caller must declare `with Log`, and declaring it
+  // is clean.
+  let undeclared = "effect Log { fn log(message: String) -> () }\n\
+                    fn label(strings: Array<String>, v: Int) -> String with Log {\n\
+                    \x20 log('x')\n\
+                    \x20 strings[0] + `v=${v}`\n\
+                    }\n\
+                    export fn make() -> String = label`v=${1}`\n";
+  assert_has_code(undeclared, "togi/missing-effects");
+  let declared = undeclared.replace(
+    "export fn make() -> String =",
+    "export fn make() -> String with Log =",
+  );
+  assert_clean(&declared);
+}
+
+#[test]
+fn tagged_template_interpolations_get_contextual_parameter_types() {
+  // A closure inside `${...}` is inferred against the tag's
+  // parameter type, so its unannotated parameter is an `Int`.
+  let source = "fn applyTag(strings: Array<String>, f: fn(Int) -> Int) -> Int = f(41) + 1\n\
+                export fn make() -> Int = applyTag`x=${x => x + 1}`\n";
+  assert_clean(source);
 }

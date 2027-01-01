@@ -3,6 +3,6 @@ export effect Log {
 }
 
 export fn greet(name: String) -> String with Log {
-  log('hello {name}')
-  'hi {name}'
+  log(`hello ${name}`)
+  `hi ${name}`
 }

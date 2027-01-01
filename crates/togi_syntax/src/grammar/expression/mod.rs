@@ -72,11 +72,11 @@ pub(super) fn sub_range(range: TextRange, start: usize, end: usize) -> TextRange
     range.start() + TextSize::try_from(end).expect("token offsets fit in TextSize"),
   )
 }
-/// Edits escaping every unescaped `'` and `{` in `text`, whose source
+/// Edits escaping every unescaped `'` in `text`, whose source
 /// range is `base`: a foreign string converted to a togi `'…'` string
 /// must not gain a bare quote from its own contents (`"it's"` would
-/// otherwise end early), nor an interpolation (`"literal {name}"`
-/// converted by swapping only the quotes would interpolate `name`).
+/// otherwise end early). Braces need no escape: a plain `'...'` string
+/// is literal, braces included.
 pub(super) fn escape_single_quotes(text: &str, base: TextRange) -> Vec<TextEdit> {
   let mut edits = Vec::new();
   let mut escaped = false;
@@ -85,7 +85,7 @@ pub(super) fn escape_single_quotes(text: &str, base: TextRange) -> Vec<TextEdit>
       escaped = false;
     } else if character == '\\' {
       escaped = true;
-    } else if character == '\'' || character == '{' {
+    } else if character == '\'' {
       let at = sub_range(base, index, index + 1);
       edits.push(TextEdit {
         range: at,
@@ -101,7 +101,7 @@ pub(super) fn escape_single_quotes(text: &str, base: TextRange) -> Vec<TextEdit>
 /// the delimiters and escapes any bare `'` inside.
 pub(super) fn diagnose_foreign_string_literal(p: &mut TogiParser) {
   let text = p.cur_text().to_owned();
-  let Some(delimiter) = text.chars().next().filter(|it| *it == '"' || *it == '`') else {
+  let Some(delimiter) = text.chars().next().filter(|it| *it == '"') else {
     return;
   };
   let range = p.cur_range();
@@ -125,17 +125,10 @@ pub(super) fn diagnose_foreign_string_literal(p: &mut TogiParser) {
       replacement: "'".to_owned(),
     });
   }
-  let (message, hint) = if delimiter == '"' {
-    (
-      "double-quoted strings are not togi syntax",
-      "togi strings use single quotes: '…'",
-    )
-  } else {
-    (
-      "backtick template strings are not togi syntax",
-      "togi strings use single quotes: '…{expr}…'",
-    )
-  };
+  let (message, hint) = (
+    "double-quoted strings are not togi syntax",
+    "togi strings use single quotes: '…'",
+  );
   p.error(p.err_builder(message, range).with_hint(hint));
   p.add_fix(range, Fix {
     safety: FixSafety::Exact,
@@ -158,11 +151,7 @@ pub(super) fn starts_operand(p: &mut TogiParser, lookahead: usize) -> bool {
     IDENT
     | TOGI_NUMBER_LITERAL
     | TOGI_STRING_LITERAL
-    | TOGI_RAW_STRING_LITERAL
-    | TOGI_MULTILINE_STRING_LITERAL
-    | TOGI_RAW_MULTILINE_STRING_LITERAL
     | TOGI_STRING_HEAD
-    | TOGI_MULTILINE_STRING_HEAD
     | ERROR_TOKEN
     | T![true]
     | T![false]

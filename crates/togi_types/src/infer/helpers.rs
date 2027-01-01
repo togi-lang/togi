@@ -313,7 +313,8 @@ pub(super) fn is_pure_extern_callee(segments: &[String]) -> bool {
             member.as_str(),
             "isNaN" | "isFinite" | "isInteger" | "parseInt" | "parseFloat"
           ))
-        || (first == "String" && matches!(member.as_str(), "fromCharCode" | "fromCodePoint")),
+        || (first == "String"
+          && matches!(member.as_str(), "fromCharCode" | "fromCodePoint" | "raw")),
     _ => false,
   }
 }

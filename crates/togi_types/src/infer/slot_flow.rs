@@ -349,8 +349,8 @@ impl Checker<'_> {
         self.slot_expr(start, None, ret, depth + 1);
         self.slot_expr(end, None, ret, depth + 1);
       },
-      Expr::Template { exprs, .. } =>
-        for expr in &exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for expr in tag.iter().chain(exprs.iter()) {
           self.slot_expr(*expr, None, ret, depth + 1);
         },
       Expr::Jsx {

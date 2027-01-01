@@ -2,4 +2,4 @@ export effect Http {
   fn get(url: String) -> String with Async
 }
 
-export fn page(id: Int) -> String with Http + Async = get('u{id}').await
+export fn page(id: Int) -> String with Http + Async = get(`u${id}`).await

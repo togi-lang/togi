@@ -7,7 +7,7 @@ fn tally(xs) {
     total *= 2
     total /= 2
     total %= 100
-    label += '{x}'
+    label += `${x}`
   }
   counter.count += 1
   grid[0] -= 1

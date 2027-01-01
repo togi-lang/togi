@@ -14,12 +14,12 @@ enum Coin {
 }
 
 fn shapeLabel(shape: Shape) -> String = match shape {
-  Circle { radius } => 'shape circle {radius}'
+  Circle { radius } => `shape circle ${radius}`
   Still => 'shape still'
 }
 
 fn coinLabel(coin: Coin) -> String = match coin {
-  Circle { diameter } => 'coin circle {diameter}'
+  Circle { diameter } => `coin circle ${diameter}`
   Still => 'coin still'
 }
 

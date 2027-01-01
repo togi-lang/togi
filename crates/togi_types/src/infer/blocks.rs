@@ -8,6 +8,7 @@ use super::{
   ExprId,
   HirTypeId,
   IssueAt,
+  NOT_CALLABLE_CODE,
   PropagateCheck,
   PropagateKind,
   ResolvedExpr,
@@ -17,6 +18,7 @@ use super::{
   TypeData,
   TypeIssue,
   bounds::{SET_ELEM_REQUIREMENT, param_requirement, type_mentions_param},
+  is_pure_extern_callee,
   native_js_app,
 };
 
@@ -101,6 +103,113 @@ impl Checker<'_> {
       }
     }
     Type::string()
+  }
+
+  /// A tagged template `` tag`…${expr}…` ``: interpolations pass to the
+  /// tag unchecked by `Inspect` (the tag decides how to render them).
+  /// An extern tag (e.g. `sql`, `String.raw`) performs the `Js` effect
+  /// unless it is a pure built-in (`String.raw`); shadow TS checks its
+  /// signature natively. A togi function tag receives the quasis as
+  /// `Array<String>` first, then one parameter per interpolation.
+  pub(super) fn infer_tagged_template(
+    &mut self,
+    id: ExprId,
+    tag: ExprId,
+    exprs: &[ExprId],
+  ) -> Type {
+    let tag_ty = self.infer(tag, None);
+    // Instantiate generics per use: freshen `Unknown` holes inside
+    // a function-typed tag (a stored generic tag), as a local
+    // function binding's lookup does.
+    let tag_ty = if matches!(self.resolve(&tag_ty).data(), TypeData::Function { .. }) {
+      self.instantiate_unknown_holes(&tag_ty)
+    } else {
+      tag_ty
+    };
+    let pruned = self.resolve(&tag_ty);
+    match pruned.data().clone() {
+      TypeData::Function {
+        params,
+        ret,
+        effects: row,
+      } => {
+        if params.len() != exprs.len() + 1 {
+          self.issues.push(TypeIssue::new(
+            TYPE_MISMATCH_CODE,
+            format!(
+              "expected {} arguments, found {}",
+              params.len(),
+              exprs.len() + 1
+            ),
+            IssueAt::Expr(id),
+          ));
+        }
+        if let Some(first) = params.first() {
+          let strings = Type::array(Type::string());
+          if !self.assignable(first, &strings) {
+            self.mismatch(IssueAt::Expr(tag), first, &strings);
+          }
+        }
+        // Interpolations infer against their parameter types, so a
+        // closure inside `${…}` gets its contextual parameter types.
+        for (param, expr) in params.iter().skip(1).zip(exprs.iter()) {
+          let expected = param.clone();
+          let found = self.infer(*expr, Some(&expected));
+          self.capture_argument_mismatch(*expr, &expected, &found);
+        }
+        for expr in exprs.iter().skip(params.len().saturating_sub(1)) {
+          let _ = self.infer(*expr, None);
+        }
+        // Perform the tag's row, as a call would (after arguments,
+        // so row variables they pinned read in bound form).
+        self.add_row(&row, id);
+        self.call_rows.insert(id, row);
+        (*ret).clone()
+      },
+      TypeData::Var(var_id) => {
+        let mut params = vec![Type::array(Type::string())];
+        for _ in exprs {
+          params.push(self.fresh());
+        }
+        let ret = self.fresh();
+        let row = self.fresh_callback_row();
+        let fn_ty = Type::function_with_effects(params.clone(), ret.clone(), row.clone());
+        let _ = self.bind_var(var_id, &fn_ty);
+        for (param, expr) in params.iter().skip(1).zip(exprs.iter()) {
+          let expected = param.clone();
+          let found = self.infer(*expr, Some(&expected));
+          self.capture_argument_mismatch(*expr, &expected, &found);
+        }
+        self.add_row(&row, id);
+        self.call_rows.insert(id, row);
+        ret
+      },
+      TypeData::Extern => {
+        for expr in exprs {
+          let _ = self.infer(*expr, None);
+        }
+        if !is_pure_extern_callee(&self.path_segments(tag)) && !self.extern_callee_is_pure(tag) {
+          self.perform_extern_call(id, tag);
+        }
+        self.call_rows.insert(id, EffectRow::empty());
+        Type::extern_()
+      },
+      _ => {
+        for expr in exprs {
+          let _ = self.infer(*expr, None);
+        }
+        self.issues.push(TypeIssue::new(
+          NOT_CALLABLE_CODE,
+          format!(
+            "expected a function (template tag), found {}",
+            pruned.print_abbreviated()
+          ),
+          IssueAt::Expr(tag),
+        ));
+        self.call_rows.insert(id, EffectRow::empty());
+        Type::extern_()
+      },
+    }
   }
 
   /// A `Set` built on a generic element needs the element's `Hash`

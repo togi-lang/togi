@@ -235,7 +235,7 @@ fn top_level_fn_names(root: &TogiSyntaxNode) -> BTreeSet<String> {
 
 /// The decoded module specifier of a `from '…'` clause, if any.
 fn module_specifier(clause: Option<togi_syntax::TogiModuleSourceClause>) -> Option<String> {
-  let token = clause?.source().ok()?.value().ok()?;
+  let token = clause?.source().ok()?.value_token().ok()?;
   Some(decode_string_token(token.text_trimmed()))
 }
 

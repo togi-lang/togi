@@ -256,7 +256,11 @@ impl Checker<'_> {
         }
         None
       },
-      Expr::Template { exprs, .. } => self.unsafe_taint_any(&exprs, in_unsafe, depth + 1),
+      Expr::Template { exprs, tag, .. } => self.unsafe_taint_any(
+        &tag.iter().chain(exprs.iter()).copied().collect::<Vec<_>>(),
+        in_unsafe,
+        depth + 1,
+      ),
       Expr::If {
         condition,
         then_branch,
@@ -920,8 +924,8 @@ impl Checker<'_> {
           };
           self.collect_module_writes_expr(body, value, name, locals, bound, hop, found, depth + 1);
         },
-      Expr::Template { exprs, .. } =>
-        for expr_id in &exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for expr_id in tag.iter().chain(exprs.iter()) {
           self.collect_module_writes_expr(
             body,
             *expr_id,
@@ -1369,7 +1373,10 @@ impl Checker<'_> {
         }
         None
       },
-      Expr::Template { exprs, .. } => exprs.iter().find_map(|expr| scan(self, *expr, locals)),
+      Expr::Template { exprs, tag, .. } => tag
+        .iter()
+        .chain(exprs.iter())
+        .find_map(|expr| scan(self, *expr, locals)),
       Expr::If {
         condition,
         then_branch,

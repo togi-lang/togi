@@ -256,14 +256,7 @@ fn no_jsx_import_without_jsx_usage_or_tsconfig() {
 #[test]
 fn emits_async_effects_and_function_types() {
   let dts = emit(
-    "export effect Log { fn log(message: String) -> () }\n\
-     export fn greet(name: String) -> String with Log {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n\
-     export fn fetchIt(url: String) -> String with Async + Js = fetch(url).await\n\
-     export fn call(f: fn(Int) -> String with Log) -> String with Log = f(1)\n\
-     export fn plain(f: fn(Int) -> String) -> fn(Int) -> String = f\n",
+    "export effect Log { fn log(message: String) -> () }\nexport fn greet(name: String) -> String with Log {\nlog(`hi ${name}`)\n`hi ${name}`\n}\nexport fn fetchIt(url: String) -> String with Async + Js = fetch(url).await\nexport fn call(f: fn(Int) -> String with Log) -> String with Log = f(1)\nexport fn plain(f: fn(Int) -> String) -> fn(Int) -> String = f\n",
     &[],
   )
   .unwrap();
@@ -292,8 +285,7 @@ fn emits_async_operation_rows_as_promises_and_carries_them_in_the_tag() {
   // in the handler interface, and the `@togi` tag carries the row so
   // it round-trips across packages.
   let dts = emit(
-    "export effect Http { fn get(url: String) -> String with Async }\n\
-     export fn page(id: Int) -> String with Http + Async = get('u{id}').await\n",
+    "export effect Http { fn get(url: String) -> String with Async }\nexport fn page(id: Int) -> String with Http + Async = get(`u${id}`).await\n",
     &[],
   )
   .unwrap();
@@ -316,8 +308,7 @@ fn emits_async_operation_rows_as_promises_and_carries_them_in_the_tag() {
   );
   // The inlined shape of an unexported effect promises likewise.
   let dts = emit(
-    "effect Http { fn get(url: String) -> String with Async }\n\
-     export fn page(id: Int) -> String with Http + Async = get('u{id}').await\n",
+    "effect Http { fn get(url: String) -> String with Async }\nexport fn page(id: Int) -> String with Http + Async = get(`u${id}`).await\n",
     &[],
   )
   .unwrap();
@@ -332,11 +323,7 @@ fn inlines_unexported_effect_in_exported_signature() {
   // An exported function using a non-exported effect must not
   // reference the unexported interface name in its signature.
   let dts = emit(
-    "effect PrivateLog { fn log(message: String) -> () }\n\
-     export fn greet(name: String) -> String with PrivateLog {\n\
-       log('hi {name}')\n\
-       'hi {name}'\n\
-     }\n",
+    "effect PrivateLog { fn log(message: String) -> () }\nexport fn greet(name: String) -> String with PrivateLog {\nlog(`hi ${name}`)\n`hi ${name}`\n}\n",
     &[],
   )
   .unwrap();
@@ -529,9 +516,7 @@ fn effect_polymorphic_handlers_parameter_is_optional() {
   // parameter is optional; a function-typed parameter with a
   // handled row carries the handlers argument.
   let dts = emit(
-    "export effect Log { fn log(message: String) -> () }\n\
-     export fn apply<e>(f: fn(Int) -> String with Log + e) -> String with Log + e = f(1)\n\
-     export fn greet(name: String) -> String with Log {\n  log('hi {name}')\n  'hi {name}'\n}\n",
+    "export effect Log { fn log(message: String) -> () }\nexport fn apply<e>(f: fn(Int) -> String with Log + e) -> String with Log + e = f(1)\nexport fn greet(name: String) -> String with Log {\n  log(`hi ${name}`)\n  `hi ${name}`\n}\n",
     &[],
   )
   .expect("module emits a .d.ts");

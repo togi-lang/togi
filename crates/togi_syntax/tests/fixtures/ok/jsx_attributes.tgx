@@ -1,6 +1,6 @@
 fn link(url, label) = <a href={url} title="A quoted title" data-id="7">{label}</a>
 
-fn field(value, props) = <input type='text' placeholder='Hi {value}' disabled {...props} />
+fn field(value, props) = <input type='text' placeholder=`Hi ${value}` disabled {...props} />
 
 fn button(label) {
   <button

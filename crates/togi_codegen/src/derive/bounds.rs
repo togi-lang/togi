@@ -2471,8 +2471,8 @@ impl ScopeWalk<'_> {
         for field in &fields {
           self.walk_expr(field.value(), depth + 1);
         },
-      Expr::Template { exprs, .. } =>
-        for expr in exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for expr in tag.iter().copied().chain(exprs.iter().copied()) {
           self.walk_expr(expr, depth + 1);
         },
       Expr::Range { start, end, .. } => {

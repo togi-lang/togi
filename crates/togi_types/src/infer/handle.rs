@@ -628,10 +628,14 @@ impl Checker<'_> {
       Expr::Member { object, .. } => {
         self.scan_fn_clause_exits(object, loop_depth, depth + 1, found);
       },
-      Expr::Template { exprs, .. } =>
+      Expr::Template { exprs, tag, .. } => {
+        if let Some(tag) = tag {
+          self.scan_fn_clause_exits(tag, loop_depth, depth + 1, found);
+        }
         for e in &exprs {
           self.scan_fn_clause_exits(*e, loop_depth, depth + 1, found);
-        },
+        }
+      },
       Expr::Range { start, end, .. } => {
         self.scan_fn_clause_exits(start, loop_depth, depth + 1, found);
         self.scan_fn_clause_exits(end, loop_depth, depth + 1, found);

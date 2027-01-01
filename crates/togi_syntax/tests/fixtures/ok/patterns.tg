@@ -3,7 +3,7 @@
 // Record destructuring: punning, renaming and `..` rest.
 fn greet(user) {
   let { name, age: years, .. } = user
-  'hello {name}, {years}'
+  `hello ${name}, ${years}`
 }
 
 // Nested tuples, a wildcard and a `mut` binding.

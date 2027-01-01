@@ -1568,8 +1568,8 @@ fn analyze_body_poly_refs(input: &BodyAnalysisInput<'_>) -> BodyAnalysis {
           for field in fields {
             self.walk_expr(field.value(), depth + 1);
           },
-        togi_hir::Expr::Template { exprs, .. } =>
-          for expr in exprs {
+        togi_hir::Expr::Template { exprs, tag, .. } =>
+          for expr in tag.iter().copied().chain(exprs.iter().copied()) {
             self.walk_expr(expr, depth + 1);
           },
         togi_hir::Expr::If {

@@ -82,8 +82,7 @@ fn swallowed_error_allows_handled_try_and_used_err_binding() {
 
 #[test]
 fn swallowed_error_allow_with_reason_suppresses() {
-  let source = "#[allow(sumu/swallowed-error, reason: 'fixture')]\n\
-                fn f() = JSON.parse('{}').try.unwrapOr(0)\n";
+  let source = "#[allow(sumu/swallowed-error, reason: 'fixture')]\nfn f() = JSON.parse('{}').try.unwrapOr(0)\n";
   assert!(
     lint(source, "main.tg").is_empty(),
     "{:?}",

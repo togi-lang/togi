@@ -41,7 +41,6 @@ pub(super) fn scan_backtick_chunk(source: &str, from: usize) -> (usize, ChunkEnd
         chars.next();
         return (from + index + 2, ChunkEnd::Brace);
       },
-      '\r' | '\n' | '\u{2028}' | '\u{2029}' => return (from + index, ChunkEnd::Unterminated),
       _ => {},
     }
   }
@@ -98,86 +97,11 @@ pub(super) fn scan_string_chunk(
         },
       },
       '\'' => return (from + index + 1, ChunkEnd::Quote),
-      '{' => return (from + index + 1, ChunkEnd::Brace),
       '\r' | '\n' | '\u{2028}' | '\u{2029}' => return (from + index, ChunkEnd::Unterminated),
       _ => {},
     }
   }
   (source.len(), ChunkEnd::Unterminated)
-}
-
-/// Scans multi-line string text from `from` (just after `'''` or after the
-/// `}` closing an interpolation) and returns where the chunk ends, including
-/// its terminator: the closing `'''` or an interpolation `{`. Line breaks are
-/// ordinary content, and escapes follow the same rules as single-line strings.
-pub(super) fn scan_multiline_chunk(
-  source: &str,
-  from: usize,
-  diagnostics: &mut Vec<ParseDiagnostic>,
-) -> (usize, ChunkEnd) {
-  let mut chars = source[from ..].char_indices().peekable();
-  while let Some((index, character)) = chars.next() {
-    match character {
-      '\\' => match chars.next() {
-        None => return (source.len(), ChunkEnd::Unterminated),
-        Some((escaped_at, escaped)) => {
-          // A backslash before a line break is an escaped line break here,
-          // not the end of the string (the single-line scan ends there).
-          if !matches!(escaped, '\r' | '\n' | '\u{2028}' | '\u{2029}')
-            && scan_escape(
-              source,
-              from,
-              index,
-              escaped_at,
-              escaped,
-              &mut chars,
-              diagnostics,
-            )
-          {
-            return (from + index + 1, ChunkEnd::Unterminated);
-          }
-        },
-      },
-      '\'' if source[from + index ..].starts_with("'''") =>
-        return (from + index + 3, ChunkEnd::Quote),
-      '{' => return (from + index + 1, ChunkEnd::Brace),
-      _ => {},
-    }
-  }
-  (source.len(), ChunkEnd::Unterminated)
-}
-
-/// Scans a raw single-line string body from `from` (just after the opening
-/// `'`): no escapes and no interpolation, closed by `'` followed by `hashes`
-/// `#` characters. Returns where it ends, including the closing delimiter,
-/// and whether the closing delimiter was found.
-pub(super) fn scan_raw_chunk(source: &str, from: usize, hashes: usize) -> (usize, bool) {
-  for (index, character) in source[from ..].char_indices() {
-    match character {
-      '\r' | '\n' | '\u{2028}' | '\u{2029}' => return (from + index, false),
-      '\'' => {
-        let after_quote = from + index + 1;
-        let following = source[after_quote ..]
-          .chars()
-          .take_while(|next| *next == '#')
-          .count();
-        if following >= hashes {
-          return (after_quote + hashes, true);
-        }
-      },
-      _ => {},
-    }
-  }
-  (source.len(), false)
-}
-
-/// Scans a raw multi-line string body from `from` (just after `r'''`): no
-/// escapes and no interpolation, closed by `'''`. Returns where it ends,
-/// including the closing delimiter, and whether it was found.
-pub(super) fn scan_raw_multiline_chunk(source: &str, from: usize) -> (usize, bool) {
-  source[from ..]
-    .find("'''")
-    .map_or((source.len(), false), |index| (from + index + 3, true))
 }
 
 /// Validates one escape in a single-quoted string chunk (the backslash at
@@ -287,7 +211,7 @@ pub(super) fn scan_escape(
         .with_hint(
           "write `\\\\` for a literal backslash, then the character; known escapes are \
            `\\n`, `\\r`, `\\t`, `\\0`, `\\b`, `\\f`, `\\v`, `\\'`, `\\\"`, `\\\\`, `\\xNN`, \
-           `\\u{…}`, `\\{` and `\\}`",
+           `\\u{…}`",
         ),
       );
       false

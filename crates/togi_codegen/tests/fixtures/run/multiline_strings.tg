@@ -1,4 +1,2 @@
-let escaped = '''
-    first\n    x
-    '''
+let escaped = `first\n    x`
 console.log(JSON.stringify(escaped))

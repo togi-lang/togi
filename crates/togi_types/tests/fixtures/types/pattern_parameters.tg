@@ -3,10 +3,10 @@
 // function type.
 fn addPair((a, b): (Int, Int)) -> Int = a + b
 
-fn greet({ name }: { name: String }) -> String = 'hi {name}'
+fn greet({ name }: { name: String }) -> String = `hi ${name}`
 
 fn nested(((a, b), { label }): ((Int, Int), { label: String })) -> String =
-  '{label}: {a + b}'
+  `${label}: ${a + b}`
 
 let sumPair: fn((Int, Int)) -> Int = ((a, b)) => a + b
 

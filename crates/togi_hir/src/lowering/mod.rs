@@ -12,18 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use togi_db::{
-  AMBIGUOUS_VARIANT_CODE,
-  Db,
-  Diagnostic,
-  MULTILINE_INDENT_CODE,
-  MULTIPLE_CAPTURES_CODE,
-  Package,
-  SourceFile,
-  UNKNOWN_VARIANT_CODE,
-  UNRESOLVED_NAME_CODE,
-  UNRESOLVED_TYPE_CODE,
-};
+use togi_db::{Db, Diagnostic, MULTIPLE_CAPTURES_CODE, Package, SourceFile};
 use togi_syntax::{
   AnyTogiArgument,
   AnyTogiArmBody,
@@ -130,7 +119,6 @@ use crate::{
 mod attributes;
 mod calls;
 mod control;
-mod dedent;
 mod diagnostics;
 mod entities;
 mod exports;
@@ -151,7 +139,6 @@ mod tests;
 use self::{
   attributes::{AttributePosition, parse_attributes, report_unsupported_attributes},
   calls::{call_hole_count, path_segment_names},
-  dedent::dedent_quasis,
   exports::{ExportKind, lower_export_all, lower_export_default, lower_export_named, lower_import},
   exprs::{BodyBuilder, lower_fn_body},
   items::{collect_items, collect_items_from_root, cst_item_at, type_alias_indices},
@@ -168,7 +155,7 @@ use self::{
   },
   ops::binary_op,
   reexports::{local_export_kind, order_root_exports, reexport_target_exports},
-  strings::{decode_string_literal, decode_string_literal_inner, record_key_text},
+  strings::{decode_string_literal, record_key_text},
   types::{
     Signature,
     TypeBuilder,

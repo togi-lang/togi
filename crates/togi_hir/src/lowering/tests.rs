@@ -182,31 +182,18 @@ fn decodes_plain_strings() {
 }
 
 #[test]
-fn decodes_raw_and_multiline_strings() {
-  // Raw strings keep their text exactly: no escapes, no interpolation.
-  assert_eq!(decode_string_literal(r"r'a\n{x}'"), r"a\n{x}");
-  assert_eq!(decode_string_literal(r"r#'it's'#"), "it's");
-  assert_eq!(decode_string_literal(r"r##'a '# b'##"), "a '# b");
-  // Multi-line strings lose the opening line break and the closing
-  // indentation (blank lines are emptied, extra indentation stays).
-  assert_eq!(decode_string_literal("'''\n  a\n  b\n  '''"), "a\nb");
+fn decodes_plain_and_backtick_strings() {
+  // Plain strings decode escapes; braces are ordinary characters.
   assert_eq!(
-    decode_string_literal("'''\n  a\n\n    b\n  '''"),
-    "a\n\n  b"
+    decode_string_literal(r#"'a\n{x} {"k": 1}'"#),
+    "a\n{x} {\"k\": 1}"
   );
-  assert_eq!(decode_string_literal("r'''\n  a\\b\n  '''"), "a\\b");
-  assert_eq!(decode_string_literal("'''\n  '''"), "");
-  // Under-indented lines keep their text (and are reported in lowering).
-  assert_eq!(decode_string_literal("'''\n  a\nbad\n  '''"), "a\nbad");
-  // CRLF line breaks are `\n` in the value; no `\r` leaks in.
-  assert_eq!(decode_string_literal("'''\r\n  a\r\n  b\r\n  '''"), "a\nb");
-  assert_eq!(decode_string_literal("r'''\r\n  a\r\n  '''"), "a");
-  // Dedent runs on the source text before escapes decode: the
-  // indentation after an escaped `\n` is content, not a line's indent.
-  assert_eq!(
-    decode_string_literal("'''\n    first\\n    x\n    '''"),
-    "first\n    x"
-  );
+  assert_eq!(decode_string_literal(r"'it\'s \{fine}'"), "it's {fine}");
+  assert_eq!(decode_string_literal(r"'\x41A'"), "AA");
+  // A backtick literal without interpolations decodes the same way.
+  assert_eq!(decode_string_literal(r"`a\nb`"), "a\nb");
+  assert_eq!(decode_string_literal(r"`\d+`"), "d+");
+  assert_eq!(decode_string_literal("''"), "");
 }
 
 #[test]

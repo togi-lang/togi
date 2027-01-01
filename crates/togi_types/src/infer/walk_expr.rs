@@ -103,8 +103,8 @@ pub(super) fn walk_expr(
       for elem in elems {
         walk_expr(body, *elem, bound, targets, edges, depth + 1);
       },
-    Expr::Template { exprs, .. } =>
-      for elem in exprs {
+    Expr::Template { exprs, tag, .. } =>
+      for elem in tag.iter().chain(exprs.iter()) {
         walk_expr(body, *elem, bound, targets, edges, depth + 1);
       },
     Expr::Unary { arg, .. } => walk_expr(body, *arg, bound, targets, edges, depth + 1),

@@ -117,8 +117,9 @@ pub fn expr_captures_param(
         || children
           .iter()
           .any(|e| expr_captures_param(body, *e, names, in_closure, depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|e| expr_captures_param(body, *e, names, in_closure, depth + 1)),
     Expr::Range { start, end, .. } =>
       expr_captures_param(body, *start, names, in_closure, depth + 1)
@@ -273,8 +274,9 @@ pub fn expr_escapes_enclosing_fn(body: &Body, id: ExprId, loop_depth: usize, dep
         || children
           .iter()
           .any(|e| expr_escapes_enclosing_fn(body, *e, loop_depth, depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|expr| expr_escapes_enclosing_fn(body, *expr, loop_depth, depth + 1)),
     Expr::Range { start, end, .. } =>
       expr_escapes_enclosing_fn(body, *start, loop_depth, depth + 1)

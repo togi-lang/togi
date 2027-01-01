@@ -104,7 +104,7 @@ let mut freshMap = new Map()
 freshMap.set(1, 'one')
 let mut freshSet = new Set()
 freshSet.add('y')
-'{hasA} {size1} {gone} {counts.size} {hasX} {size2} {gone2} {seen.size} {turbo.get('x').unwrapOr(0)} {turboSet.has(3)} {freshMap.get(1).unwrapOr('?')} {freshSet.has('y')}'
+`${hasA} ${size1} ${gone} ${counts.size} ${hasX} ${size2} ${gone2} ${seen.size} ${turbo.get('x').unwrapOr(0)} ${turboSet.has(3)} ${freshMap.get(1).unwrapOr('?')} ${freshSet.has('y')}`
 }
 
 fn ranges(n: Int) -> Array<Int> {

@@ -10,11 +10,11 @@ console.log(4 |> add(5))
 console.log(triple(10))
 console.log(inc(41))
 
-fn greet(name: String, n: Int) = 'hello {name}, {n} times'
+fn greet(name: String, n: Int) = `hello ${name}, ${n} times`
 
 console.log(greet('Ada', 2))
-console.log('sum: {1 + 2}')
-console.log('{[double(10), triple(10)]}')
+console.log(`sum: ${1 + 2}`)
+console.log(`${[double(10), triple(10)]}`)
 
 let shout = word => {
   let loud = word + '!'

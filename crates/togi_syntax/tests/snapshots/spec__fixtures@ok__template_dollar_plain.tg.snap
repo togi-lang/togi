@@ -1,0 +1,20 @@
+---
+source: crates/togi_syntax/tests/spec.rs
+description: "let s = '${x}'\n"
+input_file: crates/togi_syntax/tests/fixtures/ok/template_dollar_plain.tg
+---
+0: TOGI_MODULE@0..15
+  0: (empty)
+  1: TOGI_ITEM_LIST@0..14
+    0: TOGI_LET_STATEMENT@0..14
+      0: LET_KW@0..4 "let" [] [Whitespace(" ")]
+      1: TOGI_IDENTIFIER_PATTERN@4..6
+        0: (empty)
+        1: TOGI_NAME@4..6
+          0: IDENT@4..6 "s" [] [Whitespace(" ")]
+      2: (empty)
+      3: EQ@6..8 "=" [] [Whitespace(" ")]
+      4: TOGI_STRING_LITERAL_EXPRESSION@8..14
+        0: TOGI_STRING_LITERAL@8..14 "'${x}'" [] []
+      5: (empty)
+  2: EOF@14..15 "" [Newline("\n")] []

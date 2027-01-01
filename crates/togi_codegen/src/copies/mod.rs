@@ -359,7 +359,10 @@ pub fn expr_children(body: &Body, id: ExprId) -> Vec<ExprId> {
             *value,
         });
       },
-    Some(Expr::Template { exprs, .. }) => out.extend(exprs.iter().copied()),
+    Some(Expr::Template { exprs, tag, .. }) => {
+      out.extend(tag.iter().copied());
+      out.extend(exprs.iter().copied());
+    },
     Some(Expr::If {
       condition,
       then_branch,

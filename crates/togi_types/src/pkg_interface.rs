@@ -671,7 +671,7 @@ fn decode_specifier(token: &str) -> String {
 
 /// The specifier of a `from '…'` clause, decoded, if any.
 fn clause_specifier(clause: Option<togi_syntax::TogiModuleSourceClause>) -> Option<String> {
-  let token = clause?.source().ok()?.value().ok()?;
+  let token = clause?.source().ok()?.value_token().ok()?;
   Some(decode_specifier(token.text_trimmed()))
 }
 

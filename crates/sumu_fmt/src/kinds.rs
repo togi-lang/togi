@@ -210,11 +210,7 @@ pub const fn is_literal(kind: TogiSyntaxKind) -> bool {
     kind,
     TogiSyntaxKind::TOGI_NUMBER_LITERAL
       | TogiSyntaxKind::TOGI_STRING_LITERAL
-      | TogiSyntaxKind::TOGI_RAW_STRING_LITERAL
-      | TogiSyntaxKind::TOGI_MULTILINE_STRING_LITERAL
-      | TogiSyntaxKind::TOGI_RAW_MULTILINE_STRING_LITERAL
       | TogiSyntaxKind::TOGI_STRING_TAIL
-      | TogiSyntaxKind::TOGI_MULTILINE_STRING_TAIL
       | TogiSyntaxKind::JSX_STRING_LITERAL
   )
 }

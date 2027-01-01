@@ -5716,11 +5716,11 @@ impl TogiStringLiteralExpression {
 
   pub fn as_fields(&self) -> TogiStringLiteralExpressionFields {
     TogiStringLiteralExpressionFields {
-      value: self.value(),
+      value_token: self.value_token(),
     }
   }
 
-  pub fn value(&self) -> SyntaxResult<SyntaxToken> {
+  pub fn value_token(&self) -> SyntaxResult<SyntaxToken> {
     support::required_token(&self.syntax, 0usize)
   }
 }
@@ -5734,7 +5734,7 @@ impl Serialize for TogiStringLiteralExpression {
 }
 #[derive(Serialize)]
 pub struct TogiStringLiteralExpressionFields {
-  pub value: SyntaxResult<SyntaxToken>,
+  pub value_token: SyntaxResult<SyntaxToken>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiStructDeclaration {
@@ -5863,6 +5863,49 @@ pub struct TogiStructFieldsFields {
   pub fields: TogiFieldList,
   pub r_curly_token: SyntaxResult<SyntaxToken>,
   pub r_paren_token: SyntaxResult<SyntaxToken>,
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct TogiTaggedTemplateExpression {
+  pub(crate) syntax: SyntaxNode,
+}
+impl TogiTaggedTemplateExpression {
+  /// Create an AstNode from a SyntaxNode without checking its kind
+  ///
+  /// # Safety
+  /// This function must be guarded with a call to [AstNode::can_cast]
+  /// or a match on [SyntaxNode::kind]
+  #[inline]
+  pub const fn new_unchecked(syntax: SyntaxNode) -> Self {
+    Self { syntax }
+  }
+
+  pub fn as_fields(&self) -> TogiTaggedTemplateExpressionFields {
+    TogiTaggedTemplateExpressionFields {
+      tag: self.tag(),
+      template: self.template(),
+    }
+  }
+
+  pub fn tag(&self) -> SyntaxResult<AnyTogiExpression> {
+    support::required_node(&self.syntax, 0usize)
+  }
+
+  pub fn template(&self) -> SyntaxResult<TogiTemplateExpression> {
+    support::required_node(&self.syntax, 1usize)
+  }
+}
+impl Serialize for TogiTaggedTemplateExpression {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    self.as_fields().serialize(serializer)
+  }
+}
+#[derive(Serialize)]
+pub struct TogiTaggedTemplateExpressionFields {
+  pub tag: SyntaxResult<AnyTogiExpression>,
+  pub template: SyntaxResult<TogiTemplateExpression>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiTemplateElement {
@@ -7069,6 +7112,7 @@ pub enum AnyTogiExpression {
   TogiReturnExpression(TogiReturnExpression),
   TogiSpreadExpression(TogiSpreadExpression),
   TogiStringLiteralExpression(TogiStringLiteralExpression),
+  TogiTaggedTemplateExpression(TogiTaggedTemplateExpression),
   TogiTemplateExpression(TogiTemplateExpression),
   TogiTryExpression(TogiTryExpression),
   TogiTupleExpression(TogiTupleExpression),
@@ -7298,6 +7342,13 @@ impl AnyTogiExpression {
   pub fn as_togi_string_literal_expression(&self) -> Option<&TogiStringLiteralExpression> {
     match &self {
       AnyTogiExpression::TogiStringLiteralExpression(item) => Some(item),
+      _ => None,
+    }
+  }
+
+  pub fn as_togi_tagged_template_expression(&self) -> Option<&TogiTaggedTemplateExpression> {
+    match &self {
+      AnyTogiExpression::TogiTaggedTemplateExpression(item) => Some(item),
       _ => None,
     }
   }
@@ -13806,7 +13857,10 @@ impl AstNode for TogiStringLiteralExpression {
 impl std::fmt::Debug for TogiStringLiteralExpression {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("TogiStringLiteralExpression")
-      .field("value", &support::DebugSyntaxResult(self.value()))
+      .field(
+        "value_token",
+        &support::DebugSyntaxResult(self.value_token()),
+      )
       .finish()
   }
 }
@@ -13936,6 +13990,50 @@ impl From<TogiStructFields> for SyntaxNode {
 }
 impl From<TogiStructFields> for SyntaxElement {
   fn from(n: TogiStructFields) -> SyntaxElement {
+    n.syntax.into()
+  }
+}
+impl AstNode for TogiTaggedTemplateExpression {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    SyntaxKindSet::from_raw(RawSyntaxKind(TOGI_TAGGED_TEMPLATE_EXPRESSION as u16));
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    kind == TOGI_TAGGED_TEMPLATE_EXPRESSION
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    if Self::can_cast(syntax.kind()) {
+      Some(Self { syntax })
+    } else {
+      None
+    }
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    &self.syntax
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    self.syntax
+  }
+}
+impl std::fmt::Debug for TogiTaggedTemplateExpression {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TogiTaggedTemplateExpression")
+      .field("tag", &support::DebugSyntaxResult(self.tag()))
+      .field("template", &support::DebugSyntaxResult(self.template()))
+      .finish()
+  }
+}
+impl From<TogiTaggedTemplateExpression> for SyntaxNode {
+  fn from(n: TogiTaggedTemplateExpression) -> SyntaxNode {
+    n.syntax
+  }
+}
+impl From<TogiTaggedTemplateExpression> for SyntaxElement {
+  fn from(n: TogiTaggedTemplateExpression) -> SyntaxElement {
     n.syntax.into()
   }
 }
@@ -15667,6 +15765,11 @@ impl From<TogiStringLiteralExpression> for AnyTogiExpression {
     AnyTogiExpression::TogiStringLiteralExpression(node)
   }
 }
+impl From<TogiTaggedTemplateExpression> for AnyTogiExpression {
+  fn from(node: TogiTaggedTemplateExpression) -> AnyTogiExpression {
+    AnyTogiExpression::TogiTaggedTemplateExpression(node)
+  }
+}
 impl From<TogiTemplateExpression> for AnyTogiExpression {
   fn from(node: TogiTemplateExpression) -> AnyTogiExpression {
     AnyTogiExpression::TogiTemplateExpression(node)
@@ -15727,6 +15830,7 @@ impl AstNode for AnyTogiExpression {
     .union(TogiReturnExpression::KIND_SET)
     .union(TogiSpreadExpression::KIND_SET)
     .union(TogiStringLiteralExpression::KIND_SET)
+    .union(TogiTaggedTemplateExpression::KIND_SET)
     .union(TogiTemplateExpression::KIND_SET)
     .union(TogiTryExpression::KIND_SET)
     .union(TogiTupleExpression::KIND_SET)
@@ -15768,6 +15872,7 @@ impl AstNode for AnyTogiExpression {
         | TOGI_RETURN_EXPRESSION
         | TOGI_SPREAD_EXPRESSION
         | TOGI_STRING_LITERAL_EXPRESSION
+        | TOGI_TAGGED_TEMPLATE_EXPRESSION
         | TOGI_TEMPLATE_EXPRESSION
         | TOGI_TRY_EXPRESSION
         | TOGI_TUPLE_EXPRESSION
@@ -15838,6 +15943,8 @@ impl AstNode for AnyTogiExpression {
         AnyTogiExpression::TogiSpreadExpression(TogiSpreadExpression { syntax }),
       TOGI_STRING_LITERAL_EXPRESSION =>
         AnyTogiExpression::TogiStringLiteralExpression(TogiStringLiteralExpression { syntax }),
+      TOGI_TAGGED_TEMPLATE_EXPRESSION =>
+        AnyTogiExpression::TogiTaggedTemplateExpression(TogiTaggedTemplateExpression { syntax }),
       TOGI_TEMPLATE_EXPRESSION =>
         AnyTogiExpression::TogiTemplateExpression(TogiTemplateExpression { syntax }),
       TOGI_TRY_EXPRESSION => AnyTogiExpression::TogiTryExpression(TogiTryExpression { syntax }),
@@ -15886,6 +15993,7 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiReturnExpression(it) => &it.syntax,
       AnyTogiExpression::TogiSpreadExpression(it) => &it.syntax,
       AnyTogiExpression::TogiStringLiteralExpression(it) => &it.syntax,
+      AnyTogiExpression::TogiTaggedTemplateExpression(it) => &it.syntax,
       AnyTogiExpression::TogiTemplateExpression(it) => &it.syntax,
       AnyTogiExpression::TogiTryExpression(it) => &it.syntax,
       AnyTogiExpression::TogiTupleExpression(it) => &it.syntax,
@@ -15928,6 +16036,7 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiReturnExpression(it) => it.syntax,
       AnyTogiExpression::TogiSpreadExpression(it) => it.syntax,
       AnyTogiExpression::TogiStringLiteralExpression(it) => it.syntax,
+      AnyTogiExpression::TogiTaggedTemplateExpression(it) => it.syntax,
       AnyTogiExpression::TogiTemplateExpression(it) => it.syntax,
       AnyTogiExpression::TogiTryExpression(it) => it.syntax,
       AnyTogiExpression::TogiTupleExpression(it) => it.syntax,
@@ -15971,6 +16080,7 @@ impl std::fmt::Debug for AnyTogiExpression {
       AnyTogiExpression::TogiReturnExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiSpreadExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiStringLiteralExpression(it) => std::fmt::Debug::fmt(it, f),
+      AnyTogiExpression::TogiTaggedTemplateExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiTemplateExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiTryExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiTupleExpression(it) => std::fmt::Debug::fmt(it, f),
@@ -16014,6 +16124,7 @@ impl From<AnyTogiExpression> for SyntaxNode {
       AnyTogiExpression::TogiReturnExpression(it) => it.into(),
       AnyTogiExpression::TogiSpreadExpression(it) => it.into(),
       AnyTogiExpression::TogiStringLiteralExpression(it) => it.into(),
+      AnyTogiExpression::TogiTaggedTemplateExpression(it) => it.into(),
       AnyTogiExpression::TogiTemplateExpression(it) => it.into(),
       AnyTogiExpression::TogiTryExpression(it) => it.into(),
       AnyTogiExpression::TogiTupleExpression(it) => it.into(),
@@ -18652,6 +18763,11 @@ impl std::fmt::Display for TogiStructDeclaration {
   }
 }
 impl std::fmt::Display for TogiStructFields {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
+impl std::fmt::Display for TogiTaggedTemplateExpression {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
   }

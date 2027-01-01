@@ -380,7 +380,7 @@ fn module_edges(root: &TogiSyntaxNode) -> Vec<ModuleEdge> {
     let Ok(source) = clause.source() else {
       continue;
     };
-    let Ok(token) = source.value() else {
+    let Ok(token) = source.value_token() else {
       continue;
     };
     let reexport = node.parent().is_some_and(|parent| {
@@ -429,7 +429,9 @@ fn effect_alias_map(
     let Ok(source) = clause.source() else {
       continue;
     };
-    let Ok(token) = source.value() else { continue };
+    let Ok(token) = source.value_token() else {
+      continue;
+    };
     let specifier = decode_string_token(token.text_trimmed());
     let Some(target) = target_package_file(db, package, file_path, &specifier) else {
       continue;
@@ -557,7 +559,7 @@ fn alias_terms_in(
 }
 
 fn module_specifier_of(clause: Option<TogiModuleSourceClause>) -> Option<String> {
-  let token = clause?.source().ok()?.value().ok()?;
+  let token = clause?.source().ok()?.value_token().ok()?;
   Some(decode_string_token(token.text_trimmed()))
 }
 

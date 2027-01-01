@@ -1,15 +1,4 @@
-use super::{
-  AnyTogiRecordKey,
-  BodyBuilder,
-  Diagnostic,
-  Expr,
-  ExprId,
-  MULTILINE_INDENT_CODE,
-  TextRange,
-  TextSize,
-  dedent_quasis,
-  name_text,
-};
+use super::{AnyTogiRecordKey, BodyBuilder, Expr, ExprId, TextRange, name_text};
 
 impl BodyBuilder {
   pub(super) fn lower_template(
@@ -17,80 +6,66 @@ impl BodyBuilder {
     template: &togi_syntax::TogiTemplateExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| this.lower_template_inner(template, range))
+    self.with_capture_boundary(|this| this.lower_template_inner(template, range, None))
   }
 
-  pub(super) fn lower_template_inner(
+  pub(super) fn lower_tagged_template(
+    &mut self,
+    tagged: &togi_syntax::TogiTaggedTemplateExpression,
+    range: TextRange,
+  ) -> ExprId {
+    self.with_capture_boundary(|this| {
+      let tag = this.lower_required_expr(tagged.tag().ok(), range);
+      match tagged.template().ok() {
+        Some(template) => this.lower_template_inner(&template, range, Some(tag)),
+        None => this.push_expr(
+          Expr::Template {
+            quasis: vec![String::new()],
+            raw_quasis: vec![String::new()],
+            exprs: Vec::new(),
+            tag: Some(tag),
+          },
+          range,
+        ),
+      }
+    })
+  }
+
+  fn lower_template_inner(
     &mut self,
     template: &togi_syntax::TogiTemplateExpression,
     range: TextRange,
+    tag: Option<ExprId>,
   ) -> ExprId {
-    let head_token = template.head().ok();
-    let head = head_token
-      .as_ref()
-      .map_or_else(String::new, |token| token.text_trimmed().to_owned());
-    // A `'''…'''` template: its chunks use `'''` delimiters and the closing
-    // line's indentation comes out of every line (ADR-0008).
-    let multiline = head_token
-      .as_ref()
-      .is_some_and(|token| token.kind() == togi_syntax::TogiSyntaxKind::TOGI_MULTILINE_STRING_HEAD);
-    // Multi-line quasis stay raw (escapes intact) until after dedent:
-    // dedent works on source text, so an escaped `\n` is not a line
-    // break for indentation purposes (ADR-0008).
-    let mut quasis = vec![if multiline {
-      strip_multiline_head(&head).to_owned()
-    } else {
-      decode_template_head(&head)
-    }];
+    let head = template
+      .head()
+      .map_or_else(|_| String::new(), |token| token.text_trimmed().to_owned());
+    // The head chunk: `` `text ${`` for an interpolated template, or the
+    // whole plain literal for a tagged template without interpolations.
+    let head_inner = strip_template_head(&head);
+    let mut quasis = vec![decode_escapes(&normalize_template_newlines(head_inner))];
+    let mut raw_quasis = vec![head_inner.to_owned()];
     let mut exprs = Vec::new();
-    let mut chunk_ranges: Vec<(TextRange, usize)> =
-      vec![head_token.as_ref().map_or((range, 0), |token| {
-        (token.text_range(), if multiline { 3 } else { 1 })
-      })];
-    let list = template.elements();
-    for element in &list {
+    for element in &template.elements() {
       let expr = self.lower_required_expr(element.expression().ok(), range);
       exprs.push(expr);
-      let chunk_token = element.chunk().ok();
-      let chunk = chunk_token
-        .as_ref()
+      let chunk = element
+        .chunk()
+        .ok()
         .map_or_else(String::new, |token| token.text_trimmed().to_owned());
-      if let Some(token) = &chunk_token {
-        chunk_ranges.push((token.text_range(), 1));
-      }
-      // The tail chunk ends at the closing quote; middles end at `{`.
-      quasis.push(if multiline {
-        if chunk.ends_with("'''") {
-          strip_multiline_tail(&chunk).to_owned()
-        } else {
-          strip_template_middle(&chunk).to_owned()
-        }
-      } else if chunk.ends_with('\'') || chunk.ends_with('"') {
-        decode_template_tail(&chunk)
-      } else {
-        decode_template_middle(&chunk)
-      });
+      let raw = strip_template_chunk(&chunk);
+      raw_quasis.push(raw.to_owned());
+      quasis.push(decode_escapes(&normalize_template_newlines(raw)));
     }
-    if multiline {
-      let (dedented, errors) = dedent_quasis(&quasis);
-      quasis = dedented
-        .into_iter()
-        .map(|quasi| decode_escapes(&quasi))
-        .collect();
-      for (quasi, position) in errors {
-        let range = chunk_ranges
-          .get(quasi)
-          .map_or(range, |(chunk_range, content_start)| {
-            approximate_range(*chunk_range, *content_start, position)
-          });
-        self.diagnostics.push(Diagnostic::new(
-          MULTILINE_INDENT_CODE,
-          "this line does not start with the indentation of the closing `'''`",
-          range,
-        ));
-      }
-    }
-    self.push_expr(Expr::Template { quasis, exprs }, range)
+    self.push_expr(
+      Expr::Template {
+        quasis,
+        raw_quasis,
+        exprs,
+        tag,
+      },
+      range,
+    )
   }
 }
 
@@ -98,155 +73,76 @@ impl BodyBuilder {
 pub(super) fn record_key_text(key: &AnyTogiRecordKey) -> String {
   match key {
     AnyTogiRecordKey::TogiName(name) => name_text(name),
-    AnyTogiRecordKey::TogiStringLiteralExpression(literal) =>
-      literal.value().ok().map_or_else(String::new, |token| {
+    AnyTogiRecordKey::TogiStringLiteralExpression(literal) => literal
+      .value_token()
+      .ok()
+      .map_or_else(String::new, |token| {
         decode_string_literal(token.text_trimmed())
       }),
   }
 }
 
-/// Decodes a template head token (`'text {`): drops the opening quote and
-/// the interpolation brace, then resolves escapes.
-pub(super) fn decode_template_head(raw: &str) -> String {
-  let inner = raw
-    .strip_prefix('\'')
-    .or_else(|| raw.strip_prefix('"'))
-    .unwrap_or(raw);
-  let inner = inner.strip_suffix('{').unwrap_or(inner);
-  decode_escapes(inner)
+/// JavaScript template line-terminator normalization for raw quasi
+/// source (applied before escape decoding, so escaped `\r` sequences
+/// keep their CR): CRLF, CR and the Unicode line/paragraph separators
+/// in the source become LF.
+fn normalize_template_newlines(text: &str) -> String {
+  text
+    .replace("\r\n", "\n")
+    .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
 }
 
-/// Decodes a template middle chunk (`} text {`).
-pub(super) fn decode_template_middle(raw: &str) -> String {
+/// Strips the delimiters of a plain literal token (`'…'`, `"…"`, or a
+/// backtick literal) keeping the body.
+fn strip_delimiters(raw: &str, open: char, close: char) -> &str {
+  let inner = raw.strip_prefix(open).unwrap_or(raw);
+  inner.strip_suffix(close).unwrap_or(inner)
+}
+
+/// The raw first quasi of a backtick template head (`` `text ${``): drops the
+/// opening backtick and the `${` opener, escapes intact.
+fn strip_template_head(raw: &str) -> &str {
+  let inner = raw.strip_prefix('`').unwrap_or(raw);
+  if let Some(stripped) = inner.strip_suffix("${") {
+    return stripped;
+  }
+  // A plain backtick literal used as a tagged template's template: its
+  // single token is the head, closing backtick included.
+  inner.strip_suffix('`').unwrap_or(inner)
+}
+
+/// The raw body of a template chunk after an interpolation: a middle chunk
+/// (`}text${`) or the tail (`` }text` ``), delimiters off, escapes intact.
+fn strip_template_chunk(raw: &str) -> &str {
   let inner = raw.strip_prefix('}').unwrap_or(raw);
-  let inner = inner.strip_suffix('{').unwrap_or(inner);
-  decode_escapes(inner)
+  if let Some(stripped) = inner.strip_suffix("${") {
+    return stripped;
+  }
+  inner.strip_suffix('`').unwrap_or(inner)
 }
 
-/// Decodes a template tail chunk (`} text'`).
-pub(super) fn decode_template_tail(raw: &str) -> String {
-  let inner = raw.strip_prefix('}').unwrap_or(raw);
-  let inner = inner
-    .strip_suffix('\'')
-    .or_else(|| inner.strip_suffix('"'))
-    .unwrap_or(inner);
-  decode_escapes(inner)
-}
-
-/// The raw body of a `'''…{` multi-line template head (delimiters off,
-/// escapes intact; decoding happens after dedent).
-pub(super) fn strip_multiline_head(raw: &str) -> &str {
-  let inner = raw.strip_prefix("'''").unwrap_or(raw);
-  inner.strip_suffix('{').unwrap_or(inner)
-}
-
-/// The raw body of a `}…'''` multi-line template tail.
-pub(super) fn strip_multiline_tail(raw: &str) -> &str {
-  let inner = raw.strip_prefix('}').unwrap_or(raw);
-  inner.strip_suffix("'''").unwrap_or(inner)
-}
-
-/// The raw body of a `}…{` template middle chunk (delimiters off).
-pub(super) fn strip_template_middle(raw: &str) -> &str {
-  let inner = raw.strip_prefix('}').unwrap_or(raw);
-  inner.strip_suffix('{').unwrap_or(inner)
-}
-
-/// Decodes a plain (interpolation-free) string literal token in any form:
-/// `'…'` (escapes resolved), raw `r'…'` / `r#'…'#` (text as-is),
-/// `'''…'''` (escapes resolved, common indentation removed) and
-/// `r'''…'''` (text as-is, common indentation removed). An unknown escape
-/// keeps the escaped character.
+/// Decodes a plain (interpolation-free) string literal token: `'…'`,
+/// `"…"` (habit, still parsed) or a backtick literal without
+/// interpolations. Escapes are resolved; an unknown escape keeps the
+/// escaped character.
 pub(super) fn decode_string_literal(raw: &str) -> String {
-  decode_string_literal_inner(raw, TextRange::empty(TextSize::from(0))).0
-}
-
-/// [`decode_string_literal`] plus the ranges of any multi-line lines that
-/// are indented less than the closing `'''`, mapped into the token at
-/// `range` (approximate past an escape sequence, where decoded and source
-/// offsets drift).
-pub(super) fn decode_string_literal_inner(raw: &str, range: TextRange) -> (String, Vec<TextRange>) {
-  if let Some(inner) = raw.strip_prefix("r'''") {
-    let body = inner.strip_suffix("'''").unwrap_or(inner);
-    let (quasis, errors) = dedent_quasis(&[body.to_owned()]);
-    return (
-      quasis.into_iter().next().unwrap_or_default(),
-      indent_error_ranges(range, 4, errors),
-    );
-  }
-  if let Some(inner) = raw.strip_prefix("'''") {
-    let body = inner.strip_suffix("'''").unwrap_or(inner);
-    // Dedent on the source text first, then decode escapes: an escaped
-    // `\n` must not be treated as a line break by the dedent.
-    let (quasis, errors) = dedent_quasis(&[body.to_owned()]);
-    let decoded = quasis
-      .into_iter()
-      .next()
-      .map_or_else(String::new, |quasi| decode_escapes(&quasi));
-    return (decoded, indent_error_ranges(range, 3, errors));
-  }
-  if let Some(rest) = raw.strip_prefix('r') {
-    let hashes = rest
-      .chars()
-      .take_while(|character| *character == '#')
-      .count();
-    if rest[hashes ..].starts_with('\'') {
-      let prefix_len = 1 + hashes + 1;
-      let suffix_len = 1 + hashes;
-      let body = if raw.len() >= prefix_len + suffix_len
-        && raw.ends_with(&format!("'{}", "#".repeat(hashes)))
-      {
-        &raw[prefix_len .. raw.len() - suffix_len]
-      } else if raw.len() >= prefix_len {
-        &raw[prefix_len ..]
-      } else {
-        raw
-      };
-      return (body.to_owned(), Vec::new());
-    }
-  }
-  let inner = if raw.len() >= 2
-    && ((raw.starts_with('\'') && raw.ends_with('\''))
-      || (raw.starts_with('"') && raw.ends_with('"')))
-  {
-    &raw[1 .. raw.len() - 1]
+  let delimiter = raw.chars().next().unwrap_or('\'');
+  let inner = if matches!(delimiter, '\'' | '"' | '`') {
+    strip_delimiters(raw, delimiter, delimiter)
   } else {
     raw
   };
-  (decode_escapes(inner), Vec::new())
-}
-
-/// Maps dedent error positions in the single decoded quasi of a plain
-/// multi-line token back to source ranges inside that token.
-pub(super) fn indent_error_ranges(
-  range: TextRange,
-  content_start: usize,
-  errors: Vec<(usize, usize)>,
-) -> Vec<TextRange> {
-  errors
-    .into_iter()
-    .map(|(_, position)| approximate_range(range, content_start, position))
-    .collect()
-}
-
-/// The one-byte source range at `content_start + position` inside `chunk`,
-/// clamped to the chunk.
-pub(super) fn approximate_range(
-  chunk: TextRange,
-  content_start: usize,
-  position: usize,
-) -> TextRange {
-  let start = usize::from(chunk.start());
-  let end = usize::from(chunk.end());
-  let mut at = start + content_start + position;
-  if at >= end {
-    at = end.saturating_sub(1);
-  }
-  if at < start {
-    at = start;
-  }
-  let size = |offset: usize| TextSize::try_from(offset).expect("sources are smaller than 4 GiB");
-  TextRange::new(size(at), size((at + 1).min(end).max(at)))
+  // A backtick literal is a JS template: raw line terminators in its
+  // source normalize to LF before escapes decode (plain single-quoted
+  // strings keep theirs; escaped `\r` sequences are unaffected either way).
+  let inner_owned;
+  let inner = if delimiter == '`' {
+    inner_owned = normalize_template_newlines(inner);
+    &inner_owned
+  } else {
+    inner
+  };
+  decode_escapes(inner)
 }
 
 pub(super) fn decode_escapes(inner: &str) -> String {

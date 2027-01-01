@@ -1,6 +1,7 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// Raw and multi-line strings (ADR-0008): JSON, a regex, quotes, escapes.\nlet json = r'{\"host\": \"a\", \"port\": 80}'\nconsole.log(JSON.parse(json).host)\nconsole.log(JSON.parse(json).port)\nconsole.log(new RegExp(r'\\d{2,3}').test('a123b'))\nconsole.log(new RegExp(r'\\d{2,3}').test('abc'))\nconsole.log(r#'it's {fine}'#)\nconsole.log(r##'a '# b'##)\nconsole.log(r'\\n stays literal')\n\n// Multi-line: the opening line break and the closing indentation go away.\nlet who = 'you'\nlet poem = '''\n  roses are red\n\n  for {who}\n    still indented\n  '''\nconsole.log(poem)\nconsole.log(JSON.stringify(poem))\n\n// Raw multi-line: backslashes stay, indentation still comes out.\nlet data = r'''\n  {\"a\": 1}\n  second \\ line\n  '''\nconsole.log(data)\nconsole.log(JSON.stringify(data))\n\n// The full escape table in one string: \\r \\0 \\\" \\} have lengths here.\nconsole.log('\\r\\0\\\"}'.length)\nconsole.log('\\}x')\nconsole.log('tab\\there'.length)\n"
+assertion_line: 235
+description: "// Plain strings, templates and tagged templates: JSON, a regex, quotes, escapes.\nlet json = '{\"host\": \"a\", \"port\": 80}'\nconsole.log(JSON.parse(json).host)\nconsole.log(JSON.parse(json).port)\nconsole.log(new RegExp('\\\\d{2,3}').test('a123b'))\nconsole.log(new RegExp('\\\\d{2,3}').test('abc'))\nconsole.log('it\\'s {fine}')\nconsole.log('a \\'# b')\nconsole.log('\\\\n stays literal')\n\n// Multi-line backtick templates keep their line breaks and indentation.\nlet who = 'you'\nlet poem = `roses are red\n\nfor ${who}\n  still indented`\nconsole.log(poem)\nconsole.log(JSON.stringify(poem))\n\n// String.raw: backslashes stay raw.\nlet data = String.raw`{\"a\": 1}\nsecond \\ line`\nconsole.log(data)\nconsole.log(JSON.stringify(data))\n\n// The full escape table in one string: \\r \\0 \\\" \\} have lengths here.\nconsole.log('\\r\\0\\\"}'.length)\nconsole.log('\\}x')\nconsole.log('tab\\there'.length)\n"
 input_file: crates/togi_codegen/tests/fixtures/run/strings.tg
 ---
 ## JavaScript
@@ -20,7 +21,10 @@ for ${who}
   still indented`;
 console.log(poem);
 console.log(JSON.stringify(poem));
-const data = '{"a": 1}\nsecond \\ line';
+let _t0;
+_t0 = String.raw`{"a": 1}
+second \ line`;
+const data = _t0;
 console.log(data);
 console.log(JSON.stringify(data));
 console.log('\r\0"}'.length);

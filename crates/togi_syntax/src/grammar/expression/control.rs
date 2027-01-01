@@ -320,11 +320,11 @@ pub(super) fn parse_regex_habit(p: &mut TogiParser) -> CompletedMarker {
   let (content, flags) = text.rfind('/').map_or(("", ""), |closing| {
     (&text[1 .. closing], &text[closing + 1 ..])
   });
-  let pattern = if content.contains('\'') {
+  let pattern = if content.contains('`') || content.contains("${") {
     let escaped = content.replace('\\', "\\\\").replace('\'', "\\'");
     format!("'{escaped}'")
   } else {
-    format!("r'{content}'")
+    format!("String.raw`{content}`")
   };
   let replacement = if flags.is_empty() {
     format!("new RegExp({pattern})")
@@ -333,11 +333,13 @@ pub(super) fn parse_regex_habit(p: &mut TogiParser) -> CompletedMarker {
   };
   p.error(
     p.err_builder("regular-expression literals are not togi syntax", range)
-      .with_hint("build the pattern with `new RegExp(r'…')`: `new RegExp(r'\\s+')`"),
+      .with_hint(
+        "build the pattern with `new RegExp(String.raw`…`)`: `new RegExp(String.raw`\\s+`)`",
+      ),
   );
   p.add_fix(range, Fix {
     safety: FixSafety::Exact,
-    message: "rewrite the regex literal as `new RegExp(r'…')`".to_owned(),
+    message: "rewrite the regex literal as `new RegExp(String.raw`…`)`".to_owned(),
     edits: vec![TextEdit { range, replacement }],
   });
   completed

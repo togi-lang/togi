@@ -96,48 +96,7 @@ fn delayed(value: Int) = new Promise(resolve => {
 #[test]
 fn async_helper_resumed_and_aborted() {
   let source = format!(
-    "\
-effect Clock {{
-  fn now() -> Int
-}}
-
-effect Gate {{
-  ctl ask() -> Int
-  ctl abort(reason: String) -> Never
-}}
-
-{DELAYED}
-fn work(bad: Bool) -> Int with Async + Clock + Gate + Js {{
-  let t = now()
-  let v = delayed(t).await
-  if bad {{
-    Gate::abort('nope {{v}}')
-  }} else {{
-    ask() + v
-  }}
-}}
-
-fn main() -> Int with Async + Js {{
-  let ok = handle work(false).await {{
-    now() => 10
-    ask() => resume(21)
-    abort(reason) => -1
-  }}
-  let bad = handle work(true).await {{
-    now() => 10
-    ask() => resume(21)
-    abort(reason) => {{
-      console.log(reason)
-      -1
-    }}
-  }}
-  console.log(ok)
-  console.log(bad)
-  ok + bad
-}}
-
-console.log(main().await)
-"
+    "effect Clock {{\n  fn now() -> Int\n}}\n\neffect Gate {{\n  ctl ask() -> Int\n  ctl abort(reason: String) -> Never\n}}\n\n{DELAYED}\nfn work(bad: Bool) -> Int with Async + Clock + Gate + Js {{\n  let t = now()\n  let v = delayed(t).await\n  if bad {{\n    Gate::abort(`nope ${{v}}`)\n  }} else {{\n    ask() + v\n  }}\n}}\n\nfn main() -> Int with Async + Js {{\n  let ok = handle work(false).await {{\n    now() => 10\n    ask() => resume(21)\n    abort(reason) => -1\n  }}\n  let bad = handle work(true).await {{\n    now() => 10\n    ask() => resume(21)\n    abort(reason) => {{\n      console.log(reason)\n      -1\n    }}\n  }}\n  console.log(ok)\n  console.log(bad)\n  ok + bad\n}}\n\nconsole.log(main().await)\n"
   );
   let (code, stdout) = compile_and_run("helper", &source);
   assert_eq!(stdout, "nope 10\n31\n-1\n30\n", "resumed and aborted runs");
@@ -641,21 +600,7 @@ console.log(handle layer() {
 /// being mistaken for an unhandled-effect forward.
 #[test]
 fn hostile_plain_forward_throw_propagates_untouched() {
-  let source = "\
-effect Ask {
-  ctl ask() -> Int
-}
-
-fn get() -> Int with Ask {
-  ask() + 1
-}
-
-let hostile: Result<Unknown, Unknown> = handle get() {
-  ask() => eval(r'throw ({forward: {effect: \"Ask\", op: \"ask\", args: []}})')
-}.try
-console.log(hostile.ok)
-console.log(JSON.stringify(hostile.error))
-";
+  let source = "effect Ask {\n  ctl ask() -> Int\n}\n\nfn get() -> Int with Ask {\n  ask() + 1\n}\n\nlet hostile: Result<Unknown, Unknown> = handle get() {\n  ask() => eval('throw ({forward: {effect: \"Ask\", op: \"ask\", args: []}})')\n}.try\nconsole.log(hostile.ok)\nconsole.log(JSON.stringify(hostile.error))\n";
   let (code, stdout) = compile_and_run("hostile-forward", source);
   assert_eq!(
     stdout, "false\n{\"forward\":{\"effect\":\"Ask\",\"op\":\"ask\",\"args\":[]}}\n",

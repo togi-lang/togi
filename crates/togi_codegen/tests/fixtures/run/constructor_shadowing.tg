@@ -11,7 +11,7 @@ console.log(probe('param-circle'))
 
 fn apply(Item: fn(String) -> String) = Item('x')
 
-console.log(apply(name => 'applied {name}'))
+console.log(apply(name => `applied ${name}`))
 
 let Circle = 1
 

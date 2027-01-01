@@ -58,5 +58,5 @@ fn priorityFor(priority: String, index: Number) -> Result<Priority, TaskError> =
     'low' => Ok(Low)
     'medium' => Ok(Medium)
     'high' => Ok(High)
-    _ => Err(TaskError::InvalidTask { index: index, reason: 'unknown priority {priority}' })
+    _ => Err(TaskError::InvalidTask { index: index, reason: `unknown priority ${priority}` })
   }

@@ -251,8 +251,9 @@ impl<'a> Emitter<'a> {
           || self.own_level_gen_expr(body, index, async_gen_only, depth + 1),
       Expr::Member { object, .. } =>
         self.own_level_gen_expr(body, object, async_gen_only, depth + 1),
-      Expr::Template { exprs, .. } => exprs
+      Expr::Template { exprs, tag, .. } => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.own_level_gen_expr(body, *e, async_gen_only, depth + 1)),
       Expr::Range { start, end, .. } =>
         self.own_level_gen_expr(body, start, async_gen_only, depth + 1)
@@ -1026,8 +1027,9 @@ impl<'a> Emitter<'a> {
         self.walk_noninline_expr(body, object, ctx, depth + 1)
           || self.walk_noninline_expr(body, index, ctx, depth + 1),
       Expr::Member { object, .. } => self.walk_noninline_expr(body, object, ctx, depth + 1),
-      Expr::Template { exprs, .. } => exprs
+      Expr::Template { exprs, tag, .. } => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.walk_noninline_expr(body, *e, ctx, depth + 1)),
       Expr::Range { start, end, .. } =>
         self.walk_noninline_expr(body, start, ctx, depth + 1)

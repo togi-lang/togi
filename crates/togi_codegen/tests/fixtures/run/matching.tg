@@ -80,7 +80,7 @@ console.log(describeValue({ type: 'chat', text: 42 }))
 console.log(describeValue({ type: 'ping' }))
 
 fn kindOf(value: Unknown) = match value {
-  String(text) => 'string: {text}'
+  String(text) => `string: ${text}`
   Number(n) => n + 1
   Array(xs) => xs.length
   _ => 'other'
@@ -104,7 +104,7 @@ console.log(size(-3))
 fn respond(result: Unknown) {
   match result {
     Ok(user) => console.log(user.name)
-    Err(error) => console.log('err {error}')
+    Err(error) => console.log(`err ${error}`)
     _ => console.log('unknown')
   }
 }

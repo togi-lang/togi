@@ -404,8 +404,8 @@ impl ResumeWalker<'_> {
         self.walk_expr(body, index, plain, found, depth + 1);
       },
       Expr::Member { object, .. } => self.walk_expr(body, object, plain, found, depth + 1),
-      Expr::Template { exprs, .. } =>
-        for e in &exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for e in tag.iter().chain(exprs.iter()) {
           self.walk_expr(body, *e, plain, found, depth + 1);
         },
       Expr::Range { start, end, .. } => {
@@ -895,8 +895,9 @@ fn first_gen_call(
       first_gen_call(input, body, object, async_gen_only, depth + 1)
         .or_else(|| first_gen_call(input, body, index, async_gen_only, depth + 1)),
     Expr::Member { object, .. } => first_gen_call(input, body, object, async_gen_only, depth + 1),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .find_map(|e| first_gen_call(input, body, *e, async_gen_only, depth + 1)),
     Expr::Range { start, end, .. } =>
       first_gen_call(input, body, start, async_gen_only, depth + 1)

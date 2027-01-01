@@ -4,7 +4,7 @@
 import { Task, TaskError, Status, statusOf } from './models.tg'
 
 export fn summarize(tasks: Array<Task>) -> Array<String> {
-  let mut lines = ['tasks: {tasks.length}']
+  let mut lines = [`tasks: ${tasks.length}`]
   let mut doneCount = 0
   for index in 0..tasks.length {
     let task = tasks[index]
@@ -16,8 +16,8 @@ export fn summarize(tasks: Array<Task>) -> Array<String> {
   let next = firstMatching(tasks, task => !task.isDone())
     .map(task => task.title)
     .unwrapOr('nothing pending')
-  lines.push('next: {next}')
-  lines.push('done: {doneCount} of {tasks.length}')
+  lines.push(`next: ${next}`)
+  lines.push(`done: ${doneCount} of ${tasks.length}`)
   lines
 }
 
@@ -26,15 +26,15 @@ fn firstMatching<T>(items: Array<T>, keep: fn(T) -> Bool) -> Option<T> =
 
 export fn describeError(error: TaskError) -> String =
   match error {
-    TaskError::ReadFailed { cause } => 'could not read the task file ({cause})'
-    TaskError::ParseFailed { cause } => 'could not parse the task file ({cause})'
-    TaskError::InvalidTask { index, reason } => 'invalid task at {index}: {reason}'
+    TaskError::ReadFailed { cause } => `could not read the task file (${cause})`
+    TaskError::ParseFailed { cause } => `could not parse the task file (${cause})`
+    TaskError::InvalidTask { index, reason } => `invalid task at ${index}: ${reason}`
   }
 
 fn describeTask(task: Task) -> String {
   let status = statusLabel(statusOf(task))
   let priority = task.priority.label()
-  '#{task.id} {task.title} ({priority}, {status})'
+  `#${task.id} ${task.title} (${priority}, ${status})`
 }
 
 fn statusLabel(status: Status) =

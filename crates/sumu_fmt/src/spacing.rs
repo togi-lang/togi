@@ -26,22 +26,13 @@ pub fn space_early(prev: &Tok, cur: &Tok) -> Option<bool> {
   if cur.kind == K::JSX_TEXT_LITERAL || prev.kind == K::JSX_TEXT_LITERAL {
     return Some(false);
   }
-  if matches!(
-    prev.kind,
-    K::TOGI_STRING_HEAD
-      | K::TOGI_MULTILINE_STRING_HEAD
-      | K::TOGI_STRING_MIDDLE
-      | K::TOGI_MULTILINE_STRING_MIDDLE
-  ) {
+  if matches!(prev.kind, K::TOGI_STRING_HEAD | K::TOGI_STRING_MIDDLE) {
     return Some(false);
   }
-  if matches!(
-    cur.kind,
-    K::TOGI_STRING_MIDDLE
-      | K::TOGI_STRING_TAIL
-      | K::TOGI_MULTILINE_STRING_MIDDLE
-      | K::TOGI_MULTILINE_STRING_TAIL
-  ) {
+  if cur.tagged_template_head {
+    return Some(false);
+  }
+  if matches!(cur.kind, K::TOGI_STRING_MIDDLE | K::TOGI_STRING_TAIL) {
     return Some(false);
   }
   if matches!(cur.kind, K::COMMA | K::SEMICOLON) {

@@ -60,17 +60,11 @@ impl TogiSyntaxKind {
     )
   }
 
-  /// Whether this kind is a plain (interpolation-free) string token: `'…'`,
-  /// raw `r'…'`, `'''…'''` or `r'''…'''`.
+  /// Whether this kind is a plain (interpolation-free) string token: `'…'`
+  /// or a backtick literal with no interpolations.
   #[must_use]
   pub const fn is_plain_string_literal(self) -> bool {
-    matches!(
-      self,
-      Self::TOGI_STRING_LITERAL
-        | Self::TOGI_RAW_STRING_LITERAL
-        | Self::TOGI_MULTILINE_STRING_LITERAL
-        | Self::TOGI_RAW_MULTILINE_STRING_LITERAL
-    )
+    matches!(self, Self::TOGI_STRING_LITERAL)
   }
 
   /// Whether this kind is a reserved word (the codegen keyword table).

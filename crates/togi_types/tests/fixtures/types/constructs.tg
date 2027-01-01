@@ -62,7 +62,7 @@ let sameString = 'a' == 'b'
 let pair = (1, 'one', true)
 let second = pair[1]
 let spreadArray = [...[1, 2], 3]
-let interpolated = 'area is {rectArea}'
+let interpolated = `area is ${rectArea}`
 let verdict = match narrowed {
   true => 'yes'
   false => 'no'

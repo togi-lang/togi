@@ -370,11 +370,8 @@ fn parse_jsx_attribute_value(p: &mut TogiParser) -> ParsedSyntax {
       p.bump(JSX_STRING_LITERAL);
       Present(m.complete(p, TOGI_JSX_STRING))
     },
-    TOGI_STRING_LITERAL
-    | TOGI_RAW_STRING_LITERAL
-    | TOGI_MULTILINE_STRING_LITERAL
-    | TOGI_RAW_MULTILINE_STRING_LITERAL => Present(literal(p, TOGI_STRING_LITERAL_EXPRESSION)),
-    TOGI_STRING_HEAD | TOGI_MULTILINE_STRING_HEAD => Present(super::expression::parse_template(p)),
+    TOGI_STRING_LITERAL => Present(literal(p, TOGI_STRING_LITERAL_EXPRESSION)),
+    TOGI_STRING_HEAD => Present(super::expression::parse_template(p)),
     T!['{'] => parse_jsx_expression_attribute_value(p),
     T![<] if is_jsx_start(p) => Present(parse_jsx_tag(p, true)),
     _ => Absent,

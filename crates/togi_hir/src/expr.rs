@@ -202,13 +202,20 @@ pub enum Expr {
     /// The fields, in order.
     fields: Vec<RecordField>,
   },
-  /// `'text {expr} more'`: template-literal parts. `quasis.len()` is
-  /// always `exprs.len() + 1`; quasi text is decoded.
+  /// `` `text ${expr} more` ``: backtick template-literal parts.
+  /// `quasis.len()` is always `exprs.len() + 1`; quasi text is cooked
+  /// (escapes resolved) and `raw_quasis` keep the source text between the
+  /// backticks verbatim (for tagged templates such as `` String.raw`…` ``).
+  /// `tag` is `Some` for a tagged template, `None` for a plain template.
   Template {
-    /// The literal chunks around the interpolations.
+    /// The literal chunks around the interpolations (cooked).
     quasis: Vec<String>,
+    /// The raw literal chunks (escapes intact).
+    raw_quasis: Vec<String>,
     /// The interpolated expressions, in order.
     exprs: Vec<ExprId>,
+    /// The tag expression of a tagged template.
+    tag: Option<ExprId>,
   },
   /// `if cond { … } else if … { … } else { … }`. Branches are
   /// [`Expr::Block`] expressions; an `else if` chain is an `If` expression.

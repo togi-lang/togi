@@ -186,18 +186,10 @@ impl<'source> Lexer<'source> {
     let start = position + lex.span().start;
     let after = position + lex.span().end;
     let (kind, end) = match raw {
-      // Exactly `r` followed by `'`/`#`…`'`/`'''` is a raw string; a longer
-      // identifier (`bar'x'`) lexes as the identifier it always was.
-      Ok(RawToken::Ident) if lex.slice() == "r" =>
-        Strings::raw_quote(self.source, start, after, &mut self.diagnostics)
-          .unwrap_or((IDENT, after)),
       Ok(RawToken::Ident) => (
         TogiSyntaxKind::from_keyword(lex.slice()).unwrap_or(IDENT),
         after,
       ),
-      Ok(RawToken::Quote) if self.source[start ..].starts_with("'''") => self
-        .strings
-        .multiline_quote(self.source, start, start + 3, &mut self.diagnostics),
       Ok(RawToken::Quote) => self
         .strings
         .quote(self.source, start, after, &mut self.diagnostics),

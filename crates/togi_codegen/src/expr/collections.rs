@@ -1,5 +1,6 @@
 use oxc_allocator::ArenaVec;
 use oxc_ast::ast::{
+  Argument,
   ArrayExpressionElement,
   ArrowFunctionBody,
   Expression,
@@ -8,6 +9,7 @@ use oxc_ast::ast::{
   Statement,
   TemplateElement,
   TemplateElementValue,
+  TemplateLiteral,
 };
 use oxc_span::Span;
 use togi_hir::{
@@ -286,41 +288,204 @@ impl<'a> Emitter<'a> {
     )
   }
 
+  #[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "tag sequencing, JS-sink binding, and the normal-call form in one place"
+  )]
   pub fn lower_template_expr(
     &mut self,
+    id: ExprId,
     quasis: &[String],
+    raw_quasis: &[String],
     exprs: &[ExprId],
+    tag: Option<ExprId>,
     span: Span,
     body: &Body,
     map: &BodySourceMap,
     sink: &mut Vec<Statement<'a>>,
   ) -> Expression<'a> {
-    let values = self.lower_exprs_seq(exprs, body, map, sink);
-    let mut lowered_exprs = ArenaVec::new_in(&self.builder);
-    for (value, expr_id) in values.into_iter().zip(exprs.iter()) {
-      // A non-scalar interpolation routes through `Inspect`
-      // evidence (`Type$inspect(x)` / `$inspect_T(x)`) instead of
-      // JavaScript's `[object Object]`; scalars interpolate
-      // directly, as before.
-      let value = match self.expr_types.get(&expr_id.0) {
-        Some(ty) if self.template_needs_inspect(ty) => {
-          let ty = ty.clone();
-          self.inspect_call(span, &ty, value)
-        },
-        _ => value,
+    // A togi tag function with handled effects, `Async`, or `ctl`
+    // cannot be applied as a JavaScript tagged template (there is
+    // no way to pass evidence, `await`, or `yield*` through one):
+    // it lowers as a normal togi call below. Pure togi tags and
+    // extern tags keep the tagged-template form.
+    let tag_mode = tag.and_then(|tag_id| self.call_mode(id, tag_id));
+    let is_togi_tag = tag.is_some_and(|tag_id| {
+      self
+        .expr_types
+        .get(&tag_id.0)
+        .is_some_and(|ty| matches!(ty.data(), togi_types::TypeData::Function { .. }))
+    });
+    let tag_needs_evidence = tag.is_some_and(|tag_id| self.callee_needs_evidence(tag_id));
+    let tag_is_gen = tag.is_some_and(|tag_id| self.callee_is_gen(tag_id));
+    let needs_normal_call = is_togi_tag
+      && (tag_needs_evidence
+        || tag_is_gen
+        || matches!(
+          tag_mode,
+          Some(
+            togi_types::ConcreteMode::Async
+              | togi_types::ConcreteMode::Gen
+              | togi_types::ConcreteMode::AsyncGen
+          )
+        ));
+    // The tag lowers first, into a private sink: an interpolation's
+    // statements must run after the tag is evaluated (and captured
+    // when they could change it), preserving left-to-right order.
+    let (mut tag_stmts, lowered_tag) = match tag {
+      Some(tag_id) if needs_normal_call => {
+        let saved_callee = self.callee.replace(tag_id);
+        let mut private: Vec<Statement<'a>> = Vec::new();
+        let lowered = tag_mode
+          .and_then(|mode| self.ns_named_callee_expr(span, tag_id, body, map, &mut private, mode))
+          .or_else(|| tag_mode.and_then(|mode| self.named_callee_expr(span, tag_id, mode)))
+          .unwrap_or_else(|| self.lower_callee_seq(tag_id, body, map, &mut private));
+        self.callee = saved_callee;
+        (private, Some(lowered))
+      },
+      Some(tag_id) => {
+        let mut private: Vec<Statement<'a>> = Vec::new();
+        let lowered = self.lower_expr(body, map, tag_id, &mut private);
+        (private, Some(lowered))
+      },
+      None => (Vec::new(), None),
+    };
+    let mut probed: Vec<(Vec<Statement<'a>>, Expression<'a>)> = Vec::new();
+    for expr_id in exprs {
+      let mut private: Vec<Statement<'a>> = Vec::new();
+      let value = self.lower_expr(body, map, *expr_id, &mut private);
+      // Value semantics (ADR-0006): a tagged template's tag may
+      // keep an interpolated collection, so it is copied on the
+      // way in, exactly as a call argument is.
+      let value = if tag.is_some() {
+        let expr_span = span_of(map.expr_range(*expr_id));
+        self.transfer_copy(body, expr_span, *expr_id, value)
+      } else {
+        value
       };
+      probed.push((private, value));
+    }
+    let any_interp_stmts = probed.iter().any(|(stmts, _)| !stmts.is_empty());
+    sink.append(&mut tag_stmts);
+    let lowered_tag = lowered_tag.map(|tag_expr| {
+      if any_interp_stmts
+        && !Self::is_temp_ident(&tag_expr)
+        && !Self::is_literal_expr(&tag_expr)
+        && !matches!(
+          tag_expr,
+          Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
+        )
+      {
+        self.capture_expr_temp(span, tag_expr, sink)
+      } else {
+        tag_expr
+      }
+    });
+    let values = self.flush_operands_seq(exprs, body, map, probed, sink);
+    // An extern tag is a JavaScript sink: an effectful closure in
+    // an interpolation is bound to the evidence in scope, exactly
+    // as `bind_js_sink_args` does for an extern call's arguments.
+    let values: Vec<Expression<'a>> = values
+      .into_iter()
+      .zip(exprs.iter())
+      .map(|(value, expr_id)| {
+        if tag.is_none() {
+          // An untagged template's non-scalar interpolation routes
+          // through `Inspect` evidence instead of JavaScript's
+          // `[object Object]`; scalars interpolate directly.
+          match self.expr_types.get(&expr_id.0) {
+            Some(ty) if self.template_needs_inspect(ty) => {
+              let ty = ty.clone();
+              self.inspect_call(span, &ty, value)
+            },
+            _ => value,
+          }
+        } else if tag_needs_evidence || tag_is_gen {
+          value
+        } else if self.evidence.is_some()
+          && tag.is_some_and(|tag_id| self.callee_is_js_sink(body, tag_id))
+          && self.arg_needs_unbound_evidence(*expr_id)
+        {
+          let mode = self
+            .own_mode(*expr_id)
+            .unwrap_or(togi_types::ConcreteMode::Direct);
+          self.evidence_forwarding_arrow(span, *expr_id, value, mode)
+        } else {
+          value
+        }
+      })
+      .collect();
+    if needs_normal_call {
+      // `Object.assign([...cooked], { raw: [...raw] })` reconstructs
+      // the `TemplateStringsArray` a tagged template would pass.
+      let string_array = |emitter: &Self, items: &[String]| {
+        let mut elements = ArenaVec::new_in(&emitter.builder);
+        for item in items {
+          elements.push(
+            Expression::new_string_literal(span, emitter.alloc(item), None, &emitter.builder)
+              .into(),
+          );
+        }
+        Expression::new_array_expression(span, elements, &emitter.builder)
+      };
+      let cooked = string_array(self, quasis);
+      let raw_items: Vec<String> = (0 .. quasis.len())
+        .map(|index| {
+          raw_quasis
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| quasis[index].clone())
+        })
+        .collect();
+      let raw = string_array(self, &raw_items);
+      let raw_object = self.make_object(span, vec![("raw".to_owned(), raw)]);
+      let strings = self.call_expr(
+        span,
+        self.member_expr(span, self.ident_expr(span, "Object"), "assign"),
+        vec![cooked, raw_object],
+      );
+      let mut arguments = ArenaVec::new_in(&self.builder);
+      arguments.push(Argument::from(strings));
+      for value in values {
+        arguments.push(Argument::from(value));
+      }
+      self.append_bound_evidence(span, id, &mut arguments);
+      self.append_evidence_argument(span, &mut arguments, tag_needs_evidence);
+      let call = Expression::new_call_expression(
+        span,
+        lowered_tag.expect("a normal-call tag lowers a callee"),
+        None,
+        arguments,
+        false,
+        &self.builder,
+      );
+      let tag_id = tag.expect("needs_normal_call implies a tag");
+      return self.delegate_call(span, id, tag_id, call);
+    }
+    let mut lowered_exprs = ArenaVec::new_in(&self.builder);
+    for value in values {
       lowered_exprs.push(value);
     }
     let mut lowered_quasis = ArenaVec::new_in(&self.builder);
     let count = quasis.len();
     for (index, quasi) in quasis.iter().enumerate() {
-      // `quasi` is the decoded text; `raw` is printed verbatim between
-      // the backticks, so it must be re-escaped as template source.
-      let raw = template_raw(quasi);
+      // Tagged templates preserve the raw source text verbatim between the
+      // backticks (so `` String.raw`\d+` `` works as in JavaScript);
+      // untagged templates re-escape the decoded text as template source.
+      let raw_owned;
+      let raw = if tag.is_some()
+        && let Some(raw_quasi) = raw_quasis.get(index)
+      {
+        raw_quasi.as_str()
+      } else {
+        raw_owned = template_raw(quasi);
+        &raw_owned
+      };
       let element = TemplateElement::new(
         span,
         TemplateElementValue {
-          raw: self.alloc(&raw).into(),
+          raw: self.alloc(raw).into(),
           cooked: Some(self.alloc(quasi).into()),
         },
         index + 1 == count,
@@ -328,7 +493,17 @@ impl<'a> Emitter<'a> {
       );
       lowered_quasis.push(element);
     }
-    Expression::new_template_literal(span, lowered_quasis, lowered_exprs, &self.builder)
+    let quasi = TemplateLiteral::new(span, lowered_quasis, lowered_exprs, &self.builder);
+    match lowered_tag {
+      Some(tag) =>
+        Expression::new_tagged_template_expression(span, tag, None, quasi, &self.builder),
+      None => Expression::TemplateLiteral(TemplateLiteral::boxed(
+        span,
+        quasi.quasis,
+        quasi.expressions,
+        &self.builder,
+      )),
+    }
   }
 
   pub fn lower_if_expr(

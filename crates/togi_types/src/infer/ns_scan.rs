@@ -818,7 +818,8 @@ fn ns_scan_expr_children(body: &Body, id: ExprId) -> Vec<ExprId> {
     | Expr::Unsafe(arg) => vec![*arg],
     Expr::Index { object, index } => vec![*object, *index],
     Expr::Return(value) | Expr::Block { tail: value, .. } => value.iter().copied().collect(),
-    Expr::Array(elems) | Expr::Tuple(elems) | Expr::Template { exprs: elems, .. } => elems.clone(),
+    Expr::Array(elems) | Expr::Tuple(elems) => elems.clone(),
+    Expr::Template { exprs, tag, .. } => tag.iter().chain(exprs.iter()).copied().collect(),
     Expr::Binary { left, right, .. } => vec![*left, *right],
     Expr::Record { fields } => fields
       .iter()

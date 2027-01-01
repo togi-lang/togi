@@ -114,13 +114,7 @@ fn parse_pattern_atom(p: &mut TogiParser) -> ParsedSyntax {
           || p.lookahead(2) == T!['}']) =>
       parse_variant_pattern(p),
     T![mut] | IDENT => parse_identifier_pattern(p),
-    TOGI_NUMBER_LITERAL
-    | TOGI_STRING_LITERAL
-    | TOGI_RAW_STRING_LITERAL
-    | TOGI_MULTILINE_STRING_LITERAL
-    | TOGI_RAW_MULTILINE_STRING_LITERAL
-    | T![true]
-    | T![false] => parse_literal_pattern(p),
+    TOGI_NUMBER_LITERAL | TOGI_STRING_LITERAL | T![true] | T![false] => parse_literal_pattern(p),
     T![-] if p.lookahead(1) == TOGI_NUMBER_LITERAL => parse_literal_pattern(p),
     T!['('] => parse_tuple_pattern(p),
     T!['['] => parse_array_pattern(p),

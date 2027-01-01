@@ -12,7 +12,7 @@ console.log(first(Some(42)))
 console.log(first(None))
 
 fn label(opt: Option<String>) -> String = match opt {
-  Some(text) => 'got {text}'
+  Some(text) => `got ${text}`
   None => 'nothing'
 }
 
@@ -20,7 +20,7 @@ console.log(label(Some('hi')))
 console.log(label(None))
 
 fn nested(opt: Option<Option<Int>>) -> String = match opt {
-  Some(Some(value)) => 'inner {value}'
+  Some(Some(value)) => `inner ${value}`
   Some(None) => 'outer only'
   None => 'nothing'
 }
@@ -31,9 +31,9 @@ console.log(nested(None))
 
 fn respond(result: Result<String, String>) {
   match result {
-    Err(error) if error.length > 3 => console.log('long err {error}')
-    Err(error) => console.log('err {error}')
-    Ok(value) => console.log('ok {value}')
+    Err(error) if error.length > 3 => console.log(`long err ${error}`)
+    Err(error) => console.log(`err ${error}`)
+    Ok(value) => console.log(`ok ${value}`)
   }
   console.log('done')
 }
@@ -55,7 +55,7 @@ console.log(quadrant(Point { x: -1, y: 2 }))
 console.log(quadrant(Point { x: 1, y: -2 }))
 
 fn describeUnknown(value: Unknown) -> String = match value {
-  Some(text) => 'some {text}'
+  Some(text) => `some ${text}`
   _ => 'other'
 }
 

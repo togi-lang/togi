@@ -246,17 +246,7 @@ fn inspect_interpolation_on_derived_and_generic() {
     eprintln!("skipping node inspect test: no node on PATH");
     return;
   }
-  let source = "\
-#[derive(Inspect)]
-export struct Point { x: Int, y: String }
-
-export fn showPoint(p: Point) -> String = 'p={p}'
-export fn show<T: Inspect>(x: T) -> String = 'val={x}'
-export fn showInt(x: Int) -> String = 'n={x}'
-export fn showViaGenericInt() -> String = show(42)
-export fn showViaGenericString() -> String = show('hi')
-export fn showViaGenericPoint(p: Point) -> String = show(p)
-";
+  let source = "#[derive(Inspect)]\nexport struct Point { x: Int, y: String }\n\nexport fn showPoint(p: Point) -> String = `p=${p}`\nexport fn show<T: Inspect>(x: T) -> String = `val=${x}`\nexport fn showInt(x: Int) -> String = `n=${x}`\nexport fn showViaGenericInt() -> String = show(42)\nexport fn showViaGenericString() -> String = show('hi')\nexport fn showViaGenericPoint(p: Point) -> String = show(p)\n";
   let code = emit(source);
   assert!(
     code.contains("Point$inspect("),
@@ -399,10 +389,7 @@ fn option_and_tuple_ordering_evidence() {
   // parts (Slice 2), so they can be sorted and passed to bounded
   // generics even though `<` itself is gated to scalars, bounded
   // parameters and deriving nominals.
-  let source = "\
-export fn sortedOpts() -> Array<String> = [Some(2), None, Some(1)].toSorted().map(o => match o { Some(n) => 's{n}', None => 'none' })
-export fn sortedPairs() -> Array<Int> = [(1, 9), (1, 2), (0, 5)].toSorted().map(p => match p { (a, b) => a * 10 + b })
-";
+  let source = "export fn sortedOpts() -> Array<String> = [Some(2), None, Some(1)].toSorted().map(o => match o { Some(n) => `s${n}`, None => 'none' })\nexport fn sortedPairs() -> Array<Int> = [(1, 9), (1, 2), (0, 5)].toSorted().map(p => match p { (a, b) => a * 10 + b })\n";
   let code = emit(source);
   let stdout = run_node(
     "bounds-collections",
@@ -499,19 +486,7 @@ fn option_sort_partitions_none_first() {
     eprintln!("skipping node option-sort test: no node on PATH");
     return;
   }
-  let source = "\
-export fn sortedOptsMut() -> Array<String> {
-  let mut xs = [Some(2), None, Some(1)]
-  xs.sort()
-  xs.map(o => match o { Some(n) => 's{n}', None => 'none' })
-}
-export fn sortedOptsCopy() -> Array<String> = [Some(2), None, Some(1)].toSorted().map(o => match o { Some(n) => 's{n}', None => 'none' })
-export fn sortedOptsOriginal() -> Array<String> {
-  let xs = [Some(2), None, Some(1)]
-  let ys = xs.toSorted()
-  xs.map(o => match o { Some(n) => 's{n}', None => 'none' })
-}
-";
+  let source = "export fn sortedOptsMut() -> Array<String> {\n  let mut xs = [Some(2), None, Some(1)]\n  xs.sort()\n  xs.map(o => match o { Some(n) => `s${n}`, None => 'none' })\n}\nexport fn sortedOptsCopy() -> Array<String> = [Some(2), None, Some(1)].toSorted().map(o => match o { Some(n) => `s${n}`, None => 'none' })\nexport fn sortedOptsOriginal() -> Array<String> {\n  let xs = [Some(2), None, Some(1)]\n  let ys = xs.toSorted()\n  xs.map(o => match o { Some(n) => `s${n}`, None => 'none' })\n}\n";
   let code = emit(source);
   let stdout = run_node(
     "bounds-option-sort",
@@ -534,31 +509,7 @@ fn bounded_function_values_carry_evidence() {
     eprintln!("skipping node fn-values test: no node on PATH");
     return;
   }
-  let source = "\
-#[derive(Eq, Ord, Inspect)]
-export struct Point { x: Int }
-
-#[derive(Ord)]
-export struct Wrap<T: Ord> { v: T }
-
-export fn maxOf<T: Ord>(a: T, b: T) -> T = if a > b { a } else { b }
-export fn show<T: Inspect>(x: T) -> String = 'val={x}'
-
-export fn viaAlias() -> Int {
-  let g: fn(Int, Int) -> Int = maxOf
-  g(3, 9)
-}
-export fn viaAliasPoint() -> Int {
-  let g: fn(Point, Point) -> Point = maxOf
-  g(Point { x: 1 }, Point { x: 9 }).x
-}
-export fn mappedShow() -> Array<String> = [1, 2].map(show)
-export fn mappedShowPoints() -> Array<String> = [Point { x: 1 }].map(show)
-export fn viaCmpValue() -> Int {
-  let cmp: fn(Wrap<Int>, Wrap<Int>) -> Int = Wrap::cmp
-  cmp(Wrap { v: 1 }, Wrap { v: 2 })
-}
-";
+  let source = "#[derive(Eq, Ord, Inspect)]\nexport struct Point { x: Int }\n\n#[derive(Ord)]\nexport struct Wrap<T: Ord> { v: T }\n\nexport fn maxOf<T: Ord>(a: T, b: T) -> T = if a > b { a } else { b }\nexport fn show<T: Inspect>(x: T) -> String = `val=${x}`\n\nexport fn viaAlias() -> Int {\n  let g: fn(Int, Int) -> Int = maxOf\n  g(3, 9)\n}\nexport fn viaAliasPoint() -> Int {\n  let g: fn(Point, Point) -> Point = maxOf\n  g(Point { x: 1 }, Point { x: 9 }).x\n}\nexport fn mappedShow() -> Array<String> = [1, 2].map(show)\nexport fn mappedShowPoints() -> Array<String> = [Point { x: 1 }].map(show)\nexport fn viaCmpValue() -> Int {\n  let cmp: fn(Wrap<Int>, Wrap<Int>) -> Int = Wrap::cmp\n  cmp(Wrap { v: 1 }, Wrap { v: 2 })\n}\n";
   let code = emit(source);
   let stdout = run_node(
     "bounds-fn-values",
@@ -618,14 +569,7 @@ struct Secret { x: Int, y: String }
 
 export fn makeSecret() -> Secret = Secret { x: 1, y: 'a' }
 ";
-  let main = "\
-import * as lib from './lib.tg'
-import { makeSecret } from './lib.tg'
-
-export fn picked() -> Int = lib.maxOf(1, 2)
-export fn pickedString() -> String = lib.maxOf('apple', 'banana')
-export fn showSecret() -> String = 's={makeSecret()}'
-";
+  let main = "import * as lib from './lib.tg'\nimport { makeSecret } from './lib.tg'\n\nexport fn picked() -> Int = lib.maxOf(1, 2)\nexport fn pickedString() -> String = lib.maxOf('apple', 'banana')\nexport fn showSecret() -> String = `s=${makeSecret()}`\n";
   let (stdout, emitted) = run_node_multi(
     "bounds-cross-module",
     &[("lib.tg", lib), ("main.tg", main)],

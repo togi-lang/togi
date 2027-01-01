@@ -2112,10 +2112,7 @@ fn wrapping_shapes_do_not_inherit_dep_provenance() {
   let diagnostics = check_with_bare_dep(
     VOID_DTS,
     &format!(
-      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
-       let s = 'api: {{dep.api}}'\n\
-       s.register(() => later().await)\n\
-       }}\n"
+      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\nlet s = `api: ${{dep.api}}`\ns.register(() => later().await)\n}}\n"
     ),
   );
   assert_no_async_rejected(&diagnostics);

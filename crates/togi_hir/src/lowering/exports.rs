@@ -256,7 +256,7 @@ pub(super) fn module_source(
   map: &mut ItemSourceMap,
 ) -> Option<String> {
   let literal = clause?.source().ok()?;
-  let token = literal.value().ok()?;
+  let token = literal.value_token().ok()?;
   map.source = Some(literal.range());
   Some(decode_string_literal(token.text_trimmed()))
 }

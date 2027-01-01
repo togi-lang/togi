@@ -754,7 +754,16 @@ impl Checker<'_> {
       Expr::Array(elems) => self.infer_array(elems, expected),
       Expr::Tuple(elems) => self.infer_tuple(elems, expected),
       Expr::Record { fields } => self.infer_record(id, fields, expected),
-      Expr::Template { exprs, .. } => (self.infer_template(exprs), false),
+      Expr::Template { exprs, tag, .. } => match tag {
+        Some(tag) => {
+          let result = self.infer_tagged_template(id, *tag, exprs);
+          if self.call_definitely_async(id) {
+            self.pending_async.insert(id);
+          }
+          (result, false)
+        },
+        None => (self.infer_template(exprs), false),
+      },
       Expr::If {
         condition,
         then_branch,

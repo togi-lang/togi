@@ -1021,9 +1021,22 @@ impl Walk<'_> {
         self.expr(*arg);
         Shares::default()
       },
-      Expr::Template { exprs, .. } => {
-        self.exprs(exprs);
-        Shares::default()
+      Expr::Template { exprs, tag, .. } => {
+        if let Some(tag_id) = tag {
+          self.expr(*tag_id);
+          // A tagged template passes its interpolations to the tag
+          // unchecked: the tag may retain them, so the result
+          // conservatively shares with every interpolated argument.
+          // Only an untagged template (a plain string) shares nothing.
+          let mut out = Shares::default();
+          for expr in exprs {
+            out.extend(&self.expr(*expr));
+          }
+          out
+        } else {
+          self.exprs(exprs);
+          Shares::default()
+        }
       },
       _ => Shares::outside(),
     }

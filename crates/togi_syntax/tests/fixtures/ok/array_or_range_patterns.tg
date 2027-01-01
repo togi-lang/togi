@@ -6,8 +6,8 @@ fn headAndRest(pair) {
 
 fn describe(xs) = match xs {
   [] => 'empty'
-  [only] => 'one: {only}'
-  [first, ..rest] => 'first: {first}'
+  [only] => `one: ${only}`
+  [first, ..rest] => `first: ${first}`
   _ => 'other'
 }
 

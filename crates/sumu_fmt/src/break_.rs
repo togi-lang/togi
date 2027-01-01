@@ -7,10 +7,7 @@ use super::{MAX_WIDTH, formatter::Formatter, pairs::Break, tokens::Tok};
 const fn is_template_chunk(tok: &Tok) -> bool {
   matches!(
     tok.kind,
-    TogiSyntaxKind::TOGI_STRING_MIDDLE
-      | TogiSyntaxKind::TOGI_STRING_TAIL
-      | TogiSyntaxKind::TOGI_MULTILINE_STRING_MIDDLE
-      | TogiSyntaxKind::TOGI_MULTILINE_STRING_TAIL
+    TogiSyntaxKind::TOGI_STRING_MIDDLE | TogiSyntaxKind::TOGI_STRING_TAIL
   )
 }
 

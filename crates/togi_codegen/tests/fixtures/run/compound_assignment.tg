@@ -3,7 +3,7 @@ fn tally(xs: Array<Int>) {
   let mut label = 'n:'
   for x in xs {
     total += x
-    label += '{x},'
+    label += `${x},`
   }
   total -= 1
   total *= 4

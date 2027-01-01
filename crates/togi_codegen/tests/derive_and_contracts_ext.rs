@@ -356,10 +356,7 @@ fn derive_invariant_lowers_string_interpolation() {
   // Finding #7: `'x {self.x}'` must lower to a template literal, so
   // the default (name `''`, x `0`) violates `'' === 'x 0'` while a
   // decoded `name: 'x 0'` satisfies it.
-  let source = "\
-#[derive(Default, Decode)]\n\
-#[invariant(self.name == 'x {self.x}')]\n\
-export struct S2 { name: String, x: Int }\n";
+  let source = "#[derive(Default, Decode)]\n#[invariant(self.name == `x ${self.x}`)]\nexport struct S2 { name: String, x: Int }\n";
   let code = emit(source);
   assert!(
     code.contains("_togi_inv.name") && code.contains("`x ${_togi_inv.x}`") && code.contains("==="),

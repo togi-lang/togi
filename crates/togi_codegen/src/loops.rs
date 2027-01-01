@@ -784,8 +784,9 @@ impl<'a> Emitter<'a> {
           || children
             .iter()
             .any(|e| self.loop_body_blocks_elision(body, *e, array, index, depth + 1)),
-      Expr::Template { exprs, .. } => exprs
+      Expr::Template { exprs, tag, .. } => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.loop_body_blocks_elision(body, *e, array, index, depth + 1)),
       Expr::Range { start, end, .. } =>
         self.loop_body_blocks_elision(body, *start, array, index, depth + 1)

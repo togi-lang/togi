@@ -6,21 +6,21 @@ fn shout(m: String) -> String {
   m.toUpperCase()
 }
 fn run() -> Array<String> = handle ['a', 'b'].map(shout) {
-  log(message) => console.log('log {message}')
+  log(message) => console.log(`log ${message}`)
 }
 fn run2() -> Array<String> = handle ['c'].map(m => shout(m)) {
-  log(message) => console.log('log {message}')
+  log(message) => console.log(`log ${message}`)
 }
 fn run3() -> String = handle shout('d') {
-  return(x) => '{x}!'
-  log(message) => console.log('log {message}')
+  return(x) => `${x}!`
+  log(message) => console.log(`log ${message}`)
 }
 console.log(run(), run2(), run3())
 fn run4() -> String = handle 'e' |> shout {
-  log(message) => console.log('log {message}')
+  log(message) => console.log(`log ${message}`)
 }
 fn apply<e>(f: fn(String) -> String with e, x: String) -> String with e = f(x)
 fn run5() -> String = handle apply(shout, 'f') {
-  log(message) => console.log('log {message}')
+  log(message) => console.log(`log ${message}`)
 }
 console.log(run4(), run5())

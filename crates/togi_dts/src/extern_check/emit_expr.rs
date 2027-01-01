@@ -372,7 +372,12 @@ impl Builder<'_> {
         true
       },
       Expr::Record { fields } => self.emit_record(fields),
-      Expr::Template { quasis, exprs } => self.emit_template(quasis, exprs),
+      Expr::Template {
+        quasis,
+        raw_quasis,
+        exprs,
+        tag,
+      } => self.emit_template(quasis, raw_quasis, exprs, *tag),
       Expr::Await(inner) => {
         self.text.push_str("(await ");
         if !self.emit_expr(*inner) {
@@ -1593,7 +1598,32 @@ impl Builder<'_> {
     true
   }
 
-  fn emit_template(&mut self, quasis: &[String], exprs: &[ExprId]) -> bool {
+  fn emit_template(
+    &mut self,
+    quasis: &[String],
+    raw_quasis: &[String],
+    exprs: &[ExprId],
+    tag: Option<ExprId>,
+  ) -> bool {
+    // A tagged template emits verbatim (`tag\`…${expr}…\``) so shadow TS
+    // checks the tag's `TemplateStringsArray` and argument types
+    // natively; raw quasis are preserved (`` String.raw`\d+` ``).
+    if let Some(tag) = tag {
+      if !self.emit_expr(tag) {
+        return false;
+      }
+      self.text.push('`');
+      for (i, raw) in raw_quasis.iter().enumerate() {
+        self.text.push_str(raw);
+        if let Some(expr) = exprs.get(i) {
+          self.text.push_str("${");
+          self.emit_arg(*expr);
+          self.text.push('}');
+        }
+      }
+      self.text.push('`');
+      return true;
+    }
     self.text.push('`');
     for (i, quasi) in quasis.iter().enumerate() {
       self.text.push_str(&escape_template(quasi));

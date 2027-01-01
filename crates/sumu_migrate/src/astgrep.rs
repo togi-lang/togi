@@ -219,17 +219,13 @@ fn choose_expando(query: &str) -> Option<char> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StrKind {
-  /// `'...'`: escapes and `{...}` interpolations are code again.
+  /// `'...'`: a plain literal string; escapes are code again after
+  /// a backslash, but braces are content (no interpolation).
   Single,
   /// `"..."`: no interpolation.
   Double,
   /// `` `...` ``: escapes and `${...}` interpolations are code again.
   Backtick,
-  /// `'''...'''`: like `Single`, but line breaks are content.
-  Triple,
-  /// `r'...'` / `r'''...'''` with `hashes` `#`s after the opening
-  /// quote: no escapes, no interpolation.
-  Raw { hashes: usize, triple: bool },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -245,8 +241,8 @@ enum Frame {
 /// Rewrites every `$` in code position to `expando`, leaving `$`
 /// inside string literals and comments untouched (a pattern for the
 /// literal text `'$5'` must match that text, not a capture).
-/// String interpolations (`{...}` in `'...'`/`'''...'''`, `${...}`
-/// in `` `...` ``) switch back to code, matching the togi lexer.
+/// String interpolations (`${...}` in `` `...` ``) switch back to
+/// code, matching the togi lexer; a plain `'...'` string is literal.
 /// Returns the rewritten text and whether any code `$` was found.
 /// This is a simple scan, not the togi lexer: JSX text and other
 /// context-sensitive shapes are treated as code.
@@ -296,10 +292,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
           out.push(expando);
           has_code_dollar = true;
           i += 1;
-        } else if c == '\'' && starts_with(i, "'''") {
-          out.push_str("'''");
-          i += 3;
-          stack.push(Frame::Str(StrKind::Triple));
         } else if c == '\'' {
           out.push(c);
           i += 1;
@@ -312,17 +304,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
           out.push(c);
           i += 1;
           stack.push(Frame::Str(StrKind::Backtick));
-        } else if c == 'r'
-          && !out
-            .chars()
-            .next_back()
-            .is_some_and(|prev| prev.is_alphanumeric() || prev == '_' || prev == '$')
-          && let Some(raw) = raw_string_prefix(&chars, i)
-        {
-          let (prefix_len, kind) = raw;
-          out.extend(&chars[i .. i + prefix_len]);
-          i += prefix_len;
-          stack.push(Frame::Str(kind));
         } else if c == '{' {
           out.push(c);
           i += 1;
@@ -341,28 +322,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
           out.push(c);
           i += 1;
         },
-      Frame::Str(StrKind::Raw { hashes, triple }) => {
-        if triple && starts_with(i, "'''") {
-          out.push_str("'''");
-          i += 3;
-          stack.pop();
-        } else if !triple && c == '\'' && (0 .. hashes).all(|n| chars.get(i + 1 + n) == Some(&'#'))
-        {
-          // Closing quote followed by at least `hashes` `#`s;
-          // consume exactly the delimiter the lexer would.
-          out.push('\'');
-          out.extend(std::iter::repeat_n('#', hashes));
-          i += 1 + hashes;
-          stack.pop();
-        } else if !triple && c == '\n' {
-          out.push(c);
-          i += 1;
-          stack.pop();
-        } else {
-          out.push(c);
-          i += 1;
-        }
-      },
       Frame::Str(kind) => {
         if c == '\\' {
           out.push(c);
@@ -384,10 +343,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
               }
             }
           }
-        } else if kind == StrKind::Triple && starts_with(i, "'''") {
-          out.push_str("'''");
-          i += 3;
-          stack.pop();
         } else if (kind == StrKind::Single && c == '\'')
           || (kind == StrKind::Double && c == '"')
           || (kind == StrKind::Backtick && c == '`')
@@ -395,13 +350,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
           out.push(c);
           i += 1;
           stack.pop();
-        } else if matches!(kind, StrKind::Single | StrKind::Triple) && c == '{' {
-          out.push(c);
-          i += 1;
-          stack.push(Frame::Code {
-            interp: true,
-            depth: 0,
-          });
         } else if kind == StrKind::Backtick && c == '$' && chars.get(i + 1) == Some(&'{') {
           out.push_str("${");
           i += 2;
@@ -409,7 +357,7 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
             interp: true,
             depth: 0,
           });
-        } else if !matches!(kind, StrKind::Triple) && c == '\n' {
+        } else if c == '\n' {
           // Unterminated single-line string: the lexer errors, but
           // resuming in code keeps the scan total.
           out.push(c);
@@ -424,29 +372,6 @@ fn rewrite_metavar_dollars(query: &str, expando: char) -> (String, bool) {
   }
   out.extend(&chars[i ..]);
   (out, has_code_dollar)
-}
-
-/// If a raw-string prefix (`r'`, `r#'`, `r'''`, ...) starts at
-/// `chars[i]` (which is `r`), its length in chars and string kind.
-fn raw_string_prefix(chars: &[char], i: usize) -> Option<(usize, StrKind)> {
-  let mut j = i + 1;
-  while chars.get(j) == Some(&'#') {
-    j += 1;
-  }
-  let hashes = j - (i + 1);
-  if chars[j ..].starts_with(&['\'', '\'', '\'']) {
-    Some((j + 3 - i, StrKind::Raw {
-      hashes,
-      triple: true,
-    }))
-  } else if chars.get(j) == Some(&'\'') {
-    Some((j + 1 - i, StrKind::Raw {
-      hashes,
-      triple: false,
-    }))
-  } else {
-    None
-  }
 }
 
 /// Display name for a kind: the token text for punctuation/keywords,
@@ -1121,9 +1046,13 @@ mod tests {
     let (only_literal, has_code_dollar) = rewrite_metavar_dollars("foo('$5') // $X", EXPANDO);
     assert!(!has_code_dollar);
     assert_eq!(only_literal, "foo('$5') // $X");
-    // A lone `'` inside a `'''...'''` string is content, not the end.
-    let (triple, _) = rewrite_metavar_dollars("'''don't $A''' $B", EXPANDO);
-    assert_eq!(triple, "'''don't $A''' \u{3bb}B");
+    // A lone `'` inside a backtick template is content, not the end,
+    // and a plain `'...'` string's braces do not interpolate.
+    let (tmpl, _) = rewrite_metavar_dollars("`don't $A ${$B}` $C", EXPANDO);
+    assert_eq!(tmpl, "`don't $A ${\u{3bb}B}` \u{3bb}C");
+    let (plain, has_dollar) = rewrite_metavar_dollars("'{$A}' $B", EXPANDO);
+    assert!(has_dollar);
+    assert_eq!(plain, "'{$A}' \u{3bb}B");
   }
 
   #[test]

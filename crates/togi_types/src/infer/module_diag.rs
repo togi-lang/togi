@@ -1237,7 +1237,10 @@ fn ns_mark_closure(marked: &mut BTreeSet<usize>, body: &Body, id: ExprId, depth:
           togi_hir::RecordField::Spread(spread) => children.push(*spread),
         }
       },
-    Expr::Template { exprs, .. } => children.extend(exprs.iter().copied()),
+    Expr::Template { exprs, tag, .. } => {
+      children.extend(tag.iter().copied());
+      children.extend(exprs.iter().copied());
+    },
     Expr::Range { start, end, .. } => {
       children.push(*start);
       children.push(*end);

@@ -31,13 +31,7 @@ pub(super) fn parse_primary_type(p: &mut TogiParser) -> ParsedSyntax {
     T!['{'] => parse_record_type(p),
     T!['('] => parse_tuple_or_parenthesized_type(p),
     T![fn] => parse_function_type(p),
-    TOGI_STRING_LITERAL
-    | TOGI_RAW_STRING_LITERAL
-    | TOGI_MULTILINE_STRING_LITERAL
-    | TOGI_RAW_MULTILINE_STRING_LITERAL
-    | TOGI_NUMBER_LITERAL
-    | T![true]
-    | T![false] => {
+    TOGI_STRING_LITERAL | TOGI_NUMBER_LITERAL | T![true] | T![false] => {
       if p.cur().is_plain_string_literal() {
         diagnose_foreign_string_literal(p);
       }

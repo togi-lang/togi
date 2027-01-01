@@ -8,7 +8,7 @@
 fn shout(pair: (String, Bool)) {
   match pair {
     (word, true) => {
-      let word = '{word}!'
+      let word = `${word}!`
       word
     }
     _ => 'none'

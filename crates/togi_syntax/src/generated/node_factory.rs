@@ -2600,6 +2600,18 @@ pub fn togi_struct_fields(
     ],
   ))
 }
+pub fn togi_tagged_template_expression(
+  tag: AnyTogiExpression,
+  template: TogiTemplateExpression,
+) -> TogiTaggedTemplateExpression {
+  TogiTaggedTemplateExpression::unwrap_cast(SyntaxNode::new_detached(
+    TogiSyntaxKind::TOGI_TAGGED_TEMPLATE_EXPRESSION,
+    [
+      Some(SyntaxElement::Node(tag.into_syntax())),
+      Some(SyntaxElement::Node(template.into_syntax())),
+    ],
+  ))
+}
 pub fn togi_template_element(
   expression: AnyTogiExpression,
   chunk_token: SyntaxToken,

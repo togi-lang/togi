@@ -582,8 +582,12 @@ impl<'a> Emitter<'a> {
       Expr::Tuple(elements) => self.lower_array_like(&elements, true, span, body, map, sink),
       Expr::Record { fields } => self.lower_record_expr(&fields, span, body, map, sink),
       Expr::Jsx { .. } => self.lower_jsx_expr(body, map, id, sink),
-      Expr::Template { quasis, exprs } =>
-        self.lower_template_expr(&quasis, &exprs, span, body, map, sink),
+      Expr::Template {
+        quasis,
+        raw_quasis,
+        exprs,
+        tag,
+      } => self.lower_template_expr(id, &quasis, &raw_quasis, &exprs, tag, span, body, map, sink),
       Expr::Closure {
         params,
         body: inner,

@@ -389,15 +389,7 @@ fn test_std_task_seed_replays_one_interleaving() {
   write(
     &dir,
     "order.tg",
-    "fn step(name: String) with Task + Async + Js {\n\
-       console.log('{name}1')\n\
-       sleep(10).await\n\
-       console.log('{name}2')\n\
-     }\n\n\
-     #[test]\n\
-     fn order() with Task + Async + Js {\n\
-       let _ = allMap(['a', 'b', 'c', 'd'], step).await\n\
-     }\n",
+    "fn step(name: String) with Task + Async + Js {\nconsole.log(`${name}1`)\nsleep(10).await\nconsole.log(`${name}2`)\n}\n\n#[test]\nfn order() with Task + Async + Js {\nlet _ = allMap(['a', 'b', 'c', 'd'], step).await\n}\n",
   );
   let target = dir.join("order.tg");
   let run = |seed: &str| -> String {

@@ -706,11 +706,14 @@ impl ShadowSearch<'_> {
           self.walk_expr(body, *child, shadowed, depth + 1);
         }
       },
-      Expr::Array(elems) | Expr::Tuple(elems) | Expr::Template { exprs: elems, .. } => {
+      Expr::Array(elems) | Expr::Tuple(elems) =>
         for elem in elems {
           self.walk_expr(body, *elem, shadowed, depth + 1);
-        }
-      },
+        },
+      Expr::Template { exprs, tag, .. } =>
+        for elem in tag.iter().chain(exprs.iter()) {
+          self.walk_expr(body, *elem, shadowed, depth + 1);
+        },
       Expr::Unary { arg, .. } => self.walk_expr(body, *arg, shadowed, depth + 1),
       Expr::Binary {
         left: a, right: b, ..
@@ -1394,12 +1397,16 @@ impl LocalWalk<'_> {
           self.walk_expr(body, *child, depth + 1);
         }
       },
-      Expr::Array(elems) | Expr::Tuple(elems) | Expr::Template { exprs: elems, .. } => {
+      Expr::Array(elems) | Expr::Tuple(elems) => {
         let elems = elems.clone();
         for elem in elems {
           self.walk_expr(body, elem, depth + 1);
         }
       },
+      Expr::Template { exprs, tag, .. } =>
+        for elem in tag.iter().chain(exprs.iter()).copied() {
+          self.walk_expr(body, elem, depth + 1);
+        },
       Expr::Unary { arg, .. } => self.walk_expr(body, *arg, depth + 1),
       Expr::Binary {
         left: a, right: b, ..

@@ -1,6 +1,6 @@
 fn greet(user: { name: String, age: Int }) {
   let { name, age: years, .. } = user
-  console.log('hello {name}, {years}')
+  console.log(`hello ${name}, ${years}`)
 }
 
 let pair = (1, 2)

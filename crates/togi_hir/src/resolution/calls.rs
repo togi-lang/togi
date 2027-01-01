@@ -138,7 +138,10 @@ impl Resolver<'_> {
         }
         self.expr_each(&children);
       },
-      Expr::Template { exprs, .. } => {
+      Expr::Template { exprs, tag, .. } => {
+        if let Some(tag) = tag {
+          self.expr(*tag);
+        }
         let exprs = exprs.clone();
         self.expr_each(&exprs);
       },

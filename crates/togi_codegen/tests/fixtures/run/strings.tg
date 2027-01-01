@@ -1,29 +1,25 @@
-// Raw and multi-line strings (ADR-0008): JSON, a regex, quotes, escapes.
-let json = r'{"host": "a", "port": 80}'
+// Plain strings, templates and tagged templates: JSON, a regex, quotes, escapes.
+let json = '{"host": "a", "port": 80}'
 console.log(JSON.parse(json).host)
 console.log(JSON.parse(json).port)
-console.log(new RegExp(r'\d{2,3}').test('a123b'))
-console.log(new RegExp(r'\d{2,3}').test('abc'))
-console.log(r#'it's {fine}'#)
-console.log(r##'a '# b'##)
-console.log(r'\n stays literal')
+console.log(new RegExp('\\d{2,3}').test('a123b'))
+console.log(new RegExp('\\d{2,3}').test('abc'))
+console.log('it\'s {fine}')
+console.log('a \'# b')
+console.log('\\n stays literal')
 
-// Multi-line: the opening line break and the closing indentation go away.
+// Multi-line backtick templates keep their line breaks and indentation.
 let who = 'you'
-let poem = '''
-  roses are red
+let poem = `roses are red
 
-  for {who}
-    still indented
-  '''
+for ${who}
+  still indented`
 console.log(poem)
 console.log(JSON.stringify(poem))
 
-// Raw multi-line: backslashes stay, indentation still comes out.
-let data = r'''
-  {"a": 1}
-  second \ line
-  '''
+// String.raw: backslashes stay raw.
+let data = String.raw`{"a": 1}
+second \ line`
 console.log(data)
 console.log(JSON.stringify(data))
 

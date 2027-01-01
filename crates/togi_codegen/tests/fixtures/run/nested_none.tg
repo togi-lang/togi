@@ -1,12 +1,12 @@
 fn describe2(opt: Option<Option<Int>>) -> String = match opt {
   Some(None) => 'some-none'
-  Some(Some(value)) => 'some-some {value}'
+  Some(Some(value)) => `some-some ${value}`
   None => 'none'
 }
 
 fn describe3(opt: Option<Option<Option<Int>>>) -> String = match opt {
   Some(Some(None)) => 'some-some-none'
-  Some(Some(Some(value))) => 'some-some-some {value}'
+  Some(Some(Some(value))) => `some-some-some ${value}`
   Some(None) => 'some-none'
   None => 'none'
 }
@@ -35,7 +35,7 @@ console.log(innerValue(Some(Some(4))))
 fn viaIfLet(opt: Option<Option<Int>>) -> String {
   if let Some(inner) = opt {
     match inner {
-      Some(value) => 'got {value}'
+      Some(value) => `got ${value}`
       None => 'inner none'
     }
   } else {
@@ -52,7 +52,7 @@ fn viaLetElse(opt: Option<Option<Int>>) -> String {
     return 'outer none'
   }
   match inner {
-    Some(value) => 'got {value}'
+    Some(value) => `got ${value}`
     None => 'inner none'
   }
 }
@@ -92,7 +92,7 @@ table.set('value', Some(5))
 
 fn lookupLabel(map: Map<String, Option<Int>>, key: String) -> String = match map.get(key) {
   Some(None) => 'present-none'
-  Some(Some(value)) => 'present {value}'
+  Some(Some(value)) => `present ${value}`
   None => 'missing'
 }
 
@@ -106,7 +106,7 @@ fn popLabel(xs: Array<Option<Int>>) -> String {
   let mut items = xs
   match items.pop() {
     Some(None) => 'popped-none'
-    Some(Some(value)) => 'popped {value}'
+    Some(Some(value)) => `popped ${value}`
     None => 'empty'
   }
 }
@@ -117,7 +117,7 @@ console.log(popLabel([]))
 
 fn atLabel(xs: Array<Option<Int>>, index: Int) -> String = match xs.at(index) {
   Some(None) => 'at-none'
-  Some(Some(value)) => 'at {value}'
+  Some(Some(value)) => `at ${value}`
   None => 'missing'
 }
 
@@ -128,12 +128,12 @@ console.log(atLabel([], 3))
 let boxed: Array<Option<Option<Int>>> = [None, Some(2)].map(Some)
 console.log(match boxed[0] {
   Some(None) => 'boxed-none'
-  Some(Some(value)) => 'boxed {value}'
+  Some(Some(value)) => `boxed ${value}`
   None => 'boxed-outer-none'
 })
 console.log(match boxed[1] {
   Some(None) => 'inner-none'
-  Some(Some(value)) => 'inner {value}'
+  Some(Some(value)) => `inner ${value}`
   None => 'outer-none'
 })
 
@@ -147,7 +147,7 @@ console.log(match okNone.ok() {
 
 fn findLabel(xs: Array<Option<Int>>) -> String = match xs.find(x => true) {
   Some(None) => 'found-none'
-  Some(Some(value)) => 'found {value}'
+  Some(Some(value)) => `found ${value}`
   None => 'not-found'
 }
 

@@ -522,36 +522,18 @@ pub use rules::{
   },
 };
 
-/// Decodes a togi / JSON-ish string token (`'...'`, `"..."`, raw forms)
-/// to its contents, enough for import specifiers and `reason:` strings.
+/// Decodes a togi / JSON-ish string token (`'...'`, `` `...` ``,
+/// `"..."`) to its contents, enough for import specifiers and
+/// `reason:` strings.
 #[must_use]
 pub fn decode_string_token(token: &str) -> String {
   let token = token.trim();
-  if let Some(inner) = token.strip_prefix("r'''") {
-    return inner.strip_suffix("'''").unwrap_or(inner).to_owned();
-  }
-  if let Some(rest) = token.strip_prefix('r') {
-    let hashes = rest.bytes().take_while(|byte| *byte == b'#').count();
-    let after_hashes = &rest[hashes ..];
-    if after_hashes.starts_with('\'') && !after_hashes.starts_with("'''") {
-      let prefix_len = 1 + hashes + 1;
-      let suffix = format!("'{}", "#".repeat(hashes));
-      let body = if token.len() >= prefix_len + suffix.len() && token.ends_with(&suffix) {
-        &token[prefix_len .. token.len() - suffix.len()]
-      } else if token.len() >= prefix_len {
-        &token[prefix_len ..]
-      } else {
-        token
-      };
-      return body.to_owned();
-    }
-  }
-  let (prefix, suffix) = if token.starts_with("'''") {
-    ("'''", "'''")
-  } else if token.starts_with('\'') {
+  let (prefix, suffix) = if token.starts_with('\'') {
     ("'", "'")
   } else if token.starts_with('"') {
     ("\"", "\"")
+  } else if token.starts_with('`') {
+    ("`", "`")
   } else {
     ("", "")
   };

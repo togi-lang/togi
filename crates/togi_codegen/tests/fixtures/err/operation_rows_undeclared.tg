@@ -1,6 +1,6 @@
 effect Http { fn get(url: String) -> String }
-fn page(id: Int) -> String with Http = get('u{id}')
+fn page(id: Int) -> String with Http = get(`u${id}`)
 fn main() -> String with Async + Js = handle page(1) {
-  get(url) => Promise.resolve('got {url}').await
+  get(url) => Promise.resolve(`got ${url}`).await
 }
 console.log(main().await)

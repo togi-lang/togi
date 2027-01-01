@@ -3,11 +3,11 @@
 fn addPair((a, b): (Int, Int)) -> Int = a + b
 console.log(addPair((19, 23)))
 
-fn greet({ name, age }: { name: String, age: Int }) -> String = '{name} is {age}'
+fn greet({ name, age }: { name: String, age: Int }) -> String = `${name} is ${age}`
 console.log(greet({ name: 'Ada', age: 36 }))
 
 fn nested(((a, b), { label }): ((Int, Int), { label: String })) -> String =
-  '{label}: {a + b}'
+  `${label}: ${a + b}`
 console.log(nested(((19, 23), { label: 'sum' })))
 
 fn bump(mut x: Int) -> Int {

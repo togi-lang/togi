@@ -154,7 +154,10 @@ pub(super) fn contract_impure_form(body: &Body, root: ExprId) -> bool {
       | Expr::Member { object: arg, .. } => stack.push(*arg),
       Expr::Array(elems) | Expr::Tuple(elems) => stack.extend(elems.iter().copied()),
       Expr::Record { fields } => stack.extend(fields.iter().map(RecordField::value)),
-      Expr::Template { exprs, .. } => stack.extend(exprs.iter().copied()),
+      Expr::Template { exprs, tag, .. } => {
+        stack.extend(tag.iter().copied());
+        stack.extend(exprs.iter().copied());
+      },
       Expr::Call { callee, args, .. } => {
         stack.push(*callee);
         for arg in args {

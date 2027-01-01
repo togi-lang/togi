@@ -51,7 +51,7 @@ let out = items.filter(_ > 0).map(add(1, _))      // `_` capture
 fn parse(s: String) -> Int = Int::from(parseInt(s)).unwrapOr(0)
 fn clamp(n: Int, lo: Int, hi: Int) -> Int =
   if n < lo { lo } else if n > hi { hi } else { n }
-fn format(n: Int) -> String = '{n}'
+fn format(n: Int) -> String = `${n}`
 let raw = '42'
 let score = raw |> parse |> clamp(_, 0, 100) |> format
 console.log(out, score)
@@ -246,7 +246,7 @@ const user = UserSchema.parse(raw)
 #[derive(Decode, Encode, Eq, Inspect)]
 export struct User { id: Int, name: String, email: Option<String> }
 
-let text = r'{"id": 1, "name": "Ada", "email": null}'
+let text = '{"id": 1, "name": "Ada", "email": null}'
 let user: Result<User, String> = User::decode(JSON.parse(text))
 
 // togi — inline structural decode (no throwaway struct needed)
@@ -269,7 +269,7 @@ export const fetchUser = async (id: number): Promise<Response> => {
 ```togi build
 // togi — native effects (`Async`, `Js`)
 export fn fetchUser(id: Int) -> Response with Async + Js =
-  fetch('/users/{id}').await
+  fetch(`/users/${id}`).await
 ```
 
 ```togi
@@ -287,7 +287,7 @@ export fn loadAll(ids: Array<Int>) -> Array<Int> with Task + Async =
 
 ```togi
 // togi — `handle` replaces `Clock`, `Console`, `Net` or `Random` (not `Task`)
-fn stamp(label: String) -> String with Clock = '{label} at {now()}'
+fn stamp(label: String) -> String with Clock = `${label} at ${now()}`
 
 let fixed = handle stamp('built') { now() => 0 }
 ```
@@ -299,8 +299,8 @@ effect Log {
 }
 
 export fn greet(name: String) -> String with Log {
-  Log::log('hello {name}')
-  'hi {name}'
+  Log::log(`hello ${name}`)
+  `hi ${name}`
 }
 
 let out = handle greet('togi') {

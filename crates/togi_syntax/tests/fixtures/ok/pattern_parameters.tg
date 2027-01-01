@@ -2,7 +2,7 @@
 // patterns, `mut` on a name or inside a pattern, on named functions,
 // methods and arrow closures. `self` stays a plain name.
 fn addPair((a, b): (Int, Int)) -> Int = a + b
-fn greet({ name, age }: { name: String, age: Int }) -> String = '{name} is {age}'
+fn greet({ name, age }: { name: String, age: Int }) -> String = `${name} is ${age}`
 fn renamed({ label: text }: { label: String }) -> String = text
 fn bump(mut x: Int) -> Int {
   x = x + 1

@@ -62,12 +62,9 @@ pub(super) fn parse_primary(
 ) -> ParsedSyntax {
   let parsed = match p.cur() {
     TOGI_NUMBER_LITERAL => literal(p, TOGI_NUMBER_LITERAL_EXPRESSION),
-    TOGI_STRING_LITERAL
-    | TOGI_RAW_STRING_LITERAL
-    | TOGI_MULTILINE_STRING_LITERAL
-    | TOGI_RAW_MULTILINE_STRING_LITERAL => literal(p, TOGI_STRING_LITERAL_EXPRESSION),
+    TOGI_STRING_LITERAL => literal(p, TOGI_STRING_LITERAL_EXPRESSION),
     T![true] | T![false] => literal(p, TOGI_BOOLEAN_LITERAL_EXPRESSION),
-    TOGI_STRING_HEAD | TOGI_MULTILINE_STRING_HEAD => parse_template(p),
+    TOGI_STRING_HEAD => parse_template(p),
     // `return`/`break`/`continue` are `Never` expressions (ADR-0008): as a
     // primary they are usable as a match-arm body or an `= expr` body.
     // In statement position the statement forms below (in `mod.rs`) win,

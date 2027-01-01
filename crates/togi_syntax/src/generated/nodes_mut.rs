@@ -2951,6 +2951,23 @@ impl TogiStructFields {
     )
   }
 }
+impl TogiTaggedTemplateExpression {
+  pub fn with_tag(self, element: AnyTogiExpression) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(0usize ..= 0usize, once(Some(element.into_syntax().into()))),
+    )
+  }
+
+  pub fn with_template(self, element: TogiTemplateExpression) -> Self {
+    Self::unwrap_cast(
+      self
+        .syntax
+        .splice_slots(1usize ..= 1usize, once(Some(element.into_syntax().into()))),
+    )
+  }
+}
 impl TogiTemplateElement {
   pub fn with_expression(self, element: AnyTogiExpression) -> Self {
     Self::unwrap_cast(

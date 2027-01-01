@@ -1,12 +1,12 @@
 ---
 source: crates/togi_syntax/tests/spec.rs
-description: "fn tally(xs) {\n  let mut total = 0\n  let mut label = 'n:'\n  for x in xs {\n    total += x\n    total -= 1\n    total *= 2\n    total /= 2\n    total %= 100\n    label += '{x}'\n  }\n  counter.count += 1\n  grid[0] -= 1\n  total\n}\n"
+description: "fn tally(xs) {\n  let mut total = 0\n  let mut label = 'n:'\n  for x in xs {\n    total += x\n    total -= 1\n    total *= 2\n    total /= 2\n    total %= 100\n    label += `${x}`\n  }\n  counter.count += 1\n  grid[0] -= 1\n  total\n}\n"
 input_file: crates/togi_syntax/tests/fixtures/ok/compound_assignment.tg
 ---
-0: TOGI_MODULE@0..220
+0: TOGI_MODULE@0..221
   0: (empty)
-  1: TOGI_ITEM_LIST@0..219
-    0: TOGI_FN_DECLARATION@0..219
+  1: TOGI_ITEM_LIST@0..220
+    0: TOGI_FN_DECLARATION@0..220
       0: (empty)
       1: (empty)
       2: FN_KW@0..3 "fn" [] [Whitespace(" ")]
@@ -26,9 +26,9 @@ input_file: crates/togi_syntax/tests/fixtures/ok/compound_assignment.tg
         2: R_PAREN@11..13 ")" [] [Whitespace(" ")]
       7: (empty)
       8: (empty)
-      9: TOGI_BLOCK_EXPRESSION@13..219
+      9: TOGI_BLOCK_EXPRESSION@13..220
         0: L_CURLY@13..14 "{" [] []
-        1: TOGI_STATEMENT_LIST@14..217
+        1: TOGI_STATEMENT_LIST@14..218
           0: TOGI_LET_STATEMENT@14..34
             0: LET_KW@14..21 "let" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
             1: TOGI_IDENTIFIER_PATTERN@21..31
@@ -51,7 +51,7 @@ input_file: crates/togi_syntax/tests/fixtures/ok/compound_assignment.tg
             4: TOGI_STRING_LITERAL_EXPRESSION@53..57
               0: TOGI_STRING_LITERAL@53..57 "'n:'" [] []
             5: (empty)
-          2: TOGI_FOR_STATEMENT@57..173
+          2: TOGI_FOR_STATEMENT@57..174
             0: FOR_KW@57..64 "for" [Newline("\n"), Whitespace("  ")] [Whitespace(" ")]
             1: TOGI_IDENTIFIER_PATTERN@64..66
               0: (empty)
@@ -63,9 +63,9 @@ input_file: crates/togi_syntax/tests/fixtures/ok/compound_assignment.tg
                 0: TOGI_NAME@69..72
                   0: IDENT@69..72 "xs" [] [Whitespace(" ")]
               1: (empty)
-            4: TOGI_BLOCK_EXPRESSION@72..173
+            4: TOGI_BLOCK_EXPRESSION@72..174
               0: L_CURLY@72..73 "{" [] []
-              1: TOGI_STATEMENT_LIST@73..169
+              1: TOGI_STATEMENT_LIST@73..170
                 0: TOGI_ASSIGNMENT_STATEMENT@73..88
                   0: TOGI_PATH_EXPRESSION@73..84
                     0: TOGI_PATH_SEGMENT_LIST@73..84
@@ -114,57 +114,57 @@ input_file: crates/togi_syntax/tests/fixtures/ok/compound_assignment.tg
                   1: PERCENT_EQ@144..147 "%=" [] [Whitespace(" ")]
                   2: TOGI_NUMBER_LITERAL_EXPRESSION@147..150
                     0: TOGI_NUMBER_LITERAL@147..150 "100" [] []
-                5: TOGI_ASSIGNMENT_STATEMENT@150..169
+                5: TOGI_ASSIGNMENT_STATEMENT@150..170
                   0: TOGI_PATH_EXPRESSION@150..161
                     0: TOGI_PATH_SEGMENT_LIST@150..161
                       0: TOGI_NAME@150..161
                         0: IDENT@150..161 "label" [Newline("\n"), Whitespace("    ")] [Whitespace(" ")]
                     1: (empty)
                   1: PLUS_EQ@161..164 "+=" [] [Whitespace(" ")]
-                  2: TOGI_TEMPLATE_EXPRESSION@164..169
-                    0: TOGI_STRING_HEAD@164..166 "'{" [] []
-                    1: TOGI_TEMPLATE_ELEMENT_LIST@166..169
-                      0: TOGI_TEMPLATE_ELEMENT@166..169
-                        0: TOGI_PATH_EXPRESSION@166..167
-                          0: TOGI_PATH_SEGMENT_LIST@166..167
-                            0: TOGI_NAME@166..167
-                              0: IDENT@166..167 "x" [] []
+                  2: TOGI_TEMPLATE_EXPRESSION@164..170
+                    0: TOGI_STRING_HEAD@164..167 "`${" [] []
+                    1: TOGI_TEMPLATE_ELEMENT_LIST@167..170
+                      0: TOGI_TEMPLATE_ELEMENT@167..170
+                        0: TOGI_PATH_EXPRESSION@167..168
+                          0: TOGI_PATH_SEGMENT_LIST@167..168
+                            0: TOGI_NAME@167..168
+                              0: IDENT@167..168 "x" [] []
                           1: (empty)
-                        1: TOGI_STRING_TAIL@167..169 "}'" [] []
-              2: R_CURLY@169..173 "}" [Newline("\n"), Whitespace("  ")] []
-          3: TOGI_ASSIGNMENT_STATEMENT@173..194
-            0: TOGI_MEMBER_EXPRESSION@173..190
-              0: TOGI_PATH_EXPRESSION@173..183
-                0: TOGI_PATH_SEGMENT_LIST@173..183
-                  0: TOGI_NAME@173..183
-                    0: IDENT@173..183 "counter" [Newline("\n"), Whitespace("  ")] []
+                        1: TOGI_STRING_TAIL@168..170 "}`" [] []
+              2: R_CURLY@170..174 "}" [Newline("\n"), Whitespace("  ")] []
+          3: TOGI_ASSIGNMENT_STATEMENT@174..195
+            0: TOGI_MEMBER_EXPRESSION@174..191
+              0: TOGI_PATH_EXPRESSION@174..184
+                0: TOGI_PATH_SEGMENT_LIST@174..184
+                  0: TOGI_NAME@174..184
+                    0: IDENT@174..184 "counter" [Newline("\n"), Whitespace("  ")] []
                 1: (empty)
-              1: DOT@183..184 "." [] []
-              2: TOGI_NAME@184..190
-                0: IDENT@184..190 "count" [] [Whitespace(" ")]
+              1: DOT@184..185 "." [] []
+              2: TOGI_NAME@185..191
+                0: IDENT@185..191 "count" [] [Whitespace(" ")]
               3: (empty)
-            1: PLUS_EQ@190..193 "+=" [] [Whitespace(" ")]
-            2: TOGI_NUMBER_LITERAL_EXPRESSION@193..194
-              0: TOGI_NUMBER_LITERAL@193..194 "1" [] []
-          4: TOGI_ASSIGNMENT_STATEMENT@194..209
-            0: TOGI_INDEX_EXPRESSION@194..205
-              0: TOGI_PATH_EXPRESSION@194..201
-                0: TOGI_PATH_SEGMENT_LIST@194..201
-                  0: TOGI_NAME@194..201
-                    0: IDENT@194..201 "grid" [Newline("\n"), Whitespace("  ")] []
+            1: PLUS_EQ@191..194 "+=" [] [Whitespace(" ")]
+            2: TOGI_NUMBER_LITERAL_EXPRESSION@194..195
+              0: TOGI_NUMBER_LITERAL@194..195 "1" [] []
+          4: TOGI_ASSIGNMENT_STATEMENT@195..210
+            0: TOGI_INDEX_EXPRESSION@195..206
+              0: TOGI_PATH_EXPRESSION@195..202
+                0: TOGI_PATH_SEGMENT_LIST@195..202
+                  0: TOGI_NAME@195..202
+                    0: IDENT@195..202 "grid" [Newline("\n"), Whitespace("  ")] []
                 1: (empty)
-              1: L_BRACK@201..202 "[" [] []
-              2: TOGI_NUMBER_LITERAL_EXPRESSION@202..203
-                0: TOGI_NUMBER_LITERAL@202..203 "0" [] []
-              3: R_BRACK@203..205 "]" [] [Whitespace(" ")]
-            1: MINUS_EQ@205..208 "-=" [] [Whitespace(" ")]
-            2: TOGI_NUMBER_LITERAL_EXPRESSION@208..209
-              0: TOGI_NUMBER_LITERAL@208..209 "1" [] []
-          5: TOGI_EXPRESSION_STATEMENT@209..217
-            0: TOGI_PATH_EXPRESSION@209..217
-              0: TOGI_PATH_SEGMENT_LIST@209..217
-                0: TOGI_NAME@209..217
-                  0: IDENT@209..217 "total" [Newline("\n"), Whitespace("  ")] []
+              1: L_BRACK@202..203 "[" [] []
+              2: TOGI_NUMBER_LITERAL_EXPRESSION@203..204
+                0: TOGI_NUMBER_LITERAL@203..204 "0" [] []
+              3: R_BRACK@204..206 "]" [] [Whitespace(" ")]
+            1: MINUS_EQ@206..209 "-=" [] [Whitespace(" ")]
+            2: TOGI_NUMBER_LITERAL_EXPRESSION@209..210
+              0: TOGI_NUMBER_LITERAL@209..210 "1" [] []
+          5: TOGI_EXPRESSION_STATEMENT@210..218
+            0: TOGI_PATH_EXPRESSION@210..218
+              0: TOGI_PATH_SEGMENT_LIST@210..218
+                0: TOGI_NAME@210..218
+                  0: IDENT@210..218 "total" [Newline("\n"), Whitespace("  ")] []
               1: (empty)
-        2: R_CURLY@217..219 "}" [Newline("\n")] []
-  2: EOF@219..220 "" [Newline("\n")] []
+        2: R_CURLY@218..220 "}" [Newline("\n")] []
+  2: EOF@220..221 "" [Newline("\n")] []

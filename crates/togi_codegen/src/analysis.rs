@@ -16,6 +16,10 @@ use togi_hir::{
 
 use crate::{emitter::Emitter, patterns::pattern_binds};
 
+#[allow(
+  clippy::too_many_lines,
+  reason = "one arm per expression kind in the assignment walk"
+)]
 pub fn assigns_in_expr(body: &Body, id: ExprId, name: &str, depth: usize) -> bool {
   if depth > 512 {
     return false;
@@ -88,8 +92,9 @@ pub fn assigns_in_expr(body: &Body, id: ExprId, name: &str, depth: usize) -> boo
         || children
           .iter()
           .any(|e| assigns_in_expr(body, *e, name, depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|e| assigns_in_expr(body, *e, name, depth + 1)),
     Expr::Range { start, end, .. } =>
       assigns_in_expr(body, *start, name, depth + 1) || assigns_in_expr(body, *end, name, depth + 1),
@@ -240,8 +245,9 @@ pub fn expr_contains_await(body: &Body, id: ExprId, depth: usize) -> bool {
         || children
           .iter()
           .any(|e| expr_contains_await(body, *e, depth + 1)),
-    Expr::Template { exprs, .. } => exprs
+    Expr::Template { exprs, tag, .. } => tag
       .iter()
+      .chain(exprs.iter())
       .any(|e| expr_contains_await(body, *e, depth + 1)),
     Expr::Range { start, end, .. } =>
       expr_contains_await(body, *start, depth + 1) || expr_contains_await(body, *end, depth + 1),
@@ -455,8 +461,9 @@ impl Emitter<'_> {
           || children
             .iter()
             .any(|e| self.expr_binds_name(body, *e, name, depth + 1)),
-      Some(Expr::Template { exprs, .. }) => exprs
+      Some(Expr::Template { exprs, tag, .. }) => tag
         .iter()
+        .chain(exprs.iter())
         .any(|e| self.expr_binds_name(body, *e, name, depth + 1)),
       Some(Expr::Range { start, end, .. }) =>
         self.expr_binds_name(body, *start, name, depth + 1)

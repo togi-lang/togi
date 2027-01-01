@@ -651,8 +651,8 @@ impl<'a> Emitter<'a> {
           self.scan_param_uses(body, *child, name, shadowed, depth + 1, found);
         }
       },
-      Expr::Template { exprs, .. } =>
-        for part in exprs {
+      Expr::Template { exprs, tag, .. } =>
+        for part in tag.iter().chain(exprs.iter()) {
           self.scan_param_uses(body, *part, name, shadowed, depth + 1, found);
         },
       Expr::Range { start, end, .. } => {

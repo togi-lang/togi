@@ -149,18 +149,7 @@ fn concurrent_tasks_overlap_and_replay_in_the_recorded_order() {
   write(
     &dir,
     "m.tg",
-    "fn nap(ms: Int) -> Int with Task + Random + Async + Js {\n\
-       sleep(ms).await\n\
-       console.log('woke {ms}')\n\
-       randomInt(0, 1000000)\n\
-     }\n\
-     spawn(() => nap(80).await)\n\
-     let wall = performance.now()\n\
-     let pair = all([() => nap(50).await, () => nap(50).await]).await\n\
-     console.error(performance.now() - wall)\n\
-     console.log(pair[0], pair[1])\n\
-     console.log(race([() => nap(30).await, () => nap(5).await]).await)\n\
-     console.log(allMap([20, 1], nap).await.length)\n",
+    "fn nap(ms: Int) -> Int with Task + Random + Async + Js {\nsleep(ms).await\nconsole.log(`woke ${ms}`)\nrandomInt(0, 1000000)\n}\nspawn(() => nap(80).await)\nlet wall = performance.now()\nlet pair = all([() => nap(50).await, () => nap(50).await]).await\nconsole.error(performance.now() - wall)\nconsole.log(pair[0], pair[1])\nconsole.log(race([() => nap(30).await, () => nap(5).await]).await)\nconsole.log(allMap([20, 1], nap).await.length)\n",
   );
   let trace = dir.join("trace.jsonl");
   let trace_text = trace.to_string_lossy().into_owned();
@@ -402,14 +391,7 @@ fn fetch_bodies_and_failures_replay_without_the_network() {
     &dir,
     "m.tg",
     &format!(
-      "fn load(url: String) -> String with Net + Async + Js =\n\
-         match fetch(url).await.try {{\n\
-           Ok(body) => body\n\
-           Err(error) => 'failed: {{error}}'\n\
-         }}\n\
-       console.log(load('{base}/one').await)\n\
-       console.log(load('http://127.0.0.1:1/').await)\n\
-       console.log(allMap(['{base}/two', '{base}/three'], load).await.join(', '))\n",
+      "fn load(url: String) -> String with Net + Async + Js =\nmatch fetch(url).await.try {{\nOk(body) => body\nErr(error) => `failed: ${{error}}`\n}}\nconsole.log(load('{base}/one').await)\nconsole.log(load('http://127.0.0.1:1/').await)\nconsole.log(allMap(['{base}/two', '{base}/three'], load).await.join(', '))\n",
       base = server.base
     ),
   );
@@ -470,18 +452,7 @@ fn a_race_settles_with_the_first_task_and_ignores_later_failures() {
   write(
     &dir,
     "m.tg",
-    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\n\
-       sleep(ms).await\n\
-       if fails { panic('failed after {ms}') }\n\
-       ms\n\
-     }\n\
-     fn first(fast: Bool, slow: Bool) -> String with Task + Async + Js =\n\
-       match race([() => after(30, slow).await, () => after(1, fast).await]).await.try {\n\
-         Ok(ms) => 'done after {ms}'\n\
-         Err(error) => '{error}'\n\
-       }\n\
-     console.log(first(false, true).await)\n\
-     console.log(first(true, false).await)\n",
+    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\nsleep(ms).await\nif fails { panic(`failed after ${ms}`) }\nms\n}\nfn first(fast: Bool, slow: Bool) -> String with Task + Async + Js =\nmatch race([() => after(30, slow).await, () => after(1, fast).await]).await.try {\nOk(ms) => `done after ${ms}`\nErr(error) => `${error}`\n}\nconsole.log(first(false, true).await)\nconsole.log(first(true, false).await)\n",
   );
   let trace_text = dir.join("trace.jsonl").to_string_lossy().into_owned();
   let prog_text = dir.join("m.tg").to_string_lossy().into_owned();
@@ -508,19 +479,7 @@ fn the_test_runner_race_settles_by_the_same_rule() {
   write(
     &dir,
     "race.tg",
-    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\n\
-       sleep(ms).await\n\
-       if fails { panic('failed after {ms}') }\n\
-       ms\n\
-     }\n\n\
-     #[test]\n\
-     fn lateFailure() with Task + Async {\n\
-       inspect(race([() => after(1, false).await, () => after(2, true).await]).await, '1')\n\
-     }\n\n\
-     #[test]\n\
-     fn earlyFailure() with Task + Async {\n\
-       let _ = race([() => after(1, true).await, () => after(2, false).await]).await\n\
-     }\n",
+    "fn after(ms: Int, fails: Bool) -> Int with Task + Async {\nsleep(ms).await\nif fails { panic(`failed after ${ms}`) }\nms\n}\n\n#[test]\nfn lateFailure() with Task + Async {\ninspect(race([() => after(1, false).await, () => after(2, true).await]).await, '1')\n}\n\n#[test]\nfn earlyFailure() with Task + Async {\nlet _ = race([() => after(1, true).await, () => after(2, false).await]).await\n}\n",
   );
   let (status, stdout, stderr) = run_sumu(&dir, &["test", "race.tg"]);
   assert_eq!(status, 1, "got:\n{stdout}\n{stderr}");

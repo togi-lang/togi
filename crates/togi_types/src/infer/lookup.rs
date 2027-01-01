@@ -379,7 +379,11 @@ pub(super) fn expr_children(body: &Body, expr: &Expr) -> Vec<ExprId> {
         togi_hir::RecordField::Spread(spread) => *spread,
       })
       .collect(),
-    Expr::Template { exprs, .. } => exprs.clone(),
+    Expr::Template { exprs, tag, .. } => {
+      let mut ids: Vec<ExprId> = tag.iter().copied().collect();
+      ids.extend(exprs.iter().copied());
+      ids
+    },
     Expr::If {
       condition,
       then_branch,

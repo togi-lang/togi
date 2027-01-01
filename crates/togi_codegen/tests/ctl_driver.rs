@@ -599,7 +599,7 @@ fn ctl_c22_try_user_throw_in_clause() {
     r#"effect Ask { ctl ask() -> Int }
 
 fn comp() -> Int with Ask = ask() + 1
-fn boom() -> Int = eval(r'throw "kaboom"')
+fn boom() -> Int = eval('throw "kaboom"')
 fn f() -> Int {
   let r: Result<Int, Unknown> = handle comp() {
     ask() => {
@@ -1185,7 +1185,7 @@ fn run() -> Int with A {
   }
 }
 let res = handle run() { a(x) => resume(x + 10) }
-console.log('result {res}')
+console.log(`result ${res}`)
 ",
     "result 11\n",
   );
@@ -1345,7 +1345,7 @@ fn run() -> Int with E + F {
 let res = handle unsafe {
   handle unsafe { run() } {
     fop(p) => {
-      console.log('fop {p}')
+      console.log(`fop ${p}`)
       p * 3
     }
   }
@@ -1469,7 +1469,7 @@ let res = (handle unsafe {
   eop(p) => resume(p + 6)
   fop(p) => resume(p)
 })
-console.log('result {res}')
+console.log(`result ${res}`)
 ",
     "result 12\n",
   );
@@ -1490,7 +1490,7 @@ fn h(a: Int) -> Int with E + F + Js {
         r
       }
     })
-    console.log('h loop body {v} i={i}')
+    console.log(`h loop body ${v} i=${i}`)
   }
   42
 }
@@ -1500,7 +1500,7 @@ fn run() -> Int with E + F + Js {
   } {
     fop(p) => {
       let r = resume(p + 1)
-      console.log('run clause after resume {r}')
+      console.log(`run clause after resume ${r}`)
       (r + 8)
     }
   })
@@ -1511,7 +1511,7 @@ let res = (handle unsafe {
   eop(p) => resume(p)
   fop(p) => resume(p)
 })
-console.log('result {res}')
+console.log(`result ${res}`)
 ",
     "run clause after resume 42\nresult 50\n",
   );
@@ -1527,7 +1527,7 @@ fn ctl_match_arm_break_exits_loop() {
     "match arm break exits enclosing loop",
     r"effect E { ctl eop(x: Int) -> Int }
 fn d(x: Int) -> Int with E + Js {
-  console.log('eop {x}')
+  console.log(`eop ${x}`)
   eop(x)
 }
 fn run() -> Result<Int, String> with E + Js {
@@ -1542,17 +1542,17 @@ fn run() -> Result<Int, String> with E + Js {
         break
       }
     })
-    console.log('iter {v}')
+    console.log(`iter ${v}`)
   }
   Ok(0)
 }
-fn fmt(r: Result<Int, String>) -> String = match r { Ok(v) => 'ok {v}', Err(e) => 'err {e}' }
+fn fmt(r: Result<Int, String>) -> String = match r { Ok(v) => `ok ${v}`, Err(e) => `err ${e}` }
 let res = (handle unsafe {
   run()
 } {
   eop(p) => resume(p + 6)
 })
-console.log('result {fmt(res)}')
+console.log(`result ${fmt(res)}`)
 ",
     "eop 0\nresult ok 0\n",
   );
@@ -1565,7 +1565,7 @@ console.log('result {fmt(res)}')
 /// `return` stays the arrow's own return value.
 #[test]
 fn fn_return_clause_loop_exits_rejected() {
-  let source = "effect Log { fn log(x: Int) -> Int }\nfn f(a: Int) -> Int with Log + Js {\n  for i in 0..3 {\n    let v = (handle log(a) {\n      log(p) => p\n      return(r) => {\n        break\n      }\n    })\n    console.log('loop {v}')\n  }\n  42\n}\nlet out = (handle f(1) { log(p) => p })\nconsole.log(out)\n";
+  let source = "effect Log { fn log(x: Int) -> Int }\nfn f(a: Int) -> Int with Log + Js {\n  for i in 0..3 {\n    let v = (handle log(a) {\n      log(p) => p\n      return(r) => {\n        break\n      }\n    })\n    console.log(`loop ${v}`)\n  }\n  42\n}\nlet out = (handle f(1) { log(p) => p })\nconsole.log(out)\n";
   let db = Database::default();
   let file = SourceFile::new(&db, "main.tg".to_owned(), source.to_owned(), FileKind::Tg);
   let package = Package::new(&db, String::new(), vec![file]);
