@@ -678,9 +678,9 @@ impl Checker<'_> {
     if self.module_let_binds(name) {
       return None;
     }
-    for item in &self.tree.items {
-      if let Item::Function(fn_item) = item
-        && fn_item.name == name
+    let candidates = super::queries::module_binding_candidates(self.db, self.file);
+    for &candidate in candidates.get(name).into_iter().flatten() {
+      if let Some(Item::Function(fn_item)) = self.tree.items.get(candidate.index())
         && !fn_item.is_method()
       {
         return Some(fn_item.id);

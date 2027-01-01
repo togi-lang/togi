@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{
   AnyTogiAttributeArgument,
   AnyTogiExpression,
@@ -28,11 +30,12 @@ use super::{
   TogiBlockExpression,
   TypeBuilder,
   collect_items,
-  collect_items_from_root,
+  cst_item_at,
   lower_signature_parts,
   module_item_tree,
   name_text,
   syntax_parameters,
+  type_alias_indices,
 };
 
 /// Lowers a standalone expression snippet without touching salsa
@@ -76,19 +79,19 @@ pub fn function_body_with_source_map(
     };
   };
   let parsed = togi_db::parse(db, file);
-  let cst_items = collect_items_from_root(&parsed.syntax());
-  let Some(cst_item) = cst_items.get(item.id().index()) else {
+  let root = parsed.syntax();
+  let Some(cst_item) = cst_item_at(&root, item.id().index()) else {
     return BodyWithSourceMap {
       body: Body::empty(Vec::new()),
       source_map: BodySourceMap::default(),
     };
   };
   let mut builder = BodyBuilder::default();
-  match (item, cst_item) {
+  match (item, &cst_item) {
     (Item::Function(_), AnyTogiItem::TogiFnDeclaration(decl)) => {
       builder.fn_depth = 1;
       builder.lower_contracts(decl);
-      builder.lower_refinements(decl, &cst_items);
+      builder.lower_refinements(decl, &type_alias_indices(db, file), &root);
       let mut signature = builder.lower_fn_signature(decl);
       let parameters = syntax_parameters(decl.parameters().ok());
       let param_lets = builder.param_pattern_lets(&parameters, &mut signature.params);
@@ -332,20 +335,21 @@ impl BodyBuilder {
   pub(super) fn lower_refinements(
     &mut self,
     decl: &togi_syntax::TogiFnDeclaration,
-    items: &[AnyTogiItem],
+    aliases: &BTreeMap<String, usize>,
+    root: &togi_syntax::TogiSyntaxNode,
   ) {
     let parameters = syntax_parameters(decl.parameters().ok());
     for (index, parameter) in parameters.iter().enumerate() {
       if let Some(annotation) = parameter.type_annotation()
         && let Ok(ty) = annotation.ty()
       {
-        self.collect_refinements(&ty, RefinementTarget::Param(index), items, 0);
+        self.collect_refinements(&ty, RefinementTarget::Param(index), aliases, root, 0);
       }
     }
     if let Some(return_type) = decl.return_type()
       && let Ok(ty) = return_type.ty()
     {
-      self.collect_refinements(&ty, RefinementTarget::Return, items, 0);
+      self.collect_refinements(&ty, RefinementTarget::Return, aliases, root, 0);
     }
   }
 
@@ -353,7 +357,8 @@ impl BodyBuilder {
     &mut self,
     ty: &AnyTogiType,
     target: RefinementTarget,
-    items: &[AnyTogiItem],
+    aliases: &BTreeMap<String, usize>,
+    root: &togi_syntax::TogiSyntaxNode,
     depth: usize,
   ) {
     if depth > 16 {
@@ -368,28 +373,23 @@ impl BodyBuilder {
           self.refinement_ranges.push(range);
         }
         if let Ok(inner) = refinement.ty() {
-          self.collect_refinements(&inner, target, items, depth + 1);
+          self.collect_refinements(&inner, target, aliases, root, depth + 1);
         }
       },
       AnyTogiType::TogiParenthesizedType(parenthesized) =>
         if let Ok(inner) = parenthesized.ty() {
-          self.collect_refinements(&inner, target, items, depth + 1);
+          self.collect_refinements(&inner, target, aliases, root, depth + 1);
         },
       AnyTogiType::TogiReferenceType(reference) => {
         let list = reference.names();
         let segments: Vec<_> = (&list).into_iter().flatten().collect();
         if segments.len() == 1 {
           let alias_name = name_text(&segments[0]);
-          for item in items {
-            if let AnyTogiItem::TogiTypeAliasDeclaration(alias) = item
-              && alias
-                .name()
-                .is_ok_and(|name| name_text(&name) == alias_name)
-              && let Ok(alias_ty) = alias.ty()
-            {
-              self.collect_refinements(&alias_ty, target, items, depth + 1);
-              break;
-            }
+          if let Some(&index) = aliases.get(&alias_name)
+            && let Some(AnyTogiItem::TogiTypeAliasDeclaration(alias)) = cst_item_at(root, index)
+            && let Ok(alias_ty) = alias.ty()
+          {
+            self.collect_refinements(&alias_ty, target, aliases, root, depth + 1);
           }
         }
       },

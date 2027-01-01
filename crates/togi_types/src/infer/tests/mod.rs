@@ -636,6 +636,30 @@ fn top_level_shadowing_resolves_to_nearest_binding() {
 }
 
 #[test]
+fn many_module_bindings_still_resolve_and_shadow() {
+  // Scaling guard for `module_binding`: ~1,000 items whose bodies look
+  // up module-level names. The indexed lookup must keep this fast
+  // (no per-lookup scan/clone of every item) and preserve the
+  // sequential/shadowing rules: a top-level statement sees earlier
+  // `let`s, a `fn` body sees all of them, last binding wins.
+  use std::fmt::Write as _;
+
+  let mut source = String::from("let counter: Int = 0\nlet shadowed: Int = 1\n");
+  for i in 0 .. 800 {
+    let _ = writeln!(source, "fn f{i}(x: Int) -> Int = x + counter + {}", i % 7);
+  }
+  source.push_str("let a0: Int = 1\n");
+  for i in 1 .. 200 {
+    let _ = writeln!(source, "let a{i}: Int = a{} + f{i}(0)", i - 1);
+  }
+  source.push_str(
+    "let shadowed = 's'\nfn use_shadowed() -> String = shadowed\nconsole.log(use_shadowed())\n",
+  );
+  let diagnostics = check(&source);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn generic_parameter_operations_are_checked() {
   // #46: arithmetic and member access on a rigid generic `T` are
   // errors — `T` promises nothing (no numeric or member structure),

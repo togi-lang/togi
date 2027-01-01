@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, sync::Arc};
+
 use super::{
   AnyTogiEffectOperation,
   AnyTogiItem,
@@ -157,6 +159,47 @@ pub(super) fn collect_items_from_root(root: &togi_syntax::TogiSyntaxNode) -> Vec
     || togi_syntax::bogus_root_items(root),
     |module| collect_items(&module),
   )
+}
+
+/// The `index`-th top-level CST item of `root`, reached directly by
+/// walking the item list to that slot instead of collecting every
+/// item of the file: `function_body_with_source_map` lowers one body
+/// at a time, and collecting all items per body made lowering a file
+/// with N items O(N²) in allocations. (CST nodes are not `Send`, so
+/// the collection cannot itself be a salsa-tracked return; the bogus
+/// root fallback keeps its collecting walk, as before.)
+pub(super) fn cst_item_at(root: &togi_syntax::TogiSyntaxNode, index: usize) -> Option<AnyTogiItem> {
+  TogiModule::cast(root.clone()).map_or_else(
+    || togi_syntax::bogus_root_items(root).into_iter().nth(index),
+    |module| {
+      let list = module.items();
+      (&list).into_iter().nth(index)
+    },
+  )
+}
+
+/// The top-level CST item index of each type alias declared in `file`
+/// (first declaration with a well-formed type wins), indexed once per
+/// file revision: refinement lowering resolves alias chains by name
+/// and fetches the alias's `ty()` in O(1) via `cst_item_at`, instead
+/// of scanning the CST per reference type. Indices are plain data,
+/// unlike CST nodes, so they can cross salsa's thread boundary.
+#[salsa::tracked(returns(clone))]
+pub(super) fn type_alias_indices(db: &dyn Db, file: SourceFile) -> Arc<BTreeMap<String, usize>> {
+  let parsed = togi_db::parse(db, file);
+  let mut aliases = BTreeMap::new();
+  for (index, item) in collect_items_from_root(&parsed.syntax())
+    .into_iter()
+    .enumerate()
+  {
+    if let AnyTogiItem::TogiTypeAliasDeclaration(alias) = item
+      && let Ok(name) = alias.name()
+      && alias.ty().is_ok()
+    {
+      aliases.entry(name_text(&name)).or_insert(index);
+    }
+  }
+  Arc::new(aliases)
 }
 
 pub(super) fn lower_fn_header(

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::{
+  BTreeMap,
   BodyTypes,
   Checker,
   Db,
@@ -225,6 +226,51 @@ pub fn module_let_bindings(db: &dyn Db, file: SourceFile) -> Arc<FxHashSet<Strin
     }
   }
   Arc::new(names)
+}
+
+/// Every module-level binding site by name, in source order: the
+/// non-method `fn` declarations and the top-level items whose `let`
+/// statements bind the name. Shared module-wide through salsa (like
+/// [`module_let_bindings`]) so a lookup visits only the items that
+/// can bind its name instead of scanning — and probing the body of —
+/// every item in the file. The index depends only on the module tree
+/// and lowered HIR bodies, never on inference, so it cannot form a
+/// salsa cycle through `infer_body`/`fn_return_type`.
+#[salsa::tracked(returns(clone))]
+pub fn module_binding_candidates(
+  db: &dyn Db,
+  file: SourceFile,
+) -> Arc<BTreeMap<String, Vec<ItemId>>> {
+  let tree = togi_hir::module_item_tree(db, file);
+  let mut candidates: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
+  for item in &tree.items {
+    match item {
+      Item::Function(fn_item) if !fn_item.is_method() => {
+        candidates
+          .entry(fn_item.name.clone())
+          .or_default()
+          .push(fn_item.id);
+      },
+      Item::TopLevel(top) => {
+        let body = togi_hir::function_body(db, file, top.id);
+        let mut bound_here: Vec<String> = Vec::new();
+        for statement in &body.statements {
+          if let Statement::Let { pattern, .. } = statement {
+            for name in pattern_names(body, *pattern) {
+              if !bound_here.contains(&name) {
+                bound_here.push(name);
+              }
+            }
+          }
+        }
+        for name in bound_here {
+          candidates.entry(name).or_default().push(top.id);
+        }
+      },
+      _ => {},
+    }
+  }
+  Arc::new(candidates)
 }
 
 /// The unchecked-conversion taint of the module-level binding

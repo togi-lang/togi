@@ -553,33 +553,30 @@ impl Checker<'_> {
       self.tree.items.get(self.item_id.index()),
       Some(Item::TopLevel(_))
     );
+    // Only items the shared index says can bind `name` are visited:
+    // probing every top-level item's body would create query
+    // dependencies the call-graph SCC cannot see (and could cycle
+    // through `fn_return_type`), and cloning/scanning every item per
+    // lookup made checking a file with N items O(N²).
+    let candidates = super::queries::module_binding_candidates(self.db, self.file);
+    let candidates = candidates.get(name)?;
     let mut found: Option<Type> = None;
-    for item in self.tree.items.clone() {
-      if caller_is_top_level && item.id().index() >= self.item_id.index() {
+    for &candidate in candidates {
+      if caller_is_top_level && candidate.index() >= self.item_id.index() {
         break;
       }
-      match &item {
-        Item::Function(fn_item) if fn_item.name == name && !fn_item.is_method() => {
+      match self.tree.items.get(candidate.index()) {
+        Some(Item::Function(fn_item)) => {
           found = Some(self.module_fn_type(fn_item.id));
         },
-        Item::TopLevel(top) => {
-          if let Some(ty) = self.top_level_let_annotation(top.id, name) {
+        Some(Item::TopLevel(top)) => {
+          let top_id = top.id;
+          if let Some(ty) = self.top_level_let_annotation(top_id, name) {
             found = Some(ty);
             continue;
           }
-          // Only probe this item's inferred binding type when it
-          // actually binds `name`: probing every top-level item would
-          // create query dependencies the call-graph SCC cannot see
-          // (and could cycle through `fn_return_type`).
-          let top_body = togi_hir::function_body(self.db, self.file, top.id);
-          let binds_name = top_body.statements.iter().any(|statement| {
-            matches!(statement, Statement::Let { pattern, .. }
-              if pattern_names(top_body, *pattern).iter().any(|bound| bound == name))
-          });
-          if !binds_name {
-            continue;
-          }
-          // An unannotated top-level `let` from an earlier item (or any
+          // The index guarantees this item binds `name`. An
+          // unannotated top-level `let` from an earlier item (or any
           // top-level `let` seen from a function body): reuse that
           // item's inferred binding type. Top-level-to-top-level
           // lookups only go backwards in source order, so this chain
@@ -601,16 +598,18 @@ impl Checker<'_> {
           // like a module-level generic function. An `Extern`
           // binding likewise stays `Extern` (a deliberate JS-side
           // type, not an inference hole).
-          if self.allows_top_infer(top.id)
-            && !self.in_same_cyclic_scc(top.id)
-            && let Some(bound) = infer_body(self.db, self.package, self.file, top.id)
+          if self.allows_top_infer(top_id)
+            && !self.in_same_cyclic_scc(top_id)
+            && let Some(bound) = infer_body(self.db, self.package, self.file, top_id)
               .bindings
               .iter()
               .find(|binding| binding.name == name)
               .map(|binding| binding.ty.clone())
           {
             found = Some(self.instantiate_unknown_holes(&bound));
-          } else if binds_name {
+          } else {
+            // A visible binding that yields no stored type shadows
+            // every earlier binding of the same name.
             found = None;
           }
         },
@@ -1062,25 +1061,7 @@ impl Checker<'_> {
   /// syntactic scan (no type inference), mirroring the bindings
   /// [`lookup`](Self::lookup) prefers over imports.
   pub(super) fn module_level_binds(&self, name: &str) -> bool {
-    for item in &self.tree.items {
-      match &item {
-        Item::Function(fn_item) if !fn_item.is_method() && fn_item.name == name => {
-          return true;
-        },
-        Item::TopLevel(top) => {
-          let body = togi_hir::function_body(self.db, self.file, top.id);
-          let binds = body.statements.iter().any(|statement| {
-            matches!(statement, Statement::Let { pattern, .. }
-              if pattern_names(body, *pattern).iter().any(|bound| bound == name))
-          });
-          if binds {
-            return true;
-          }
-        },
-        _ => {},
-      }
-    }
-    false
+    super::queries::module_binding_candidates(self.db, self.file).contains_key(name)
   }
 
   /// Whether the `Extern` callee at `callee` is an imported function

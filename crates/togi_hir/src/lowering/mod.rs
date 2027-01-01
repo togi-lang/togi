@@ -153,7 +153,7 @@ use self::{
   dedent::dedent_quasis,
   exports::{ExportKind, lower_export_all, lower_export_default, lower_export_named, lower_import},
   exprs::{BodyBuilder, lower_fn_body},
-  items::{collect_items, collect_items_from_root},
+  items::{collect_items, collect_items_from_root, cst_item_at, type_alias_indices},
   names::{
     clean_jsx_text,
     decode_jsx_entities,
