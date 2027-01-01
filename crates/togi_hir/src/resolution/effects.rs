@@ -14,7 +14,7 @@ use super::{
 /// What kind of binding a name holds, for constructor classification:
 /// a plain value binding shadows any constructor of the same name,
 /// while an imported struct/enum name is the constructor itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum BindingKind {
   /// A `let`, parameter, `fn` or ordinary import: a plain value.
   Value,
@@ -28,7 +28,7 @@ pub(super) enum BindingKind {
 
 /// One effect whose operations are usable in a module, under a local
 /// name (its own, or an import alias).
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct EffectEntry {
   /// The name the effect is usable under here.
   pub(super) local_name: String,
@@ -77,7 +77,7 @@ impl EffectEntry {
 
 /// The effects in scope for one module: its own declarations and the
 /// effects its imports bring in (traced to their origins).
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(super) struct EffectEnv {
   pub(super) entries: Vec<EffectEntry>,
   /// Import bindings that name an operation directly (`import { log }`):

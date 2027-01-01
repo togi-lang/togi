@@ -157,7 +157,7 @@ impl Resolver<'_> {
       );
       return;
     }
-    match self.scopes.first().and_then(|scope| scope.get(name)) {
+    match self.module_binding(name) {
       Some(Binding {
         kind: BindingKind::Value | BindingKind::ImportNamespace,
         ..

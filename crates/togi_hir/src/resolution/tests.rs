@@ -7,7 +7,7 @@ use super::{
   BUILTIN_TYPES,
   JS_GLOBAL_TYPES,
   JS_GLOBALS,
-  type_checks::{did_you_mean, edit_distance},
+  type_checks::{SuggestionIndex, did_you_mean, edit_distance, suggestion_threshold},
 };
 use crate::{Expr, ExprId, Item, ResolvedExpr, lowering::function_body_with_source_map};
 
@@ -414,4 +414,14 @@ fn suggestions_find_close_names() {
   assert_eq!(did_you_mean("zzzzzz", &candidates), None);
   assert_eq!(edit_distance("kitten", "sitting"), 3);
   assert_eq!(edit_distance("", "abc"), 3);
+  let index = SuggestionIndex::new(candidates.iter().map(String::as_str));
+  for name in [
+    "mesage", "zzzzzz", "messag", "message1", "coun", "Numberr", "numb",
+  ] {
+    let trimmed = name.trim();
+    let actual = suggestion_threshold(trimmed)
+      .and_then(|threshold| index.best_trimmed(trimmed, threshold))
+      .map(|(_, candidate)| candidate);
+    assert_eq!(actual, did_you_mean(name, &candidates), "{name}");
+  }
 }

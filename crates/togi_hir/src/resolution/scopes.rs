@@ -9,7 +9,6 @@ use super::{
   Diagnostic,
   ExprId,
   Item,
-  JS_GLOBALS,
   MAX_DEPTH,
   ModuleItemTree,
   NeverKind,
@@ -19,12 +18,14 @@ use super::{
   ResolvedPattern,
   Resolver,
   SourceFile,
+  SuggestionIndex,
   TextRange,
   TextSize,
   UNRESOLVED_NAME_CODE,
   WriteRootKind,
-  did_you_mean,
   is_pascal_case,
+  module_value_candidates,
+  suggestion_threshold,
   unknown_message,
 };
 
@@ -79,7 +80,7 @@ pub(super) fn declared_type_names(tree: &ModuleItemTree) -> BTreeSet<String> {
 }
 
 /// One visible binding.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Binding {
   pub(super) mutable: bool,
   pub(super) kind: BindingKind,
@@ -103,7 +104,21 @@ impl Resolver<'_> {
   }
 
   pub(super) fn pop_scope(&mut self) {
-    self.scopes.pop();
+    if let Some(scope) = self.scopes.pop() {
+      for name in scope.into_keys() {
+        match self.lexical_counts.get(&name).copied() {
+          Some(1) => {
+            self.lexical_counts.remove(&name);
+            self.lexical_index = None;
+          },
+          Some(count) =>
+            if let Some(current) = self.lexical_counts.get_mut(&name) {
+              *current = count - 1;
+            },
+          None => {},
+        }
+      }
+    }
   }
 
   pub(super) fn bind_leaf(&mut self, pattern: PatternId, name: &str, mutable: bool) {
@@ -146,7 +161,8 @@ impl Resolver<'_> {
     if name.is_empty() || name == "_" {
       return;
     }
-    if let Some(scope) = self.scopes.last_mut() {
+    let newly_bound = self.scopes.last_mut().is_some_and(|scope| {
+      let newly_bound = !scope.contains_key(name);
       scope.insert(name.to_owned(), Binding {
         mutable,
         kind: BindingKind::Value,
@@ -155,7 +171,25 @@ impl Resolver<'_> {
         closure_depth: self.closure_depth,
         range,
       });
+      newly_bound
+    });
+    if newly_bound {
+      let was_visible = self.lexical_counts.contains_key(name);
+      *self.lexical_counts.entry(name.to_owned()).or_insert(0) += 1;
+      if !was_visible {
+        self.lexical_index = None;
+      }
     }
+  }
+
+  /// The module-level binding of `name`, with a visible top-level `let`
+  /// shadowing a module function or import.
+  pub(super) fn module_binding(&self, name: &str) -> Option<Binding> {
+    self
+      .module_lets
+      .get(name)
+      .or_else(|| self.module_scope.get(name))
+      .copied()
   }
 
   /// Whether a lexical (non-module) binding shadows `name`.
@@ -163,7 +197,6 @@ impl Resolver<'_> {
     self
       .scopes
       .iter()
-      .skip(1)
       .rev()
       .find_map(|scope| scope.get(name).copied())
   }
@@ -175,7 +208,7 @@ impl Resolver<'_> {
       return true;
     }
     matches!(
-      self.scopes.first().and_then(|scope| scope.get(name)),
+      self.module_binding(name),
       Some(Binding {
         kind: BindingKind::Value,
         ..
@@ -259,22 +292,52 @@ impl Resolver<'_> {
   }
 }
 
+/// Keep the closer of two indexed suggestions, breaking an equal
+/// distance towards the lexicographically smallest candidate.
+fn merge_best(best: &mut Option<(usize, String)>, candidate: Option<(usize, String)>) {
+  let Some(candidate) = candidate else {
+    return;
+  };
+  let replace = match best {
+    None => true,
+    Some((best_distance, best_candidate)) =>
+      candidate.0 < *best_distance
+        || (candidate.0 == *best_distance && candidate.1 < *best_candidate),
+  };
+  if replace {
+    *best = Some(candidate);
+  }
+}
+
 impl Resolver<'_> {
   pub(super) fn lookup(&self, name: &str) -> Option<Binding> {
     self
-      .scopes
-      .iter()
-      .rev()
-      .find_map(|scope| scope.get(name).copied())
+      .lookup_lexical(name)
+      .or_else(|| self.module_binding(name))
   }
 
-  pub(super) fn value_candidates(&self) -> BTreeSet<String> {
-    let mut candidates: BTreeSet<String> =
-      JS_GLOBALS.iter().map(|name| (*name).to_owned()).collect();
-    for scope in &self.scopes {
-      candidates.extend(scope.keys().cloned());
+  pub(super) fn did_you_mean_value(&mut self, name: &str) -> Option<String> {
+    let name = name.trim();
+    let threshold = suggestion_threshold(name)?;
+    let index = module_value_candidates(self.db, self.package, self.file);
+    let mut best = index.best_trimmed(name, threshold);
+    merge_best(
+      &mut best,
+      self.module_let_index.best_trimmed(name, threshold),
+    );
+    if self.lexical_index.is_none() {
+      self.lexical_index = Some(SuggestionIndex::new(
+        self.lexical_counts.keys().map(String::as_str),
+      ));
     }
-    candidates
+    merge_best(
+      &mut best,
+      self
+        .lexical_index
+        .as_ref()
+        .and_then(|index| index.best_trimmed(name, threshold)),
+    );
+    best.map(|(_, candidate)| candidate)
   }
 
   pub(super) fn expr_range(&self, id: ExprId) -> TextRange {
@@ -309,7 +372,7 @@ impl Resolver<'_> {
     if !self.env.failed_import_locals.is_empty() && is_pascal_case(name) {
       return;
     }
-    let suggestion = did_you_mean(name, &self.value_candidates());
+    let suggestion = self.did_you_mean_value(name);
     self.diagnostics.push(Diagnostic::new(
       UNRESOLVED_NAME_CODE,
       unknown_message("name", name, suggestion),

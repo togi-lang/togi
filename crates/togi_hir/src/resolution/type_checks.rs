@@ -545,6 +545,121 @@ pub(super) fn edit_distance(left: &str, right: &str) -> usize {
   strsim::levenshtein(left, right)
 }
 
+/// The edit-distance threshold for suggestions to `name`: none for a
+/// one-character name, one edit up to four characters, two beyond.
+pub(super) fn suggestion_threshold(name: &str) -> Option<usize> {
+  let length = name.chars().count();
+  if length <= 1 {
+    None
+  } else {
+    Some(if length <= 4 { 1 } else { 2 })
+  }
+}
+
+/// Consider `candidate` as a suggestion for the trimmed `name`, keeping
+/// the closest match and breaking ties towards the lexicographically
+/// smallest candidate like [`did_you_mean`].
+pub(super) fn consider_candidate(
+  name: &str,
+  candidate: &str,
+  threshold: usize,
+  best: &mut Option<(usize, String)>,
+) {
+  let name_length = name.chars().count();
+  let candidate_length = candidate.chars().count();
+  if name_length.abs_diff(candidate_length) > threshold {
+    return;
+  }
+  let distance = edit_distance(name, candidate);
+  if distance > threshold {
+    return;
+  }
+  let replace = match best {
+    None => true,
+    Some((best_distance, best_candidate)) =>
+      distance < *best_distance
+        || (distance == *best_distance && candidate < best_candidate.as_str()),
+  };
+  if replace {
+    *best = Some((distance, candidate.to_owned()));
+  }
+}
+
+/// A candidate set indexed by the strings within two character deletions
+/// of each candidate (a symmetric-delete index): a query only visits
+/// candidates that can be within edit distance two, so looking up a
+/// suggestion does not scan every name in scope. Exact results match
+/// [`did_you_mean`], including its lexical tie-break.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SuggestionIndex {
+  candidates: Vec<String>,
+  deletions: BTreeMap<String, Vec<u32>>,
+}
+
+impl SuggestionIndex {
+  pub(super) fn new<'a>(candidates: impl IntoIterator<Item = &'a str>) -> Self {
+    let candidates: Vec<String> = candidates
+      .into_iter()
+      .map(str::to_owned)
+      .collect::<BTreeSet<_>>()
+      .into_iter()
+      .collect();
+    let mut deletions: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+      let mut variants = BTreeSet::new();
+      deletion_variants(candidate, 2, &mut variants);
+      let index = u32::try_from(index).unwrap_or(u32::MAX);
+      for variant in variants {
+        deletions.entry(variant).or_default().push(index);
+      }
+    }
+    Self {
+      candidates,
+      deletions,
+    }
+  }
+
+  /// The closest candidate to an already-trimmed `name` within
+  /// `threshold` edits, so a query combining several indexes neither
+  /// re-trims nor recomputes the threshold per index. Callers who
+  /// need both can trim once and pass [`suggestion_threshold`]'s result.
+  pub(super) fn best_trimmed(&self, name: &str, threshold: usize) -> Option<(usize, String)> {
+    let mut query_variants = BTreeSet::new();
+    deletion_variants(name, threshold, &mut query_variants);
+    let mut best: Option<(usize, String)> = None;
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    for variant in &query_variants {
+      let Some(indices) = self.deletions.get(variant) else {
+        continue;
+      };
+      for &index in indices {
+        if !seen.insert(index) {
+          continue;
+        }
+        let Some(candidate) = self.candidates.get(index as usize) else {
+          continue;
+        };
+        consider_candidate(name, candidate, threshold, &mut best);
+      }
+    }
+    best
+  }
+}
+
+fn deletion_variants(text: &str, depth: usize, out: &mut BTreeSet<String>) {
+  out.insert(text.to_owned());
+  if depth == 0 {
+    return;
+  }
+  let chars: Vec<char> = text.chars().collect();
+  for index in 0 .. chars.len() {
+    let mut next = String::with_capacity(text.len());
+    next.extend(&chars[.. index]);
+    next.extend(&chars[index + 1 ..]);
+    deletion_variants(&next, depth - 1, out);
+  }
+}
+
 /// Whether `name` starts with an uppercase letter (`PascalCase`, ADR-0022):
 /// in a pattern such a name always denotes a variant or constant.
 pub(super) fn is_pascal_case(name: &str) -> bool {

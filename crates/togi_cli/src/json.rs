@@ -43,14 +43,33 @@ impl JsonRelated {
     sources: &BTreeMap<&str, &str>,
     location: &togi_db::RelatedLocation,
   ) -> Self {
+    Self::from_location_indexed(file, source, sources, location, None)
+  }
+
+  /// Like [`Self::from_location`], but a location in `file` itself
+  /// (file-less or naming `file`) reads its line and column from
+  /// `line_index` instead of rescanning `source`'s prefix.
+  fn from_location_indexed(
+    file: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    location: &togi_db::RelatedLocation,
+    line_index: Option<&LineIndex>,
+  ) -> Self {
     let target = location.file().unwrap_or(file);
-    let text = if target == file {
-      Some(source)
-    } else {
-      sources.get(target).copied()
-    };
     let start = u32::from(location.range().start());
-    let (line, column) = text.map(|text| line_column(text, start)).unzip();
+    let (line, column) = if target == file {
+      let (line, column) = line_index.map_or_else(
+        || line_column(source, start),
+        |index| index.line_column(source, start),
+      );
+      (Some(line), Some(column))
+    } else {
+      sources.get(target).copied().map_or((None, None), |text| {
+        let (line, column) = line_column(text, start);
+        (Some(line), Some(column))
+      })
+    };
     Self {
       file: target.to_owned(),
       message: location.message().to_owned(),
@@ -137,49 +156,34 @@ impl DiagSink {
         diagnostic.render_terminal_with_sources(file, source, sources)
       ),
       Self::Json(collected) => {
-        let (start, end) = diagnostic.range().map_or((0, 0), |range| {
-          (u32::from(range.start()), u32::from(range.end()))
-        });
-        let (line, column) = line_column(source, start);
-        collected.push(CollectedDiagnostic {
-          file: file.to_owned(),
-          code: diagnostic.code().to_owned(),
-          severity: if diagnostic.is_warning() {
-            "warning"
-          } else {
-            "error"
-          },
-          message: diagnostic.message().to_owned(),
-          line,
-          column,
-          range: JsonRange { start, end },
-          hint: diagnostic
-            .hint()
-            .map(ToOwned::to_owned)
-            .or_else(|| diagnostic.fixes().first().map(|fix| fix.message.clone())),
-          fixes: diagnostic
-            .fixes()
-            .iter()
-            .map(|fix| JsonFix {
-              message: fix.message.clone(),
-              safety: fix.safety.as_str(),
-              edits: fix
-                .edits
-                .iter()
-                .map(|edit| JsonEdit {
-                  start: u32::from(edit.range.start()),
-                  end: u32::from(edit.range.end()),
-                  replacement: edit.replacement.clone(),
-                })
-                .collect(),
-            })
-            .collect(),
-          related: diagnostic
-            .related()
-            .iter()
-            .map(|location| JsonRelated::from_location(file, source, sources, location))
-            .collect(),
-        });
+        collect_json(collected, file, source, sources, None, diagnostic);
+      },
+    }
+  }
+
+  /// Record one diagnostic for `file`/`source` using the per-file
+  /// prepared renderer and line index, so reporting many diagnostics in
+  /// one file stays linear in their count. `prepared` is only consulted
+  /// in stderr mode; JSON mode uses `line_index` alone.
+  fn emit_prepared(
+    &mut self,
+    file: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    line_index: Option<&LineIndex>,
+    prepared: Option<&togi_db::diagnostic::PreparedSource>,
+    diagnostic: &togi_db::Diagnostic,
+  ) {
+    match self {
+      Self::Stderr => eprint!(
+        "{}",
+        prepared.map_or_else(
+          || diagnostic.render_terminal_with_sources(file, source, sources),
+          |prepared| { diagnostic.render_terminal_with_prepared(file, source, sources, prepared) },
+        )
+      ),
+      Self::Json(collected) => {
+        collect_json(collected, file, source, sources, line_index, diagnostic);
       },
     }
   }
@@ -192,6 +196,135 @@ impl DiagSink {
         serde_json::to_string(&collected).unwrap_or_else(|_| "[]".to_owned())
       );
     }
+  }
+}
+
+/// Collect one diagnostic as JSON, reading the main file's line and
+/// column (and same-file related locations') from `line_index` when
+/// given instead of rescanning `source`'s prefix per diagnostic.
+fn collect_json(
+  collected: &mut Vec<CollectedDiagnostic>,
+  file: &str,
+  source: &str,
+  sources: &BTreeMap<&str, &str>,
+  line_index: Option<&LineIndex>,
+  diagnostic: &togi_db::Diagnostic,
+) {
+  let (start, end) = diagnostic.range().map_or((0, 0), |range| {
+    (u32::from(range.start()), u32::from(range.end()))
+  });
+  let (line, column) = line_index.map_or_else(
+    || line_column(source, start),
+    |index| index.line_column(source, start),
+  );
+  collected.push(CollectedDiagnostic {
+    file: file.to_owned(),
+    code: diagnostic.code().to_owned(),
+    severity: if diagnostic.is_warning() {
+      "warning"
+    } else {
+      "error"
+    },
+    message: diagnostic.message().to_owned(),
+    line,
+    column,
+    range: JsonRange { start, end },
+    hint: diagnostic
+      .hint()
+      .map(ToOwned::to_owned)
+      .or_else(|| diagnostic.fixes().first().map(|fix| fix.message.clone())),
+    fixes: diagnostic
+      .fixes()
+      .iter()
+      .map(|fix| JsonFix {
+        message: fix.message.clone(),
+        safety: fix.safety.as_str(),
+        edits: fix
+          .edits
+          .iter()
+          .map(|edit| JsonEdit {
+            start: u32::from(edit.range.start()),
+            end: u32::from(edit.range.end()),
+            replacement: edit.replacement.clone(),
+          })
+          .collect(),
+      })
+      .collect(),
+    related: diagnostic
+      .related()
+      .iter()
+      .map(|location| {
+        JsonRelated::from_location_indexed(file, source, sources, location, line_index)
+      })
+      .collect(),
+  });
+}
+
+/// Per-file indexes built once for a whole batch of diagnostics in one
+/// file: a line index in JSON mode, a prepared source in stderr mode
+/// (never both, so JSON mode pays no prepared-source clone).
+pub(crate) struct FileIndexes {
+  line_index: Option<LineIndex>,
+  prepared: Option<togi_db::diagnostic::PreparedSource>,
+}
+
+impl FileIndexes {
+  pub(crate) fn new(sink: &DiagSink, rel: &str, source: &str) -> Self {
+    Self {
+      line_index: matches!(sink, DiagSink::Json(_)).then(|| LineIndex::new(source)),
+      prepared: matches!(sink, DiagSink::Stderr)
+        .then(|| togi_db::diagnostic::PreparedSource::new(rel, source)),
+    }
+  }
+
+  pub(crate) fn emit(
+    &self,
+    sink: &mut DiagSink,
+    file: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    diagnostic: &togi_db::Diagnostic,
+  ) {
+    sink.emit_prepared(
+      file,
+      source,
+      sources,
+      self.line_index.as_ref(),
+      self.prepared.as_ref(),
+      diagnostic,
+    );
+  }
+}
+
+/// Line start offsets for one source, so many diagnostics in the same
+/// file find their line and column without rescanning its prefix.
+struct LineIndex {
+  starts: Vec<usize>,
+}
+
+impl LineIndex {
+  fn new(source: &str) -> Self {
+    let mut starts = vec![0];
+    for (at, byte) in source.bytes().enumerate() {
+      if byte == b'\n' {
+        starts.push(at + 1);
+      }
+    }
+    Self { starts }
+  }
+
+  fn line_column(&self, source: &str, start: u32) -> (usize, usize) {
+    let upto = source.floor_char_boundary(usize::try_from(start).unwrap_or(usize::MAX));
+    let line = self.starts.partition_point(|&at| at <= upto);
+    let line_start = self
+      .starts
+      .get(line.saturating_sub(1))
+      .copied()
+      .unwrap_or(0);
+    let column = source
+      .get(line_start .. upto.min(source.len()))
+      .map_or(1, |prefix| prefix.chars().count() + 1);
+    (line, column)
   }
 }
 
@@ -242,8 +375,12 @@ pub fn report_diagnostics(
     {
       any = true;
     }
+    if diagnostics.is_empty() {
+      continue;
+    }
+    let indexes = FileIndexes::new(sink, &disk.rel, &disk.text);
     for diagnostic in &diagnostics {
-      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
+      indexes.emit(sink, &disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -262,8 +399,12 @@ pub fn report_effect_diagnostics(
   for (disk, file) in files.iter().zip(file_ids) {
     let diagnostics = togi_codegen::effect_codegen_diagnostics(db, package, *file);
     any |= !diagnostics.is_empty();
+    if diagnostics.is_empty() {
+      continue;
+    }
+    let indexes = FileIndexes::new(sink, &disk.rel, &disk.text);
     for diagnostic in &diagnostics {
-      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
+      indexes.emit(sink, &disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -283,8 +424,12 @@ pub fn report_extern_diagnostics(
   for (disk, file) in files.iter().zip(file_ids) {
     let diagnostics = togi_dts::check_module_externs(db, package, *file, project_root);
     any |= !diagnostics.is_empty();
+    if diagnostics.is_empty() {
+      continue;
+    }
+    let indexes = FileIndexes::new(sink, &disk.rel, &disk.text);
     for diagnostic in &diagnostics {
-      sink.emit_with_sources(&disk.rel, &disk.text, &sources, diagnostic);
+      indexes.emit(sink, &disk.rel, &disk.text, &sources, diagnostic);
     }
   }
   any
@@ -339,6 +484,7 @@ fn find_name_range(
 /// Emits one `togi/no-std` diagnostic for a std effect use.
 fn emit_no_std_effect(
   sink: &mut DiagSink,
+  indexes: &FileIndexes,
   rel: &str,
   text: &str,
   range: togi_syntax::TextRange,
@@ -349,9 +495,11 @@ fn emit_no_std_effect(
     || format!("`{effect}` is a std effect"),
     |operation| format!("`{effect}` is a std effect (operation `{operation}`)"),
   );
-  sink.emit(
+  indexes.emit(
+    sink,
     rel,
     text,
+    &BTreeMap::new(),
     &togi_db::Diagnostic::new(
       NO_STD_CODE,
       format!(
@@ -505,6 +653,7 @@ fn resolves_to_effect_decl(
 /// when any diagnostic was emitted.
 #[allow(
   clippy::too_many_lines,
+  clippy::too_many_arguments,
   reason = "one scan per effect-use shape (item rows, fn types, closures, resolved ops)"
 )]
 fn report_no_std_effects_in_file(
@@ -515,6 +664,7 @@ fn report_no_std_effects_in_file(
   tree: &togi_hir::ModuleItemTree,
   map: &togi_hir::ModuleItemTreeSourceMap,
   sink: &mut DiagSink,
+  indexes: &FileIndexes,
 ) -> bool {
   let mut any = false;
   // Names a user declaration or an imported *effect* brings in
@@ -580,7 +730,7 @@ fn report_no_std_effects_in_file(
       if !emitted.insert(key) {
         continue;
       }
-      emit_no_std_effect(sink, &disk.rel, &disk.text, range, name, None);
+      emit_no_std_effect(sink, indexes, &disk.rel, &disk.text, range, name, None);
       row_flagged.insert((index, name.to_owned()));
       any = true;
     }
@@ -610,7 +760,7 @@ fn report_no_std_effects_in_file(
       if !emitted.insert(key) {
         continue;
       }
-      emit_no_std_effect(sink, &disk.rel, &disk.text, range, name, None);
+      emit_no_std_effect(sink, indexes, &disk.rel, &disk.text, range, name, None);
       any = true;
     }
   }
@@ -654,7 +804,7 @@ fn report_no_std_effects_in_file(
         if !emitted.insert(key) {
           continue;
         }
-        emit_no_std_effect(sink, &disk.rel, &disk.text, range, name, None);
+        emit_no_std_effect(sink, indexes, &disk.rel, &disk.text, range, name, None);
         row_flagged.insert((index, name.to_owned()));
         any = true;
       }
@@ -683,7 +833,7 @@ fn report_no_std_effects_in_file(
         if !emitted.insert(key) {
           continue;
         }
-        emit_no_std_effect(sink, &disk.rel, &disk.text, range, name, None);
+        emit_no_std_effect(sink, indexes, &disk.rel, &disk.text, range, name, None);
         any = true;
       }
     }
@@ -709,6 +859,7 @@ fn report_no_std_effects_in_file(
       }
       emit_no_std_effect(
         sink,
+        indexes,
         &disk.rel,
         &disk.text,
         range,
@@ -751,7 +902,8 @@ pub fn report_no_std_diagnostics(
     let with = togi_hir::module_item_tree_with_source_map(db, *file);
     let tree = &with.tree;
     let map = &with.source_map;
-    any |= report_no_std_effects_in_file(db, package, disk, *file, tree, map, sink);
+    let indexes = FileIndexes::new(sink, &disk.rel, &disk.text);
+    any |= report_no_std_effects_in_file(db, package, disk, *file, tree, map, sink, &indexes);
     let mut cursor = 0_usize;
     for item in &tree.items {
       let Some(source) = crate::workspace::item_specifier(item) else {
@@ -770,9 +922,11 @@ pub fn report_no_std_diagnostics(
         u32::try_from(start).unwrap_or(u32::MAX).into(),
         u32::try_from(end).unwrap_or(u32::MAX).into(),
       );
-      sink.emit(
+      indexes.emit(
+        sink,
         &disk.rel,
         &disk.text,
+        &BTreeMap::new(),
         &togi_db::Diagnostic::new(
           NO_STD_CODE,
           format!(
@@ -841,7 +995,12 @@ pub fn report_ctl_driver_diagnostics(
   }
   let mut any = false;
   for (disk, file) in files.iter().zip(file_ids) {
-    for need in togi_codegen::ctl_driver_needs(db, package, *file) {
+    let needs = togi_codegen::ctl_driver_needs(db, package, *file);
+    if needs.is_empty() {
+      continue;
+    }
+    let indexes = FileIndexes::new(sink, &disk.rel, &disk.text);
+    for need in needs {
       let with = togi_hir::function_body_with_source_map(db, *file, need.item);
       let range = with
         .source_map
@@ -869,9 +1028,11 @@ pub fn report_ctl_driver_diagnostics(
              from `@togi-lang/std`, or restructure the `handle` as an inline loop \
              (every path through a `ctl` clause ends in a tail `resume(…)` or never resumes)",
         };
-        sink.emit(
+        indexes.emit(
+          sink,
           &disk.rel,
           &disk.text,
+          &BTreeMap::new(),
           &togi_db::Diagnostic::new(
             NO_STD_CODE,
             format!(
@@ -884,9 +1045,11 @@ pub fn report_ctl_driver_diagnostics(
           .with_hint(hint),
         );
       } else {
-        sink.emit(
+        indexes.emit(
+          sink,
           &disk.rel,
           &disk.text,
+          &BTreeMap::new(),
           &togi_db::Diagnostic::new(
             MISSING_STD_CODE,
             format!(
@@ -1000,6 +1163,109 @@ mod tests {
     let sources = std::collections::BTreeMap::from([("o.tg", "é console\n")]);
     let related = super::JsonRelated::from_location("m.tg", "", &sources, &location);
     assert_eq!((related.line, related.column), (Some(1), Some(1)));
+  }
+
+  #[test]
+  fn line_index_matches_line_column() {
+    let sources = [
+      "",
+      "a",
+      "a\n",
+      "\n\n",
+      "one\r\ntwo\r\nthree",
+      "é\n\nabc éé",
+      "no newline é",
+      "fn f() {\r\n  éé()\r\n}\r\n",
+    ];
+    for source in sources {
+      let index = super::LineIndex::new(source);
+      for offset in 0 ..= u32::try_from(source.len() + 5).expect("length") {
+        assert_eq!(
+          index.line_column(source, offset),
+          super::line_column(source, offset),
+          "{source:?} at {offset}"
+        );
+      }
+      assert_eq!(
+        index.line_column(source, u32::MAX),
+        super::line_column(source, u32::MAX),
+        "{source:?} at u32::MAX"
+      );
+    }
+  }
+
+  fn scaling_diagnostics(lines: usize) -> (String, Vec<togi_db::Diagnostic>) {
+    let mut source = String::new();
+    let mut diagnostics = Vec::new();
+    for index in 0 .. lines {
+      let name = format!("missing{index}");
+      let line = format!("fn f{index}() -> Int = {name}\n");
+      let start = source.len() + line.find(&name).expect("name offset");
+      let end = start + name.len();
+      source.push_str(&line);
+      let range = togi_syntax::TextRange::new(
+        togi_syntax::TextSize::try_from(start).expect("offset"),
+        togi_syntax::TextSize::try_from(end).expect("offset"),
+      );
+      diagnostics.push(togi_db::Diagnostic::new(
+        "togi/unresolved-name",
+        "unknown",
+        range,
+      ));
+    }
+    (source, diagnostics)
+  }
+
+  fn text_render_time(lines: usize) -> std::time::Duration {
+    let (source, diagnostics) = scaling_diagnostics(lines);
+    let prepared = togi_db::diagnostic::PreparedSource::new("m.tg", &source);
+    let sources = std::collections::BTreeMap::new();
+    let started = std::time::Instant::now();
+    for diagnostic in &diagnostics {
+      let rendered = diagnostic.render_terminal_with_prepared("m.tg", &source, &sources, &prepared);
+      std::hint::black_box(rendered);
+    }
+    started.elapsed()
+  }
+
+  fn json_render_time(lines: usize) -> std::time::Duration {
+    let (source, diagnostics) = scaling_diagnostics(lines);
+    let prepared = togi_db::diagnostic::PreparedSource::new("m.tg", &source);
+    let index = super::LineIndex::new(&source);
+    let sources = std::collections::BTreeMap::new();
+    let mut sink = DiagSink::new(true);
+    let started = std::time::Instant::now();
+    for diagnostic in &diagnostics {
+      sink.emit_prepared(
+        "m.tg",
+        &source,
+        &sources,
+        Some(&index),
+        Some(&prepared),
+        diagnostic,
+      );
+    }
+    started.elapsed()
+  }
+
+  #[test]
+  fn rendering_many_diagnostics_is_not_quadratic() {
+    let best =
+      |run: fn(usize) -> std::time::Duration, lines| (0 .. 3).map(|_| run(lines)).min().unwrap();
+    let small = best(text_render_time, 100);
+    let large = best(text_render_time, 800);
+    println!("text rendering: 100 {small:?}, 800 {large:?}");
+    assert!(
+      large < small * 28,
+      "text rendering 100 took {small:?}, 800 took {large:?}"
+    );
+    let small = best(json_render_time, 100);
+    let large = best(json_render_time, 800);
+    println!("json rendering: 100 {small:?}, 800 {large:?}");
+    assert!(
+      large < small * 28,
+      "json rendering 100 took {small:?}, 800 took {large:?}"
+    );
   }
 
   #[test]

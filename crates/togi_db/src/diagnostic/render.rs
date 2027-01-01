@@ -1,6 +1,6 @@
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
-use super::{core::Diagnostic, related::RelatedLocation};
+use super::{core::Diagnostic, related::RelatedLocation, source::IndexedSource};
 
 // The shared diagnostic as a miette diagnostic: the stable code, severity
 // from the warning flag, the primary span unlabeled (the message is the
@@ -118,10 +118,10 @@ impl SourcedDiagnostic {
             let remapped = windowed.remap_range(remapped);
             (
               togi_syntax::source_span(remapped),
-              Some(miette::NamedSource::new(
+              Some(NestedSource::Text(miette::NamedSource::new(
                 &escaped_file,
                 windowed.text().to_owned(),
-              )),
+              ))),
             )
           },
         );
@@ -130,6 +130,58 @@ impl SourcedDiagnostic {
           file: escaped_file,
           span,
           source,
+        })
+      })
+      .collect();
+    Self {
+      inner: inner.clone(),
+      nested,
+    }
+  }
+
+  pub(super) fn new_plain(
+    inner: &Diagnostic,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    main: &Arc<IndexedSource>,
+  ) -> Self {
+    let nested = inner
+      .related
+      .iter()
+      .filter_map(|related| {
+        let file = related.file()?;
+        let escaped_file = togi_syntax::escape_terminal_controls(file);
+        let text = sources
+          .get(file)
+          .copied()
+          .or_else(|| (file == path).then_some(source))
+          .filter(|text| usize::from(related.range().end()) <= text.len());
+        let (span, nested_source) = match text {
+          None => (togi_syntax::source_span(related.range()), None),
+          Some(text) if file == path && std::ptr::eq(text, source) => (
+            togi_syntax::source_span(related.range()),
+            Some(NestedSource::Indexed(Arc::clone(main))),
+          ),
+          Some(text) => {
+            let escaped = togi_syntax::EscapedSource::new(text);
+            let remapped = escaped.remap_range(related.range());
+            let windowed = togi_syntax::WindowedSource::new(escaped.text(), &[remapped]);
+            let remapped = windowed.remap_range(remapped);
+            (
+              togi_syntax::source_span(remapped),
+              Some(NestedSource::Text(miette::NamedSource::new(
+                &escaped_file,
+                windowed.text().to_owned(),
+              ))),
+            )
+          },
+        };
+        Some(NestedLocation {
+          message: related.message().to_owned(),
+          file: escaped_file,
+          span,
+          source: nested_source,
         })
       })
       .collect();
@@ -182,6 +234,28 @@ impl miette::Diagnostic for SourcedDiagnostic {
   }
 }
 
+/// A related location's source: either the main file's shared indexed
+/// source or a per-diagnostic prepared named source.
+#[derive(Debug)]
+enum NestedSource {
+  Indexed(Arc<IndexedSource>),
+  Text(miette::NamedSource<String>),
+}
+
+impl miette::SourceCode for NestedSource {
+  fn read_span<'a>(
+    &'a self,
+    span: &miette::SourceSpan,
+    context_lines_before: usize,
+    context_lines_after: usize,
+  ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+    match self {
+      Self::Indexed(source) => source.read_span(span, context_lines_before, context_lines_after),
+      Self::Text(source) => source.read_span(span, context_lines_before, context_lines_after),
+    }
+  }
+}
+
 /// A related location with a file, rendered as a nested advice.
 #[derive(Debug)]
 struct NestedLocation {
@@ -190,7 +264,7 @@ struct NestedLocation {
   span: miette::SourceSpan,
   /// That file's text, named by its path; `None` when it is not loaded or
   /// the range ends beyond it.
-  source: Option<miette::NamedSource<String>>,
+  source: Option<NestedSource>,
 }
 
 impl fmt::Display for NestedLocation {
@@ -234,7 +308,7 @@ mod tests {
 
   use togi_syntax::{TextRange, TextSize};
 
-  use super::super::{Diagnostic, RelatedLocation};
+  use super::super::{Diagnostic, RelatedLocation, source::PreparedSource};
 
   const MAIN: &str = "import { formatMoney } from './format.tg'\n\n\
                       export fn price(cents: Int) -> String = formatMoney(cents)\n";
@@ -610,5 +684,112 @@ mod tests {
     let sources = BTreeMap::from([("format.tg", OTHER)]);
     let rendered = diagnostic.render_terminal_with_sources("pricing.tg", MAIN, &sources);
     assert!(rendered.contains("fn debugLog(msg: String)"), "{rendered}");
+  }
+
+  fn assert_prepared_parity(
+    diagnostic: &Diagnostic,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+  ) {
+    let prepared = PreparedSource::new(path, source);
+    assert_eq!(
+      diagnostic.render_terminal_with_prepared(path, source, sources, &prepared),
+      diagnostic.render_terminal_with_sources(path, source, sources),
+      "prepared rendering differs for {path} range {:?}",
+      diagnostic.range()
+    );
+  }
+
+  #[test]
+  fn prepared_rendering_matches_sources_rendering_for_plain_sources() {
+    let diagnostic = missing_effects()
+      .with_related("calls `formatMoney` here", range(83, 94))
+      .with_related_location(RelatedLocation::with_file(
+        "same file step",
+        "pricing.tg",
+        range(83, 94),
+      ))
+      .with_related_location(other_file_origin());
+    let sources = BTreeMap::from([("pricing.tg", MAIN), ("format.tg", OTHER)]);
+    assert_prepared_parity(&diagnostic, "pricing.tg", MAIN, &sources);
+    // Same-file related locations resolving through `source` itself.
+    assert_prepared_parity(
+      &diagnostic,
+      "pricing.tg",
+      MAIN,
+      &BTreeMap::from([("format.tg", OTHER)]),
+    );
+    // A related file with no loaded text.
+    assert_prepared_parity(&diagnostic, "pricing.tg", MAIN, &BTreeMap::new());
+  }
+
+  #[test]
+  fn prepared_rendering_matches_sources_rendering_at_eof_and_out_of_bounds() {
+    let source = "price()\n";
+    let at_eof = Diagnostic::new("togi/unhandled-effect", "performs Js", range(8, 8))
+      .with_related("past the end", range(100, 120))
+      .with_related_location(RelatedLocation::with_file(
+        "same file past the end",
+        "m.tg",
+        range(3, 100),
+      ));
+    assert_prepared_parity(&at_eof, "m.tg", source, &BTreeMap::new());
+    let out_of_bounds = Diagnostic::new("togi/unhandled-effect", "performs Js", range(500, 510))
+      .with_related("first", range(0, 3));
+    assert_prepared_parity(&out_of_bounds, "m.tg", source, &BTreeMap::new());
+    // Empty file, in-bounds and out-of-bounds spans.
+    let empty = Diagnostic::new("togi/unsupported", "empty", range(0, 0))
+      .with_related("also empty", range(0, 0));
+    assert_prepared_parity(&empty, "m.tg", "", &BTreeMap::new());
+    let empty_oob = Diagnostic::new("togi/unsupported", "empty", range(5, 9))
+      .with_related("also past", range(2, 3));
+    assert_prepared_parity(&empty_oob, "m.tg", "", &BTreeMap::new());
+  }
+
+  #[test]
+  fn prepared_rendering_matches_sources_rendering_for_multibyte_text() {
+    let source = "éé()\nfn café() {}\n";
+    let at = |needle: &str| {
+      let start = u32::try_from(source.find(needle).expect("target")).expect("offset");
+      range(start, start + u32::try_from(needle.len()).expect("length"))
+    };
+    let diagnostic = Diagnostic::new("togi/unhandled-effect", "performs Js", at("café"))
+      .with_related("first call", at("éé()"))
+      .with_related_location(RelatedLocation::with_file("same file", "m.tg", at("café")));
+    assert_prepared_parity(&diagnostic, "m.tg", source, &BTreeMap::new());
+  }
+
+  #[test]
+  fn prepared_rendering_matches_sources_rendering_for_controls_crlf_and_long_lines() {
+    // Control characters and CRLF: the prepared source falls back.
+    let controls = "\u{1b}\u{1b}price()\r\nsecond\r\n";
+    let at = |needle: &str| {
+      let start = u32::try_from(controls.find(needle).expect("target")).expect("offset");
+      range(start, start + u32::try_from(needle.len()).expect("length"))
+    };
+    let diagnostic = Diagnostic::new("togi/unhandled-effect", "performs Js", at("price"))
+      .with_related("next line", at("second"))
+      .with_related_location(RelatedLocation::with_file("origin", "m.tg", at("price()")));
+    assert_prepared_parity(&diagnostic, "m.tg", controls, &BTreeMap::new());
+    // CRLF without other controls.
+    let crlf = "fn a() {\r\n  price()\r\n}\r\n";
+    let start = u32::try_from(crlf.find("price").expect("target")).expect("offset");
+    let diagnostic = Diagnostic::new(
+      "togi/unhandled-effect",
+      "performs Js",
+      range(start, start + 5),
+    );
+    assert_prepared_parity(&diagnostic, "m.tg", crlf, &BTreeMap::new());
+    // A line over the windowing threshold: also falls back.
+    let filler = "a".repeat(5_000);
+    let long = format!("let x = {filler}price()\n");
+    let start = u32::try_from(long.find("price()").expect("target")).expect("offset");
+    let diagnostic = Diagnostic::new(
+      "togi/missing-effects",
+      "performs Js",
+      range(start, start + 5),
+    );
+    assert_prepared_parity(&diagnostic, "m.tg", &long, &BTreeMap::new());
   }
 }

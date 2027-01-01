@@ -11,6 +11,7 @@ use togi_syntax::{
 use crate::{
   json::{
     DiagSink,
+    FileIndexes,
     report_ctl_driver_diagnostics,
     report_diagnostics,
     report_extern_diagnostics,
@@ -187,6 +188,21 @@ fn report_strict_contracts(
     return false;
   }
   let ranges = contract_attribute_ranges(db, files, file_ids);
+  let sources: BTreeMap<&str, &str> = files
+    .iter()
+    .map(|disk| (disk.rel.as_str(), disk.text.as_str()))
+    .collect();
+  let disks_by_rel: BTreeMap<&str, &DiskFile> =
+    files.iter().map(|disk| (disk.rel.as_str(), disk)).collect();
+  let indexes_by_rel: BTreeMap<&str, FileIndexes> = files
+    .iter()
+    .map(|disk| {
+      (
+        disk.rel.as_str(),
+        FileIndexes::new(sink, &disk.rel, &disk.text),
+      )
+    })
+    .collect();
   let mut counters: BTreeMap<(String, String, String), usize> = BTreeMap::new();
   let mut any = false;
   for obligation in &receipt.obligations {
@@ -205,7 +221,10 @@ fn report_strict_contracts(
     {
       continue;
     }
-    let Some(disk) = files.iter().find(|disk| disk.rel == obligation.file) else {
+    let Some(disk) = disks_by_rel.get(obligation.file.as_str()).copied() else {
+      continue;
+    };
+    let Some(indexes) = indexes_by_rel.get(disk.rel.as_str()) else {
       continue;
     };
     let range = ranges
@@ -226,9 +245,11 @@ fn report_strict_contracts(
       use std::fmt::Write as _;
       let _ = write!(message, " (SMT counterexample: {model})");
     }
-    sink.emit(
+    indexes.emit(
+      sink,
       &disk.rel,
       &disk.text,
+      &sources,
       &togi_db::Diagnostic::new(UNPROVEN_CONTRACT_CODE, message, range).with_hint(
         "prove the obligation (`sumu verify` shows the receipt), or remove \
          `togi.strictContracts` from package.json",

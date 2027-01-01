@@ -103,8 +103,14 @@ mod write_roots;
 #[cfg(test)]
 mod tests;
 
+pub use self::{
+  bodies::resolve_body,
+  effects::STD_EFFECTS,
+  module::resolve_module,
+  write_roots::write_root_ranges,
+};
 use self::{
-  bodies::Resolver,
+  bodies::{Resolver, module_value_candidates},
   ctor::{CtorEnv, EnumDecl, ctor_env, field_runtime_key, struct_target},
   diagnostics::PositionalCheck,
   effects::{BindingKind, EffectEnv, effect_env, effect_origin_decl},
@@ -141,22 +147,18 @@ use self::{
     pattern_binds,
   },
   type_checks::{
+    SuggestionIndex,
     TypeWalk,
     did_you_mean,
     duplicate_diagnostics,
     duplicate_param_diagnostics,
     is_pascal_case,
     matched_field,
+    suggestion_threshold,
     unknown_message,
     walk_effect_terms,
     walk_type,
   },
-};
-pub use self::{
-  bodies::resolve_body,
-  effects::STD_EFFECTS,
-  module::resolve_module,
-  write_roots::write_root_ranges,
 };
 
 /// The brace/parenthesis habit code, shared with the parser's

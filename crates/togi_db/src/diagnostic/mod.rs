@@ -11,6 +11,7 @@ mod codes;
 mod core;
 mod related;
 mod render;
+mod source;
 
 pub use core::Diagnostic;
 
@@ -68,3 +69,4 @@ pub use codes::{
   UNSUPPORTED_CODE,
 };
 pub use related::RelatedLocation;
+pub use source::PreparedSource;

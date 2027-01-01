@@ -6,7 +6,12 @@ use std::{
 
 use togi_syntax::{Fix, SyntaxDiagnostic, TextRange};
 
-use super::{codes::UNSUPPORTED_CODE, related::RelatedLocation, render::SourcedDiagnostic};
+use super::{
+  codes::UNSUPPORTED_CODE,
+  related::RelatedLocation,
+  render::SourcedDiagnostic,
+  source::{PreparedSource, render_terminal_report_with_source},
+};
 
 /// A problem found by any compiler stage.
 ///
@@ -213,6 +218,59 @@ impl Diagnostic {
       &togi_syntax::escape_terminal_controls(path),
       &text,
     )
+  }
+
+  /// Like [`Self::render_terminal_with_sources`], reusing a source
+  /// prepared once for this file and an indexed source for its spans.
+  #[must_use]
+  pub fn render_terminal_with_prepared(
+    &self,
+    path: &str,
+    source: &str,
+    sources: &BTreeMap<&str, &str>,
+    prepared: &PreparedSource,
+  ) -> String {
+    let Some(indexed) = prepared.indexed.as_ref() else {
+      return self.render_terminal_with_sources(path, source, sources);
+    };
+    let diagnostic = self.for_terminal_render_plain(source);
+    let report = SourcedDiagnostic::new_plain(&diagnostic, path, source, sources, indexed);
+    render_terminal_report_with_source(miette::Report::new(report), indexed.clone())
+  }
+
+  /// The escaped-text clone [`Self::for_terminal_render`] makes, for a
+  /// plain source whose offsets and lines are unchanged by rendering.
+  ///
+  /// Primary and file-less related ranges are clamped to `source.len()`,
+  /// matching `WindowedSource::remap_range`'s clamping in
+  /// [`Self::for_terminal_render`], so an out-of-bounds span renders
+  /// against the indexed source instead of failing its `read_span`.
+  /// Ranges with a file stay untouched for [`SourcedDiagnostic`] to
+  /// handle against their own file's text.
+  fn for_terminal_render_plain(&self, source: &str) -> Self {
+    let mut diagnostic = self.clone();
+    diagnostic.code = togi_syntax::escape_terminal_controls(&diagnostic.code);
+    diagnostic.message = togi_syntax::escape_terminal_controls(&diagnostic.message);
+    diagnostic.hint = diagnostic
+      .hint
+      .as_deref()
+      .map(togi_syntax::escape_terminal_controls);
+    for fix in &mut diagnostic.fixes {
+      fix.message = togi_syntax::escape_terminal_controls(&fix.message);
+    }
+    let len = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    let clamp =
+      |range: TextRange| TextRange::new(range.start().min(len.into()), range.end().min(len.into()));
+    if let Some(range) = &mut diagnostic.range {
+      *range = clamp(*range);
+    }
+    for related in &mut diagnostic.related {
+      related.message = togi_syntax::escape_terminal_controls(&related.message);
+      if related.file().is_none() {
+        related.range = clamp(related.range);
+      }
+    }
+    diagnostic
   }
 
   /// A clone ready for text rendering against `source`: visible text

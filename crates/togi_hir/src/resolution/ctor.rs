@@ -21,7 +21,7 @@ use super::{
 
 /// An enum declaration's constructor data, independent of the owning
 /// tree's type arena (field types never matter to resolution).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct EnumDecl {
   /// The declaration this enum was traced to — `module path` + declared
   /// name — so the same enum reached under two local names (a direct
@@ -108,7 +108,7 @@ pub(super) fn builtin_variant(name: &str) -> Option<ConstructorTarget> {
 /// The constructors in scope for one module: its own declarations, the
 /// declarations its imports bring in (traced to their origins), and its
 /// namespace imports. Built from position-free item trees only.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(super) struct CtorEnv {
   /// Local struct declarations, by name.
   pub(super) local_structs: BTreeMap<String, ConstructorTarget>,
