@@ -7,6 +7,8 @@
 //! `ctl` handles must stay completely synchronous. Every case
 //! compiles, emits, and runs under node.
 
+mod common;
+
 use std::{env, fs, path::PathBuf, process::Command};
 
 use togi_db::{Database, Package, SourceFile};
@@ -63,6 +65,7 @@ fn compile_and_run_appended(case: &str, source: &str, appended: &str) -> (String
 
   let dir = env::temp_dir().join(format!("togi-async-ctl-{}-{case}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   // ESM, so top-level `.await` runs (and `export` would too).
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("main.js");
@@ -545,11 +548,12 @@ console.log(handle work().await {
   assert_eq!(stdout, "99\n");
 }
 
-/// P2 code size: the trampoline lives in one module-level helper per
-/// flavour (sync/async × plain/generator), emitted once however many
-/// `ctl` handles the module has — and not at all without one.
+/// P2 code size (ADR-0016): the general `ctl` driver is imported
+/// from `@togi-lang/std` once, however many general handles the
+/// module has — and not at all without one. No driver code is
+/// emitted into the module.
 #[test]
-fn ctl_helper_emitted_once_for_multiple_handles() {
+fn ctl_driver_imported_once_for_multiple_handles() {
   let source = "\
 effect Ask {
   ctl ask() -> Int
@@ -574,20 +578,22 @@ console.log(handle get() {
   let (code, stdout) = compile_and_run("helper-once", source);
   assert_eq!(stdout, "44\n12\n99\n");
   assert_eq!(
-    code.matches("function _togi_ctl_handle(").count(),
+    code.matches("from '@togi-lang/std'").count(),
     1,
-    "the sync helper must be defined exactly once, got:\n{code}"
+    "the std driver must be imported exactly once, got:\n{code}"
   );
-  // Drive arrow + inline loop inside the one helper: 2, not 2 per handle.
+  assert!(
+    code.contains("handleCtl as _togi_handleCtl"),
+    "the sync std driver must be imported, got:\n{code}"
+  );
   assert_eq!(
-    code.matches("togi: resume called more than once").count(),
+    code.matches("_togi_handleCtl(").count(),
     2,
-    "the trampoline must not be duplicated per handle, got:\n{code}"
+    "two driver call sites (the aborting handle inlines), got:\n{code}"
   );
-  assert_eq!(
-    code.matches("_togi_ctl_handle(").count(),
-    3,
-    "one definition plus two driver call sites (the aborting handle inlines), got:\n{code}"
+  assert!(
+    !code.contains("function _togi_") && !code.contains("togi.ctl"),
+    "no injected driver or branded protocol object may be emitted, got:\n{code}"
   );
 
   // Sync forwarding through a nested handle uses the generator helper.
@@ -616,18 +622,17 @@ console.log(handle layer() {
 ";
   let (code, stdout) = compile_and_run("helper-gen", forwarding);
   assert_eq!(stdout, "101\n", "forwarded other() through the gen helper");
-  assert_eq!(
-    code.matches("function* _togi_ctl_handle_gen(").count(),
-    0,
-    "both simple handles inline (no generator helper), got:\n{code}"
+  assert!(
+    !code.contains("@togi-lang/std"),
+    "both simple handles inline (no std driver), got:\n{code}"
   );
 
-  // No `ctl` handle: no helper at all (zero overhead).
+  // No `ctl` handle: no driver import at all (zero overhead).
   let (code, stdout) = compile_and_run("helper-none", "console.log(1)\n");
   assert_eq!(stdout, "1\n");
   assert!(
-    !code.contains("_togi_ctl_handle"),
-    "a module without ctl handles must emit no helper, got:\n{code}"
+    !code.contains("@togi-lang/std"),
+    "a module without ctl handles must emit no std import, got:\n{code}"
   );
 }
 
@@ -657,12 +662,12 @@ console.log(JSON.stringify(hostile.error))
     "the plain forward object must propagate as-is"
   );
   assert!(
-    code.contains("Symbol.for('togi.ctl.forward')"),
-    "forward throws and catches must be branded, got:\n{code}"
+    code.contains("from '@togi-lang/std'"),
+    "the general handle must use the std driver, got:\n{code}"
   );
   assert!(
-    !code.contains("{ forward:"),
-    "no string-key forward object may remain, got:\n{code}"
+    !code.contains("togi.ctl"),
+    "no branded protocol object may remain, got:\n{code}"
   );
 }
 

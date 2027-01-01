@@ -349,15 +349,23 @@ pub struct Emitter<'a> {
   /// `const` per level after the imports. Interior mutability
   /// because the `&self` expression helpers register levels.
   pub none_levels: RefCell<BTreeSet<usize>>,
-  /// Prefix for the module-level `ctl` trampoline helpers
-  /// (`_togi_ctl_handle`, …), chosen to avoid every user-written name.
-  pub ctl_prefix: String,
-  /// Which `ctl` trampoline helpers this module actually used, so
-  /// only those are emitted (zero overhead without `ctl` handles).
-  pub ctl_used_sync: bool,
-  pub ctl_used_async: bool,
-  pub ctl_used_gen: bool,
-  pub ctl_used_async_gen: bool,
+  /// Prefix for the `@togi-lang/std` driver imports
+  /// (`_togi_handleCtl`, …), chosen to avoid every user-written name.
+  pub std_prefix: String,
+  /// Exported `@togi-lang/std` names this module actually used
+  /// (`handleCtl`, `CtlExit`, …), so the import names only those.
+  /// Interior mutability because the `&self` exit helpers register.
+  pub std_imports: RefCell<BTreeSet<&'static str>>,
+  /// Whether a local exit brand (`const _togi_exitSymbol = Symbol()`)
+  /// was emitted anywhere: local exits brand their completion
+  /// object with it (see `effects::exit`).
+  pub exit_symbol_used: RefCell<bool>,
+  /// Exit representation stack (ADR-0016): one entry per synthetic
+  /// boundary being lowered (a `ctl` wrapper or handler clause),
+  /// `true` when exits there must be `@togi-lang/std` `CtlExit`
+  /// instances (the boundary is driven by `std` or can pass an
+  /// exit on to it), `false` for a purely local completion object.
+  pub exit_use_ctl: Vec<bool>,
   /// The variant of the function currently being lowered
   /// (ADR-0007): an enclosing row variable resolves against it.
   /// `Direct` at module top level and inside handler clauses.
@@ -1012,16 +1020,55 @@ impl<'a> Emitter<'a> {
     self.none_levels.borrow().clone()
   }
 
-  /// The module-level `ctl` trampoline helper name for this
-  /// (async × generator) flavour.
-  pub fn ctl_helper_name(&self, is_async: bool, outer_gen: bool) -> String {
-    let suffix = match (is_async, outer_gen) {
-      (false, false) => "handle",
-      (true, false) => "handle_async",
-      (false, true) => "handle_gen",
-      (true, true) => "handle_async_gen",
-    };
-    format!("{}{suffix}", self.ctl_prefix)
+  /// The local alias for the `@togi-lang/std` export `exported`
+  /// (`handleCtl` → `_togi_handleCtl`), registering the import so
+  /// the caller emits it once, naming only the exports used.
+  pub fn ctl_std_local(&self, exported: &'static str) -> String {
+    self.std_imports.borrow_mut().insert(exported);
+    format!("{}{exported}", self.std_prefix)
+  }
+
+  /// The local alias for `CtlExit` from `@togi-lang/std`.
+  pub fn ctl_exit_local(&self, span: Span) -> Expression<'a> {
+    let local = self.ctl_std_local("CtlExit");
+    self.ident_expr(span, &local)
+  }
+
+  /// Whether exits created in the current synthetic boundary are
+  /// `@togi-lang/std` `CtlExit` instances (see `exit_use_ctl`).
+  pub fn exit_rep_is_std(&self) -> bool {
+    self.exit_use_ctl.last().copied().unwrap_or(false)
+  }
+
+  /// The name of the module-local exit brand symbol
+  /// (`_togi_exitSymbol`), emitted once after the imports when a
+  /// local exit is created or checked.
+  pub fn exit_symbol_name(&self) -> String {
+    format!("{}exitSymbol", self.std_prefix)
+  }
+
+  /// Marks the module-local exit brand symbol as used.
+  pub fn mark_exit_symbol_used(&self) {
+    *self.exit_symbol_used.borrow_mut() = true;
+  }
+
+  /// Whether the module-local exit brand symbol was used.
+  pub fn exit_symbol_is_used(&self) -> bool {
+    *self.exit_symbol_used.borrow()
+  }
+
+  /// `const _togi_exitSymbol = Symbol();` as a real statement,
+  /// emitted after the imports when a local exit needs it.
+  pub fn exit_symbol_statement(&self, span: Span) -> Statement<'a> {
+    let callee = self.ident_expr(span, "Symbol");
+    let init = self.call_expr(span, callee, Vec::new());
+    let name = self.exit_symbol_name();
+    self.variable_statement(
+      span,
+      oxc_ast::ast::VariableDeclarationKind::Const,
+      &name,
+      Some(init),
+    )
   }
 
   /// `const _togi_none_<level> = Symbol.for('togi.none:<level>');`
@@ -1061,13 +1108,14 @@ impl<'a> Emitter<'a> {
   }
 }
 
-/// The `ctl` helper prefix (`_togi_ctl_`, or with `$`s inserted
-/// when the user wrote a colliding name), avoiding every name the
-/// user wrote in the module.
-pub fn ctl_name_prefix(all_user_names: &BTreeSet<String>) -> String {
+/// The `@togi-lang/std` import prefix (`_togi_`, or with `$`s
+/// inserted when the user wrote a colliding name), avoiding every
+/// name the user wrote in the module: import locals are
+/// `_togi_handleCtl`, `_togi_CtlExit`, and so on.
+pub fn std_name_prefix(all_user_names: &BTreeSet<String>) -> String {
   let mut attempt = 0_u32;
   loop {
-    let candidate = format!("_togi_ctl{}_", "$".repeat(attempt as usize));
+    let candidate = format!("_togi{}_", "$".repeat(attempt as usize));
     if !all_user_names
       .iter()
       .any(|name| name.starts_with(&candidate))

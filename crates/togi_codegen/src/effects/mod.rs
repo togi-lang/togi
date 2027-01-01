@@ -3,7 +3,6 @@ use oxc_ast::ast::{Argument, ArrayExpressionElement, ArrowFunctionBody, Expressi
 use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, CallArg, ExprId, ResolvedExpr};
 pub mod ctl;
-pub mod ctl_drive;
 pub mod driver_need;
 pub mod exit;
 pub mod handle;
@@ -166,7 +165,7 @@ impl<'a> Emitter<'a> {
   /// source already wrote `.await`), `yield*` delegation for
   /// `Gen`/`AsyncGen` in generator context. An `AsyncGen` call in
   /// a *sync* generator cannot be delegated, so it yields the
-  /// branded marker the enclosing async trampoline drives.
+  /// async generator itself for the enclosing async context.
   pub fn delegate_call(
     &self,
     span: Span,
@@ -177,23 +176,10 @@ impl<'a> Emitter<'a> {
     if self.suppress_delegate_call == Some(call_id) {
       return call;
     }
-    if self.tail_resume_calls.contains(&call_id.0) {
-      // A tail `resume(…)` in a `ctl` clause: return the branded
-      // marker instead of recursing; the driver loop feeds the
-      // value into the handled generator itself (ADR-0016).
-      let value = match call {
-        Expression::CallExpression(mut call_expr) => {
-          let arguments =
-            std::mem::replace(&mut call_expr.arguments, ArenaVec::new_in(&self.builder));
-          arguments
-            .into_iter()
-            .next()
-            .map_or_else(|| self.undefined_expr(span), Argument::into_expression)
-        },
-        _ => unreachable!("a tail resume call lowers as a call expression"),
-      };
-      return self.ctl_resume_marker_object(span, value);
-    }
+    // A tail `resume(…)` in an inline clause never reaches here as
+    // a value (the inline loop intercepts it in `assign_expr_to`);
+    // in a `std`-driven clause it is an ordinary call, handled by
+    // the gen/async resume cases below (ADR-0016).
     if self.is_gen_resume_call(&call) {
       return self.yield_expr(span, true, call);
     }
@@ -231,7 +217,10 @@ impl<'a> Emitter<'a> {
         if self.in_async_gen {
           self.yield_expr(span, true, call)
         } else if self.in_gen {
-          self.yield_expr(span, false, self.ctl_async_gen_object(span, call))
+          // A sync generator cannot `yield*` an async generator:
+          // yield the async generator itself for the enclosing
+          // async context to drive.
+          self.yield_expr(span, false, call)
         } else {
           call
         },

@@ -8,6 +8,8 @@
 //! callback receiving `(element, index, array)` as far as it declares
 //! parameters, short-circuiting stopping early).
 
+mod common;
+
 use std::{env, fs, path::PathBuf, process::Command};
 
 use togi_db::{Database, Package, SourceFile};
@@ -57,6 +59,7 @@ fn compile_and_run(case: &str, source: &str) -> (String, String) {
 
   let dir = env::temp_dir().join(format!("togi-array-hom-{case}-{}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("main.js");
   fs::write(&js_path, &code).unwrap();

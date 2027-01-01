@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/gf_e7_poly_method_generator_l
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function Box$apply(self, f, $h) {
   return f(self.v, $h);
 }
@@ -36,7 +37,7 @@ let _t1;
   _t5: while (true) {
     if (_t3.done) {
       const _t11 = _t3.value;
-      const _t13 = _t11 && _t11[Symbol.for('togi.ctl.exit')];
+      const _t13 = _t11 && _t11[_togi_exitSymbol];
       if (_t13) {
         _t6 = _t13.kind;
         _t7 = _t13.target;
@@ -79,7 +80,7 @@ let _t15;
   _t19: while (true) {
     if (_t17.done) {
       const _t25 = _t17.value;
-      const _t26 = _t25 && _t25[Symbol.for('togi.ctl.exit')];
+      const _t26 = _t25 && _t25[_togi_exitSymbol];
       if (_t26) {
         _t20 = _t26.kind;
         _t21 = _t26.target;

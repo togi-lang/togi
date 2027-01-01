@@ -95,7 +95,7 @@ use derive::{
   derived::{derived_functions, reserve_local_derived_names},
 };
 pub use effects::driver_need::{DriverNeed, DriverReason, ctl_driver_needs};
-use emitter::{Emitter, PolyTarget, ctl_name_prefix, none_name_prefix, row_needs_evidence};
+use emitter::{Emitter, PolyTarget, none_name_prefix, row_needs_evidence, std_name_prefix};
 use expr::jsx::jsx_helper_name;
 use items::print_program;
 use scope::{collect_used_names, collect_user_names, final_module_scope, seed_module_scope};
@@ -220,7 +220,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
   let all_user_names = collect_user_names(db, file, &tree.tree);
   let final_module_scope = final_module_scope(db, package, file, &tree.tree, &all_user_names);
   let none_prefix = none_name_prefix(&all_user_names);
-  let ctl_prefix = ctl_name_prefix(&all_user_names);
+  let std_prefix = std_name_prefix(&all_user_names);
   let all_user_names_for_variants = all_user_names.clone();
   let plan = variant_plan(db, package, file, &tree.tree);
   let mut emitter = Emitter {
@@ -279,11 +279,10 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     pattern_use_ctx: None,
     none_prefix,
     none_levels: RefCell::new(BTreeSet::new()),
-    ctl_prefix,
-    ctl_used_sync: false,
-    ctl_used_async: false,
-    ctl_used_gen: false,
-    ctl_used_async_gen: false,
+    std_prefix,
+    std_imports: RefCell::new(BTreeSet::new()),
+    exit_symbol_used: RefCell::new(false),
+    exit_use_ctl: Vec::new(),
     variant: togi_types::ConcreteMode::Direct,
     in_async_gen: false,
     call_conventions: BTreeMap::new(),
@@ -537,11 +536,16 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
       &local,
     ));
   }
+  if let Some(statement) = emitter.std_import_statement() {
+    program.push(statement);
+  }
   let top_span = oxc_span::Span::new(0, 0);
   for level in &none_levels {
     program.push(emitter.none_const_statement(top_span, *level));
   }
-  program.extend(emitter.ctl_helper_statements(top_span));
+  if emitter.exit_symbol_is_used() {
+    program.push(emitter.exit_symbol_statement(top_span));
+  }
   program.extend(statements);
   let jsx_preserved = emitter.jsx_preserve && file.kind(db) == togi_syntax::FileKind::Tgx;
   let mut output = print_program(

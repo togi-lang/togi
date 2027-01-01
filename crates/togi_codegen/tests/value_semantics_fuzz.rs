@@ -5,6 +5,7 @@
 //! By default a fixed set of programs runs. `TOGI_FUZZ_CASES` sets how many
 //! to run and picks new ones each time.
 //! Failures shrink with proptest and print the shrunk togi source, expected/actual log and seed.
+mod common;
 #[allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -4123,6 +4124,7 @@ export fn logState(id: Int, s: S, rows: Array<S>, xs: Array<Int>, grid: Array<Ar
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    crate::common::link_std(&dir);
     fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").map_err(|e| e.to_string())?;
     let worker = |lo: usize, hi: usize| -> Result<(), String> {
       let db = Database::default();

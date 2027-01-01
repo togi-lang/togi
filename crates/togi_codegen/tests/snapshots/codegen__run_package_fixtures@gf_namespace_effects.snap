@@ -71,6 +71,7 @@ export function Pt$eq(a, b) {
 ## main.tg → main.js
 
 import { Pt$eq } from './lib.js';
+const _togi_exitSymbol = Symbol();
 import * as lib from './lib.js';
 import { mapEff, mapAlias, libNs, dfl } from './barrel.js';
 import d2 from './lib.js';
@@ -105,7 +106,7 @@ let _t0;
   _t4: while (true) {
     if (_t2.done) {
       const _t10 = _t2.value;
-      const _t12 = _t10 && _t10[Symbol.for('togi.ctl.exit')];
+      const _t12 = _t10 && _t10[_togi_exitSymbol];
       if (_t12) {
         _t5 = _t12.kind;
         _t6 = _t12.target;
@@ -146,7 +147,7 @@ let _t14;
   _t18: while (true) {
     if (_t16.done) {
       const _t24 = _t16.value;
-      const _t26 = _t24 && _t24[Symbol.for('togi.ctl.exit')];
+      const _t26 = _t24 && _t24[_togi_exitSymbol];
       if (_t26) {
         _t19 = _t26.kind;
         _t20 = _t26.target;
@@ -187,7 +188,7 @@ let _t28;
   _t32: while (true) {
     if (_t30.done) {
       const _t38 = _t30.value;
-      const _t40 = _t38 && _t38[Symbol.for('togi.ctl.exit')];
+      const _t40 = _t38 && _t38[_togi_exitSymbol];
       if (_t40) {
         _t33 = _t40.kind;
         _t34 = _t40.target;

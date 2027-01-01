@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/ctl_raise.tg
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function* check(n, $h) {
   return n < 0 ? yield {
     effect: 'Raise',
@@ -24,7 +25,7 @@ let _t0;
   _t4: while (true) {
     if (_t2.done) {
       const _t10 = _t2.value;
-      const _t11 = _t10 && _t10[Symbol.for('togi.ctl.exit')];
+      const _t11 = _t10 && _t10[_togi_exitSymbol];
       if (_t11) {
         _t5 = _t11.kind;
         _t6 = _t11.target;
@@ -61,7 +62,7 @@ let _t13;
   _t17: while (true) {
     if (_t15.done) {
       const _t23 = _t15.value;
-      const _t24 = _t23 && _t23[Symbol.for('togi.ctl.exit')];
+      const _t24 = _t23 && _t23[_togi_exitSymbol];
       if (_t24) {
         _t18 = _t24.kind;
         _t19 = _t24.target;

@@ -561,12 +561,19 @@ impl<'a> Emitter<'a> {
       togi_types::ConcreteMode::Direct
     };
     let yield_resume = with_resume && self.in_gen;
-    let tail_resume_calls = if with_resume {
-      self.collect_tail_resume_calls(body, clause_body, false)
-    } else {
-      BTreeSet::new()
-    };
-    self.lower_arrow(
+    // The `@togi-lang/std` driver has no tail-resume marker: a
+    // clause compiled for it treats `resume` as an ordinary call
+    // (awaited in an async clause, `yield*`-ed in a generator
+    // clause), so no tail calls are marked here. Inline clauses
+    // collect their own tail calls in `lower_inline_clause`.
+    let tail_resume_calls = BTreeSet::new();
+    // A `ctl` clause of a `std`-driven handle is `std`-driven code:
+    // exits it returns are `CtlExit` instances.
+    let push_rep = with_resume || ctl_return_clause;
+    if push_rep {
+      self.exit_use_ctl.push(true);
+    }
+    let arrow = self.lower_arrow(
       body,
       map,
       span,
@@ -581,6 +588,10 @@ impl<'a> Emitter<'a> {
       !is_return_clause || ctl_return_clause,
       yield_resume,
       tail_resume_calls,
-    )
+    );
+    if push_rep {
+      self.exit_use_ctl.pop();
+    }
+    arrow
   }
 }

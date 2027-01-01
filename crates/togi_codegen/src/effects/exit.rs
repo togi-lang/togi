@@ -1,21 +1,27 @@
 use std::collections::BTreeSet;
 
-use oxc_ast::ast::{BinaryOperator, Expression, LogicalOperator, Statement};
+use oxc_allocator::ArenaVec;
+use oxc_ast::ast::{
+  BinaryOperator,
+  Expression,
+  LogicalOperator,
+  ObjectPropertyKind,
+  PropertyKey,
+  Statement,
+};
 use oxc_span::{SPAN, Span};
 use togi_hir::{Body, BodySourceMap, CallArg, Expr, ExprId, PatternId, Statement as HirStatement};
 
 use crate::emitter::{Emitter, ExitLoop, ExitRegion};
 
-/// The branded-key name of an exit completion (ADR-0016): a
-/// `return`/`?`/`break`/`continue` that leaves a `ctl` wrapper or
-/// clause as `{ [Symbol.for('togi.ctl.exit')]: { kind, target,
-/// value } }`, returned (never thrown) by every driver layer until
-/// the handle site in the target function or loop acts on it.
-pub const EXIT_KEY: &str = "togi.ctl.exit";
-/// The branded key of the tail-resume marker a clause returns
-/// instead of recursing into `resume`: `{ [Symbol.for(
-/// 'togi.ctl.resume')]: { value } }`.
-pub const RESUME_KEY: &str = "togi.ctl.resume";
+/// An exit completion (ADR-0016): a `return`/`?`/`break`/`continue`
+/// that leaves a `ctl` wrapper or clause, returned (never thrown)
+/// by every driver layer until the handle site in the target
+/// function or loop acts on it. Where the exit can reach the
+/// `@togi-lang/std` driver it is a `CtlExit` instance; where it
+/// stays inside one module's inline loops it is a local completion
+/// object branded with the module-local exit symbol
+/// (`_togi_exitSymbol`). Both carry `{ kind, target, value }`.
 /// The `exit_loops` serial of an inline-`ctl`-loop barrier: a
 /// `break`/`continue` whose innermost recorded loop is the barrier
 /// targets a loop outside the clause being inlined, so it records
@@ -66,7 +72,7 @@ impl<'a> Emitter<'a> {
   }
 
   /// `{ kind: 'return', target, value }` as a plain object
-  /// expression (the payload under [`EXIT_KEY`]).
+  /// expression (the payload of a local exit completion).
   fn exit_payload(
     &self,
     span: Span,
@@ -88,7 +94,38 @@ impl<'a> Emitter<'a> {
     ])
   }
 
-  /// A branded exit completion object literal.
+  /// `{ [_togi_exitSymbol]: payload }`: a local exit completion.
+  fn ctl_local_exit_object(&self, span: Span, payload: Expression<'a>) -> Expression<'a> {
+    self.mark_exit_symbol_used();
+    let name = self.exit_symbol_name();
+    let mut properties = ArenaVec::new_in(&self.builder);
+    let property_key = PropertyKey::from(self.ident_expr(span, &name));
+    properties.push(ObjectPropertyKind::ObjectProperty(
+      oxc_ast::ast::ObjectProperty::boxed(span, property_key, payload, false, &self.builder),
+    ));
+    Expression::new_object_expression(span, properties, &self.builder)
+  }
+
+  /// `new _togi_CtlExit(kind, target, value)`: a `std` exit
+  /// completion, with `kind`/`target`/`value` as expressions.
+  fn ctl_exit_new(
+    &self,
+    span: Span,
+    kind: Expression<'a>,
+    target: Expression<'a>,
+    value: Expression<'a>,
+  ) -> Expression<'a> {
+    let callee = self.ctl_exit_local(span);
+    let mut arguments = ArenaVec::new_in(&self.builder);
+    arguments.push(oxc_ast::ast::Argument::from(kind));
+    arguments.push(oxc_ast::ast::Argument::from(target));
+    arguments.push(oxc_ast::ast::Argument::from(value));
+    Expression::new_new_expression(span, callee, None, arguments, &self.builder)
+  }
+
+  /// An exit completion for the current boundary's representation
+  /// (see `exit_use_ctl`): a `CtlExit` instance where the exit can
+  /// reach the `std` driver, else a local branded object.
   pub fn ctl_exit_object(
     &self,
     span: Span,
@@ -96,48 +133,90 @@ impl<'a> Emitter<'a> {
     target: u32,
     value: Option<Expression<'a>>,
   ) -> Expression<'a> {
-    self.ctl_branded_object(span, EXIT_KEY, self.exit_payload(span, kind, target, value))
+    if self.exit_rep_is_std() {
+      let value = value.unwrap_or_else(|| self.undefined_expr(span));
+      return self.ctl_exit_new(
+        span,
+        Expression::new_string_literal(span, self.alloc(kind), None, &self.builder),
+        Expression::new_numeric_literal(span, target.into(), None, &self.builder),
+        value,
+      );
+    }
+    self.ctl_local_exit_object(span, self.exit_payload(span, kind, target, value))
   }
 
-  /// A branded tail-resume marker object literal carrying the
-  /// value to feed into the handled generator.
-  pub fn ctl_resume_marker_object(&self, span: Span, value: Expression<'a>) -> Expression<'a> {
-    let payload = self.make_object(span, vec![("value".to_owned(), value)]);
-    self.ctl_branded_object(span, RESUME_KEY, payload)
+  /// An exit completion for an explicit representation `use_ctl`
+  /// (an inline loop whose wrapper representation was decided when
+  /// the loop was lowered, not the enclosing boundary's).
+  pub fn ctl_exit_object_rep(
+    &self,
+    span: Span,
+    kind: Expression<'a>,
+    target: Expression<'a>,
+    value: Expression<'a>,
+    use_ctl: bool,
+  ) -> Expression<'a> {
+    if use_ctl {
+      return self.ctl_exit_new(span, kind, target, value);
+    }
+    let payload = self.make_object(span, vec![
+      ("kind".to_owned(), kind),
+      ("target".to_owned(), target),
+      ("value".to_owned(), value),
+    ]);
+    self.ctl_local_exit_object(span, payload)
   }
 
-  /// `base[Symbol.for('togi.ctl.exit')]`: the exit payload of a
-  /// branded completion, or `undefined` for any other value.
-  pub fn ctl_exit_payload(&self, span: Span, base: Expression<'a>) -> Expression<'a> {
-    self.ctl_branded_member(span, base, EXIT_KEY)
-  }
-
-  /// `base && base[Symbol.for('togi.ctl.exit')]`.
+  /// Whether `base_var` is an exit completion of the current
+  /// boundary's representation, as a truthy test.
   pub fn ctl_exit_check(&self, span: Span, base_var: &str) -> Expression<'a> {
+    self.ctl_exit_check_rep(span, base_var, self.exit_rep_is_std())
+  }
+
+  /// Whether `base_var` is an exit completion of representation
+  /// `use_ctl`, as a truthy test.
+  pub fn ctl_exit_check_rep(&self, span: Span, base_var: &str, use_ctl: bool) -> Expression<'a> {
+    if use_ctl {
+      return Expression::new_binary_expression(
+        span,
+        self.ident_expr(span, base_var),
+        BinaryOperator::Instanceof,
+        self.ctl_exit_local(span),
+        &self.builder,
+      );
+    }
+    self.mark_exit_symbol_used();
+    let name = self.exit_symbol_name();
     Expression::new_logical_expression(
       span,
       self.ident_expr(span, base_var),
       LogicalOperator::And,
-      self.ctl_exit_payload(span, self.ident_expr(span, base_var)),
+      Expression::new_computed_member_expression(
+        span,
+        self.ident_expr(span, base_var),
+        self.ident_expr(span, &name),
+        false,
+        &self.builder,
+      ),
       &self.builder,
     )
   }
 
-  /// `base && base[Symbol.for('togi.ctl.resume')]`.
-  pub fn ctl_resume_marker_check(&self, span: Span, base_var: &str) -> Expression<'a> {
-    Expression::new_logical_expression(
-      span,
-      self.ident_expr(span, base_var),
-      LogicalOperator::And,
-      self.ctl_branded_member(span, self.ident_expr(span, base_var), RESUME_KEY),
-      &self.builder,
-    )
-  }
-
-  /// `base[Symbol.for('togi.ctl.resume')].value`.
-  pub fn ctl_resume_marker_value(&self, span: Span, base_var: &str) -> Expression<'a> {
-    let payload = self.ctl_branded_member(span, self.ident_expr(span, base_var), RESUME_KEY);
-    self.member_expr(span, payload, "value")
+  /// The exit payload of `base_var` under representation `use_ctl`
+  /// (`{ kind, target, value }`), or `undefined` for any other
+  /// value: for `CtlExit` the value itself (its fields line up),
+  /// gated on `instanceof`.
+  pub fn ctl_exit_payload_rep(&self, span: Span, base_var: &str, use_ctl: bool) -> Expression<'a> {
+    if use_ctl {
+      return Expression::new_conditional_expression(
+        span,
+        self.ctl_exit_check_rep(span, base_var, true),
+        self.ident_expr(span, base_var),
+        self.undefined_expr(span),
+        &self.builder,
+      );
+    }
+    self.ctl_exit_check_rep(span, base_var, false)
   }
 
   /// A user `return`/`?` exit (ADR-0016): in a real function
@@ -270,7 +349,11 @@ impl<'a> Emitter<'a> {
   ) {
     let exit_var = self.fresh_temp();
     sink.push(self.declare_temp(span, &exit_var));
-    sink.push(self.assign_to(span, &exit_var, self.ctl_exit_check(span, result_var)));
+    sink.push(self.assign_to(
+      span,
+      &exit_var,
+      self.ctl_exit_payload_rep(span, result_var, true),
+    ));
     let serial = self.exit_region.serial;
     // A completion naming a loop below the innermost inline-loop
     // barrier names a loop outside the clause being inlined: hand

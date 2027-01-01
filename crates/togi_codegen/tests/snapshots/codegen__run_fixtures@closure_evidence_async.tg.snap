@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/closure_evidence_async.tg
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function delayed(v) {
   return new Promise((resolve) => {
     return setTimeout(() => resolve(v), 1);
@@ -52,7 +53,7 @@ let _t2;
     _t6: while (true) {
       if (_t4.done) {
         const _t12 = _t4.value;
-        const _t14 = _t12 && _t12[Symbol.for('togi.ctl.exit')];
+        const _t14 = _t12 && _t12[_togi_exitSymbol];
         if (_t14) {
           _t7 = _t14.kind;
           _t8 = _t14.target;
@@ -96,7 +97,7 @@ let _t16;
     _t20: while (true) {
       if (_t18.done) {
         const _t26 = _t18.value;
-        const _t28 = _t26 && _t26[Symbol.for('togi.ctl.exit')];
+        const _t28 = _t26 && _t26[_togi_exitSymbol];
         if (_t28) {
           _t21 = _t28.kind;
           _t22 = _t28.target;
@@ -143,7 +144,7 @@ let _t30;
     _t34: while (true) {
       if (_t32.done) {
         const _t40 = _t32.value;
-        const _t41 = _t40 && _t40[Symbol.for('togi.ctl.exit')];
+        const _t41 = _t40 && _t40[_togi_exitSymbol];
         if (_t41) {
           _t35 = _t41.kind;
           _t36 = _t41.target;
@@ -183,7 +184,7 @@ let _t43;
     _t47: while (true) {
       if (_t45.done) {
         const _t53 = _t45.value;
-        const _t54 = _t53 && _t53[Symbol.for('togi.ctl.exit')];
+        const _t54 = _t53 && _t53[_togi_exitSymbol];
         if (_t54) {
           _t48 = _t54.kind;
           _t49 = _t54.target;

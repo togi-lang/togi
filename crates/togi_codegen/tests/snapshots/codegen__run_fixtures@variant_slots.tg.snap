@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/variant_slots.tg
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function delayed(v) {
   return new Promise((resolve) => {
     return setTimeout(() => resolve(v), 1);
@@ -128,7 +129,7 @@ function* main($h) {
     _t33: while (true) {
       if (_t31.done) {
         const _t39 = _t31.value;
-        const _t41 = _t39 && _t39[Symbol.for('togi.ctl.exit')];
+        const _t41 = _t39 && _t39[_togi_exitSymbol];
         if (_t41) {
           _t34 = _t41.kind;
           _t35 = _t41.target;
@@ -173,7 +174,7 @@ let _t44;
   _t48: while (true) {
     if (_t46.done) {
       const _t54 = _t46.value;
-      const _t55 = _t54 && _t54[Symbol.for('togi.ctl.exit')];
+      const _t55 = _t54 && _t54[_togi_exitSymbol];
       if (_t55) {
         _t49 = _t55.kind;
         _t50 = _t55.target;
@@ -269,7 +270,7 @@ let _t77;
   _t81: while (true) {
     if (_t79.done) {
       const _t87 = _t79.value;
-      const _t89 = _t87 && _t87[Symbol.for('togi.ctl.exit')];
+      const _t89 = _t87 && _t87[_togi_exitSymbol];
       if (_t89) {
         _t82 = _t89.kind;
         _t83 = _t89.target;

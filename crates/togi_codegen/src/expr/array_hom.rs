@@ -198,7 +198,7 @@ impl<'a> Emitter<'a> {
           if emitter.in_async_gen {
             emitter.yield_expr(span, true, call)
           } else {
-            emitter.yield_expr(span, false, emitter.ctl_async_gen_object(span, call))
+            emitter.yield_expr(span, false, call)
           },
         ConcreteMode::Direct => call,
       }

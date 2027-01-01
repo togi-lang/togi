@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/variant_method_forms.tg
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function delayed(v) {
   return new Promise((resolve) => {
     return setTimeout(() => resolve(v), 1);
@@ -47,7 +48,7 @@ let _t0;
   _t4: while (true) {
     if (_t2.done) {
       const _t10 = _t2.value;
-      const _t12 = _t10 && _t10[Symbol.for('togi.ctl.exit')];
+      const _t12 = _t10 && _t10[_togi_exitSymbol];
       if (_t12) {
         _t5 = _t12.kind;
         _t6 = _t12.target;
@@ -85,7 +86,7 @@ let _t14;
   _t18: while (true) {
     if (_t16.done) {
       const _t24 = _t16.value;
-      const _t25 = _t24 && _t24[Symbol.for('togi.ctl.exit')];
+      const _t25 = _t24 && _t24[_togi_exitSymbol];
       if (_t25) {
         _t19 = _t25.kind;
         _t20 = _t25.target;
@@ -126,7 +127,7 @@ let _t27;
   _t31: while (true) {
     if (_t29.done) {
       const _t37 = _t29.value;
-      const _t39 = _t37 && _t37[Symbol.for('togi.ctl.exit')];
+      const _t39 = _t37 && _t37[_togi_exitSymbol];
       if (_t39) {
         _t32 = _t39.kind;
         _t33 = _t39.target;
@@ -168,7 +169,7 @@ let _t43;
   _t47: while (true) {
     if (_t45.done) {
       const _t53 = _t45.value;
-      const _t54 = _t53 && _t53[Symbol.for('togi.ctl.exit')];
+      const _t54 = _t53 && _t53[_togi_exitSymbol];
       if (_t54) {
         _t48 = _t54.kind;
         _t49 = _t54.target;

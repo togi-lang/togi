@@ -1223,6 +1223,48 @@ impl<'a> Emitter<'a> {
     Some(Statement::from(declaration))
   }
 
+  /// `import { handleCtl as _togi_handleCtl, … } from
+  /// '@togi-lang/std'`: the general `ctl` driver (ADR-0016), naming
+  /// only the exports this module used, or `None` when it used none
+  /// (a module with only inline handles imports nothing).
+  pub fn std_import_statement(&self) -> Option<Statement<'a>> {
+    let used = self.std_imports.borrow();
+    if used.is_empty() {
+      return None;
+    }
+    let span = Span::new(0, 0);
+    let mut specifiers = ArenaVec::new_in(&self.builder);
+    for exported in [
+      "handleCtl",
+      "handleCtlGen",
+      "handleCtlAsync",
+      "handleCtlAsyncGen",
+      "CtlExit",
+    ] {
+      if !used.contains(exported) {
+        continue;
+      }
+      let local = format!("{}{exported}", self.std_prefix);
+      specifiers.push(ImportDeclarationSpecifier::new_import_specifier(
+        span,
+        self.module_export_name(span, exported),
+        self.binding_identifier(span, &local),
+        ImportOrExportKind::Value,
+        &self.builder,
+      ));
+    }
+    let declaration = ModuleDeclaration::new_import_declaration(
+      span,
+      Some(specifiers),
+      self.source_literal(span, "@togi-lang/std"),
+      None,
+      None,
+      ImportOrExportKind::Value,
+      &self.builder,
+    );
+    Some(Statement::from(declaration))
+  }
+
   /// `import { Type$name, … } from '<declaring module>'` for the
   /// cross-module methods/helpers this module references. `names`
   /// are `(exported, local)` pairs: the local differs (aliased)

@@ -1,12 +1,9 @@
 use oxc_allocator::ArenaVec;
 use oxc_ast::ast::{
   ArrayExpressionElement,
-  ArrowFunctionBody,
   BinaryOperator,
   Expression,
-  LogicalOperator,
   Statement,
-  UnaryOperator,
   VariableDeclarationKind,
 };
 use oxc_span::Span;
@@ -82,99 +79,6 @@ impl<'a> Emitter<'a> {
     } else {
       expr
     }
-  }
-
-  /// The one-shot `resume` arrow a trampoline clause call receives:
-  /// `(val) => { if (used || !live) throw new Error('togi: resume
-  /// called more than once'); used = true; return $drive(val); }`.
-  /// In an async trampoline the arrow is `async` and awaits `$drive`.
-  pub fn ctl_resume_arrow(
-    &mut self,
-    span: Span,
-    drive: &str,
-    used: &str,
-    live: &str,
-    val: &str,
-    is_async: bool,
-  ) -> Expression<'a> {
-    let condition = Expression::new_logical_expression(
-      span,
-      self.ident_expr(span, used),
-      LogicalOperator::Or,
-      Expression::new_unary_expression(
-        span,
-        UnaryOperator::LogicalNot,
-        self.ident_expr(span, live),
-        &self.builder,
-      ),
-      &self.builder,
-    );
-    // A branded exit the driven continuation came back with is
-    // thrown through the clause instead of returned: the exit
-    // abandons the clause (and any `.try` around the `resume`
-    // rethrows it, see `lower_try_to`), and the driver converts
-    // it back to the completion value at the handler boundary.
-    let result_temp = self.fresh_temp();
-    let body = vec![
-      Statement::new_if_statement(
-        span,
-        condition,
-        self.block_statement(span, vec![self.throw_statement(
-          span,
-          NeverKind::Panic,
-          Some(Expression::new_string_literal(
-            span,
-            self.alloc("togi: resume called more than once"),
-            None,
-            &self.builder,
-          )),
-        )]),
-        None,
-        &self.builder,
-      ),
-      self.assign_to(
-        span,
-        used,
-        Expression::new_boolean_literal(span, true, &self.builder),
-      ),
-      self.variable_statement(
-        span,
-        VariableDeclarationKind::Const,
-        &result_temp,
-        Some(self.ctl_maybe_await(
-          span,
-          self.call_expr(span, self.ident_expr(span, drive), vec![
-            self.ident_expr(span, val),
-          ]),
-          is_async,
-        )),
-      ),
-      Statement::new_if_statement(
-        span,
-        self.ctl_exit_check(span, &result_temp),
-        self.block_statement(span, vec![Statement::new_throw_statement(
-          span,
-          self.ident_expr(span, &result_temp),
-          &self.builder,
-        )]),
-        None,
-        &self.builder,
-      ),
-      Statement::new_return_statement(
-        span,
-        Some(self.ident_expr(span, &result_temp)),
-        &self.builder,
-      ),
-    ];
-    Expression::new_arrow_function_expression(
-      span,
-      is_async,
-      None,
-      self.formal_params(&[val.to_owned()], &[], span),
-      None,
-      ArrowFunctionBody::FunctionBody(self.function_body_boxed(span, body)),
-      &self.builder,
-    )
   }
 
   /// `$gen.next(arg?)` for a trampoline generator variable, awaited
@@ -389,15 +293,90 @@ impl<'a> Emitter<'a> {
       })
   }
 
-  /// A `handle` with `ctl` clauses lowered for `target` (ADR-0016):
-  /// the handled expression runs inside a local generator function,
-  /// and the module-level trampoline helper (see `ctl_drive`) drives
-  /// it. `resume(val)` re-enters the trampoline and returns the
-  /// final result; a clause that returns without calling it aborts
-  /// the `handle` with its own value. A request for an effect this
-  /// handle does not handle is re-yielded to the enclosing generator
-  /// when there is one (via the generator helper, `yield*`), and
-  /// throws otherwise.
+  /// The handled expression as a generator function value: its body
+  /// runs with `evidence` in scope and yields `ctl` requests. An
+  /// async wrapper is an `async function*`, so a direct `.await`
+  /// (or a `yield*` into an async generator) inside the handled
+  /// expression is legal. `use_ctl_exit` fixes the representation
+  /// of exits the wrapper returns (see `exit_use_ctl`): `std`
+  /// `CtlExit` instances for a `std`-driven handle, else the
+  /// representation the enclosing inline loop decided.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "the wrapper parts bundled like the other lowering helpers"
+  )]
+  pub fn ctl_wrapper_function(
+    &mut self,
+    span: Span,
+    expr: ExprId,
+    body: &Body,
+    map: &BodySourceMap,
+    evidence: &str,
+    is_async: bool,
+    use_ctl_exit: bool,
+  ) -> Expression<'a> {
+    let wrapper_temp = self.fresh_temp();
+    let mut wrapper_body: Vec<Statement<'a>> = Vec::new();
+    wrapper_body.push(self.declare_temp(span, &wrapper_temp));
+    let saved_evidence = self.evidence.clone();
+    let saved_async_resume = self.async_resume.take();
+    let saved_gen_resume = self.gen_resume.take();
+    let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
+    let saved_exit = self.push_synthetic_exit_region();
+    let saved_gen = self.in_gen;
+    let saved_async_gen = self.in_async_gen;
+    self.evidence = Some(evidence.to_owned());
+    self.in_gen = true;
+    self.in_async_gen = is_async;
+    self.exit_use_ctl.push(use_ctl_exit);
+    self.push_scope();
+    if let Some(scope) = self.scopes.last_mut() {
+      scope.js_names.insert(evidence.to_owned());
+    }
+    self.assign_expr_to(expr, &wrapper_temp, body, map, &mut wrapper_body);
+    self.pop_scope();
+    self.exit_use_ctl.pop();
+    self.async_resume = saved_async_resume;
+    self.gen_resume = saved_gen_resume;
+    self.tail_resume_calls = saved_tail_resume;
+    self.inline_ctl = saved_inline_ctl;
+    self.exit_region = saved_exit;
+    self.in_gen = saved_gen;
+    self.in_async_gen = saved_async_gen;
+    self.evidence = saved_evidence;
+    wrapper_body.push(Statement::new_return_statement(
+      span,
+      Some(self.ident_expr(span, &wrapper_temp)),
+      &self.builder,
+    ));
+    Expression::new_function_expression(
+      span,
+      oxc_ast::ast::FunctionType::FunctionExpression,
+      None,
+      true,
+      is_async,
+      false,
+      None,
+      None,
+      self.formal_params(&[], &[], span),
+      None,
+      Some(self.function_body_boxed(span, wrapper_body)),
+      &self.builder,
+    )
+  }
+
+  /// A general `handle` with `ctl` clauses lowered for `target`
+  /// (ADR-0016): the handled expression runs inside a local
+  /// generator function, and the `@togi-lang/std` driver for this
+  /// (async × generator) flavour drives it. `resume(val)` re-enters
+  /// the driver and returns the final result; a clause that returns
+  /// without calling it aborts the `handle` with its own value. A
+  /// request for an effect this handle does not handle is re-yielded
+  /// to the enclosing generator when there is one (via the
+  /// generator drivers, `yield*`), and throws otherwise. The `std`
+  /// driver has no tail-resume marker, so clauses treat `resume` as
+  /// an ordinary call.
   #[allow(
     clippy::too_many_arguments,
     reason = "the handle parts bundled like the other lowering helpers"
@@ -461,14 +440,18 @@ impl<'a> Emitter<'a> {
       )
     });
     let new_evidence = self.evidence_name_after(outer_evidence.as_deref());
-    let wrapper_fn = self.ctl_wrapper_function(span, expr, body, map, &new_evidence, is_async);
-    match (is_async, outer_gen) {
-      (false, false) => self.ctl_used_sync = true,
-      (true, false) => self.ctl_used_async = true,
-      (false, true) => self.ctl_used_gen = true,
-      (true, true) => self.ctl_used_async_gen = true,
-    }
-    let helper_name = self.ctl_helper_name(is_async, outer_gen);
+    // A general `ctl` handle is driven by `@togi-lang/std` (ADR-0016):
+    // the wrapper and clauses are `std`-driven code, so their exits
+    // are `CtlExit` instances.
+    let wrapper_fn =
+      self.ctl_wrapper_function(span, expr, body, map, &new_evidence, is_async, true);
+    let driver_exported = match (is_async, outer_gen) {
+      (false, false) => "handleCtl",
+      (true, false) => "handleCtlAsync",
+      (false, true) => "handleCtlGen",
+      (true, true) => "handleCtlAsyncGen",
+    };
+    let helper_name = self.ctl_std_local(driver_exported);
     let result_var = self.fresh_temp();
     let call = self.call_expr(span, self.ident_expr(span, &helper_name), vec![
       self.call_expr(span, wrapper_fn, Vec::new()),

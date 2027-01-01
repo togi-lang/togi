@@ -5,6 +5,8 @@
 //! async code. Each compiles, runs under node, and must print the
 //! expected lines; simple handles must not emit the driver helper.
 
+mod common;
+
 use std::{env, fs, process::Command};
 
 use togi_db::{Database, Package, SourceFile};
@@ -43,6 +45,7 @@ fn compile_and_run(case: &str, source: &str) -> (String, String) {
   let source_map = emitted.source_map.expect("emission includes a source map");
   let dir = env::temp_dir().join(format!("togi-async-inline-{}-{case}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   fs::write(dir.join("main.js"), &code).unwrap();
   fs::write(dir.join("main.js.map"), &source_map).unwrap();

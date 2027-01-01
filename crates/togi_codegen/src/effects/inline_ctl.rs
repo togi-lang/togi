@@ -28,10 +28,7 @@ use togi_hir::{
 
 use crate::{
   analysis::expr_contains_await,
-  effects::{
-    exit::{EXIT_KEY, INLINE_BARRIER_SERIAL},
-    handle::HandleParts,
-  },
+  effects::{exit::INLINE_BARRIER_SERIAL, handle::HandleParts},
   emitter::{Emitter, ExitLoop, InlineCtlCtx, span_of},
   expr::value::ValueTarget,
 };
@@ -815,12 +812,297 @@ impl<'a> Emitter<'a> {
     target: Expression<'a>,
     value: Expression<'a>,
   ) -> Expression<'a> {
-    let payload = self.make_object(span, vec![
-      ("kind".to_owned(), kind),
-      ("target".to_owned(), target),
-      ("value".to_owned(), value),
-    ]);
-    self.ctl_branded_object(span, EXIT_KEY, payload)
+    // The representation is the enclosing boundary's: this exit is
+    // returned from that wrapper or clause to its driver.
+    self.ctl_exit_object_rep(span, kind, target, value, self.exit_rep_is_std())
+  }
+
+  /// Whether a nested `handle` at simulated context (`in_gen`,
+  /// `in_async_gen`) lowers non-inline, mirroring
+  /// [`Self::handle_is_inline`] with the variant a wrapper or
+  /// inline clause actually runs at (`Gen`/`AsyncGen`).
+  fn nested_handle_is_noninline(
+    &self,
+    body: &Body,
+    handle_id: ExprId,
+    handled: ExprId,
+    clauses: &[HandlerClause],
+    in_gen: bool,
+    in_async_gen: bool,
+  ) -> bool {
+    let clause_effects = self
+      .handle_effects
+      .get(&handle_id.0)
+      .cloned()
+      .unwrap_or_default();
+    let ctl_effects = self
+      .ctl_handle_effects
+      .get(&handle_id.0)
+      .cloned()
+      .unwrap_or_default();
+    if ctl_effects.is_empty() {
+      return false;
+    }
+    let mut effects = clause_effects.iter();
+    for clause in clauses {
+      let HandlerClause::Operation {
+        name,
+        body: clause_body,
+        ..
+      } = clause
+      else {
+        continue;
+      };
+      let Some((effect, _)) = effects.next() else {
+        continue;
+      };
+      if ctl_effects.iter().any(|(e, o)| e == effect && o == name)
+        && self.classify_clause_resume(body, *clause_body) == ClauseResume::Other
+      {
+        return true;
+      }
+    }
+    for clause in clauses {
+      if let HandlerClause::Return {
+        body: clause_body, ..
+      } = clause
+      {
+        let mentioned = crate::effects::driver_need::first_resume_in_clause(
+          body,
+          *clause_body,
+          &self.handle_effects,
+          &self.ctl_handle_effects,
+        )
+        .is_some();
+        if mentioned {
+          return true;
+        }
+      }
+    }
+    let is_async = self.ctl_handle_is_async(body, handled, clauses);
+    if is_async && in_gen && !in_async_gen {
+      return true;
+    }
+    if self.single_handled_call(body, handled).is_none()
+      && !is_async
+      && self.own_level_gen_call(body, handled, true)
+    {
+      return true;
+    }
+    let awaits = is_async
+      || clauses.iter().any(|clause| {
+        let clause_body = match clause {
+          HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+        };
+        expr_contains_await(body, clause_body, 0)
+      });
+    if awaits && !in_async_gen && self.exit_region.fn_target != 0 {
+      return true;
+    }
+    for clause in clauses {
+      let clause_body = match clause {
+        HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+      };
+      if !in_gen && !in_async_gen && self.own_level_gen_call(body, clause_body, false) {
+        return true;
+      }
+      if in_gen && !in_async_gen && self.own_level_gen_call(body, clause_body, true) {
+        return true;
+      }
+    }
+    false
+  }
+
+  /// Whether the handled expression or any clause of an inline
+  /// handle contains a nested non-inline `handle`: an exit from
+  /// that nested handle can then reach this loop's wrapper, so the
+  /// loop's exits must be `CtlExit` instances (ADR-0016). Closures
+  /// are boundaries whose exits never reach the loop, so they are
+  /// not descended into.
+  fn subtree_has_noninline_handle(
+    &self,
+    body: &Body,
+    expr: ExprId,
+    clauses: &[HandlerClause],
+    outer_is_async: bool,
+  ) -> bool {
+    let ctx = (true, outer_is_async);
+    if self.walk_noninline_expr(body, expr, ctx, 0) {
+      return true;
+    }
+    clauses.iter().any(|clause| {
+      let clause_body = match clause {
+        HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+      };
+      self.walk_noninline_expr(body, clause_body, ctx, 0)
+    })
+  }
+
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind, like the other analysis walks"
+  )]
+  fn walk_noninline_expr(&self, body: &Body, id: ExprId, ctx: (bool, bool), depth: usize) -> bool {
+    if depth > 512 {
+      return false;
+    }
+    let Some(expr) = body.exprs.get(id.index()).cloned() else {
+      return false;
+    };
+    match expr {
+      Expr::Handle {
+        expr: handled,
+        clauses,
+      } => {
+        if self.nested_handle_is_noninline(body, id, handled, &clauses, ctx.0, ctx.1) {
+          return true;
+        }
+        let nested_ctx = (true, self.ctl_handle_is_async(body, handled, &clauses));
+        if self.walk_noninline_expr(body, handled, nested_ctx, depth + 1) {
+          return true;
+        }
+        clauses.iter().any(|clause| {
+          let clause_body = match clause {
+            HandlerClause::Operation { body, .. } | HandlerClause::Return { body, .. } => *body,
+          };
+          self.walk_noninline_expr(body, clause_body, nested_ctx, depth + 1)
+        })
+      },
+      Expr::Block { statements, tail } =>
+        statements
+          .iter()
+          .any(|stmt| self.walk_noninline_stmt(body, stmt, ctx, depth + 1))
+          || tail.is_some_and(|tail| self.walk_noninline_expr(body, tail, ctx, depth + 1)),
+      Expr::Call { callee, args, .. } =>
+        self.walk_noninline_expr(body, callee, ctx, depth + 1)
+          || args.iter().any(|arg| match arg {
+            CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } =>
+              self.walk_noninline_expr(body, *value, ctx, depth + 1),
+          }),
+      Expr::If {
+        condition,
+        then_branch,
+        else_branch,
+      } => {
+        let in_condition = match condition {
+          IfCondition::Expr(c) => self.walk_noninline_expr(body, c, ctx, depth + 1),
+          IfCondition::Let { value, .. } => self.walk_noninline_expr(body, value, ctx, depth + 1),
+        };
+        in_condition
+          || self.walk_noninline_expr(body, then_branch, ctx, depth + 1)
+          || else_branch.is_some_and(|e| self.walk_noninline_expr(body, e, ctx, depth + 1))
+      },
+      Expr::Match { subject, arms } =>
+        self.walk_noninline_expr(body, subject, ctx, depth + 1)
+          || arms.iter().any(|arm| {
+            arm
+              .guard
+              .is_some_and(|guard| self.walk_noninline_expr(body, guard, ctx, depth + 1))
+              || self.walk_noninline_expr(body, arm.body, ctx, depth + 1)
+          }),
+      Expr::Unsafe(inner) => self.walk_noninline_expr(body, inner, ctx, depth + 1),
+      Expr::Binary { left, right, .. } | Expr::Pipe { left, right } =>
+        self.walk_noninline_expr(body, left, ctx, depth + 1)
+          || self.walk_noninline_expr(body, right, ctx, depth + 1),
+      Expr::Unary { arg, .. }
+      | Expr::Try(arg)
+      | Expr::Propagate(arg)
+      | Expr::Await(arg)
+      | Expr::Spread(arg) => self.walk_noninline_expr(body, arg, ctx, depth + 1),
+      Expr::Return(value) =>
+        value.is_some_and(|value| self.walk_noninline_expr(body, value, ctx, depth + 1)),
+      Expr::Array(elements) | Expr::Tuple(elements) => elements
+        .iter()
+        .any(|e| self.walk_noninline_expr(body, *e, ctx, depth + 1)),
+      Expr::Record { fields } => fields
+        .iter()
+        .any(|f| self.walk_noninline_expr(body, f.value(), ctx, depth + 1)),
+      Expr::New { callee, args } =>
+        self.walk_noninline_expr(body, callee, ctx, depth + 1)
+          || args
+            .iter()
+            .any(|arg| self.walk_noninline_expr(body, *arg, ctx, depth + 1)),
+      Expr::Index { object, index } =>
+        self.walk_noninline_expr(body, object, ctx, depth + 1)
+          || self.walk_noninline_expr(body, index, ctx, depth + 1),
+      Expr::Member { object, .. } => self.walk_noninline_expr(body, object, ctx, depth + 1),
+      Expr::Template { exprs, .. } => exprs
+        .iter()
+        .any(|e| self.walk_noninline_expr(body, *e, ctx, depth + 1)),
+      Expr::Range { start, end, .. } =>
+        self.walk_noninline_expr(body, start, ctx, depth + 1)
+          || self.walk_noninline_expr(body, end, ctx, depth + 1),
+      Expr::Jsx {
+        tag,
+        attributes,
+        children,
+      } =>
+        matches!(tag, JsxTag::Component(c) if self.walk_noninline_expr(body, c, ctx, depth + 1))
+          || attributes
+            .iter()
+            .any(|a| self.walk_noninline_expr(body, a.value(), ctx, depth + 1))
+          || children
+            .iter()
+            .any(|e| self.walk_noninline_expr(body, *e, ctx, depth + 1)),
+      Expr::Closure { .. }
+      | Expr::Name(_)
+      | Expr::Path(_)
+      | Expr::StringLiteral(_)
+      | Expr::NumberLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::Break
+      | Expr::Continue
+      | Expr::Unsupported { .. } => false,
+    }
+  }
+
+  fn walk_noninline_stmt(
+    &self,
+    body: &Body,
+    stmt: &HirStatement,
+    ctx: (bool, bool),
+    depth: usize,
+  ) -> bool {
+    match stmt {
+      HirStatement::Let {
+        init, else_block, ..
+      } =>
+        self.walk_noninline_expr(body, *init, ctx, depth + 1)
+          || else_block.is_some_and(|e| self.walk_noninline_expr(body, e, ctx, depth + 1)),
+      HirStatement::Assign { target, value, .. } =>
+        self.walk_noninline_expr(body, *target, ctx, depth + 1)
+          || self.walk_noninline_expr(body, *value, ctx, depth + 1),
+      HirStatement::Expr(expr) => self.walk_noninline_expr(body, *expr, ctx, depth + 1),
+      HirStatement::Return(value) =>
+        value.is_some_and(|value| self.walk_noninline_expr(body, value, ctx, depth + 1)),
+      HirStatement::For {
+        iterable,
+        body: loop_body,
+        ..
+      } => {
+        let in_iterable = match iterable {
+          togi_hir::ForIterable::Expr(e) => self.walk_noninline_expr(body, *e, ctx, depth + 1),
+          togi_hir::ForIterable::Range { start, end, .. } =>
+            self.walk_noninline_expr(body, *start, ctx, depth + 1)
+              || self.walk_noninline_expr(body, *end, ctx, depth + 1),
+        };
+        in_iterable || self.walk_noninline_expr(body, *loop_body, ctx, depth + 1)
+      },
+      HirStatement::While {
+        condition,
+        body: loop_body,
+      } => {
+        let in_condition = match condition {
+          IfCondition::Expr(c) => self.walk_noninline_expr(body, *c, ctx, depth + 1),
+          IfCondition::Let { value, .. } => self.walk_noninline_expr(body, *value, ctx, depth + 1),
+        };
+        in_condition || self.walk_noninline_expr(body, *loop_body, ctx, depth + 1)
+      },
+      HirStatement::LocalFn { .. }
+      | HirStatement::Break
+      | HirStatement::Continue
+      | HirStatement::Unsupported { .. } => false,
+    }
   }
 
   /// A simple `handle` lowered as an inline loop in the enclosing
@@ -865,6 +1147,11 @@ impl<'a> Emitter<'a> {
       None => (handle_async, handle_async),
     };
     let _ = gen_is_async;
+    // The wrapper's exit representation: `CtlExit` when this loop
+    // is itself inside `std`-driven code or an exit can cross
+    // between this loop and a nested `std` handle, else local.
+    let wrapper_std = self.exit_rep_is_std()
+      || self.subtree_has_noninline_handle(body, expr, clauses, handle_async);
     let object = self.inline_handlers_object(span, clauses, clause_effects, ctl_effects, body, map);
     let new_evidence = self.evidence_name_after(outer_evidence.as_deref());
     let gen_var = self.fresh_temp();
@@ -899,7 +1186,15 @@ impl<'a> Emitter<'a> {
         self.suppress_delegate_call = saved_suppress;
         lowered
       } else {
-        let wrapper = self.ctl_wrapper_function(span, expr, body, map, &new_evidence, handle_async);
+        let wrapper = self.ctl_wrapper_function(
+          span,
+          expr,
+          body,
+          map,
+          &new_evidence,
+          handle_async,
+          wrapper_std,
+        );
         self.call_expr(span, wrapper, Vec::new())
       };
       block.push(self.variable_statement(
@@ -936,7 +1231,7 @@ impl<'a> Emitter<'a> {
       span,
       VariableDeclarationKind::Const,
       &exit_payload_var,
-      Some(self.ctl_exit_check(span, &done_var)),
+      Some(self.ctl_exit_payload_rep(span, &done_var, wrapper_std)),
     ));
     done_stmts.push(Statement::new_if_statement(
       span,

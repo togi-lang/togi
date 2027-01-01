@@ -4,6 +4,8 @@
 //! resumed paths), a pure callback from plain code, and a `fn`-effect
 //! callback inside a `fn` handler — all under node.
 
+mod common;
+
 use std::{env, fs, path::PathBuf, process::Command};
 
 use togi_db::{Database, Package, SourceFile};
@@ -46,6 +48,7 @@ fn compile_and_run(case: &str, source: &str) -> (String, String) {
 
   let dir = env::temp_dir().join(format!("togi-poly-ctl-{}-{case}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("main.js");
   fs::write(&js_path, &code).unwrap();
@@ -194,6 +197,7 @@ fn compile_and_run_files(case: &str, files: &[(&str, &str)], entry: &str) -> (St
   }
   let dir = env::temp_dir().join(format!("togi-poly-ctl-{case}-{}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let mut entry_code = String::new();
   for file in &sources {

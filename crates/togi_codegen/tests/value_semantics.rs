@@ -4,6 +4,8 @@
 //! binding copies it, so mutating the source never leaks into the
 //! alias. Fresh literals stay uncopied.
 
+mod common;
+
 use std::{env, fs, path::PathBuf, process::Command};
 
 use togi_db::{Database, Package, SourceFile};
@@ -54,6 +56,7 @@ fn compile_and_run(case: &str, source: &str) -> String {
     std::process::id()
   ));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("main.js");
   fs::write(&js_path, &code).unwrap();
@@ -416,6 +419,7 @@ fn compile_and_run_multi(case: &str, files: &[(&str, &str)], entry: &str) -> Str
     std::process::id()
   ));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   for file in &sources {
     let code = togi_codegen::emit_js(&db, package, *file)

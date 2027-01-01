@@ -99,20 +99,6 @@ impl<'a> Emitter<'a> {
     )
   }
 
-  /// A boxed block statement body (a `try` block or `catch` clause
-  /// body, which take the block directly rather than as a statement).
-  pub fn block_boxed(
-    &self,
-    span: Span,
-    statements: Vec<Statement<'a>>,
-  ) -> oxc_allocator::ArenaBox<'a, oxc_ast::ast::BlockStatement<'a>> {
-    let mut body = ArenaVec::new_in(&self.builder);
-    for statement in statements {
-      body.push(statement);
-    }
-    oxc_ast::ast::BlockStatement::boxed(span, body, &self.builder)
-  }
-
   pub fn block_statement(&self, span: Span, statements: Vec<Statement<'a>>) -> Statement<'a> {
     let mut body = ArenaVec::new_in(&self.builder);
     for statement in statements {

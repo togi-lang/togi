@@ -4,6 +4,8 @@
 //! `fixtures/err/*.tg` must produce diagnostics and no code; the rendered
 //! diagnostics are snapshotted. Adding a test is adding a file.
 
+mod common;
+
 use std::{
   env,
   fmt::Write as _,
@@ -197,6 +199,7 @@ fn run_fixtures() {
       std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
+    common::link_std(&dir);
     // ESM, so top-level `.await` runs (and `export` would too).
     fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
     let js_path = dir.join(format!("{stem}.js"));
@@ -480,8 +483,8 @@ fn run_fixture_output_has_no_helper_functions() {
   // ADR-0014: emitted JavaScript may only declare the functions the
   // source declared (at the top level); everything the compiler needs is
   // inline statements. Closures emit as arrows and do not count here.
-  // The one exception is the shared `ctl` trampoline helper
-  // (`_togi_ctl_handle*`), emitted once per module that uses `ctl`.
+  // The general `ctl` driver is imported from `@togi-lang/std`
+  // (ADR-0016), never declared here.
   let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run");
   let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
     .unwrap()
@@ -547,10 +550,7 @@ fn run_fixture_output_has_no_helper_functions() {
           ["eq", "hash", "encode", "decode", "inspect", "default"].contains(&suffix)
         });
         assert!(
-          declared.contains(name)
-            || declared.contains(bare)
-            || derived
-            || name.starts_with("_togi_ctl"),
+          declared.contains(name) || declared.contains(bare) || derived,
           "{}: helper function `{name}` in output, but the source declares only {declared:?}\n{code}",
           path.display()
         );
@@ -591,6 +591,7 @@ fn source_map_stack_trace_points_at_tg() {
 
   let dir = env::temp_dir().join(format!("togi-codegen-stack-{}", std::process::id()));
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let stem = path.file_stem().unwrap().to_string_lossy();
   let js_path = dir.join(format!("{stem}.js"));
@@ -647,6 +648,7 @@ fn multiline_string_values_under_node() {
   ));
   let _ = fs::remove_dir_all(&dir);
   fs::create_dir_all(&dir).unwrap();
+  common::link_std(&dir);
   fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
   let js_path = dir.join("multiline_values.js");
   fs::write(&js_path, &code).unwrap();
@@ -1070,6 +1072,7 @@ fn run_package_fixtures() {
     let temp = env::temp_dir().join(format!("togi-codegen-pkg-{}-{fixture}", std::process::id()));
     fs::create_dir_all(&temp).unwrap();
     fs::write(temp.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    common::link_std(&temp);
     // Data files ride along verbatim (mirroring their fixture paths);
     // `.tg` sources are represented by their emitted `.js` below.
     copy_data_files(dir, dir, &temp);

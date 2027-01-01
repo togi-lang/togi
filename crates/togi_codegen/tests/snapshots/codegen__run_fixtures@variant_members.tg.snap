@@ -5,6 +5,7 @@ input_file: crates/togi_codegen/tests/fixtures/run/variant_members.tg
 ---
 ## JavaScript
 
+const _togi_exitSymbol = Symbol();
 function delayed(v) {
   return new Promise((resolve) => {
     return setTimeout(() => resolve(v), 1);
@@ -48,7 +49,7 @@ let _t3;
   _t7: while (true) {
     if (_t5.done) {
       const _t13 = _t5.value;
-      const _t14 = _t13 && _t13[Symbol.for('togi.ctl.exit')];
+      const _t14 = _t13 && _t13[_togi_exitSymbol];
       if (_t14) {
         _t8 = _t14.kind;
         _t9 = _t14.target;
@@ -107,7 +108,7 @@ let _t30;
   _t34: while (true) {
     if (_t32.done) {
       const _t40 = _t32.value;
-      const _t41 = _t40 && _t40[Symbol.for('togi.ctl.exit')];
+      const _t41 = _t40 && _t40[_togi_exitSymbol];
       if (_t41) {
         _t35 = _t41.kind;
         _t36 = _t41.target;
@@ -153,7 +154,7 @@ let _t46;
   _t50: while (true) {
     if (_t48.done) {
       const _t56 = _t48.value;
-      const _t57 = _t56 && _t56[Symbol.for('togi.ctl.exit')];
+      const _t57 = _t56 && _t56[_togi_exitSymbol];
       if (_t57) {
         _t51 = _t57.kind;
         _t52 = _t57.target;
@@ -202,7 +203,7 @@ let _t65;
   _t69: while (true) {
     if (_t67.done) {
       const _t75 = _t67.value;
-      const _t76 = _t75 && _t75[Symbol.for('togi.ctl.exit')];
+      const _t76 = _t75 && _t75[_togi_exitSymbol];
       if (_t76) {
         _t70 = _t76.kind;
         _t71 = _t76.target;
@@ -247,7 +248,7 @@ let _t81;
   _t85: while (true) {
     if (_t83.done) {
       const _t91 = _t83.value;
-      const _t92 = _t91 && _t91[Symbol.for('togi.ctl.exit')];
+      const _t92 = _t91 && _t91[_togi_exitSymbol];
       if (_t92) {
         _t86 = _t92.kind;
         _t87 = _t92.target;
@@ -299,7 +300,7 @@ let _t101;
   _t105: while (true) {
     if (_t103.done) {
       const _t111 = _t103.value;
-      const _t112 = _t111 && _t111[Symbol.for('togi.ctl.exit')];
+      const _t112 = _t111 && _t111[_togi_exitSymbol];
       if (_t112) {
         _t106 = _t112.kind;
         _t107 = _t112.target;
@@ -350,7 +351,7 @@ let _t120;
   _t124: while (true) {
     if (_t122.done) {
       const _t130 = _t122.value;
-      const _t131 = _t130 && _t130[Symbol.for('togi.ctl.exit')];
+      const _t131 = _t130 && _t130[_togi_exitSymbol];
       if (_t131) {
         _t125 = _t131.kind;
         _t126 = _t131.target;
@@ -395,7 +396,7 @@ let _t136;
   _t140: while (true) {
     if (_t138.done) {
       const _t146 = _t138.value;
-      const _t147 = _t146 && _t146[Symbol.for('togi.ctl.exit')];
+      const _t147 = _t146 && _t146[_togi_exitSymbol];
       if (_t147) {
         _t141 = _t147.kind;
         _t142 = _t147.target;
@@ -440,7 +441,7 @@ let _t152;
   _t156: while (true) {
     if (_t154.done) {
       const _t162 = _t154.value;
-      const _t163 = _t162 && _t162[Symbol.for('togi.ctl.exit')];
+      const _t163 = _t162 && _t162[_togi_exitSymbol];
       if (_t163) {
         _t157 = _t163.kind;
         _t158 = _t163.target;
@@ -489,7 +490,7 @@ let _t168;
   _t172: while (true) {
     if (_t170.done) {
       const _t178 = _t170.value;
-      const _t180 = _t178 && _t178[Symbol.for('togi.ctl.exit')];
+      const _t180 = _t178 && _t178[_togi_exitSymbol];
       if (_t180) {
         _t173 = _t180.kind;
         _t174 = _t180.target;
