@@ -897,3 +897,179 @@ describe('errors while another clause waits on resume', () => {
     expect(() => run(1, 1, false)).toThrow('clause')
   })
 })
+
+describe('raw AsyncGenerator yields', () => {
+  it('handleCtlAsync drives a sync generator yielding an AsyncGenerator with handled operations', async () => {
+    async function* inner(): AsyncGenerator<CtlRequest, number, number> {
+      const a: number = yield { args: [2, 3], effect: 'Calc', op: 'add' }
+      return a + 1
+    }
+    function* syncCode(): Generator<CtlRequest, number, number> {
+      const v: number = yield inner() as never
+      const b: number = yield { args: [4, 5], effect: 'Calc', op: 'mul' }
+      return v + b
+    }
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield* syncCode()
+    }
+    const result = await handleCtlAsync(code(), {
+      Calc: {
+        async* add(a: unknown, b: unknown, resume: CtlAsyncResume<number, number>) {
+          return resume((a as number) + (b as number))
+        },
+        async* mul(_a: unknown, _b: unknown, resume: CtlAsyncResume<number, number>) {
+          return resume(20)
+        },
+      },
+    }, ['Calc'], null)
+    expect(result).toBe(26)
+  })
+
+  it('handleCtlAsyncGen drives a yielded AsyncGenerator, handling inner and forwarding outer operations', async () => {
+    async function* inner(): AsyncGenerator<CtlRequest, number, number> {
+      const a: number = yield { args: [], effect: 'Inner', op: 'get' }
+      const b: number = yield { args: [], effect: 'Outer', op: 'bonus' }
+      return a + b
+    }
+    function* syncCode(): Generator<CtlRequest, number, number> {
+      const v: number = yield inner() as never
+      const c: number = yield { args: [], effect: 'Outer', op: 'after' }
+      return v + c
+    }
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield* syncCode()
+    }
+    const seen: string[] = []
+    const result = await runGenAsync(handleCtlAsyncGen(code(), {
+      Inner: {
+        async* get(resume: CtlAsyncGenResume<number, number, CtlRequest>) {
+          const extra = (yield { args: [], effect: 'Outer', op: 'clauseBonus' }) as number
+          return yield* resume(10 + extra)
+        },
+      },
+    }, ['Inner'], null), (req) => {
+      seen.push(`${req.effect}::${req.op}`)
+      if (req.op === 'clauseBonus') {
+        return 1
+      }
+      if (req.op === 'bonus') {
+        return 100
+      }
+      return 1000
+    })
+    expect(seen).toEqual(['Outer::clauseBonus', 'Outer::bonus', 'Outer::after'])
+    expect(result).toBe(1111)
+  })
+
+  it('handleCtlAsync propagates an early CtlExit from inside the yielded AsyncGenerator', async () => {
+    let continued = false
+    let finallyRan = false
+    let returned = false
+    async function* inner(): AsyncGenerator<CtlRequest, CtlExit | number, number> {
+      const a: number = yield { args: [], effect: 'Calc', op: 'add' }
+      return new CtlExit('return', 7, a)
+    }
+    function* syncCode(): Generator<CtlRequest, number, number> {
+      const v: number = yield inner() as never
+      continued = true
+      return v
+    }
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield* syncCode()
+    }
+    const result = await handleCtlAsync(code(), {
+      Calc: {
+        async* add(resume: CtlAsyncResume<number, number>) {
+          try {
+            return await resume(41)
+          }
+          finally {
+            finallyRan = true
+          }
+        },
+      },
+    }, ['Calc'], async function* (value) {
+      returned = true
+      return value
+    })
+    expect(result).toBeInstanceOf(CtlExit)
+    expect(result).toMatchObject({ kind: 'return', target: 7, value: 41 })
+    expect(continued).toBe(false)
+    expect(finallyRan).toBe(true)
+    expect(returned).toBe(false)
+  })
+
+  it('handleCtlAsyncGen propagates an immediate CtlExit from the yielded AsyncGenerator', async () => {
+    let continued = false
+    let returned = false
+    async function* inner(): AsyncGenerator<CtlRequest, CtlExit | number, number> {
+      return new CtlExit('break', 3, 99)
+    }
+    function* syncCode(): Generator<CtlRequest, number, number> {
+      const v: number = yield inner() as never
+      continued = true
+      return v
+    }
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield* syncCode()
+    }
+    const result = await runGenAsync(handleCtlAsyncGen(code(), {}, [], async function* (value) {
+      returned = true
+      return value
+    }), () => 0)
+    expect(result).toBeInstanceOf(CtlExit)
+    expect(result).toMatchObject({ kind: 'break', target: 3, value: 99 })
+    expect(continued).toBe(false)
+    expect(returned).toBe(false)
+  })
+
+  it('handleCtlAsync does not misidentify a request shape or a hostile next-only object as an AsyncGenerator', async () => {
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield { args: [2, 3], effect: 'Calc', op: 'add' }
+    }
+    const result = await handleCtlAsync(code(), {
+      Calc: {
+        async* add(a: unknown, b: unknown, resume: CtlAsyncResume<number, number>) {
+          return resume((a as number) + (b as number))
+        },
+      },
+    }, ['Calc'], null)
+    expect(result).toBe(5)
+
+    let nextCalled = false
+    const hostile = {
+      next: () => {
+        nextCalled = true
+        return { done: true, value: 1 }
+      },
+    }
+    async function* hostileCode(): AsyncGenerator<CtlRequest, number, number> {
+      return yield hostile as never
+    }
+    await expect(handleCtlAsync(hostileCode(), {}, [], null))
+      .rejects
+      .toThrow('unhandled effect undefined::undefined')
+    expect(nextCalled).toBe(false)
+  })
+
+  it('handleCtlAsyncGen forwards a hostile next-only object instead of driving it as an AsyncGenerator', async () => {
+    let nextCalled = false
+    const hostile = {
+      next: () => {
+        nextCalled = true
+        return { done: true, value: 1 }
+      },
+    }
+    async function* code(): AsyncGenerator<CtlRequest, number, number> {
+      return yield hostile as never
+    }
+    let forwarded: unknown
+    const result = await runGenAsync(handleCtlAsyncGen(code(), {}, [], null), (req) => {
+      forwarded = req
+      return 42
+    })
+    expect(result).toBe(42)
+    expect(forwarded).toBe(hostile)
+    expect(nextCalled).toBe(false)
+  })
+})

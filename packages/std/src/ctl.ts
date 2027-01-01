@@ -35,6 +35,14 @@
  * the driver catches it back at the clause boundary; a clause may
  * equally return a {@link CtlExit} as its value.
  *
+ * Raw async generators: a sync generator cannot `yield*` an async
+ * generator, so the compiler yields the `AsyncGenerator` object
+ * itself for the enclosing async context to drive. The async forms
+ * recognize such a yielded object (an async iterator with a `next`
+ * method, never a plain request shape), drive it under the same
+ * handlers, and feed its return value back into the enclosing
+ * generator; a {@link CtlExit} it returns passes through instead.
+ *
  * Stack use: a clause that waits on `resume` keeps its frame, so in
  * `handleCtl` and `handleCtlGen` the number of operations handled this
  * way is limited by the JavaScript stack (about a thousand with Node's
@@ -134,6 +142,9 @@ type PlainClauseShape<Feed, Done> = (
   ...params: [...readonly unknown[], CtlResume<Feed, Done>]
 ) => Generator<CtlRequestShape, unknown, unknown>
 
+/** A generator on a raw-yield stack, whatever its result and feed types. */
+type RawGenShape = AsyncGenerator<CtlRequestShape, unknown, unknown>
+
 /**
  * An exit completion leaving the enclosing function or loop: see the
  * module documentation for how the compiler builds these and how the
@@ -155,6 +166,38 @@ const resumeError = (): Error => new Error('togi: resume called more than once')
 
 const unhandledError = (req: CtlRequestShape): Error =>
   new Error(`unhandled effect ${req.effect}::${req.op}`)
+
+/**
+ * Whether a yielded value is a raw `AsyncGenerator` object for the
+ * enclosing async context to drive: an object with both
+ * `Symbol.asyncIterator` and a `next` method. A request shape or a
+ * hostile plain object with only `next` is not one.
+ */
+const isAsyncGenerator = (
+  value: unknown,
+): value is AsyncGenerator<CtlRequestShape, unknown, unknown> =>
+  typeof value === 'object'
+  && value !== null
+  && typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function'
+  && typeof (value as { next?: unknown }).next === 'function'
+
+/** The generator currently producing steps on a raw-yield stack. */
+const stackTop = (stack: readonly RawGenShape[]): RawGenShape => {
+  const top = stack.at(-1)
+  if (top === undefined) {
+    throw new Error('togi: internal generator stack is empty')
+  }
+  return top
+}
+
+/** The generator below the top of a raw-yield stack (which has a parent). */
+const stackParent = (stack: readonly RawGenShape[]): RawGenShape => {
+  const parent = stack.at(-2)
+  if (parent === undefined) {
+    throw new Error('togi: internal generator stack is empty')
+  }
+  return parent
+}
 
 /** The identity `return` clause: without one, the result already has the handle's result type. */
 // eslint-disable-next-line ts/no-unnecessary-type-assertion -- `Done` defaults to `R`, which tsc cannot assume here
@@ -284,19 +327,30 @@ export const handleCtlAsync = async <
   onReturn: CtlAsyncOnReturn<Outer, R, Done> | null,
 ): Promise<CtlExit | Done> => {
   const clauseMap = handlers as CtlHandlers<CtlAsyncClause<Outer> | undefined>
-  const drive = async (step: IteratorResult<Req, R>): Promise<CtlExit | Done> => {
+
+  const drive = async (
+    step: IteratorResult<CtlRequestShape, unknown>,
+    stack: readonly RawGenShape[],
+  ): Promise<CtlExit | Done> => {
     if (step.done) {
       if (step.value instanceof CtlExit) {
         return step.value
       }
-      if (onReturn === null) {
-        return identityReturn(step.value)
+      if (stack.length === 1) {
+        if (onReturn === null) {
+          return identityReturn(step.value)
+        }
+        const out = await drivePlainAsync(onReturn(step.value as R))
+        if (out instanceof CtlExit) {
+          return out
+        }
+        return out as Done
       }
-      const out = await drivePlainAsync(onReturn(step.value))
-      if (out instanceof CtlExit) {
-        return out
-      }
-      return out as Done
+      return drive(await stackParent(stack).next(step.value), stack.slice(0, -1))
+    }
+    if (isAsyncGenerator(step.value)) {
+      const inner: RawGenShape = step.value
+      return drive(await inner.next(), [...stack, inner])
     }
     const req: CtlRequestShape = step.value
     if (!handled.includes(req.effect)) {
@@ -306,6 +360,7 @@ export const handleCtlAsync = async <
     if (handler === undefined) {
       throw unhandledError(req)
     }
+    const active = stackTop(stack)
     let used = false
     let live = true
     const resume = async (value: Feed): Promise<Done> => {
@@ -313,7 +368,7 @@ export const handleCtlAsync = async <
         throw resumeError()
       }
       used = true
-      const result = await drive(await gen.next(value))
+      const result = await drive(await active.next(value), stack)
       if (result instanceof CtlExit) {
         throw result
       }
@@ -332,7 +387,7 @@ export const handleCtlAsync = async <
     }
     return out as Done
   }
-  return drive(await gen.next())
+  return drive(await gen.next(), [gen])
 }
 
 /**
@@ -357,20 +412,30 @@ export async function* handleCtlAsyncGen<
   const clauseMap = handlers as CtlHandlers<CtlAsyncGenClause<Outer> | undefined>
   // eslint-disable-next-line sonarjs/cognitive-complexity -- the drive loop is the protocol state machine
   const drive = async function* (
-    step: IteratorResult<Req, R>,
+    step: IteratorResult<CtlRequestShape, unknown>,
+    stack: readonly RawGenShape[],
   ): AsyncGenerator<Outer, CtlExit | Done, unknown> {
     let current = step
+    let activeStack = stack
     while (!current.done) {
+      if (isAsyncGenerator(current.value)) {
+        const inner: RawGenShape = current.value
+        activeStack = [...activeStack, inner]
+        current = await inner.next()
+        continue
+      }
       const req: CtlRequestShape = current.value
       if (!handled.includes(req.effect)) {
         const feed: unknown = yield req as Outer
-        current = await gen.next(feed as Feed)
+        current = await stackTop(activeStack).next(feed)
         continue
       }
       const handler = clauseMap[req.effect]?.[req.op]
       if (handler === undefined) {
         throw unhandledError(req)
       }
+      const active = stackTop(activeStack)
+      const resumeStack = activeStack
       let used = false
       let live = true
       const resume = async function* (value: Feed): AsyncGenerator<Outer, Done, unknown> {
@@ -378,7 +443,7 @@ export async function* handleCtlAsyncGen<
           throw resumeError()
         }
         used = true
-        const result = yield* drive(await gen.next(value))
+        const result = yield* drive(await active.next(value), resumeStack)
         if (result instanceof CtlExit) {
           throw result
         }
@@ -408,16 +473,22 @@ export async function* handleCtlAsyncGen<
     if (current.value instanceof CtlExit) {
       return current.value
     }
+    if (activeStack.length > 1) {
+      return yield* drive(
+        await stackParent(activeStack).next(current.value),
+        activeStack.slice(0, -1),
+      )
+    }
     if (onReturn === null) {
       return identityReturn(current.value)
     }
-    const out = yield* onReturn(current.value)
+    const out = yield* onReturn(current.value as R)
     if (out instanceof CtlExit) {
       return out
     }
     return out
   }
-  return yield* drive(await gen.next())
+  return yield* drive(await gen.next(), [gen])
 }
 
 /**
