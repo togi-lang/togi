@@ -22,44 +22,54 @@ let _t5;
 const _t7 = (_t6, $h) => Math.max(_t6);
 _t5 = _t7 == null ? _togi_none_1 : typeof _t7 === 'symbol' && Symbol.keyFor(_t7) !== undefined && Symbol.keyFor(_t7).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t7).slice(10), 10) + 1)) : _t7;
 const o = _t5;
-const _t10 = app(k, 7);
-const _t11 = app(ks[0], 7);
-const _t12 = app(h.g, 7);
-const _t13 = app(mk(), 7);
-let _t8;
+const _t12 = app(k, 7);
+const _t8 = ks;
+const _t9 = 0;
+if (_t9 < 0 || _t9 >= _t8.length) {
+  throw new Error('index out of bounds: ' + _t9 + (' (length ' + _t8.length));
+}
+const _t13 = app(_t8[_t9], 7);
+const _t14 = app(h.g, 7);
+const _t15 = app(mk(), 7);
+let _t10;
 {
   const $h = { F: { f: () => 1 } };
-  _t8 = pick(true, $h);
+  _t10 = pick(true, $h);
 }
-let _t9;
+let _t11;
 if (o !== undefined) {
   const g = o;
-  _t9 = app(g, 7);
+  _t11 = app(g, 7);
 } else {
-  _t9 = 0;
+  _t11 = 0;
 }
-console.log(_t10, _t11, _t12, _t13, _t8, _t9, 'want 7 7 7 7 4 7');
+console.log(_t12, _t13, _t14, _t15, _t10, _t11, 'want 7 7 7 7 4 7');
 function eff($h) {
-  const _t14 = [1, 2];
-  const _t15 = (x, $h1) => app((_t16, $h2) => Math.max(_t16), x) + $h1.F.f();
-  const _t17 = _t14.length;
-  let _t20 = [];
-  for (let _t18 = 0; _t18 < _t17; _t18++) {
-    const _t19 = _t14[_t18];
-    _t20.push(_t15(_t19, $h));
+  const _t16 = [1, 2];
+  const _t17 = (x, $h1) => app((_t18, $h2) => Math.max(_t18), x) + $h1.F.f();
+  const _t19 = _t16.length;
+  let _t22 = [];
+  for (let _t20 = 0; _t20 < _t19; _t20++) {
+    const _t21 = _t16[_t20];
+    _t22.push(_t17(_t21, $h));
   }
-  return _t20;
+  return _t22;
 }
 let st = [];
-st.push((_t21, $h) => Math.max(_t21));
-const _t23 = [1.5].map(Math.floor);
-const _t24 = app(st[0], 7);
-let _t22;
+st.push((_t23, $h) => Math.max(_t23));
+const _t27 = [1.5].map(Math.floor);
+const _t24 = st;
+const _t25 = 0;
+if (_t25 < 0 || _t25 >= _t24.length) {
+  throw new Error('index out of bounds: ' + _t25 + (' (length ' + _t24.length));
+}
+const _t28 = app(_t24[_t25], 7);
+let _t26;
 {
   const $h = { F: { f: () => 1 } };
-  _t22 = eff($h);
+  _t26 = eff($h);
 }
-console.log(_t23, _t24, _t22, 'want [1] 7 [2,3]');
+console.log(_t27, _t28, _t26, 'want [1] 7 [2,3]');
 //# sourceMappingURL=js_functions_as_values.js.map
 
 ## Node

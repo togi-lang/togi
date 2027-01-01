@@ -40,15 +40,22 @@ console.log([
   2,
   3
 ].map(($capture) => 10 - $capture));
-console.log([[1, 2], [3, 4]].map(($capture) => $capture[0]));
+console.log([[1, 2], [3, 4]].map(($capture) => {
+  const _t0 = $capture;
+  const _t1 = 0;
+  if (_t1 < 0 || _t1 >= _t0.length) {
+    throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+  }
+  return _t0[_t1];
+}));
 console.log(['  Ada  ', ' Bo '].map(($capture) => lower($capture.trim())));
-const _t0 = ' x ';
-console.log(_t0.trim());
+const _t2 = ' x ';
+console.log(_t2.trim());
 console.log([1, 2].map(($capture) => double(inc($capture))));
-const _t1 = 10;
-console.log(double(inc(_t1)));
-const _t2 = 10;
-console.log(double(inc(_t2)));
+const _t3 = 10;
+console.log(double(inc(_t3)));
+const _t4 = 10;
+console.log(double(inc(_t4)));
 const shoutLower = ($capture) => lower(shout($capture));
 console.log(shoutLower('AB'));
 console.log(inc(41));
@@ -59,29 +66,29 @@ console.log(add(1, 5));
 const plusOne = ($capture) => add(1, $capture);
 console.log(plusOne(41));
 let label;
-const _t3 = 3;
-if (_t3 === 1) {
+const _t5 = 3;
+if (_t5 === 1) {
   label = 'one';
-} else if (_t3 === 3) {
+} else if (_t5 === 3) {
   label = 'three';
 } else {
   label = 'other';
 }
 console.log(label);
-let _t4;
-const _t5 = 21;
-if (_t5 === 21) {
-  _t4 = 'exact';
-} else {
-  _t4 = 'no';
-}
-console.log(_t4);
 let _t6;
-_t6 = 3 === undefined ? _togi_none_1 : 3;
-const nested = _t6;
-let _t7;
-_t7 = 3 === undefined ? _togi_none_1 : 3;
-console.log(nested === undefined && _t7 === undefined || nested !== undefined && _t7 !== undefined && ((_t8, _t9) => _t8 === undefined && _t9 === undefined || _t8 !== undefined && _t9 !== undefined && _t8 === _t9)(nested === _togi_none_1 ? undefined : nested, _t7 === _togi_none_1 ? undefined : _t7));
+const _t7 = 21;
+if (_t7 === 21) {
+  _t6 = 'exact';
+} else {
+  _t6 = 'no';
+}
+console.log(_t6);
+let _t8;
+_t8 = 3 === undefined ? _togi_none_1 : 3;
+const nested = _t8;
+let _t9;
+_t9 = 3 === undefined ? _togi_none_1 : 3;
+console.log(nested === undefined && _t9 === undefined || nested !== undefined && _t9 !== undefined && ((_t10, _t11) => _t10 === undefined && _t11 === undefined || _t10 !== undefined && _t11 !== undefined && _t10 === _t11)(nested === _togi_none_1 ? undefined : nested, _t9 === _togi_none_1 ? undefined : _t9));
 const deep = [{
   ok: true,
   value: 1
@@ -103,8 +110,8 @@ console.log([{
   type: 'Circle',
   radius: 2
 }, 'Empty'].map(($capture) => widen(Shape$area($capture))));
-const _t10 = 10;
-console.log(inc(double(inc(_t10))));
+const _t12 = 10;
+console.log(inc(double(inc(_t12))));
 function announce(text, $h) {
   $h.Log.log(text);
   return text;
@@ -112,15 +119,15 @@ function announce(text, $h) {
 function quoted(text) {
   return '[' + text + ']';
 }
-let _t11;
+let _t13;
 {
   const $h = { Log: { log: (message) => {
     return console.log(`LOG ${message}`);
   } } };
-  const _t12 = 'hi';
-  _t11 = quoted(announce(_t12, $h));
+  const _t14 = 'hi';
+  _t13 = quoted(announce(_t14, $h));
 }
-console.log(_t11);
+console.log(_t13);
 //# sourceMappingURL=functional_forms.js.map
 
 ## Node

@@ -15,7 +15,21 @@ use oxc_ast::ast::{
   VariableDeclarationKind,
 };
 use oxc_span::Span;
-use togi_hir::{self, Body, BodySourceMap, ExprId, ForIterable, IfCondition, Pattern, PatternId};
+use togi_hir::{
+  self,
+  Body,
+  BodySourceMap,
+  CallArg,
+  Expr,
+  ExprId,
+  ForIterable,
+  HandlerClause,
+  IfCondition,
+  JsxTag,
+  Pattern,
+  PatternId,
+  Statement as HirStatement,
+};
 
 use crate::{
   emitter::{Emitter, ExitLoop, PatternUseCtx, span_of},
@@ -187,7 +201,19 @@ impl<'a> Emitter<'a> {
       id: loop_id,
       serial: self.exit_region.serial,
     });
+    // Bounds-check elision (Decision 2): a `for i in 0..xs.length`
+    // frame lets `xs[i]` reads in the body skip their check. The
+    // frame is pushed for every range loop binding a plain name
+    // (eligible or not, so an inner same-named loop variable
+    // shadows an outer eligible one) and popped with the loop.
+    let bounds_frame = self.range_bounds_frame(pattern, iterable, loop_body, body);
+    if let Some(frame) = &bounds_frame {
+      self.bounds_frames.push(frame.clone());
+    }
     self.emit_block_contents(body, map, loop_body, &mut body_sink, ValueTarget::Discard);
+    if bounds_frame.is_some() {
+      self.bounds_frames.pop();
+    }
     self.exit_loops.pop();
     self.decode_temps = saved_decode_temps;
     self.pop_scope();
@@ -479,6 +505,402 @@ impl<'a> Emitter<'a> {
           &self.builder,
         ));
       },
+    }
+  }
+
+  /// Whether `object`'s type is an `Array` or `JsArray` — the
+  /// object types whose `object[i]` indexing carries the runtime
+  /// bounds check (Decision 2). Tuple, string, `Map` and record
+  /// indexing keep their plain computed-member emission.
+  pub fn is_checked_array_object(&self, object: ExprId) -> bool {
+    self
+      .expr_types
+      .get(&object.0)
+      .is_some_and(|ty| matches!(ty.data(), togi_types::TypeData::Array(_)) || ty.is_js_array())
+  }
+
+  /// Whether `object[index]` may skip its bounds check: the index
+  /// is exactly the variable of an enclosing eligible
+  /// `for i in 0..xs.length` frame and the object is exactly that
+  /// frame's array name. The innermost frame binding the index
+  /// name decides, so a shadowing loop variable never inherits
+  /// an outer frame's eligibility.
+  pub fn index_bounds_elided(&self, body: &Body, object: ExprId, index: ExprId) -> bool {
+    let (Some(Expr::Name(array)), Some(Expr::Name(var))) = (
+      body.exprs.get(object.index()),
+      body.exprs.get(index.index()),
+    ) else {
+      return false;
+    };
+    self
+      .bounds_frames
+      .iter()
+      .rev()
+      .find(|(bound, _)| bound == var)
+      .is_some_and(|(_, eligible)| eligible.as_deref() == Some(array.as_str()))
+  }
+
+  /// The elision frame of a `for` over `iterable`: `Some` for a
+  /// range loop binding a plain name — `(var, Some(array))` when
+  /// it is `for var in 0..array.length` (exclusive, zero start)
+  /// over a checked array the body never writes, `(var, None)`
+  /// otherwise (the frame still shadows outer eligibility).
+  fn range_bounds_frame(
+    &self,
+    pattern: PatternId,
+    iterable: &ForIterable,
+    loop_body: ExprId,
+    body: &Body,
+  ) -> Option<(String, Option<String>)> {
+    let ForIterable::Range {
+      start,
+      end,
+      inclusive,
+    } = iterable
+    else {
+      return None;
+    };
+    let var = match body.pattern(pattern) {
+      Pattern::Bind { name, .. } | Pattern::Identifier { name, .. } if name != "_" => name.clone(),
+      _ => return None,
+    };
+    if *inclusive {
+      return Some((var, None));
+    }
+    let starts_at_zero = matches!(
+      body.exprs.get(start.index()),
+      Some(Expr::NumberLiteral(text))
+        if text.replace('_', "").parse::<i64>() == Ok(0)
+    );
+    let array = match body.exprs.get(end.index()) {
+      Some(Expr::Member {
+        object,
+        name: member,
+      }) if member == "length" => match body.exprs.get(object.index()) {
+        Some(Expr::Name(array)) if self.is_checked_array_object(*object) =>
+          Some((array.clone(), *object)),
+        _ => None,
+      },
+      _ => None,
+    };
+    let eligible = starts_at_zero
+      .then_some(array)
+      .flatten()
+      .and_then(|(array, object)| {
+        // A `JsArray` is a live JS reference: an alias
+        // (`let ys = xs`) shares it, and an outer closure,
+        // handler, or JS call holding it can shrink it mid-loop
+        // without the body scan ever seeing a write. Elision is
+        // therefore only ever sound for a value-semantics
+        // `Array`, where `togi/mutable-capture` guarantees no
+        // outer closure/handler can mutate a local `xs` — never
+        // elide a live `JsArray` at all.
+        let live = self
+          .expr_types
+          .get(&object.0)
+          .is_some_and(togi_types::Type::is_js_array);
+        (!live && !self.loop_body_blocks_elision(body, loop_body, &array, &var, 0)).then_some(array)
+      });
+    Some((var, eligible))
+  }
+
+  /// Whether one call/`new` argument lets the loop array (or a
+  /// closure capturing it or the loop variable) escape to code
+  /// outside the scan's sight.
+  fn elision_arg_escapes(body: &Body, value: ExprId, array: &str, index: &str) -> bool {
+    matches!(body.exprs.get(value.index()), Some(Expr::Name(name)) if name == array)
+      || (matches!(body.exprs.get(value.index()), Some(Expr::Closure { .. }))
+        && Self::expr_mentions(body, value, &[array.to_owned(), index.to_owned()], 0))
+  }
+
+  /// Whether `root` (a loop body) does anything that could make
+  /// `array[index]` (the loop variable) out of bounds on a later
+  /// iteration — the conservative scan behind elision: any write
+  /// rooted at `array` or `index`, any binding shadowing either
+  /// name, a mutating method call on `array`, `array` handed to
+  /// a call (or a closure capturing either name handed to a
+  /// call), or `eval`. Anything
+  /// unexpected (depth overflow included) counts as blocking:
+  /// elision must be 100% sound.
+  #[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind, mirroring the other body walks"
+  )]
+  fn loop_body_blocks_elision(
+    &self,
+    body: &Body,
+    root: ExprId,
+    array: &str,
+    index: &str,
+    depth: usize,
+  ) -> bool {
+    if depth > 512 {
+      return true;
+    }
+    let Some(expr) = body.exprs.get(root.index()) else {
+      return true;
+    };
+    match expr {
+      Expr::Block { statements, tail } =>
+        statements
+          .iter()
+          .any(|stmt| self.stmt_blocks_elision(body, stmt, array, index, depth + 1))
+          || tail
+            .is_some_and(|tail| self.loop_body_blocks_elision(body, tail, array, index, depth + 1)),
+      Expr::If {
+        condition,
+        then_branch,
+        else_branch,
+      } => {
+        let in_condition = match condition {
+          IfCondition::Expr(condition) =>
+            self.loop_body_blocks_elision(body, *condition, array, index, depth + 1),
+          IfCondition::Let { pattern, value } =>
+            self.pattern_binds_name(body, *pattern, array)
+              || self.pattern_binds_name(body, *pattern, index)
+              || self.loop_body_blocks_elision(body, *value, array, index, depth + 1),
+        };
+        in_condition
+          || self.loop_body_blocks_elision(body, *then_branch, array, index, depth + 1)
+          || else_branch.is_some_and(|else_id| {
+            self.loop_body_blocks_elision(body, else_id, array, index, depth + 1)
+          })
+      },
+      Expr::Match { subject, arms } =>
+        self.loop_body_blocks_elision(body, *subject, array, index, depth + 1)
+          || arms.iter().any(|arm| {
+            self.pattern_binds_name(body, arm.pattern, array)
+              || self.pattern_binds_name(body, arm.pattern, index)
+              || arm.guard.is_some_and(|guard| {
+                self.loop_body_blocks_elision(body, guard, array, index, depth + 1)
+              })
+              || self.loop_body_blocks_elision(body, arm.body, array, index, depth + 1)
+          }),
+      Expr::Closure {
+        params,
+        body: inner,
+        ..
+      } =>
+        params.iter().any(|param| {
+          param.name == array
+            || param.name == index
+            || param.pattern.is_some_and(|pattern| {
+              self.pattern_binds_name(body, pattern, array)
+                || self.pattern_binds_name(body, pattern, index)
+            })
+        }) || self.loop_body_blocks_elision(body, *inner, array, index, depth + 1),
+      Expr::Unsafe(inner) => self.loop_body_blocks_elision(body, *inner, array, index, depth + 1),
+      Expr::Handle { expr, clauses } =>
+        self.loop_body_blocks_elision(body, *expr, array, index, depth + 1)
+          || clauses.iter().any(|clause| {
+            let (params, clause_body) = match clause {
+              HandlerClause::Operation { params, body, .. }
+              | HandlerClause::Return { params, body } => (params, *body),
+            };
+            params.iter().any(|param| {
+              param.name == array
+                || param.name == index
+                || param.pattern.is_some_and(|pattern| {
+                  self.pattern_binds_name(body, pattern, array)
+                    || self.pattern_binds_name(body, pattern, index)
+                })
+            }) || self.loop_body_blocks_elision(body, clause_body, array, index, depth + 1)
+          }),
+      Expr::Call { callee, args, .. } => {
+        const MUTATING: [&str; 13] = [
+          "push",
+          "pop",
+          "shift",
+          "unshift",
+          "splice",
+          "sort",
+          "reverse",
+          "fill",
+          "copyWithin",
+          "clear",
+          "remove",
+          "add",
+          "delete",
+        ];
+        let mutating_receiver = matches!(
+          body.exprs.get(callee.index()),
+          Some(Expr::Member { object, name })
+            if MUTATING.contains(&name.as_str())
+              && matches!(body.exprs.get(object.index()), Some(Expr::Name(receiver)) if receiver == array)
+        );
+        let eval_call = matches!(
+          body.exprs.get(callee.index()),
+          Some(Expr::Name(name)) if name == "eval"
+        );
+        let escapes = args.iter().any(|arg| {
+          let value = match arg {
+            CallArg::Positional(value) | CallArg::Spread(value) | CallArg::Named { value, .. } =>
+              *value,
+          };
+          Self::elision_arg_escapes(body, value, array, index)
+        });
+        mutating_receiver
+          || eval_call
+          || escapes
+          || self.loop_body_blocks_elision(body, *callee, array, index, depth + 1)
+          || args.iter().any(|arg| {
+            let value = match arg {
+              CallArg::Positional(value)
+              | CallArg::Spread(value)
+              | CallArg::Named { value, .. } => value,
+            };
+            self.loop_body_blocks_elision(body, *value, array, index, depth + 1)
+          })
+      },
+      Expr::Pipe { left, right } =>
+        matches!(body.exprs.get(left.index()), Some(Expr::Name(name)) if name == array)
+          || self.loop_body_blocks_elision(body, *left, array, index, depth + 1)
+          || self.loop_body_blocks_elision(body, *right, array, index, depth + 1),
+      Expr::Binary { left, right, .. } =>
+        self.loop_body_blocks_elision(body, *left, array, index, depth + 1)
+          || self.loop_body_blocks_elision(body, *right, array, index, depth + 1),
+      Expr::Unary { arg, .. }
+      | Expr::Try(arg)
+      | Expr::Propagate(arg)
+      | Expr::Await(arg)
+      | Expr::Spread(arg) => self.loop_body_blocks_elision(body, *arg, array, index, depth + 1),
+      Expr::Return(value) => value
+        .is_some_and(|value| self.loop_body_blocks_elision(body, value, array, index, depth + 1)),
+      Expr::Array(elements) | Expr::Tuple(elements) => elements
+        .iter()
+        .any(|e| self.loop_body_blocks_elision(body, *e, array, index, depth + 1)),
+      Expr::Record { fields } => fields
+        .iter()
+        .any(|f| self.loop_body_blocks_elision(body, f.value(), array, index, depth + 1)),
+      Expr::Jsx {
+        tag,
+        attributes,
+        children,
+      } =>
+        matches!(tag, JsxTag::Component(component) if self.loop_body_blocks_elision(body, *component, array, index, depth + 1))
+          || attributes.iter().any(|attribute| {
+            self.loop_body_blocks_elision(body, attribute.value(), array, index, depth + 1)
+          })
+          || children
+            .iter()
+            .any(|e| self.loop_body_blocks_elision(body, *e, array, index, depth + 1)),
+      Expr::Template { exprs, .. } => exprs
+        .iter()
+        .any(|e| self.loop_body_blocks_elision(body, *e, array, index, depth + 1)),
+      Expr::Range { start, end, .. } =>
+        self.loop_body_blocks_elision(body, *start, array, index, depth + 1)
+          || self.loop_body_blocks_elision(body, *end, array, index, depth + 1),
+      Expr::New { callee, args } =>
+        args
+          .iter()
+          .any(|arg| Self::elision_arg_escapes(body, *arg, array, index))
+          || self.loop_body_blocks_elision(body, *callee, array, index, depth + 1)
+          || args
+            .iter()
+            .any(|arg| self.loop_body_blocks_elision(body, *arg, array, index, depth + 1)),
+      Expr::Index {
+        object: obj_id,
+        index: idx_id,
+      } =>
+        self.loop_body_blocks_elision(body, *obj_id, array, index, depth + 1)
+          || self.loop_body_blocks_elision(body, *idx_id, array, index, depth + 1),
+      Expr::Member { object, .. } =>
+        self.loop_body_blocks_elision(body, *object, array, index, depth + 1),
+      Expr::Name(_)
+      | Expr::Path(_)
+      | Expr::StringLiteral(_)
+      | Expr::NumberLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::Break
+      | Expr::Continue => false,
+      // Anything unexpected blocks elision (see the doc comment).
+      Expr::Unsupported { .. } => true,
+    }
+  }
+
+  fn stmt_blocks_elision(
+    &self,
+    body: &Body,
+    stmt: &HirStatement,
+    array: &str,
+    index: &str,
+    depth: usize,
+  ) -> bool {
+    if depth > 512 {
+      return true;
+    }
+    match stmt {
+      HirStatement::Let {
+        pattern,
+        init,
+        else_block,
+        ..
+      } =>
+        self.pattern_binds_name(body, *pattern, array)
+          || self.pattern_binds_name(body, *pattern, index)
+          || self.loop_body_blocks_elision(body, *init, array, index, depth + 1)
+          || else_block.is_some_and(|else_id| {
+            self.loop_body_blocks_elision(body, else_id, array, index, depth + 1)
+          }),
+      HirStatement::Assign { target, value, .. } => {
+        let root = target_root_name(body, *target);
+        root.as_deref() == Some(array)
+          || root.as_deref() == Some(index)
+          || self.loop_body_blocks_elision(body, *target, array, index, depth + 1)
+          || self.loop_body_blocks_elision(body, *value, array, index, depth + 1)
+      },
+      HirStatement::Expr(expr) =>
+        self.loop_body_blocks_elision(body, *expr, array, index, depth + 1),
+      HirStatement::Return(value) => value
+        .is_some_and(|value| self.loop_body_blocks_elision(body, value, array, index, depth + 1)),
+      HirStatement::For {
+        pattern,
+        iterable,
+        body: loop_body,
+      } => {
+        let in_iterable = match iterable {
+          ForIterable::Expr(iterable) =>
+            self.loop_body_blocks_elision(body, *iterable, array, index, depth + 1),
+          ForIterable::Range { start, end, .. } =>
+            self.loop_body_blocks_elision(body, *start, array, index, depth + 1)
+              || self.loop_body_blocks_elision(body, *end, array, index, depth + 1),
+        };
+        self.pattern_binds_name(body, *pattern, array)
+          || self.pattern_binds_name(body, *pattern, index)
+          || in_iterable
+          || self.loop_body_blocks_elision(body, *loop_body, array, index, depth + 1)
+      },
+      HirStatement::While {
+        condition,
+        body: loop_body,
+      } => {
+        let in_condition = match condition {
+          IfCondition::Expr(condition) =>
+            self.loop_body_blocks_elision(body, *condition, array, index, depth + 1),
+          IfCondition::Let { pattern, value } =>
+            self.pattern_binds_name(body, *pattern, array)
+              || self.pattern_binds_name(body, *pattern, index)
+              || self.loop_body_blocks_elision(body, *value, array, index, depth + 1),
+        };
+        in_condition || self.loop_body_blocks_elision(body, *loop_body, array, index, depth + 1)
+      },
+      HirStatement::LocalFn { name, definition } =>
+        name == array
+          || name == index
+          || self.loop_body_blocks_elision(body, *definition, array, index, depth + 1),
+      HirStatement::Break | HirStatement::Continue | HirStatement::Unsupported { .. } => false,
+    }
+  }
+}
+
+/// The bare name at the root of a member/index chain (`xs[i].f`
+/// roots at `xs`), if the chain bottoms out at a name.
+fn target_root_name(body: &Body, mut id: ExprId) -> Option<String> {
+  loop {
+    match body.exprs.get(id.index())? {
+      Expr::Member { object, .. } | Expr::Index { object, .. } => id = *object,
+      Expr::Name(name) => return Some(name.clone()),
+      _ => return None,
     }
   }
 }

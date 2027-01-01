@@ -277,6 +277,37 @@ impl<'a> Emitter<'a> {
         self.assignment_target(span, self.member_expr(span, object_expr, &name))
       },
       togi_hir::Expr::Index { object, index } => {
+        // Writing `xs[i] = v` bounds-checks like reading (Decision
+        // 2): JS would otherwise silently extend the array (or
+        // drop a negative-index write). Object and index are
+        // captured first so the check and the store read the
+        // same values the target lowered from. The object is
+        // captured into a temp BEFORE the index lowers (matching
+        // `lower_exprs_seq`): statements the index emits (a
+        // checked read's temporaries, a call) run ahead of the
+        // store in `sink`, so evaluating the object there would
+        // run it after the index — `getArr()[xs[getIdx()]] = 9`
+        // must evaluate the object first.
+        if self.is_checked_array_object(object) && !self.index_bounds_elided(body, object, index) {
+          let object_expr = self.lower_expr(body, map, object, sink);
+          let obj_name = self.fresh_temp();
+          sink.push(self.variable_statement(
+            span,
+            oxc_ast::ast::VariableDeclarationKind::Const,
+            &obj_name,
+            Some(object_expr),
+          ));
+          let index_expr = self.lower_expr(body, map, index, sink);
+          let idx_name = self.fresh_temp();
+          sink.push(self.variable_statement(
+            span,
+            oxc_ast::ast::VariableDeclarationKind::Const,
+            &idx_name,
+            Some(index_expr),
+          ));
+          let checked = self.bounds_checked_member(span, &obj_name, &idx_name, sink);
+          return self.assignment_target(span, checked);
+        }
         let object_expr = self.lower_expr(body, map, object, sink);
         let index_expr = self.lower_expr(body, map, index, sink);
         self.assignment_target(

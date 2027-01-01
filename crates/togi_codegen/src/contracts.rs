@@ -1,7 +1,15 @@
 use std::fmt::Write as _;
 
 use oxc_allocator::ArenaVec;
-use oxc_ast::ast::{Argument, Expression, Statement, UnaryOperator, VariableDeclarationKind};
+use oxc_ast::ast::{
+  Argument,
+  BinaryOperator,
+  Expression,
+  LogicalOperator,
+  Statement,
+  UnaryOperator,
+  VariableDeclarationKind,
+};
 use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap};
 
@@ -18,6 +26,135 @@ pub fn return_refinements(body: &Body) -> Vec<togi_hir::RefinementGuard> {
 }
 
 impl<'a> Emitter<'a> {
+  /// `if (idx < 0 || idx >= obj.length) { throw new Error('index
+  /// out of bounds: ' + idx + ' (length ' + obj.length + ')'); }`
+  /// for one `obj[idx]` read or write on an `Array`/`JsArray`:
+  /// out-of-range indexing throws (Decision 2 of
+  /// `.scratch/bounds/spec.md`), in the same `Error` shape as
+  /// contracts and `panic`. `obj`/`idx` are the temporaries the
+  /// object and index were captured into, so neither side is
+  /// evaluated twice.
+  pub fn bounds_check_statement(
+    &self,
+    span: Span,
+    obj_name: &str,
+    idx_name: &str,
+  ) -> Statement<'a> {
+    let length = self.member_expr(span, self.ident_expr(span, obj_name), "length");
+    let too_small = Expression::new_binary_expression(
+      span,
+      self.ident_expr(span, idx_name),
+      BinaryOperator::LessThan,
+      self.lower_number(span, "0"),
+      &self.builder,
+    );
+    let too_big = Expression::new_binary_expression(
+      span,
+      self.ident_expr(span, idx_name),
+      BinaryOperator::GreaterEqualThan,
+      length,
+      &self.builder,
+    );
+    let test = Expression::new_logical_expression(
+      span,
+      too_small,
+      LogicalOperator::Or,
+      too_big,
+      &self.builder,
+    );
+    let message = Expression::new_binary_expression(
+      span,
+      Expression::new_binary_expression(
+        span,
+        Expression::new_string_literal(
+          span,
+          self.alloc("index out of bounds: "),
+          None,
+          &self.builder,
+        ),
+        BinaryOperator::Addition,
+        self.ident_expr(span, idx_name),
+        &self.builder,
+      ),
+      BinaryOperator::Addition,
+      Expression::new_binary_expression(
+        span,
+        Expression::new_string_literal(span, self.alloc(" (length "), None, &self.builder),
+        BinaryOperator::Addition,
+        self.member_expr(span, self.ident_expr(span, obj_name), "length"),
+        &self.builder,
+      ),
+      &self.builder,
+    );
+    let mut arguments = ArenaVec::new_in(&self.builder);
+    arguments.push(Argument::from(message));
+    let error = Expression::new_new_expression(
+      span,
+      self.ident_expr(span, "Error"),
+      None,
+      arguments,
+      &self.builder,
+    );
+    let throw = Statement::new_throw_statement(span, error, &self.builder);
+    Statement::new_if_statement(
+      span,
+      test,
+      self.block_statement(span, vec![throw]),
+      None,
+      &self.builder,
+    )
+  }
+
+  /// Pushes the bounds check for `obj_name[idx_name]` (both already
+  /// captured into temporaries in `sink`) and returns the checked
+  /// computed member over those temporaries.
+  pub fn bounds_checked_member(
+    &self,
+    span: Span,
+    obj_name: &str,
+    idx_name: &str,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Expression<'a> {
+    sink.push(self.bounds_check_statement(span, obj_name, idx_name));
+    Expression::new_computed_member_expression(
+      span,
+      self.ident_expr(span, obj_name),
+      self.ident_expr(span, idx_name),
+      false,
+      &self.builder,
+    )
+  }
+
+  /// Captures an already-lowered object and index into temporaries
+  /// in `sink`, bounds-checks them, and returns the checked
+  /// computed member over the temporaries (see
+  /// [`Self::bounds_checked_member`]). Callers that must evaluate
+  /// the object before lowering the index capture the object
+  /// themselves first and finish with `bounds_checked_member`.
+  pub fn capture_and_bounds_checked_member(
+    &mut self,
+    span: Span,
+    object_expr: Expression<'a>,
+    index_expr: Expression<'a>,
+    sink: &mut Vec<Statement<'a>>,
+  ) -> Expression<'a> {
+    let obj_name = self.fresh_temp();
+    sink.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &obj_name,
+      Some(object_expr),
+    ));
+    let idx_name = self.fresh_temp();
+    sink.push(self.variable_statement(
+      span,
+      VariableDeclarationKind::Const,
+      &idx_name,
+      Some(index_expr),
+    ));
+    self.bounds_checked_member(span, &obj_name, &idx_name, sink)
+  }
+
   /// `if (!(test)) { throw new Error("contract violation: …"); }`
   /// for one contract clause (ADR-0029).
   pub fn contract_check(

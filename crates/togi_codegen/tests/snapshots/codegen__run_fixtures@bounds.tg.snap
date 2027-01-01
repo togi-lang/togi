@@ -1,0 +1,97 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn total(xs: Array<Int>) -> Int {\n  let mut s = 0\n  for i in 0..xs.length {\n    s = s + xs[i]\n  }\n  s\n}\n\nfn atOr(xs: Array<Int>, i: Int) -> Int = match xs.at(i) {\n  Some(v) => v,\n  None => -1,\n}\n\nlet mut ys = [1, 2, 3]\nys[1] = 9\n\nconsole.log(total([10, 20, 12]), 'want 42')\nconsole.log([10, 20, 12][2], 'want 12')\nconsole.log(atOr([10, 20, 12], 9), 'want -1')\nconsole.log(atOr([10, 20, 12], 0), 'want 10')\nconsole.log(ys[1], ys[0] + ys[2], 'want 9 4')\n"
+input_file: crates/togi_codegen/tests/fixtures/run/bounds.tg
+---
+## JavaScript
+
+function total(xs) {
+  let s = 0;
+  const _t1 = xs.length;
+  for (let _t0 = 0; _t0 < _t1; _t0++) {
+    const i = _t0;
+    s = s + xs[i];
+  }
+  return s;
+}
+function atOr(xs, i) {
+  const _t2 = xs.at(i);
+  if (_t2 !== undefined) {
+    const v = _t2;
+    return v;
+  } else {
+    return -1;
+  }
+}
+let ys = [
+  1,
+  2,
+  3
+];
+const _t3 = ys;
+const _t4 = 1;
+if (_t4 < 0 || _t4 >= _t3.length) {
+  throw new Error('index out of bounds: ' + _t4 + (' (length ' + _t3.length));
+}
+_t3[_t4] = 9;
+console.log(total([
+  10,
+  20,
+  12
+]), 'want 42');
+const _t5 = [
+  10,
+  20,
+  12
+];
+const _t6 = 2;
+if (_t6 < 0 || _t6 >= _t5.length) {
+  throw new Error('index out of bounds: ' + _t6 + (' (length ' + _t5.length));
+}
+console.log(_t5[_t6], 'want 12');
+console.log(atOr([
+  10,
+  20,
+  12
+], 9), 'want -1');
+console.log(atOr([
+  10,
+  20,
+  12
+], 0), 'want 10');
+const _t7 = ys;
+const _t8 = 1;
+if (_t8 < 0 || _t8 >= _t7.length) {
+  throw new Error('index out of bounds: ' + _t8 + (' (length ' + _t7.length));
+}
+const _t14 = _t7[_t8];
+const _t9 = ys;
+const _t10 = 0;
+if (_t10 < 0 || _t10 >= _t9.length) {
+  throw new Error('index out of bounds: ' + _t10 + (' (length ' + _t9.length));
+}
+const _t13 = _t9[_t10];
+const _t11 = ys;
+const _t12 = 2;
+if (_t12 < 0 || _t12 >= _t11.length) {
+  throw new Error('index out of bounds: ' + _t12 + (' (length ' + _t11.length));
+}
+console.log(_t14, _t13 + _t11[_t12], 'want 9 4');
+//# sourceMappingURL=bounds.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+42 want 42
+12 want 12
+-1 want -1
+10 want 10
+9 4 want 9 4
+```
+
+stderr:
+```
+```

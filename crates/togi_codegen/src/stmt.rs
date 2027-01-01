@@ -254,6 +254,14 @@ impl<'a> Emitter<'a> {
             let object_name = temp_name(&object_temp);
             let index_temp = force_temp(self, index, sink);
             let index_name = temp_name(&index_temp);
+            // Bounds-check the captured object/index before the
+            // right-hand side runs (Decision 2, as in
+            // `lower_assignment_target`).
+            if self.is_checked_array_object(object)
+              && !self.index_bounds_elided(body, object, index)
+            {
+              sink.push(self.bounds_check_statement(span, &object_name, &index_name));
+            }
             let target_expr = self.assignment_target(
               span,
               Expression::new_computed_member_expression(

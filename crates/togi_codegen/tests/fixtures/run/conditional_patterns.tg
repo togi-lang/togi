@@ -23,7 +23,7 @@ fn heading(user: { name: String }) {
 
 fn drainPairs(pairs: Array<(Int, Int)>) {
   let mut i = 0
-  while let (a, b) = pairs[i] {
+  while let Some((a, b)) = pairs.at(i) {
     console.log(a + b)
     i = i + 1
   }

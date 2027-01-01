@@ -1,0 +1,21 @@
+fn total(xs: Array<Int>) -> Int {
+  let mut s = 0
+  for i in 0..xs.length {
+    s = s + xs[i]
+  }
+  s
+}
+
+fn atOr(xs: Array<Int>, i: Int) -> Int = match xs.at(i) {
+  Some(v) => v,
+  None => -1,
+}
+
+let mut ys = [1, 2, 3]
+ys[1] = 9
+
+console.log(total([10, 20, 12]), 'want 42')
+console.log([10, 20, 12][2], 'want 12')
+console.log(atOr([10, 20, 12], 9), 'want -1')
+console.log(atOr([10, 20, 12], 0), 'want 10')
+console.log(ys[1], ys[0] + ys[2], 'want 9 4')

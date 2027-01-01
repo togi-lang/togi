@@ -447,27 +447,66 @@ impl<'a> Emitter<'a> {
         Expression::new_static_member_expression(span, object_expr, property, false, &self.builder)
       },
       Expr::Index { object, index } => {
+        // Out-of-range indexing of an `Array`/`JsArray` throws
+        // (Decision 2); the check is elided only for an eligible
+        // `for i in 0..xs.length` frame (see `loops.rs`). The
+        // object and index are captured into temporaries first,
+        // so neither is evaluated twice.
+        let checked =
+          self.is_checked_array_object(object) && !self.index_bounds_elided(body, object, index);
         // Pure-read peephole for a scalar index read on `r.get()`.
         if let Some(receiver) = self.ref_get_pure_receiver(object, id, body) {
           let receiver_expr = self.lower_expr(body, map, receiver, sink);
           let value = self.member_expr(span, receiver_expr, "value");
+          if !checked {
+            let index_expr = self.lower_expr(body, map, index, sink);
+            return Expression::new_computed_member_expression(
+              span,
+              value,
+              index_expr,
+              false,
+              &self.builder,
+            );
+          }
+          // Checked: capture the receiver's `value` into a temp
+          // BEFORE lowering the index (matching `lower_exprs_seq`),
+          // so statements the index emits cannot run before the
+          // receiver is evaluated — `makeRef().get()[xs[getIdx()]]`
+          // must evaluate `makeRef()` first.
+          let obj_name = self.fresh_temp();
+          sink.push(self.variable_statement(
+            span,
+            oxc_ast::ast::VariableDeclarationKind::Const,
+            &obj_name,
+            Some(value),
+          ));
           let index_expr = self.lower_expr(body, map, index, sink);
+          let idx_name = self.fresh_temp();
+          sink.push(self.variable_statement(
+            span,
+            oxc_ast::ast::VariableDeclarationKind::Const,
+            &idx_name,
+            Some(index_expr),
+          ));
+          return self.bounds_checked_member(span, &obj_name, &idx_name, sink);
+        }
+        let mut lowered = self
+          .lower_exprs_seq(&[object, index], body, map, sink)
+          .into_iter();
+        let (object_expr, index_expr) = (
+          lowered.next().expect("two operands lowered"),
+          lowered.next().expect("two operands lowered"),
+        );
+        if !checked {
           return Expression::new_computed_member_expression(
             span,
-            value,
+            object_expr,
             index_expr,
             false,
             &self.builder,
           );
         }
-        let mut lowered = self
-          .lower_exprs_seq(&[object, index], body, map, sink)
-          .into_iter();
-        let (object, index) = (
-          lowered.next().expect("two operands lowered"),
-          lowered.next().expect("two operands lowered"),
-        );
-        Expression::new_computed_member_expression(span, object, index, false, &self.builder)
+        self.capture_and_bounds_checked_member(span, object_expr, index_expr, sink)
       },
       Expr::Call { callee, args, .. } =>
         self.lower_call_or_construct(id, callee, &args, body, map, sink),

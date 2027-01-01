@@ -22,8 +22,18 @@ function sliced() {
     }
     return _togi_cp;
   })(ys.slice());
-  ys[0].push(2);
-  return zs[0].length;
+  const _t0 = ys;
+  const _t1 = 0;
+  if (_t1 < 0 || _t1 >= _t0.length) {
+    throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+  }
+  _t0[_t1].push(2);
+  const _t2 = zs;
+  const _t3 = 0;
+  if (_t3 < 0 || _t3 >= _t2.length) {
+    throw new Error('index out of bounds: ' + _t3 + (' (length ' + _t2.length));
+  }
+  return _t2[_t3].length;
 }
 function filtered() {
   const ys = [[1]];
@@ -33,8 +43,18 @@ function filtered() {
     }
     return _togi_cp;
   })(ys.filter((r) => r.length > 0));
-  zs[0].push(2);
-  return ys[0].length;
+  const _t4 = zs;
+  const _t5 = 0;
+  if (_t5 < 0 || _t5 >= _t4.length) {
+    throw new Error('index out of bounds: ' + _t5 + (' (length ' + _t4.length));
+  }
+  _t4[_t5].push(2);
+  const _t6 = ys;
+  const _t7 = 0;
+  if (_t7 < 0 || _t7 >= _t6.length) {
+    throw new Error('index out of bounds: ' + _t7 + (' (length ' + _t6.length));
+  }
+  return _t6[_t7].length;
 }
 function spread() {
   const ys = [[1]];
@@ -44,8 +64,18 @@ function spread() {
     }
     return _togi_cp;
   })([...ys]);
-  zs[0].push(2);
-  return ys[0].length;
+  const _t8 = zs;
+  const _t9 = 0;
+  if (_t9 < 0 || _t9 >= _t8.length) {
+    throw new Error('index out of bounds: ' + _t9 + (' (length ' + _t8.length));
+  }
+  _t8[_t9].push(2);
+  const _t10 = ys;
+  const _t11 = 0;
+  if (_t11 < 0 || _t11 >= _t10.length) {
+    throw new Error('index out of bounds: ' + _t11 + (' (length ' + _t10.length));
+  }
+  return _t10[_t11].length;
 }
 function update() {
   const c = {
@@ -80,11 +110,16 @@ function recSpread() {
 function at() {
   let ys = [[1]];
   const o = ((_togi_cp) => _togi_cp != null ? _togi_cp.slice() : _togi_cp)(ys.at(0));
-  ys[0].push(2);
-  let _t0;
-  const _t1 = [];
-  _t0 = o == null ? _t1 : o;
-  return _t0.length;
+  const _t12 = ys;
+  const _t13 = 0;
+  if (_t13 < 0 || _t13 >= _t12.length) {
+    throw new Error('index out of bounds: ' + _t13 + (' (length ' + _t12.length));
+  }
+  _t12[_t13].push(2);
+  let _t14;
+  const _t15 = [];
+  _t14 = o == null ? _t15 : o;
+  return _t14.length;
 }
 function some() {
   let c = {
@@ -93,18 +128,23 @@ function some() {
   };
   const o = ((_togi_cp) => _togi_cp != null ? _togi_cp.slice() : _togi_cp)(c.items.slice());
   c.items.push(2);
-  let _t2;
-  const _t3 = [];
-  _t2 = o == null ? _t3 : o;
-  return _t2.length;
+  let _t16;
+  const _t17 = [];
+  _t16 = o == null ? _t17 : o;
+  return _t16.length;
 }
 function ifLet() {
   let ys = [[1]];
-  const _t4 = ys.at(0);
-  if (_t4 !== undefined) {
-    const _t5 = _t4;
-    const v = _t5 != null ? _t5.slice() : _t5;
-    ys[0].push(2);
+  const _t18 = ys.at(0);
+  if (_t18 !== undefined) {
+    const _t19 = _t18;
+    const v = _t19 != null ? _t19.slice() : _t19;
+    const _t20 = ys;
+    const _t21 = 0;
+    if (_t21 < 0 || _t21 >= _t20.length) {
+      throw new Error('index out of bounds: ' + _t21 + (' (length ' + _t20.length));
+    }
+    _t20[_t21].push(2);
     return v.length;
   } else {
     return 0;
@@ -115,7 +155,12 @@ function loop() {
   let t$1 = 0;
   for (let row of ys) {
     row = row != null ? row.slice() : row;
-    ys[0].push(5);
+    const _t22 = ys;
+    const _t23 = 0;
+    if (_t23 < 0 || _t23 >= _t22.length) {
+      throw new Error('index out of bounds: ' + _t23 + (' (length ' + _t22.length));
+    }
+    _t22[_t23].push(5);
     t$1 += row.length;
   }
   return t$1;
@@ -129,8 +174,18 @@ function filled() {
     }
     return _togi_cp;
   })(ys.fill(row));
-  ys[0].push(2);
-  return ys[1].length * 10 + row.length;
+  const _t24 = ys;
+  const _t25 = 0;
+  if (_t25 < 0 || _t25 >= _t24.length) {
+    throw new Error('index out of bounds: ' + _t25 + (' (length ' + _t24.length));
+  }
+  _t24[_t25].push(2);
+  const _t26 = ys;
+  const _t27 = 1;
+  if (_t27 < 0 || _t27 >= _t26.length) {
+    throw new Error('index out of bounds: ' + _t27 + (' (length ' + _t26.length));
+  }
+  return _t26[_t27].length * 10 + row.length;
 }
 function within() {
   let ys = [[0, 1], [0]];
@@ -140,13 +195,33 @@ function within() {
     }
     return _togi_cp;
   })(ys.copyWithin(0, 1));
-  ys[0].push(2);
-  return ys[1].length;
+  const _t28 = ys;
+  const _t29 = 0;
+  if (_t29 < 0 || _t29 >= _t28.length) {
+    throw new Error('index out of bounds: ' + _t29 + (' (length ' + _t28.length));
+  }
+  _t28[_t29].push(2);
+  const _t30 = ys;
+  const _t31 = 1;
+  if (_t31 < 0 || _t31 >= _t30.length) {
+    throw new Error('index out of bounds: ' + _t31 + (' (length ' + _t30.length));
+  }
+  return _t30[_t31].length;
 }
 function kept() {
   let ys = [[1]];
-  const f = ((_togi_cp) => _togi_cp)(keep(((_togi_cp) => _togi_cp.slice())(ys[0])));
-  ys[0].push(2);
+  const _t32 = ys;
+  const _t33 = 0;
+  if (_t33 < 0 || _t33 >= _t32.length) {
+    throw new Error('index out of bounds: ' + _t33 + (' (length ' + _t32.length));
+  }
+  const f = ((_togi_cp) => _togi_cp)(keep(_t32[_t33].slice()));
+  const _t34 = ys;
+  const _t35 = 0;
+  if (_t35 < 0 || _t35 >= _t34.length) {
+    throw new Error('index out of bounds: ' + _t35 + (' (length ' + _t34.length));
+  }
+  _t34[_t35].push(2);
   return f();
 }
 function method() {
@@ -197,47 +272,107 @@ function setAdd() {
     }
     return _togi_cp;
   })([row]);
-  m.set('a', ((_togi_cp) => ({
-    ..._togi_cp,
-    items: _togi_cp.items.slice()
-  }))(c[0]));
-  c[0].items.push(2);
-  let _t6;
-  let _t7;
-  const _t8 = m.get('a');
-  _t7 = _t8 == null ? undefined : _t8.items.length;
-  _t6 = _t7 == null ? 0 : _t7;
-  return _t6 * 10 + row.items.length;
+  const _t36 = c;
+  const _t37 = 0;
+  if (_t37 < 0 || _t37 >= _t36.length) {
+    throw new Error('index out of bounds: ' + _t37 + (' (length ' + _t36.length));
+  }
+  m.set('a', {
+    ..._t36[_t37],
+    items: _t36[_t37].items.slice()
+  });
+  const _t38 = c;
+  const _t39 = 0;
+  if (_t39 < 0 || _t39 >= _t38.length) {
+    throw new Error('index out of bounds: ' + _t39 + (' (length ' + _t38.length));
+  }
+  _t38[_t39].items.push(2);
+  let _t40;
+  let _t41;
+  const _t42 = m.get('a');
+  _t41 = _t42 == null ? undefined : _t42.items.length;
+  _t40 = _t41 == null ? 0 : _t41;
+  return _t40 * 10 + row.items.length;
 }
 function unshifted() {
   const row = [1];
   let ys = [[0]];
   ys.unshift(row.slice());
   ys.splice(1, 0, row.slice());
-  ys[0].push(2);
-  ys[1].push(2);
+  const _t43 = ys;
+  const _t44 = 0;
+  if (_t44 < 0 || _t44 >= _t43.length) {
+    throw new Error('index out of bounds: ' + _t44 + (' (length ' + _t43.length));
+  }
+  _t43[_t44].push(2);
+  const _t45 = ys;
+  const _t46 = 1;
+  if (_t46 < 0 || _t46 >= _t45.length) {
+    throw new Error('index out of bounds: ' + _t46 + (' (length ' + _t45.length));
+  }
+  _t45[_t46].push(2);
   return row.length;
 }
 function pushSpread() {
   const rows = [[1]];
   let ys = [[0]];
   ys.push(...rows.map((_togi_cp) => _togi_cp.slice()));
-  ys[1].push(2);
-  return rows[0].length;
+  const _t47 = ys;
+  const _t48 = 1;
+  if (_t48 < 0 || _t48 >= _t47.length) {
+    throw new Error('index out of bounds: ' + _t48 + (' (length ' + _t47.length));
+  }
+  _t47[_t48].push(2);
+  const _t49 = rows;
+  const _t50 = 0;
+  if (_t50 < 0 || _t50 >= _t49.length) {
+    throw new Error('index out of bounds: ' + _t50 + (' (length ' + _t49.length));
+  }
+  return _t49[_t50].length;
 }
 function piped() {
   let ys = [[1]];
-  const f = keep(((_togi_cp) => _togi_cp.slice())(ys[0]));
-  ys[0].push(2);
+  const _t51 = ys;
+  const _t52 = 0;
+  if (_t52 < 0 || _t52 >= _t51.length) {
+    throw new Error('index out of bounds: ' + _t52 + (' (length ' + _t51.length));
+  }
+  const f = keep(_t51[_t52].slice());
+  const _t53 = ys;
+  const _t54 = 0;
+  if (_t54 < 0 || _t54 >= _t53.length) {
+    throw new Error('index out of bounds: ' + _t54 + (' (length ' + _t53.length));
+  }
+  _t53[_t54].push(2);
   return f();
 }
 function refd() {
   let ys = [[1]];
-  const r = ((_togi_cp) => _togi_cp)({ value: ((_togi_cp) => _togi_cp.slice())(ys[0]) });
-  ys[0].push(2);
-  r.value = ((_togi_cp) => _togi_cp.slice())(ys[0]);
+  const _t55 = ys;
+  const _t56 = 0;
+  if (_t56 < 0 || _t56 >= _t55.length) {
+    throw new Error('index out of bounds: ' + _t56 + (' (length ' + _t55.length));
+  }
+  const r = ((_togi_cp) => _togi_cp)({ value: _t55[_t56].slice() });
+  const _t57 = ys;
+  const _t58 = 0;
+  if (_t58 < 0 || _t58 >= _t57.length) {
+    throw new Error('index out of bounds: ' + _t58 + (' (length ' + _t57.length));
+  }
+  _t57[_t58].push(2);
+  const _t59 = ys;
+  const _t60 = 0;
+  if (_t60 < 0 || _t60 >= _t59.length) {
+    throw new Error('index out of bounds: ' + _t60 + (' (length ' + _t59.length));
+  }
+  r.value = _t59[_t60].slice();
   undefined;
-  ys[0].push(2);
+  const _t61 = ys;
+  const _t62 = 0;
+  if (_t62 < 0 || _t62 >= _t61.length) {
+    throw new Error('index out of bounds: ' + _t62 + (' (length ' + _t61.length));
+  }
+  _t61[_t62].push(2);
   return r.value.length;
 }
 function mutTuple(t) {
@@ -253,27 +388,47 @@ function mapped() {
     }
     return _togi_cp;
   })(ys.map((r) => r));
-  zs[0].push(2);
-  return ys[0].length;
+  const _t63 = zs;
+  const _t64 = 0;
+  if (_t64 < 0 || _t64 >= _t63.length) {
+    throw new Error('index out of bounds: ' + _t64 + (' (length ' + _t63.length));
+  }
+  _t63[_t64].push(2);
+  const _t65 = ys;
+  const _t66 = 0;
+  if (_t66 < 0 || _t66 >= _t65.length) {
+    throw new Error('index out of bounds: ' + _t66 + (' (length ' + _t65.length));
+  }
+  return _t65[_t66].length;
 }
 function propagated(ys) {
-  let _t9;
-  let _t10;
-  let _t11;
-  _t11 = ys.at(0);
-  if (_t11 == null) {
+  let _t67;
+  let _t68;
+  let _t69;
+  _t69 = ys.at(0);
+  if (_t69 == null) {
     return;
   }
-  _t10 = _t11;
-  _t9 = [_t10];
+  _t68 = _t69;
+  _t67 = [_t68];
   let zs = ((_togi_cp) => {
     for (let _togi_cp_i = 0; _togi_cp_i < _togi_cp.length; _togi_cp_i++) {
       _togi_cp[_togi_cp_i] = _togi_cp[_togi_cp_i].slice();
     }
     return _togi_cp;
-  })(_t9);
-  zs[0].push(2);
-  return ys[0].length;
+  })(_t67);
+  const _t70 = zs;
+  const _t71 = 0;
+  if (_t71 < 0 || _t71 >= _t70.length) {
+    throw new Error('index out of bounds: ' + _t71 + (' (length ' + _t70.length));
+  }
+  _t70[_t71].push(2);
+  const _t72 = ys;
+  const _t73 = 0;
+  if (_t73 < 0 || _t73 >= _t72.length) {
+    throw new Error('index out of bounds: ' + _t73 + (' (length ' + _t72.length));
+  }
+  return _t72[_t73].length;
 }
 function mapVals() {
   let c = {
@@ -282,19 +437,24 @@ function mapVals() {
   };
   c.by.set('a', c.xs.slice());
   c.xs.push(2);
-  let _t12;
-  const _t13 = c.by.get('a');
-  const _t14 = [];
-  _t12 = _t13 == null ? _t14 : _t13;
-  return _t12.length;
+  let _t74;
+  const _t75 = c.by.get('a');
+  const _t76 = [];
+  _t74 = _t75 == null ? _t76 : _t75;
+  return _t74.length;
 }
 function destruct() {
   let ys = [[1], [2]];
-  const _t15 = ys[0];
-  const a = _t15 != null ? _t15.slice() : _t15;
-  const _t16 = ys[1];
-  const b = _t16 != null ? _t16.slice() : _t16;
-  ys[0].push(3);
+  const _t77 = ys[0];
+  const a = _t77 != null ? _t77.slice() : _t77;
+  const _t78 = ys[1];
+  const b = _t78 != null ? _t78.slice() : _t78;
+  const _t79 = ys;
+  const _t80 = 0;
+  if (_t80 < 0 || _t80 >= _t79.length) {
+    throw new Error('index out of bounds: ' + _t80 + (' (length ' + _t79.length));
+  }
+  _t79[_t80].push(3);
   return a.length;
 }
 check('slice', sliced(), 1);
@@ -321,10 +481,10 @@ const t = [[1], 0];
 check('mutTuple', mutTuple(t), 2);
 check('mutTuple2', t[0].length, 1);
 check('mapped', mapped(), 1);
-let _t17;
-const _t18 = propagated([[1]]);
-_t17 = _t18 == null ? 0 : _t18;
-check('prop', _t17, 1);
+let _t81;
+const _t82 = propagated([[1]]);
+_t81 = _t82 == null ? 0 : _t82;
+check('prop', _t81, 1);
 check('mapVals', mapVals(), 1);
 check('destruct', destruct(), 1);
 let grid = [[1], [2]];
@@ -334,9 +494,26 @@ const old = ((_togi_cp) => {
   }
   return _togi_cp;
 })(grid.slice());
-grid[0].push(7);
-check('top', old[0].length, 1);
-const total = () => grid[0].length;
+const _t83 = grid;
+const _t84 = 0;
+if (_t84 < 0 || _t84 >= _t83.length) {
+  throw new Error('index out of bounds: ' + _t84 + (' (length ' + _t83.length));
+}
+_t83[_t84].push(7);
+const _t85 = old;
+const _t86 = 0;
+if (_t86 < 0 || _t86 >= _t85.length) {
+  throw new Error('index out of bounds: ' + _t86 + (' (length ' + _t85.length));
+}
+check('top', _t85[_t86].length, 1);
+const total = () => {
+  const _t87 = grid;
+  const _t88 = 0;
+  if (_t88 < 0 || _t88 >= _t87.length) {
+    throw new Error('index out of bounds: ' + _t88 + (' (length ' + _t87.length));
+  }
+  return _t87[_t88].length;
+};
 check('topclosure', total(), 2);
 //# sourceMappingURL=nested_writes_aliases.js.map
 

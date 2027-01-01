@@ -111,195 +111,210 @@ function* main($h) {
   const fs = [_t28, function* (_t27, $h1) {
     return _t26(_t27, $h1);
   }];
-  const g = yield* fs[1](0, $h);
-  const i = yield* fs[0](0, $h);
-  let _t29;
+  const _t29 = fs;
+  const _t30 = 1;
+  if (_t30 < 0 || _t30 >= _t29.length) {
+    throw new Error('index out of bounds: ' + _t30 + (' (length ' + _t29.length));
+  }
+  const g = yield* _t29[_t30](0, $h);
+  const _t31 = fs;
+  const _t32 = 0;
+  if (_t32 < 0 || _t32 >= _t31.length) {
+    throw new Error('index out of bounds: ' + _t32 + (' (length ' + _t31.length));
+  }
+  const i = yield* _t31[_t32](0, $h);
+  let _t33;
   {
     const $h1 = { ...$h };
-    const _t30 = function* () {
-      let _t40;
-      _t40 = yield* pick(false)(0, $h1);
-      return _t40;
+    const _t34 = function* () {
+      let _t44;
+      _t44 = yield* pick(false)(0, $h1);
+      return _t44;
     }();
-    let _t32;
-    let _t34;
-    let _t35;
     let _t36;
-    let _t31 = _t30.next();
-    _t33: while (true) {
-      if (_t31.done) {
-        const _t39 = _t31.value;
-        const _t41 = _t39 && _t39[_togi_exitSymbol];
-        if (_t41) {
-          _t34 = _t41.kind;
-          _t35 = _t41.target;
-          _t36 = _t41.value;
-          break _t33;
+    let _t38;
+    let _t39;
+    let _t40;
+    let _t35 = _t34.next();
+    _t37: while (true) {
+      if (_t35.done) {
+        const _t43 = _t35.value;
+        const _t45 = _t43 && _t43[_togi_exitSymbol];
+        if (_t45) {
+          _t38 = _t45.kind;
+          _t39 = _t45.target;
+          _t40 = _t45.value;
+          break _t37;
         }
-        _t32 = _t39;
-        break _t33;
+        _t36 = _t43;
+        break _t37;
       }
-      const _t38 = _t31.value;
-      if (_t38.effect === 'Ask' && _t38.op === 'ask') {
-        let _t43;
-        _t31 = _t30.next(100);
-        continue _t33;
-        _t32 = _t43;
-        break _t33;
+      const _t42 = _t35.value;
+      if (_t42.effect === 'Ask' && _t42.op === 'ask') {
+        let _t47;
+        _t35 = _t34.next(100);
+        continue _t37;
+        _t36 = _t47;
+        break _t37;
       } else {
-        const _t42 = yield _t38;
-        _t31 = _t30.next(_t42);
+        const _t46 = yield _t42;
+        _t35 = _t34.next(_t46);
       }
     }
-    if (_t34 != undefined) {
-      if (_t34 === 'return') {
-        return _t36;
+    if (_t38 != undefined) {
+      if (_t38 === 'return') {
+        return _t40;
       }
     }
-    _t29 = _t32;
+    _t33 = _t36;
   }
-  const j = _t29;
+  const j = _t33;
   const k = yield* pick(true)(0, $h);
   return a + b + c + d + e + g + i + j + k;
 }
-let _t44;
+let _t48;
 {
   const $h = {};
-  const _t45 = main($h);
-  let _t47;
-  let _t49;
-  let _t50;
+  const _t49 = main($h);
   let _t51;
-  let _t46 = _t45.next();
-  _t48: while (true) {
-    if (_t46.done) {
-      const _t54 = _t46.value;
-      const _t55 = _t54 && _t54[_togi_exitSymbol];
-      if (_t55) {
-        _t49 = _t55.kind;
-        _t50 = _t55.target;
-        _t51 = _t55.value;
-        break _t48;
+  let _t53;
+  let _t54;
+  let _t55;
+  let _t50 = _t49.next();
+  _t52: while (true) {
+    if (_t50.done) {
+      const _t58 = _t50.value;
+      const _t59 = _t58 && _t58[_togi_exitSymbol];
+      if (_t59) {
+        _t53 = _t59.kind;
+        _t54 = _t59.target;
+        _t55 = _t59.value;
+        break _t52;
       }
-      _t47 = _t54;
-      break _t48;
+      _t51 = _t58;
+      break _t52;
     }
-    const _t53 = _t46.value;
-    if (_t53.effect === 'Ask' && _t53.op === 'ask') {
-      let _t56;
-      _t46 = _t45.next(1);
-      continue _t48;
-      _t47 = _t56;
-      break _t48;
+    const _t57 = _t50.value;
+    if (_t57.effect === 'Ask' && _t57.op === 'ask') {
+      let _t60;
+      _t50 = _t49.next(1);
+      continue _t52;
+      _t51 = _t60;
+      break _t52;
     } else {
-      throw new Error('unhandled effect ' + _t53.effect + ('::' + _t53.op));
+      throw new Error('unhandled effect ' + _t57.effect + ('::' + _t57.op));
     }
   }
-  if (_t49 != undefined) {}
-  _t44 = _t47;
+  if (_t53 != undefined) {}
+  _t48 = _t51;
 }
-console.log(_t44);
+console.log(_t48);
 function pickAG(b) {
-  let _t60;
-  if (b) {
-    _t60 = loadAsk;
-  } else {
-    const _t58 = (_t57, $h) => ((x) => x + 1)(_t57);
-    _t60 = async function* (_t59, $h) {
-      return await _t58(_t59, $h);
-    };
-  }
-  return _t60;
-}
-async function* mainAG($h) {
   let _t64;
-  if (false) {
+  if (b) {
     _t64 = loadAsk;
   } else {
-    const _t62 = (_t61, $h1) => ((x) => x + 1)(_t61);
-    _t64 = async function* (_t63, $h1) {
-      return await _t62(_t63, $h1);
+    const _t62 = (_t61, $h) => ((x) => x + 1)(_t61);
+    _t64 = async function* (_t63, $h) {
+      return await _t62(_t63, $h);
     };
   }
-  const f1 = _t64;
+  return _t64;
+}
+async function* mainAG($h) {
+  let _t68;
+  if (false) {
+    _t68 = loadAsk;
+  } else {
+    const _t66 = (_t65, $h1) => ((x) => x + 1)(_t65);
+    _t68 = async function* (_t67, $h1) {
+      return await _t66(_t67, $h1);
+    };
+  }
+  const f1 = _t68;
   const a = await (yield* f1(0, $h));
   let f2;
-  const _t65 = false;
-  if (_t65 === true) {
+  const _t69 = false;
+  if (_t69 === true) {
     f2 = loadAsk;
   } else {
-    const _t67 = (_t66, $h1) => load(_t66);
-    f2 = async function* (_t68, $h1) {
-      return await _t67(_t68, $h1);
+    const _t71 = (_t70, $h1) => load(_t70);
+    f2 = async function* (_t72, $h1) {
+      return await _t71(_t72, $h1);
     };
   }
   const b = await (yield* f2(3, $h));
-  let _t72;
+  let _t76;
   if (false) {
-    _t72 = loadAsk;
+    _t76 = loadAsk;
   } else {
-    const _t70 = (_t69, $h1) => ((x) => x + 10)(_t69);
-    _t72 = async function* (_t71, $h1) {
-      return await _t70(_t71, $h1);
+    const _t74 = (_t73, $h1) => ((x) => x + 10)(_t73);
+    _t76 = async function* (_t75, $h1) {
+      return await _t74(_t75, $h1);
     };
   }
-  const h = { f: _t72 };
+  const h = { f: _t76 };
   const c = await (yield* h.f(0, $h));
-  const _t76 = loadAsk;
-  const _t74 = (_t73, $h1) => ((x) => x + 100)(_t73);
-  const fs = [_t76, async function* (_t75, $h1) {
-    return await _t74(_t75, $h1);
+  const _t80 = loadAsk;
+  const _t78 = (_t77, $h1) => ((x) => x + 100)(_t77);
+  const fs = [_t80, async function* (_t79, $h1) {
+    return await _t78(_t79, $h1);
   }];
-  const d = await (yield* fs[1](0, $h));
+  const _t81 = fs;
+  const _t82 = 1;
+  if (_t82 < 0 || _t82 >= _t81.length) {
+    throw new Error('index out of bounds: ' + _t82 + (' (length ' + _t81.length));
+  }
+  const d = await (yield* _t81[_t82](0, $h));
   const e = await (yield* pickAG(false)(0, $h));
   return a + b + c + d + e;
 }
-let _t77;
+let _t83;
 {
   const $h = {};
-  const _t78 = async function* () {
-    let _t88;
-    _t88 = await (yield* mainAG($h));
-    return _t88;
+  const _t84 = async function* () {
+    let _t94;
+    _t94 = await (yield* mainAG($h));
+    return _t94;
   }();
-  let _t80;
-  let _t82;
-  let _t83;
-  let _t84;
-  let _t79 = await _t78.next();
-  _t81: while (true) {
-    if (_t79.done) {
-      const _t87 = _t79.value;
-      const _t89 = _t87 && _t87[_togi_exitSymbol];
-      if (_t89) {
-        _t82 = _t89.kind;
-        _t83 = _t89.target;
-        _t84 = _t89.value;
-        break _t81;
+  let _t86;
+  let _t88;
+  let _t89;
+  let _t90;
+  let _t85 = await _t84.next();
+  _t87: while (true) {
+    if (_t85.done) {
+      const _t93 = _t85.value;
+      const _t95 = _t93 && _t93[_togi_exitSymbol];
+      if (_t95) {
+        _t88 = _t95.kind;
+        _t89 = _t95.target;
+        _t90 = _t95.value;
+        break _t87;
       }
-      _t80 = _t87;
-      break _t81;
+      _t86 = _t93;
+      break _t87;
     }
-    const _t86 = _t79.value;
-    if (_t86.effect === 'Ask' && _t86.op === 'ask') {
-      let _t90;
-      _t79 = await _t78.next(1);
-      continue _t81;
-      _t80 = _t90;
-      break _t81;
+    const _t92 = _t85.value;
+    if (_t92.effect === 'Ask' && _t92.op === 'ask') {
+      let _t96;
+      _t85 = await _t84.next(1);
+      continue _t87;
+      _t86 = _t96;
+      break _t87;
     } else {
-      throw new Error('unhandled effect ' + _t86.effect + ('::' + _t86.op));
+      throw new Error('unhandled effect ' + _t92.effect + ('::' + _t92.op));
     }
   }
-  if (_t82 != undefined) {}
-  _t77 = _t80;
+  if (_t88 != undefined) {}
+  _t83 = _t86;
 }
-console.log(_t77);
+console.log(_t83);
 async function mainA() {
   const f = false ? load : (x) => x + 1;
   let g;
-  const _t91 = false;
-  if (_t91 === true) {
+  const _t97 = false;
+  if (_t97 === true) {
     g = load;
   } else {
     g = (x) => x + 2;

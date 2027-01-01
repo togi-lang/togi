@@ -249,69 +249,79 @@ console.log(atLabel([4], 0));
 console.log(atLabel([], 3));
 const boxed = [undefined, 2].map((value) => value === undefined ? _togi_none_1 : value);
 let _t54;
-const _t55 = boxed[0];
-const _t56 = _t55 === _togi_none_1 ? undefined : _t55;
-if (_t55 !== undefined && _t56 === undefined) {
+const _t56 = boxed;
+const _t57 = 0;
+if (_t57 < 0 || _t57 >= _t56.length) {
+  throw new Error('index out of bounds: ' + _t57 + (' (length ' + _t56.length));
+}
+const _t55 = _t56[_t57];
+const _t58 = _t55 === _togi_none_1 ? undefined : _t55;
+if (_t55 !== undefined && _t58 === undefined) {
   _t54 = 'boxed-none';
-} else if (_t55 !== undefined && _t56 !== undefined) {
-  const value = _t56;
+} else if (_t55 !== undefined && _t58 !== undefined) {
+  const value = _t58;
   _t54 = `boxed ${value}`;
 } else {
   _t54 = 'boxed-outer-none';
 }
 console.log(_t54);
-let _t57;
-const _t58 = boxed[1];
-const _t59 = _t58 === _togi_none_1 ? undefined : _t58;
-if (_t58 !== undefined && _t59 === undefined) {
-  _t57 = 'inner-none';
-} else if (_t58 !== undefined && _t59 !== undefined) {
-  const value = _t59;
-  _t57 = `inner ${value}`;
-} else {
-  _t57 = 'outer-none';
+let _t59;
+const _t61 = boxed;
+const _t62 = 1;
+if (_t62 < 0 || _t62 >= _t61.length) {
+  throw new Error('index out of bounds: ' + _t62 + (' (length ' + _t61.length));
 }
-console.log(_t57);
+const _t60 = _t61[_t62];
+const _t63 = _t60 === _togi_none_1 ? undefined : _t60;
+if (_t60 !== undefined && _t63 === undefined) {
+  _t59 = 'inner-none';
+} else if (_t60 !== undefined && _t63 !== undefined) {
+  const value = _t63;
+  _t59 = `inner ${value}`;
+} else {
+  _t59 = 'outer-none';
+}
+console.log(_t59);
 const okNone = {
   ok: true,
   value: undefined
 };
-let _t60;
-let _t61;
-const _t62 = okNone;
-_t61 = _t62.ok === true ? _t62.value === undefined ? _togi_none_1 : _t62.value : undefined;
-_t60 = _t61 != null;
-console.log(_t60);
-let _t63;
+let _t64;
 let _t65;
 const _t66 = okNone;
 _t65 = _t66.ok === true ? _t66.value === undefined ? _togi_none_1 : _t66.value : undefined;
-const _t64 = _t65;
-const _t67 = _t64 === _togi_none_1 ? undefined : _t64;
-if (_t64 !== undefined && _t67 === undefined) {
-  _t63 = 'ok-none';
-} else if (_t64 !== undefined && _t67 !== undefined) {
-  _t63 = 'ok-some';
+_t64 = _t65 != null;
+console.log(_t64);
+let _t67;
+let _t69;
+const _t70 = okNone;
+_t69 = _t70.ok === true ? _t70.value === undefined ? _togi_none_1 : _t70.value : undefined;
+const _t68 = _t69;
+const _t71 = _t68 === _togi_none_1 ? undefined : _t68;
+if (_t68 !== undefined && _t71 === undefined) {
+  _t67 = 'ok-none';
+} else if (_t68 !== undefined && _t71 !== undefined) {
+  _t67 = 'ok-some';
 } else {
-  _t63 = 'ok-err';
+  _t67 = 'ok-err';
 }
-console.log(_t63);
+console.log(_t67);
 function findLabel(xs) {
-  let _t69;
-  const _t70 = (x) => true;
-  for (let _t71 = 0; _t71 < xs.length; _t71++) {
-    const _t72 = xs[_t71];
-    if (_t70(_t72)) {
-      _t69 = _t72 === undefined ? _togi_none_1 : _t72;
+  let _t73;
+  const _t74 = (x) => true;
+  for (let _t75 = 0; _t75 < xs.length; _t75++) {
+    const _t76 = xs[_t75];
+    if (_t74(_t76)) {
+      _t73 = _t76 === undefined ? _togi_none_1 : _t76;
       break;
     }
   }
-  const _t68 = _t69;
-  const _t73 = _t68 === _togi_none_1 ? undefined : _t68;
-  if (_t68 !== undefined && _t73 === undefined) {
+  const _t72 = _t73;
+  const _t77 = _t72 === _togi_none_1 ? undefined : _t72;
+  if (_t72 !== undefined && _t77 === undefined) {
     return 'found-none';
-  } else if (_t68 !== undefined && _t73 !== undefined) {
-    const value = _t73;
+  } else if (_t72 !== undefined && _t77 !== undefined) {
+    const value = _t77;
     return `found ${value}`;
   } else {
     return 'not-found';

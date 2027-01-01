@@ -36,8 +36,18 @@ function passed() {
     ..._togi_cp,
     xs: _togi_cp.xs.slice()
   }))));
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const _t0 = rows;
+  const _t1 = 0;
+  if (_t1 < 0 || _t1 >= _t0.length) {
+    throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+  }
+  _t0[_t1].xs.push(9);
+  const _t2 = t;
+  const _t3 = 0;
+  if (_t3 < 0 || _t3 >= _t2.length) {
+    throw new Error('index out of bounds: ' + _t3 + (' (length ' + _t2.length));
+  }
+  return _t2[_t3].xs.length;
 }
 function stored() {
   let rows = fresh();
@@ -46,211 +56,292 @@ function stored() {
     xs: _togi_cp.xs.slice()
   })) };
   const t = o.g();
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const _t4 = rows;
+  const _t5 = 0;
+  if (_t5 < 0 || _t5 >= _t4.length) {
+    throw new Error('index out of bounds: ' + _t5 + (' (length ' + _t4.length));
+  }
+  _t4[_t5].xs.push(9);
+  const _t6 = t;
+  const _t7 = 0;
+  if (_t7 < 0 || _t7 >= _t6.length) {
+    throw new Error('index out of bounds: ' + _t7 + (' (length ' + _t6.length));
+  }
+  return _t6[_t7].xs.length;
 }
 function clauseCtl() {
   let rows = fresh();
-  let _t0;
+  let _t8;
   {
     const $h = {};
-    const _t1 = mk($h);
-    let _t3;
-    let _t5;
-    let _t6;
-    let _t7;
-    let _t2 = _t1.next();
-    _t4: while (true) {
-      if (_t2.done) {
-        const _t10 = _t2.value;
-        const _t11 = _t10 && _t10[_togi_exitSymbol];
-        if (_t11) {
-          _t5 = _t11.kind;
-          _t6 = _t11.target;
-          _t7 = _t11.value;
-          break _t4;
+    const _t9 = mk($h);
+    let _t11;
+    let _t13;
+    let _t14;
+    let _t15;
+    let _t10 = _t9.next();
+    _t12: while (true) {
+      if (_t10.done) {
+        const _t18 = _t10.value;
+        const _t19 = _t18 && _t18[_togi_exitSymbol];
+        if (_t19) {
+          _t13 = _t19.kind;
+          _t14 = _t19.target;
+          _t15 = _t19.value;
+          break _t12;
         }
-        _t3 = _t10;
-        break _t4;
+        _t11 = _t18;
+        break _t12;
       }
-      const _t9 = _t2.value;
-      if (_t9.effect === 'Ask' && _t9.op === 'ask') {
-        let _t12;
-        _t12 = rows.map((_togi_cp) => ({
+      const _t17 = _t10.value;
+      if (_t17.effect === 'Ask' && _t17.op === 'ask') {
+        let _t20;
+        _t20 = rows.map((_togi_cp) => ({
           ..._togi_cp,
           xs: _togi_cp.xs.slice()
         }));
-        _t3 = _t12;
-        break _t4;
+        _t11 = _t20;
+        break _t12;
       } else {
-        throw new Error('unhandled effect ' + _t9.effect + ('::' + _t9.op));
+        throw new Error('unhandled effect ' + _t17.effect + ('::' + _t17.op));
       }
     }
-    if (_t5 != undefined) {
-      if (_t5 === 'return') {
-        return _t7;
+    if (_t13 != undefined) {
+      if (_t13 === 'return') {
+        return _t15;
       }
     }
-    _t0 = _t3;
+    _t8 = _t11;
   }
-  const t = _t0;
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const t = _t8;
+  const _t21 = rows;
+  const _t22 = 0;
+  if (_t22 < 0 || _t22 >= _t21.length) {
+    throw new Error('index out of bounds: ' + _t22 + (' (length ' + _t21.length));
+  }
+  _t21[_t22].xs.push(9);
+  const _t23 = t;
+  const _t24 = 0;
+  if (_t24 < 0 || _t24 >= _t23.length) {
+    throw new Error('index out of bounds: ' + _t24 + (' (length ' + _t23.length));
+  }
+  return _t23[_t24].xs.length;
 }
 function resumed() {
   let rows = fresh();
-  let _t13;
+  let _t25;
   {
     const $h = {};
-    const _t14 = mk($h);
-    let _t16;
-    let _t18;
-    let _t19;
-    let _t20;
-    let _t15 = _t14.next();
-    _t17: while (true) {
-      if (_t15.done) {
-        const _t23 = _t15.value;
-        const _t24 = _t23 && _t23[_togi_exitSymbol];
-        if (_t24) {
-          _t18 = _t24.kind;
-          _t19 = _t24.target;
-          _t20 = _t24.value;
-          break _t17;
+    const _t26 = mk($h);
+    let _t28;
+    let _t30;
+    let _t31;
+    let _t32;
+    let _t27 = _t26.next();
+    _t29: while (true) {
+      if (_t27.done) {
+        const _t35 = _t27.value;
+        const _t36 = _t35 && _t35[_togi_exitSymbol];
+        if (_t36) {
+          _t30 = _t36.kind;
+          _t31 = _t36.target;
+          _t32 = _t36.value;
+          break _t29;
         }
-        _t16 = _t23;
-        break _t17;
+        _t28 = _t35;
+        break _t29;
       }
-      const _t22 = _t15.value;
-      if (_t22.effect === 'Ask' && _t22.op === 'ask') {
-        let _t25;
-        _t15 = _t14.next(rows.map((_togi_cp) => ({
+      const _t34 = _t27.value;
+      if (_t34.effect === 'Ask' && _t34.op === 'ask') {
+        let _t37;
+        _t27 = _t26.next(rows.map((_togi_cp) => ({
           ..._togi_cp,
           xs: _togi_cp.xs.slice()
         })));
-        continue _t17;
-        _t16 = _t25;
-        break _t17;
+        continue _t29;
+        _t28 = _t37;
+        break _t29;
       } else {
-        throw new Error('unhandled effect ' + _t22.effect + ('::' + _t22.op));
+        throw new Error('unhandled effect ' + _t34.effect + ('::' + _t34.op));
       }
     }
-    if (_t18 != undefined) {
-      if (_t18 === 'return') {
-        return _t20;
+    if (_t30 != undefined) {
+      if (_t30 === 'return') {
+        return _t32;
       }
     }
-    _t13 = _t16;
+    _t25 = _t28;
   }
-  const t = _t13;
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const t = _t25;
+  const _t38 = rows;
+  const _t39 = 0;
+  if (_t39 < 0 || _t39 >= _t38.length) {
+    throw new Error('index out of bounds: ' + _t39 + (' (length ' + _t38.length));
+  }
+  _t38[_t39].xs.push(9);
+  const _t40 = t;
+  const _t41 = 0;
+  if (_t41 < 0 || _t41 >= _t40.length) {
+    throw new Error('index out of bounds: ' + _t41 + (' (length ' + _t40.length));
+  }
+  return _t40[_t41].xs.length;
 }
 function resumedLoop() {
   let rows = fresh();
   const seen = { value: [] };
-  const _t27 = 2;
-  for (let _t26 = 0; _t26 < _t27; _t26++) {
-    const i = _t26;
-    let _t28;
+  const _t43 = 2;
+  for (let _t42 = 0; _t42 < _t43; _t42++) {
+    const i = _t42;
+    let _t44;
     {
       const $h = {};
-      const _t29 = mk($h);
-      let _t31;
-      let _t33;
-      let _t34;
-      let _t35;
-      let _t30 = _t29.next();
-      _t32: while (true) {
-        if (_t30.done) {
-          const _t38 = _t30.value;
-          const _t39 = _t38 && _t38[_togi_exitSymbol];
-          if (_t39) {
-            _t33 = _t39.kind;
-            _t34 = _t39.target;
-            _t35 = _t39.value;
-            break _t32;
+      const _t45 = mk($h);
+      let _t47;
+      let _t49;
+      let _t50;
+      let _t51;
+      let _t46 = _t45.next();
+      _t48: while (true) {
+        if (_t46.done) {
+          const _t54 = _t46.value;
+          const _t55 = _t54 && _t54[_togi_exitSymbol];
+          if (_t55) {
+            _t49 = _t55.kind;
+            _t50 = _t55.target;
+            _t51 = _t55.value;
+            break _t48;
           }
-          _t31 = _t38;
-          break _t32;
+          _t47 = _t54;
+          break _t48;
         }
-        const _t37 = _t30.value;
-        if (_t37.effect === 'Ask' && _t37.op === 'ask') {
-          let _t40;
-          _t30 = _t29.next(rows.map((_togi_cp) => ({
+        const _t53 = _t46.value;
+        if (_t53.effect === 'Ask' && _t53.op === 'ask') {
+          let _t56;
+          _t46 = _t45.next(rows.map((_togi_cp) => ({
             ..._togi_cp,
             xs: _togi_cp.xs.slice()
           })));
-          continue _t32;
-          _t31 = _t40;
-          break _t32;
+          continue _t48;
+          _t47 = _t56;
+          break _t48;
         } else {
-          throw new Error('unhandled effect ' + _t37.effect + ('::' + _t37.op));
+          throw new Error('unhandled effect ' + _t53.effect + ('::' + _t53.op));
         }
       }
-      if (_t33 != undefined) {
-        if (_t33 === 'return') {
-          return _t35;
+      if (_t49 != undefined) {
+        if (_t49 === 'return') {
+          return _t51;
         }
-        if (_t33 === 'break' && _t34 === 23) {
+        if (_t49 === 'break' && _t50 === 23) {
           break;
         }
-        if (_t33 === 'continue' && _t34 === 23) {
+        if (_t49 === 'continue' && _t50 === 23) {
           continue;
         }
       }
-      _t28 = _t31;
+      _t44 = _t47;
     }
-    const t = _t28;
+    const t = _t44;
     seen.value = ((s) => [...s, t])(seen.value);
     undefined;
-    rows[0].xs.push(i);
+    const _t57 = rows;
+    const _t58 = 0;
+    if (_t58 < 0 || _t58 >= _t57.length) {
+      throw new Error('index out of bounds: ' + _t58 + (' (length ' + _t57.length));
+    }
+    _t57[_t58].xs.push(i);
   }
-  return seen.value[0][0].xs.length * 10 + seen.value[1][0].xs.length;
+  const _t59 = seen.value;
+  const _t60 = 0;
+  if (_t60 < 0 || _t60 >= _t59.length) {
+    throw new Error('index out of bounds: ' + _t60 + (' (length ' + _t59.length));
+  }
+  const _t61 = _t59[_t60];
+  const _t62 = 0;
+  if (_t62 < 0 || _t62 >= _t61.length) {
+    throw new Error('index out of bounds: ' + _t62 + (' (length ' + _t61.length));
+  }
+  const _t67 = _t61[_t62].xs.length * 10;
+  const _t63 = seen.value;
+  const _t64 = 1;
+  if (_t64 < 0 || _t64 >= _t63.length) {
+    throw new Error('index out of bounds: ' + _t64 + (' (length ' + _t63.length));
+  }
+  const _t65 = _t63[_t64];
+  const _t66 = 0;
+  if (_t66 < 0 || _t66 >= _t65.length) {
+    throw new Error('index out of bounds: ' + _t66 + (' (length ' + _t65.length));
+  }
+  return _t67 + _t65[_t66].xs.length;
 }
 function resumedField() {
   let o = { rows: fresh() };
-  let _t41;
+  let _t68;
   {
     const $h = { Ask: { ask: function* (resume) {
-      return new _togi_CtlExit('return', 26, resume(o.rows.map((_togi_cp) => ({
+      const _t69 = resume(o.rows.map((_togi_cp) => ({
         ..._togi_cp,
         xs: _togi_cp.xs.slice()
-      })))[0].xs.length);
+      })));
+      const _t70 = 0;
+      if (_t70 < 0 || _t70 >= _t69.length) {
+        throw new Error('index out of bounds: ' + _t70 + (' (length ' + _t69.length));
+      }
+      return new _togi_CtlExit('return', 26, _t69[_t70].xs.length);
     } } };
-    let _t43;
-    _t43 = _togi_handleCtl(function* () {
-      let _t42;
-      _t42 = yield* mk($h);
-      return _t42;
+    let _t72;
+    _t72 = _togi_handleCtl(function* () {
+      let _t71;
+      _t71 = yield* mk($h);
+      return _t71;
     }(), $h, ['Ask'], null);
-    let _t44;
-    _t44 = _t43 instanceof _togi_CtlExit ? _t43 : undefined;
-    if (_t44 && _t44.kind === 'return') {
-      return _t44.value;
+    let _t73;
+    _t73 = _t72 instanceof _togi_CtlExit ? _t72 : undefined;
+    if (_t73 && _t73.kind === 'return') {
+      return _t73.value;
     }
-    if (_t44) {
-      return _t43;
+    if (_t73) {
+      return _t72;
     }
-    _t41 = _t43;
+    _t68 = _t72;
   }
-  const t = _t41;
-  o.rows[0].xs.push(1);
-  return t[0].xs.length;
+  const t = _t68;
+  const _t74 = o.rows;
+  const _t75 = 0;
+  if (_t75 < 0 || _t75 >= _t74.length) {
+    throw new Error('index out of bounds: ' + _t75 + (' (length ' + _t74.length));
+  }
+  _t74[_t75].xs.push(1);
+  const _t76 = t;
+  const _t77 = 0;
+  if (_t77 < 0 || _t77 >= _t76.length) {
+    throw new Error('index out of bounds: ' + _t77 + (' (length ' + _t76.length));
+  }
+  return _t76[_t77].xs.length;
 }
 function clauseFn() {
   let rows = fresh();
-  let _t45;
+  let _t78;
   {
     const $h = { Get: { give: () => rows.map((_togi_cp) => ({
       ..._togi_cp,
       xs: _togi_cp.xs.slice()
     })) } };
-    _t45 = mg($h);
+    _t78 = mg($h);
   }
-  const t = _t45;
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const t = _t78;
+  const _t79 = rows;
+  const _t80 = 0;
+  if (_t80 < 0 || _t80 >= _t79.length) {
+    throw new Error('index out of bounds: ' + _t80 + (' (length ' + _t79.length));
+  }
+  _t79[_t80].xs.push(9);
+  const _t81 = t;
+  const _t82 = 0;
+  if (_t82 < 0 || _t82 >= _t81.length) {
+    throw new Error('index out of bounds: ' + _t82 + (' (length ' + _t81.length));
+  }
+  return _t81[_t82].xs.length;
 }
 function mapped() {
   let rows = fresh();
@@ -267,8 +358,23 @@ function mapped() {
     ..._togi_cp,
     xs: _togi_cp.xs.slice()
   }))));
-  rows[0].xs.push(9);
-  return t[0][0].xs.length;
+  const _t83 = rows;
+  const _t84 = 0;
+  if (_t84 < 0 || _t84 >= _t83.length) {
+    throw new Error('index out of bounds: ' + _t84 + (' (length ' + _t83.length));
+  }
+  _t83[_t84].xs.push(9);
+  const _t85 = t;
+  const _t86 = 0;
+  if (_t86 < 0 || _t86 >= _t85.length) {
+    throw new Error('index out of bounds: ' + _t86 + (' (length ' + _t85.length));
+  }
+  const _t87 = _t85[_t86];
+  const _t88 = 0;
+  if (_t88 < 0 || _t88 >= _t87.length) {
+    throw new Error('index out of bounds: ' + _t88 + (' (length ' + _t87.length));
+  }
+  return _t87[_t88].xs.length;
 }
 function branch(b) {
   let rows = fresh();
@@ -289,8 +395,24 @@ function branch(b) {
     }
   };
   const l = call(k);
-  rows[0].xs.push(9);
-  return h[0].xs.length * l[0].xs.length;
+  const _t89 = rows;
+  const _t90 = 0;
+  if (_t90 < 0 || _t90 >= _t89.length) {
+    throw new Error('index out of bounds: ' + _t90 + (' (length ' + _t89.length));
+  }
+  _t89[_t90].xs.push(9);
+  const _t91 = h;
+  const _t92 = 0;
+  if (_t92 < 0 || _t92 >= _t91.length) {
+    throw new Error('index out of bounds: ' + _t92 + (' (length ' + _t91.length));
+  }
+  const _t95 = _t91[_t92].xs.length;
+  const _t93 = l;
+  const _t94 = 0;
+  if (_t94 < 0 || _t94 >= _t93.length) {
+    throw new Error('index out of bounds: ' + _t94 + (' (length ' + _t93.length));
+  }
+  return _t95 * _t93[_t94].xs.length;
 }
 function field() {
   let p = {
@@ -298,7 +420,12 @@ function field() {
     xs: [1]
   };
   const g = [() => p.xs.slice()];
-  const t = g[0]();
+  const _t96 = g;
+  const _t97 = 0;
+  if (_t97 < 0 || _t97 >= _t96.length) {
+    throw new Error('index out of bounds: ' + _t97 + (' (length ' + _t96.length));
+  }
+  const t = _t96[_t97]();
   p.xs.push(9);
   return t.length;
 }
@@ -314,22 +441,42 @@ function localFn() {
     }));
   }
   const t = call(inner);
-  rows[0].xs.push(9);
-  return t[0].xs.length;
+  const _t98 = rows;
+  const _t99 = 0;
+  if (_t99 < 0 || _t99 >= _t98.length) {
+    throw new Error('index out of bounds: ' + _t99 + (' (length ' + _t98.length));
+  }
+  _t98[_t99].xs.push(9);
+  const _t100 = t;
+  const _t101 = 0;
+  if (_t101 < 0 || _t101 >= _t100.length) {
+    throw new Error('index out of bounds: ' + _t101 + (' (length ' + _t100.length));
+  }
+  return _t100[_t101].xs.length;
 }
 function opt() {
   let rows = fresh();
-  let _t46;
-  const _t47 = 1;
-  _t46 = _t47 == null ? undefined : rows.map((_togi_cp) => ({
+  let _t102;
+  const _t103 = 1;
+  _t102 = _t103 == null ? undefined : rows.map((_togi_cp) => ({
     ..._togi_cp,
     xs: _togi_cp.xs.slice()
   }));
-  const o = _t46;
-  rows[0].xs.push(9);
+  const o = _t102;
+  const _t104 = rows;
+  const _t105 = 0;
+  if (_t105 < 0 || _t105 >= _t104.length) {
+    throw new Error('index out of bounds: ' + _t105 + (' (length ' + _t104.length));
+  }
+  _t104[_t105].xs.push(9);
   if (o !== undefined) {
     const t = o;
-    return t[0].xs.length;
+    const _t106 = t;
+    const _t107 = 0;
+    if (_t107 < 0 || _t107 >= _t106.length) {
+      throw new Error('index out of bounds: ' + _t107 + (' (length ' + _t106.length));
+    }
+    return _t106[_t107].xs.length;
   } else {
     return 0;
   }
@@ -347,15 +494,25 @@ function getTop2() {
 }
 function getTop3(b) {
   if (b) {
-    return ((_togi_cp) => ({
-      ..._togi_cp,
-      xs: _togi_cp.xs.slice()
-    }))(top[0]);
+    const _t108 = top;
+    const _t109 = 0;
+    if (_t109 < 0 || _t109 >= _t108.length) {
+      throw new Error('index out of bounds: ' + _t109 + (' (length ' + _t108.length));
+    }
+    return {
+      ..._t108[_t109],
+      xs: _t108[_t109].xs.slice()
+    };
   }
-  return ((_togi_cp) => ({
-    ..._togi_cp,
-    xs: _togi_cp.xs.slice()
-  }))(top[0]);
+  const _t110 = top;
+  const _t111 = 0;
+  if (_t111 < 0 || _t111 >= _t110.length) {
+    throw new Error('index out of bounds: ' + _t111 + (' (length ' + _t110.length));
+  }
+  return {
+    ..._t110[_t111],
+    xs: _t110[_t111].xs.slice()
+  };
 }
 const a = getTop();
 const b = getTop2();
@@ -371,9 +528,39 @@ const e = ((_togi_cp) => ({
   ..._togi_cp,
   xs: _togi_cp.xs.slice()
 })) });
-top[0].xs.push(9);
+const _t112 = top;
+const _t113 = 0;
+if (_t113 < 0 || _t113 >= _t112.length) {
+  throw new Error('index out of bounds: ' + _t113 + (' (length ' + _t112.length));
+}
+_t112[_t113].xs.push(9);
 console.log(passed(), stored(), clauseCtl(), resumed(), clauseFn(), mapped(), branch(true), field(), localFn(), opt(), 'want 1 1 1 1 1 1 1 1 1 1');
-console.log(a[0].xs.length, b[0].xs.length, c.xs.length, d.xs.length, e.t[0].xs.length, top[0].xs.length, 'want 1 1 1 1 1 2');
+const _t114 = a;
+const _t115 = 0;
+if (_t115 < 0 || _t115 >= _t114.length) {
+  throw new Error('index out of bounds: ' + _t115 + (' (length ' + _t114.length));
+}
+const _t122 = _t114[_t115].xs.length;
+const _t116 = b;
+const _t117 = 0;
+if (_t117 < 0 || _t117 >= _t116.length) {
+  throw new Error('index out of bounds: ' + _t117 + (' (length ' + _t116.length));
+}
+const _t123 = _t116[_t117].xs.length;
+const _t124 = c.xs.length;
+const _t125 = d.xs.length;
+const _t118 = e.t;
+const _t119 = 0;
+if (_t119 < 0 || _t119 >= _t118.length) {
+  throw new Error('index out of bounds: ' + _t119 + (' (length ' + _t118.length));
+}
+const _t126 = _t118[_t119].xs.length;
+const _t120 = top;
+const _t121 = 0;
+if (_t121 < 0 || _t121 >= _t120.length) {
+  throw new Error('index out of bounds: ' + _t121 + (' (length ' + _t120.length));
+}
+console.log(_t122, _t123, _t124, _t125, _t126, _t120[_t121].xs.length, 'want 1 1 1 1 1 2');
 console.log(resumedLoop(), resumedField(), 'want 12 1');
 //# sourceMappingURL=path_copies_returned.js.map
 

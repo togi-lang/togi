@@ -308,6 +308,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     force_bind_evidence: 0,
     native_callback: None,
     used_leave_vars: BTreeSet::new(),
+    bounds_frames: Vec::new(),
   };
   // This module's own derived helpers (`Type$eq`, …) claim their
   // names before any body lowers, so a same-named helper imported

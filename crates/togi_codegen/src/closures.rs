@@ -184,6 +184,11 @@ impl<'a> Emitter<'a> {
     let saved_async_resume = self.async_resume.take();
     let saved_gen_resume = self.gen_resume.take();
     let saved_tail_resume = std::mem::take(&mut self.tail_resume_calls);
+    // A local `fn` is a new function boundary like an arrow: an
+    // enclosing loop's bounds-check elision frames never apply
+    // inside it (the `fn` may run after the loop, or after the
+    // array changed) — the same clearing `lower_arrow` does.
+    let saved_bounds_frames = std::mem::take(&mut self.bounds_frames);
     let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
     let saved_exit = self.push_real_exit_region();
     let saved_gen = self.in_gen;
@@ -224,6 +229,7 @@ impl<'a> Emitter<'a> {
     self.async_resume = saved_async_resume;
     self.gen_resume = saved_gen_resume;
     self.tail_resume_calls = saved_tail_resume;
+    self.bounds_frames = saved_bounds_frames;
     self.inline_ctl = saved_inline_ctl;
     self.restore_exit_region(saved_exit);
     self.pop_scope();
@@ -323,6 +329,11 @@ impl<'a> Emitter<'a> {
       self.gen_resume = Some((resume_js, depth));
     }
     let saved_tail_resume = std::mem::replace(&mut self.tail_resume_calls, tail_resume_calls);
+    // A nested arrow is a new function boundary: bounds-check
+    // elision frames of an enclosing loop never apply inside it
+    // (the closure may run after the loop, or after the array
+    // changed) — the same clearing `exit_loops` gets below.
+    let saved_bounds_frames = std::mem::take(&mut self.bounds_frames);
     let saved_inline_ctl = std::mem::take(&mut self.inline_ctl);
     let saved_exit = if exit_synthetic {
       let region = self.push_synthetic_exit_region();
@@ -406,6 +417,7 @@ impl<'a> Emitter<'a> {
     self.async_resume = saved_async_resume;
     self.gen_resume = saved_gen_resume;
     self.tail_resume_calls = saved_tail_resume;
+    self.bounds_frames = saved_bounds_frames;
     self.inline_ctl = saved_inline_ctl;
     if exit_synthetic {
       self.exit_region = saved_exit.0;

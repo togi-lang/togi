@@ -38,11 +38,60 @@ function fieldBothSides() {
 }
 function swapWritten() {
   let xs = [[1], [2]];
-  const old = ((_togi_cp) => _togi_cp.slice())(xs[0]);
-  xs[0] = ((_togi_cp) => _togi_cp.slice())(((_togi_cp) => _togi_cp.slice())(xs[1]));
-  xs[1] = old.slice();
-  xs[0].push(9);
-  return old.length === 1 && xs[1].length === 1 && xs[0].length === 2;
+  const _t0 = xs;
+  const _t1 = 0;
+  if (_t1 < 0 || _t1 >= _t0.length) {
+    throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+  }
+  const old = _t0[_t1].slice();
+  const _t4 = xs;
+  const _t5 = 0;
+  if (_t5 < 0 || _t5 >= _t4.length) {
+    throw new Error('index out of bounds: ' + _t5 + (' (length ' + _t4.length));
+  }
+  const _t2 = xs;
+  const _t3 = 1;
+  if (_t3 < 0 || _t3 >= _t2.length) {
+    throw new Error('index out of bounds: ' + _t3 + (' (length ' + _t2.length));
+  }
+  _t4[_t5] = ((_togi_cp) => _togi_cp.slice())(_t2[_t3].slice());
+  const _t6 = xs;
+  const _t7 = 1;
+  if (_t7 < 0 || _t7 >= _t6.length) {
+    throw new Error('index out of bounds: ' + _t7 + (' (length ' + _t6.length));
+  }
+  _t6[_t7] = old.slice();
+  const _t8 = xs;
+  const _t9 = 0;
+  if (_t9 < 0 || _t9 >= _t8.length) {
+    throw new Error('index out of bounds: ' + _t9 + (' (length ' + _t8.length));
+  }
+  _t8[_t9].push(9);
+  const _t12 = old.length === 1;
+  let _t13;
+  if (_t12) {
+    const _t10 = xs;
+    const _t11 = 1;
+    if (_t11 < 0 || _t11 >= _t10.length) {
+      throw new Error('index out of bounds: ' + _t11 + (' (length ' + _t10.length));
+    }
+    _t13 = _t10[_t11].length === 1;
+  } else {
+    _t13 = _t12;
+  }
+  const _t16 = _t13;
+  let _t17;
+  if (_t16) {
+    const _t14 = xs;
+    const _t15 = 0;
+    if (_t15 < 0 || _t15 >= _t14.length) {
+      throw new Error('index out of bounds: ' + _t15 + (' (length ' + _t14.length));
+    }
+    _t17 = _t14[_t15].length === 2;
+  } else {
+    _t17 = _t16;
+  }
+  return _t17;
 }
 function fillWritten() {
   const row = [1];
@@ -53,15 +102,37 @@ function fillWritten() {
     }
     return _togi_cp;
   })(ys.fill(row));
-  ys[0].push(2);
-  return row.length === 1 && ys[1].length === 1;
+  const _t18 = ys;
+  const _t19 = 0;
+  if (_t19 < 0 || _t19 >= _t18.length) {
+    throw new Error('index out of bounds: ' + _t19 + (' (length ' + _t18.length));
+  }
+  _t18[_t19].push(2);
+  const _t22 = row.length === 1;
+  let _t23;
+  if (_t22) {
+    const _t20 = ys;
+    const _t21 = 1;
+    if (_t21 < 0 || _t21 >= _t20.length) {
+      throw new Error('index out of bounds: ' + _t21 + (' (length ' + _t20.length));
+    }
+    _t23 = _t20[_t21].length === 1;
+  } else {
+    _t23 = _t22;
+  }
+  return _t23;
 }
 function loopMutParam(ps) {
   ps = ps != null ? ps.map((_togi_cp) => ({ ..._togi_cp })) : ps;
-  const _t1 = ps.length;
-  for (let _t0 = 0; _t0 < _t1; _t0++) {
-    const i = _t0;
-    ps[i].n += 1;
+  const _t25 = ps.length;
+  for (let _t24 = 0; _t24 < _t25; _t24++) {
+    const i = _t24;
+    const _t26 = ps;
+    const _t27 = i;
+    if (_t27 < 0 || _t27 >= _t26.length) {
+      throw new Error('index out of bounds: ' + _t27 + (' (length ' + _t26.length));
+    }
+    _t26[_t27].n += 1;
   }
   return ps;
 }
@@ -71,7 +142,24 @@ function loopWritten() {
     n: 0
   }];
   const out = loopMutParam(ps);
-  return ps[0].n === 0 && out[0].n === 1;
+  const _t28 = ps;
+  const _t29 = 0;
+  if (_t29 < 0 || _t29 >= _t28.length) {
+    throw new Error('index out of bounds: ' + _t29 + (' (length ' + _t28.length));
+  }
+  const _t32 = _t28[_t29].n === 0;
+  let _t33;
+  if (_t32) {
+    const _t30 = out;
+    const _t31 = 0;
+    if (_t31 < 0 || _t31 >= _t30.length) {
+      throw new Error('index out of bounds: ' + _t31 + (' (length ' + _t30.length));
+    }
+    _t33 = _t30[_t31].n === 1;
+  } else {
+    _t33 = _t32;
+  }
+  return _t33;
 }
 function wrapWritten() {
   const p = {
@@ -89,17 +177,17 @@ function wrapWritten() {
 function mapGetIntoMut() {
   let m = new Map();
   m.set('k', [1]);
-  let _t2;
-  const _t3 = m.get('k');
-  const _t4 = [];
-  _t2 = _t3 == null ? _t4 : _t3;
-  let v = _t2.slice();
+  let _t34;
+  const _t35 = m.get('k');
+  const _t36 = [];
+  _t34 = _t35 == null ? _t36 : _t35;
+  let v = _t34.slice();
   v.push(2);
-  let _t5;
-  const _t6 = m.get('k');
-  const _t7 = [];
-  _t5 = _t6 == null ? _t7 : _t6;
-  const again = _t5;
+  let _t37;
+  const _t38 = m.get('k');
+  const _t39 = [];
+  _t37 = _t38 == null ? _t39 : _t38;
+  const again = _t37;
   return again.length === 1 && v.length === 2;
 }
 function refIntoMut() {
@@ -122,14 +210,39 @@ function idWritten() {
   return ys.length === 1;
 }
 let moduleLevel = [[1]];
-const moduleOld = ((_togi_cp) => _togi_cp.slice())(moduleLevel[0]);
-moduleLevel[0].push(2);
+const _t40 = moduleLevel;
+const _t41 = 0;
+if (_t41 < 0 || _t41 >= _t40.length) {
+  throw new Error('index out of bounds: ' + _t41 + (' (length ' + _t40.length));
+}
+const moduleOld = _t40[_t41].slice();
+const _t42 = moduleLevel;
+const _t43 = 0;
+if (_t43 < 0 || _t43 >= _t42.length) {
+  throw new Error('index out of bounds: ' + _t43 + (' (length ' + _t42.length));
+}
+_t42[_t43].push(2);
 function deepIndex() {
   const row = [1];
   let u = [[0]];
   u.push(row.slice());
-  u[1][0] = 9;
-  return row[0] === 1;
+  const _t44 = u;
+  const _t45 = 1;
+  if (_t45 < 0 || _t45 >= _t44.length) {
+    throw new Error('index out of bounds: ' + _t45 + (' (length ' + _t44.length));
+  }
+  const _t46 = _t44[_t45];
+  const _t47 = 0;
+  if (_t47 < 0 || _t47 >= _t46.length) {
+    throw new Error('index out of bounds: ' + _t47 + (' (length ' + _t46.length));
+  }
+  _t46[_t47] = 9;
+  const _t48 = row;
+  const _t49 = 0;
+  if (_t49 < 0 || _t49 >= _t48.length) {
+    throw new Error('index out of bounds: ' + _t49 + (' (length ' + _t48.length));
+  }
+  return _t48[_t49] === 1;
 }
 function sliceWritten() {
   const t = [[1], [2]];
@@ -139,8 +252,30 @@ function sliceWritten() {
     }
     return _togi_cp;
   })(t.slice());
-  u[0].push(9);
-  return t[0].length === 1 && u[0].length === 2;
+  const _t50 = u;
+  const _t51 = 0;
+  if (_t51 < 0 || _t51 >= _t50.length) {
+    throw new Error('index out of bounds: ' + _t51 + (' (length ' + _t50.length));
+  }
+  _t50[_t51].push(9);
+  const _t52 = t;
+  const _t53 = 0;
+  if (_t53 < 0 || _t53 >= _t52.length) {
+    throw new Error('index out of bounds: ' + _t53 + (' (length ' + _t52.length));
+  }
+  const _t56 = _t52[_t53].length === 1;
+  let _t57;
+  if (_t56) {
+    const _t54 = u;
+    const _t55 = 0;
+    if (_t55 < 0 || _t55 >= _t54.length) {
+      throw new Error('index out of bounds: ' + _t55 + (' (length ' + _t54.length));
+    }
+    _t57 = _t54[_t55].length === 2;
+  } else {
+    _t57 = _t56;
+  }
+  return _t57;
 }
 function tick() {
   return 0;
@@ -167,7 +302,19 @@ async function main() {
   check('ref-into-mut', refIntoMut());
   check('returned-closure', returnedClosure());
   check('id-written', idWritten());
-  check('module-level', moduleOld.length === 1 && moduleLevel[0].length === 2);
+  const _t60 = moduleOld.length === 1;
+  let _t61;
+  if (_t60) {
+    const _t58 = moduleLevel;
+    const _t59 = 0;
+    if (_t59 < 0 || _t59 >= _t58.length) {
+      throw new Error('index out of bounds: ' + _t59 + (' (length ' + _t58.length));
+    }
+    _t61 = _t58[_t59].length === 2;
+  } else {
+    _t61 = _t60;
+  }
+  check('module-level', _t61);
   check('deep-index', deepIndex());
   check('slice-written', sliceWritten());
   return check('await-between', await awaitBetween());

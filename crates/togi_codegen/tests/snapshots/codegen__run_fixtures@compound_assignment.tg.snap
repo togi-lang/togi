@@ -28,7 +28,12 @@ function offsets() {
   let counts = [10, 20];
   let i = 0;
   while (i < counts.length) {
-    counts[i] += i;
+    const _t0 = counts;
+    const _t1 = i;
+    if (_t1 < 0 || _t1 >= _t0.length) {
+      throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+    }
+    _t0[_t1] += i;
     i += 1;
   }
   return console.log(JSON.stringify(counts));

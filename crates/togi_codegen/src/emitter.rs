@@ -459,6 +459,13 @@ pub struct Emitter<'a> {
   pub native_callback: Option<togi_hir::ExprId>,
   /// The [`InlineCtlCtx::leave_var`]s some clause sets.
   pub used_leave_vars: BTreeSet<String>,
+  /// `for i in 0..xs.length` frames enclosing the code being
+  /// lowered, outermost first: `(loop variable, array)` when the
+  /// loop is eligible for bounds-check elision (see `loops.rs`),
+  /// `(loop variable, None)` when the variable shadows an outer
+  /// eligible index without itself being eligible. Cleared at
+  /// every function boundary (a closure may run after the loop).
+  pub bounds_frames: Vec<(String, Option<String>)>,
 }
 
 /// One `ctl` exit region (see [`Emitter::exit_region`]).

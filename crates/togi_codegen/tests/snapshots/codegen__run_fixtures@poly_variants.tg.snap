@@ -489,7 +489,12 @@ async function main() {
     const $h = {};
     const _t126 = function* () {
       let _t136;
-      _t136 = yield* stored[0](1, $h);
+      const _t137 = stored;
+      const _t138 = 0;
+      if (_t138 < 0 || _t138 >= _t137.length) {
+        throw new Error('index out of bounds: ' + _t138 + (' (length ' + _t137.length));
+      }
+      _t136 = yield* _t137[_t138](1, $h);
       return _t136;
     }();
     let _t128;
@@ -500,11 +505,11 @@ async function main() {
     _t129: while (true) {
       if (_t127.done) {
         const _t135 = _t127.value;
-        const _t137 = _t135 && _t135[_togi_exitSymbol];
-        if (_t137) {
-          _t130 = _t137.kind;
-          _t131 = _t137.target;
-          _t132 = _t137.value;
+        const _t139 = _t135 && _t135[_togi_exitSymbol];
+        if (_t139) {
+          _t130 = _t139.kind;
+          _t131 = _t139.target;
+          _t132 = _t139.value;
           break _t129;
         }
         _t128 = _t135;
@@ -512,10 +517,10 @@ async function main() {
       }
       const _t134 = _t127.value;
       if (_t134.effect === 'Ask' && _t134.op === 'ask') {
-        let _t138;
+        let _t140;
         _t127 = _t126.next(10);
         continue _t129;
-        _t128 = _t138;
+        _t128 = _t140;
         break _t129;
       } else {
         throw new Error('unhandled effect ' + _t134.effect + ('::' + _t134.op));
@@ -529,236 +534,265 @@ async function main() {
     _t125 = _t128;
   }
   const l = _t125;
-  let _t139;
+  let _t141;
   {
     const $h = {};
-    const _t140 = function* () {
-      let _t150;
-      _t150 = yield* stored[1](2, $h);
-      return _t150;
+    const _t142 = function* () {
+      let _t152;
+      const _t153 = stored;
+      const _t154 = 1;
+      if (_t154 < 0 || _t154 >= _t153.length) {
+        throw new Error('index out of bounds: ' + _t154 + (' (length ' + _t153.length));
+      }
+      _t152 = yield* _t153[_t154](2, $h);
+      return _t152;
     }();
-    let _t142;
     let _t144;
-    let _t145;
     let _t146;
-    let _t141 = _t140.next();
-    _t143: while (true) {
-      if (_t141.done) {
-        const _t149 = _t141.value;
-        const _t151 = _t149 && _t149[_togi_exitSymbol];
-        if (_t151) {
-          _t144 = _t151.kind;
-          _t145 = _t151.target;
-          _t146 = _t151.value;
-          break _t143;
+    let _t147;
+    let _t148;
+    let _t143 = _t142.next();
+    _t145: while (true) {
+      if (_t143.done) {
+        const _t151 = _t143.value;
+        const _t155 = _t151 && _t151[_togi_exitSymbol];
+        if (_t155) {
+          _t146 = _t155.kind;
+          _t147 = _t155.target;
+          _t148 = _t155.value;
+          break _t145;
         }
-        _t142 = _t149;
-        break _t143;
+        _t144 = _t151;
+        break _t145;
       }
-      const _t148 = _t141.value;
-      if (_t148.effect === 'Ask' && _t148.op === 'ask') {
-        let _t152;
-        _t141 = _t140.next(10);
-        continue _t143;
-        _t142 = _t152;
-        break _t143;
+      const _t150 = _t143.value;
+      if (_t150.effect === 'Ask' && _t150.op === 'ask') {
+        let _t156;
+        _t143 = _t142.next(10);
+        continue _t145;
+        _t144 = _t156;
+        break _t145;
       } else {
-        throw new Error('unhandled effect ' + _t148.effect + ('::' + _t148.op));
+        throw new Error('unhandled effect ' + _t150.effect + ('::' + _t150.op));
       }
     }
-    if (_t144 != undefined) {
-      if (_t144 === 'return') {
-        return _t146;
+    if (_t146 != undefined) {
+      if (_t146 === 'return') {
+        return _t148;
       }
     }
-    _t139 = _t142;
+    _t141 = _t144;
   }
-  const m = _t139;
+  const m = _t141;
   const box = { v: 1 };
-  const bound = (_t153) => Box$apply(box, _t153);
-  let _t154;
+  const bound = (_t157) => Box$apply(box, _t157);
+  let _t158;
   {
     const $h = {};
-    const _t155 = function* () {
-      let _t165;
-      _t165 = bound((x) => x + 5);
-      return _t165;
+    const _t159 = function* () {
+      let _t169;
+      _t169 = bound((x) => x + 5);
+      return _t169;
     }();
-    let _t157;
-    let _t159;
-    let _t160;
     let _t161;
-    let _t156 = _t155.next();
-    _t158: while (true) {
-      if (_t156.done) {
-        const _t164 = _t156.value;
-        const _t166 = _t164 && _t164[_togi_exitSymbol];
-        if (_t166) {
-          _t159 = _t166.kind;
-          _t160 = _t166.target;
-          _t161 = _t166.value;
-          break _t158;
+    let _t163;
+    let _t164;
+    let _t165;
+    let _t160 = _t159.next();
+    _t162: while (true) {
+      if (_t160.done) {
+        const _t168 = _t160.value;
+        const _t170 = _t168 && _t168[_togi_exitSymbol];
+        if (_t170) {
+          _t163 = _t170.kind;
+          _t164 = _t170.target;
+          _t165 = _t170.value;
+          break _t162;
         }
-        _t157 = _t164;
-        break _t158;
+        _t161 = _t168;
+        break _t162;
       }
-      const _t163 = _t156.value;
-      if (_t163.effect === 'Ask' && _t163.op === 'ask') {
-        let _t167;
-        _t156 = _t155.next(10);
-        continue _t158;
-        _t157 = _t167;
-        break _t158;
+      const _t167 = _t160.value;
+      if (_t167.effect === 'Ask' && _t167.op === 'ask') {
+        let _t171;
+        _t160 = _t159.next(10);
+        continue _t162;
+        _t161 = _t171;
+        break _t162;
       } else {
-        throw new Error('unhandled effect ' + _t163.effect + ('::' + _t163.op));
+        throw new Error('unhandled effect ' + _t167.effect + ('::' + _t167.op));
       }
     }
-    if (_t159 != undefined) {
-      if (_t159 === 'return') {
-        return _t161;
+    if (_t163 != undefined) {
+      if (_t163 === 'return') {
+        return _t165;
       }
     }
-    _t154 = _t157;
+    _t158 = _t161;
   }
-  const n = _t154;
-  let _t168;
+  const n = _t158;
+  let _t172;
   {
     const $h = {};
-    const _t169 = function* () {
-      let _t179;
-      _t179 = yield* (yield* compose$gen(incAsk, incAsk))(1, $h);
-      return _t179;
+    const _t173 = function* () {
+      let _t183;
+      _t183 = yield* (yield* compose$gen(incAsk, incAsk))(1, $h);
+      return _t183;
     }();
-    let _t171;
-    let _t173;
-    let _t174;
     let _t175;
-    let _t170 = _t169.next();
-    _t172: while (true) {
-      if (_t170.done) {
-        const _t178 = _t170.value;
-        const _t180 = _t178 && _t178[_togi_exitSymbol];
-        if (_t180) {
-          _t173 = _t180.kind;
-          _t174 = _t180.target;
-          _t175 = _t180.value;
-          break _t172;
+    let _t177;
+    let _t178;
+    let _t179;
+    let _t174 = _t173.next();
+    _t176: while (true) {
+      if (_t174.done) {
+        const _t182 = _t174.value;
+        const _t184 = _t182 && _t182[_togi_exitSymbol];
+        if (_t184) {
+          _t177 = _t184.kind;
+          _t178 = _t184.target;
+          _t179 = _t184.value;
+          break _t176;
         }
-        _t171 = _t178;
-        break _t172;
+        _t175 = _t182;
+        break _t176;
       }
-      const _t177 = _t170.value;
-      if (_t177.effect === 'Ask' && _t177.op === 'ask') {
-        let _t181;
-        _t170 = _t169.next(10);
-        continue _t172;
-        _t171 = _t181;
-        break _t172;
+      const _t181 = _t174.value;
+      if (_t181.effect === 'Ask' && _t181.op === 'ask') {
+        let _t185;
+        _t174 = _t173.next(10);
+        continue _t176;
+        _t175 = _t185;
+        break _t176;
       } else {
-        throw new Error('unhandled effect ' + _t177.effect + ('::' + _t177.op));
+        throw new Error('unhandled effect ' + _t181.effect + ('::' + _t181.op));
       }
     }
-    if (_t173 != undefined) {
-      if (_t173 === 'return') {
-        return _t175;
+    if (_t177 != undefined) {
+      if (_t177 === 'return') {
+        return _t179;
       }
     }
-    _t168 = _t171;
+    _t172 = _t175;
   }
-  const o = _t168;
+  const o = _t172;
   const p = await (await compose$async(load, load))(3);
-  let _t182;
+  let _t186;
   {
     const $h = {};
-    const _t183 = twice$gen([1, 2], incAsk, $h);
-    let _t185;
-    let _t187;
-    let _t188;
+    const _t187 = twice$gen([1, 2], incAsk, $h);
     let _t189;
-    let _t184 = _t183.next();
-    _t186: while (true) {
-      if (_t184.done) {
-        const _t192 = _t184.value;
-        const _t193 = _t192 && _t192[_togi_exitSymbol];
-        if (_t193) {
-          _t187 = _t193.kind;
-          _t188 = _t193.target;
-          _t189 = _t193.value;
-          break _t186;
+    let _t191;
+    let _t192;
+    let _t193;
+    let _t188 = _t187.next();
+    _t190: while (true) {
+      if (_t188.done) {
+        const _t196 = _t188.value;
+        const _t197 = _t196 && _t196[_togi_exitSymbol];
+        if (_t197) {
+          _t191 = _t197.kind;
+          _t192 = _t197.target;
+          _t193 = _t197.value;
+          break _t190;
         }
-        _t185 = _t192;
-        break _t186;
+        _t189 = _t196;
+        break _t190;
       }
-      const _t191 = _t184.value;
-      if (_t191.effect === 'Ask' && _t191.op === 'ask') {
-        let _t194;
-        _t184 = _t183.next(10);
-        continue _t186;
-        _t185 = _t194;
-        break _t186;
+      const _t195 = _t188.value;
+      if (_t195.effect === 'Ask' && _t195.op === 'ask') {
+        let _t198;
+        _t188 = _t187.next(10);
+        continue _t190;
+        _t189 = _t198;
+        break _t190;
       } else {
-        throw new Error('unhandled effect ' + _t191.effect + ('::' + _t191.op));
+        throw new Error('unhandled effect ' + _t195.effect + ('::' + _t195.op));
       }
     }
-    if (_t187 != undefined) {
-      if (_t187 === 'return') {
-        return _t189;
+    if (_t191 != undefined) {
+      if (_t191 === 'return') {
+        return _t193;
       }
     }
-    _t182 = _t185;
+    _t186 = _t189;
   }
-  const q = _t182;
+  const q = _t186;
   const r = twice([1, 2], inc);
   const s = count((x) => x > 1, 3);
   const t = await count$async(gt1Async, 3);
-  let _t195;
+  let _t199;
   {
     const $h = {};
-    const _t196 = count$gen(function* (x, $h1) {
+    const _t200 = count$gen(function* (x, $h1) {
       return x + (yield {
         effect: 'Ask',
         op: 'ask',
         args: []
       }) > 1;
     }, 3, $h);
-    let _t198;
-    let _t200;
-    let _t201;
     let _t202;
-    let _t197 = _t196.next();
-    _t199: while (true) {
-      if (_t197.done) {
-        const _t205 = _t197.value;
-        const _t206 = _t205 && _t205[_togi_exitSymbol];
-        if (_t206) {
-          _t200 = _t206.kind;
-          _t201 = _t206.target;
-          _t202 = _t206.value;
-          break _t199;
+    let _t204;
+    let _t205;
+    let _t206;
+    let _t201 = _t200.next();
+    _t203: while (true) {
+      if (_t201.done) {
+        const _t209 = _t201.value;
+        const _t210 = _t209 && _t209[_togi_exitSymbol];
+        if (_t210) {
+          _t204 = _t210.kind;
+          _t205 = _t210.target;
+          _t206 = _t210.value;
+          break _t203;
         }
-        _t198 = _t205;
-        break _t199;
+        _t202 = _t209;
+        break _t203;
       }
-      const _t204 = _t197.value;
-      if (_t204.effect === 'Ask' && _t204.op === 'ask') {
-        let _t207;
-        _t197 = _t196.next(2);
-        continue _t199;
-        _t198 = _t207;
-        break _t199;
+      const _t208 = _t201.value;
+      if (_t208.effect === 'Ask' && _t208.op === 'ask') {
+        let _t211;
+        _t201 = _t200.next(2);
+        continue _t203;
+        _t202 = _t211;
+        break _t203;
       } else {
-        throw new Error('unhandled effect ' + _t204.effect + ('::' + _t204.op));
+        throw new Error('unhandled effect ' + _t208.effect + ('::' + _t208.op));
       }
     }
-    if (_t200 != undefined) {
-      if (_t200 === 'return') {
-        return _t202;
+    if (_t204 != undefined) {
+      if (_t204 === 'return') {
+        return _t206;
       }
     }
-    _t195 = _t198;
+    _t199 = _t202;
   }
-  const u = _t195;
-  return a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q[0] + q[1] + r[0] + r[1] + s + t + u;
+  const u = _t199;
+  const _t214 = a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p;
+  const _t212 = q;
+  const _t213 = 0;
+  if (_t213 < 0 || _t213 >= _t212.length) {
+    throw new Error('index out of bounds: ' + _t213 + (' (length ' + _t212.length));
+  }
+  const _t217 = _t214 + _t212[_t213];
+  const _t215 = q;
+  const _t216 = 1;
+  if (_t216 < 0 || _t216 >= _t215.length) {
+    throw new Error('index out of bounds: ' + _t216 + (' (length ' + _t215.length));
+  }
+  const _t220 = _t217 + _t215[_t216];
+  const _t218 = r;
+  const _t219 = 0;
+  if (_t219 < 0 || _t219 >= _t218.length) {
+    throw new Error('index out of bounds: ' + _t219 + (' (length ' + _t218.length));
+  }
+  const _t223 = _t220 + _t218[_t219];
+  const _t221 = r;
+  const _t222 = 1;
+  if (_t222 < 0 || _t222 >= _t221.length) {
+    throw new Error('index out of bounds: ' + _t222 + (' (length ' + _t221.length));
+  }
+  return _t223 + _t221[_t222] + s + t + u;
 }
 console.log(await main());
 //# sourceMappingURL=poly_variants.js.map

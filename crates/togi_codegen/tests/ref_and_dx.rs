@@ -112,7 +112,9 @@ fn ref_get_clones_collection_result() {
 #[test]
 fn ref_get_pure_reads_emit_no_clone() {
   // `r.get().length` / `.size` / scalar field / scalar index reads
-  // lower directly on `r.value`, with no clone of the cell contents.
+  // lower directly on `r.value`, with no clone of the cell contents
+  // (an index read still bounds-checks, on a temporary aliasing
+  // `r.value`, per Decision 2).
   let cases: &[(&str, &str, &str)] = &[
     (
       "length",
@@ -132,7 +134,7 @@ fn ref_get_pure_reads_emit_no_clone() {
     (
       "index",
       "fn count() -> Int {\n  let r = Ref::new([1, 2])\n  r.get()[0]\n}\n",
-      "r.value[0]",
+      "r.value",
     ),
     (
       "field",

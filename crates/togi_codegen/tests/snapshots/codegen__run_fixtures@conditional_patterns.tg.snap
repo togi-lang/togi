@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "fn kindOf(shape: { kind: String }) {\n  if let { kind } = shape {\n    kind\n  } else {\n    'none'\n  }\n}\n\nfn zeroOr(x: Int) {\n  if let 0 = x {\n    'zero'\n  } else {\n    'other'\n  }\n}\n\nfn heading(user: { name: String }) {\n  let { name } = user else {\n    return 'anon'\n  }\n  name\n}\n\nfn drainPairs(pairs: Array<(Int, Int)>) {\n  let mut i = 0\n  while let (a, b) = pairs[i] {\n    console.log(a + b)\n    i = i + 1\n  }\n}\n\nconsole.log(kindOf({ kind: 'round' }))\nconsole.log(kindOf(undefined))\nconsole.log(zeroOr(0))\nconsole.log(zeroOr(9))\nconsole.log(heading({ name: 'Ada' }))\nconsole.log(heading(undefined))\ndrainPairs([(1, 2), (3, 4)])\n"
+description: "fn kindOf(shape: { kind: String }) {\n  if let { kind } = shape {\n    kind\n  } else {\n    'none'\n  }\n}\n\nfn zeroOr(x: Int) {\n  if let 0 = x {\n    'zero'\n  } else {\n    'other'\n  }\n}\n\nfn heading(user: { name: String }) {\n  let { name } = user else {\n    return 'anon'\n  }\n  name\n}\n\nfn drainPairs(pairs: Array<(Int, Int)>) {\n  let mut i = 0\n  while let Some((a, b)) = pairs.at(i) {\n    console.log(a + b)\n    i = i + 1\n  }\n}\n\nconsole.log(kindOf({ kind: 'round' }))\nconsole.log(kindOf(undefined))\nconsole.log(zeroOr(0))\nconsole.log(zeroOr(9))\nconsole.log(heading({ name: 'Ada' }))\nconsole.log(heading(undefined))\ndrainPairs([(1, 2), (3, 4)])\n"
 input_file: crates/togi_codegen/tests/fixtures/run/conditional_patterns.tg
 ---
 ## JavaScript
@@ -33,8 +33,8 @@ function drainPairs(pairs) {
   let i = 0;
   let _t2;
   for (;;) {
-    _t2 = pairs[i];
-    if (!(_t2 != null)) {
+    _t2 = pairs.at(i);
+    if (!(_t2 !== undefined && _t2 != null)) {
       break;
     }
     const a = _t2[0];

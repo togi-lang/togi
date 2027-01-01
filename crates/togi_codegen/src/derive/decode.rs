@@ -509,6 +509,7 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     force_bind_evidence: 0,
     native_callback: None,
     used_leave_vars: BTreeSet::new(),
+    bounds_frames: Vec::new(),
   };
   let span = Span::new(0, 0);
   emitter.push_inline_scope();
