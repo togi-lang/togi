@@ -997,6 +997,21 @@ impl<'a> Emitter<'a> {
     id: ExprId,
     value: Expression<'a>,
   ) -> Expression<'a> {
+    // A raw generator call (delegation suppressed so an inline
+    // `ctl` loop can drive it, or a `ctl` callee called outside a
+    // generator) evaluates to the generator object, not the
+    // declared result: copying along the result type would call
+    // `.map`/`.slice` on it. The inline loop applies this copy to
+    // the driven result (`step.value`) instead.
+    let raw_generator_call = matches!(value, Expression::CallExpression(_))
+      && (self.suppress_delegate_call == Some(id)
+        || matches!(
+          body.exprs.get(id.index()),
+          Some(Expr::Call { callee, .. }) if self.callee_is_gen(*callee)
+        ));
+    if raw_generator_call {
+      return value;
+    }
     let shape = self.leaving_shape(body, id, 0);
     if shape.is_empty() {
       return value;

@@ -838,6 +838,22 @@ fn nested_map_set_deep_clone_emits_single_pass_iife_loops() {
 }
 
 #[test]
+fn ctl_generator_returning_its_parameter_copies_the_driven_result() {
+  // A `ctl` generator returning its own array parameter: the
+  // result copy must wrap the driven result, not the generator
+  // object (`probeTake(...).map is not a function`), and mutating
+  // the caller's `rows[0].xs` afterwards must not leak into `a`.
+  let stdout = compile_and_run(
+    "ctl-take-return-param",
+    "struct S { n: Int, xs: Array<Int>, ys: Array<Int> }\neffect TakeAS { ctl takeAS(p: Array<S>) -> Int }\nfn probeTake(p: Array<S>) -> Array<S> with TakeAS {\n  let k = takeAS(p)\n  p\n}\nlet mut rows = [S { n: 1, xs: [1], ys: [] }]\nlet a = handle probeTake(rows) {\n  takeAS(pa) => resume(pa.length)\n}\nrows[0].xs.push(5)\nconsole.log('take-retp', JSON.stringify(a), JSON.stringify(rows))\n",
+  );
+  assert_eq!(
+    stdout,
+    "take-retp [{\"n\":1,\"xs\":[1],\"ys\":[]}] [{\"n\":1,\"xs\":[1,5],\"ys\":[]}]\n"
+  );
+}
+
+#[test]
 fn mutating_method_on_a_path_needs_a_mut_root() {
   // ADR-0006: `a[0].push(3)` writes along a path from `a`.
   assert_immutable("let a = [[1, 2]]\nlet _ = a[0].push(3)\n");

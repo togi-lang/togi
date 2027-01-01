@@ -1257,37 +1257,52 @@ impl<'a> Emitter<'a> {
       None,
       &self.builder,
     ));
-    match return_clause {
-      Some((params, clause_body)) => {
-        let out_var = self.fresh_temp();
-        done_stmts.push(self.declare_temp(span, &out_var));
-        let sources = vec![self.ident_expr(span, &done_var)];
-        self.lower_inline_clause_in_loop(
-          span,
-          params,
-          *clause_body,
-          sources,
-          &out_var,
-          false,
-          loop_async,
-          handle_async,
-          &gen_var,
-          &step_var,
-          &label,
-          &exit_kind_var,
-          &exit_target_var,
-          &exit_value_var,
-          &leave_var,
-          barrier_target,
-          body,
-          map,
-          &mut done_stmts,
-        );
-        done_stmts.push(self.assign_to(span, &result_var, self.ident_expr(span, &out_var)));
-      },
-      None => {
-        done_stmts.push(self.assign_to(span, &result_var, self.ident_expr(span, &done_var)));
-      },
+    if let Some((params, clause_body)) = return_clause {
+      let out_var = self.fresh_temp();
+      done_stmts.push(self.declare_temp(span, &out_var));
+      // A single handled call's result copy cannot wrap the
+      // generator object created above (`transfer_copy` skips
+      // raw generator calls); apply it to the driven result.
+      let source = self.ident_expr(span, &done_var);
+      let source = match single {
+        Some((call_id, _, _)) =>
+          self.result_copy(body, span_of(map.expr_range(call_id)), call_id, source),
+        None => source,
+      };
+      let sources = vec![source];
+      self.lower_inline_clause_in_loop(
+        span,
+        params,
+        *clause_body,
+        sources,
+        &out_var,
+        false,
+        loop_async,
+        handle_async,
+        &gen_var,
+        &step_var,
+        &label,
+        &exit_kind_var,
+        &exit_target_var,
+        &exit_value_var,
+        &leave_var,
+        barrier_target,
+        body,
+        map,
+        &mut done_stmts,
+      );
+      done_stmts.push(self.assign_to(span, &result_var, self.ident_expr(span, &out_var)));
+    } else {
+      // See the return-clause arm: a single handled call's
+      // result copy belongs on the driven result, not on the
+      // generator object.
+      let done_value = self.ident_expr(span, &done_var);
+      let done_value = match single {
+        Some((call_id, _, _)) =>
+          self.result_copy(body, span_of(map.expr_range(call_id)), call_id, done_value),
+        None => done_value,
+      };
+      done_stmts.push(self.assign_to(span, &result_var, done_value));
     }
     done_stmts.push(self.inline_label_statement(span, "break", &label));
     loop_body.push(Statement::new_if_statement(
