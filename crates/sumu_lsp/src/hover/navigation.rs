@@ -19,6 +19,18 @@ impl Server {
     let Some((word, _, _)) = identifier_at(&doc.text, offset) else {
       return Json::Null;
     };
+    // A method member (`b.describe()`, `Bag::describe(b)`) or field
+    // access lands on the method/field declaration, in the defining
+    // module when the receiver type is imported.
+    if self.local_at(doc, &word, offset).is_none()
+      && let Some(target) = self.member_target(doc, &word, offset)
+      && let Some(range) = target.range
+    {
+      return object(vec![
+        ("uri", Json::String(target.uri.clone())),
+        ("range", lsp_range(&target.text, range)),
+      ]);
+    }
     // Cross-file: an imported togi name (or a use of it) lands on
     // its declaration in the defining file, through re-exports.
     if self.local_at(doc, &word, offset).is_none()
@@ -59,6 +71,75 @@ impl Server {
       .and_then(|context| context.get("includeDeclaration"))
       .and_then(Json::as_bool)
       .unwrap_or(true);
+    // A method member resolves through its receiver type: its
+    // references are the declaration plus every member/path use
+    // resolving to that same method, never a same-named field or
+    // unrelated method.
+    if let Some(target) = self.member_target(doc, word, offset)
+      && target.is_method
+      && let Some(def_range) = target.range
+    {
+      let word = word.to_owned();
+      let mut locations: Vec<SymbolLocation> = Vec::new();
+      let mut seen: BTreeSet<(String, u32, u32)> = BTreeSet::new();
+      let mut push = |locations: &mut Vec<SymbolLocation>, other: &Document, range: TextRange| {
+        let key = (
+          other.uri.clone(),
+          u32::from(range.start()),
+          u32::from(range.end()),
+        );
+        if seen.insert(key) {
+          locations.push(SymbolLocation {
+            uri: other.uri.clone(),
+            text: other.text.clone(),
+            range,
+          });
+        }
+      };
+      if include_declaration
+        && let Some(def_doc) = self
+          .effective_documents()
+          .into_iter()
+          .find(|other| other.uri == target.uri)
+      {
+        push(&mut locations, def_doc, def_range);
+      }
+      for other in self.effective_documents() {
+        for (text, range) in self.identifier_tokens(other) {
+          if text != word {
+            continue;
+          }
+          let is_def = other.uri == target.uri && range == def_range;
+          let resolves = self
+            .member_target(other, &word, u32::from(range.start()) as usize)
+            .is_some_and(|found| {
+              found.is_method && found.uri == target.uri && found.range == Some(def_range)
+            });
+          if resolves && (!is_def || include_declaration) {
+            push(&mut locations, other, range);
+          }
+        }
+      }
+      locations.sort_by(|a, b| {
+        a.uri
+          .cmp(&b.uri)
+          .then_with(|| a.range.start().cmp(&b.range.start()))
+      });
+      if locations.is_empty() {
+        return Json::Null;
+      }
+      return Json::Array(
+        locations
+          .iter()
+          .map(|location| {
+            object(vec![
+              ("uri", Json::String(location.uri.clone())),
+              ("range", lsp_range(&location.text, location.range)),
+            ])
+          })
+          .collect(),
+      );
+    }
     let locations = self.symbol_locations(doc, word, offset, include_declaration);
     if locations.is_empty() {
       return Json::Null;
@@ -86,6 +167,9 @@ impl Server {
     // item or import binding.
     if self.local_resolution(doc, word, offset, None).is_local() {
       return None;
+    }
+    if let Some(target) = self.member_target(doc, word, offset) {
+      return (target.uri == doc.uri).then_some(target.range).flatten();
     }
     let with = togi_hir::module_item_tree_with_source_map(&self.db, doc.file);
     for (item, item_map) in with.tree.items.iter().zip(&with.source_map.items) {

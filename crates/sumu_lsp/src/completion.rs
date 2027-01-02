@@ -38,6 +38,23 @@ impl Server {
     }
     let prefix = &doc.text[prefix_start .. offset];
     let before = &doc.text[.. prefix_start];
+    // With an empty prefix, a cursor just past a single line break
+    // after `.`/`::` (`b.\n`) still completes the member context;
+    // a typed identifier on a fresh line never inherits the
+    // previous line's context.
+    let collapsed;
+    let before = if prefix.is_empty() {
+      let trimmed = before.trim_end_matches([' ', '\t', '\r']);
+      match trimmed.strip_suffix('\n') {
+        Some(head) if !head.trim_end_matches([' ', '\t', '\r']).ends_with('\n') => {
+          collapsed = head.trim_end_matches([' ', '\t', '\r']).to_owned();
+          &collapsed
+        },
+        _ => before,
+      }
+    } else {
+      before
+    };
     let mut items: Vec<(String, i64, Option<String>)> = Vec::new();
     if let Some(type_name) = path_suffix(before, "::") {
       self.completion_after_colons(doc, &type_name, prefix, &mut items);
@@ -75,6 +92,30 @@ impl Server {
     // associated functions that actually exist for it. An unknown
     // type name stays permissive (the legacy helper list).
     let decl = self.type_decl(doc, type_name, None);
+    // An effect's `Effect::` path selects its operations, not any
+    // struct associated functions or derive helpers.
+    if let Some(decl) = &decl
+      && let Item::Effect(effect_item) = &decl.item
+    {
+      let effect_decl =
+        togi_types::effect_decl(&self.db, self.package, decl.doc.file, effect_item.id);
+      for operation in &effect_decl.operations {
+        let keyword = if operation.ctl { "ctl" } else { "fn" };
+        let params: Vec<String> = operation.params.iter().map(ToString::to_string).collect();
+        let mut detail = format!(
+          "{keyword} {}({}) -> {}",
+          operation.name,
+          params.join(", "),
+          operation.ret
+        );
+        if !operation.effects.is_empty() {
+          use std::fmt::Write as _;
+          let _ = write!(detail, " with {}", operation.effects.display());
+        }
+        push_completion(items, prefix, &operation.name, 2, Some(detail));
+      }
+      return;
+    }
     let effective_name = decl
       .as_ref()
       .map_or_else(|| type_name.to_owned(), |decl| decl.name.clone());
@@ -153,14 +194,15 @@ impl Server {
         for (field_name, field_ty) in fields {
           push_completion(items, prefix, field_name, 5, Some(format!("{field_ty}")));
         },
-      ReceiverShape::Nominal { name, module } => {
+      ReceiverShape::Nominal { name, module, args } => {
         if let Some(decl) = self.type_decl(doc, name, module.as_deref()) {
           if let Item::Struct(struct_item) = &decl.item {
             let fields =
               togi_types::struct_fields(&self.db, self.package, decl.doc.file, struct_item.id);
             for field in &fields.fields {
               if let Some(field_name) = &field.name {
-                push_completion(items, prefix, field_name, 5, Some(format!("{}", field.ty)));
+                let ty = substituted_type_display(&field.ty, &fields.generic_params, args);
+                push_completion(items, prefix, field_name, 5, Some(ty));
               }
             }
           }
@@ -172,6 +214,7 @@ impl Server {
             let with = togi_hir::module_item_tree_with_source_map(&self.db, scanned.file);
             for item in &with.tree.items {
               if let Item::Function(fn_item) = item
+                && fn_item.has_self()
                 && fn_item
                   .receiver
                   .as_ref()
@@ -208,11 +251,11 @@ impl Server {
       .next()
   }
 
-  /// The declared struct/enum `name` for a receiver or `Type::`
+  /// The declared struct/enum/effect `name` for a receiver or `Type::`
   /// context: in `module` when known (the nominal type's declaring
   /// path), else in the current document, else through an import
   /// of `name`, else in any effective (indexed) document.
-  fn type_decl<'a>(
+  pub(crate) fn type_decl<'a>(
     &'a self,
     doc: &'a Document,
     name: &str,
@@ -223,6 +266,7 @@ impl Server {
       with.tree.items.iter().find_map(|item| match item {
         Item::Struct(struct_item) if struct_item.name == sought => Some(item.clone()),
         Item::Enum(enum_item) if enum_item.name == sought => Some(item.clone()),
+        Item::Effect(effect_item) if effect_item.name == sought => Some(item.clone()),
         _ => None,
       })
     };
@@ -286,7 +330,12 @@ impl Server {
   /// analysis hover and diagnostics already computed — one cached
   /// query per request, no new scan of the workspace beyond the
   /// item-tree lookups [`Self::type_decl`] already does.
-  fn receiver_shape(&self, doc: &Document, receiver: &str, offset: usize) -> ReceiverShape {
+  pub(crate) fn receiver_shape(
+    &self,
+    doc: &Document,
+    receiver: &str,
+    offset: usize,
+  ) -> ReceiverShape {
     if let Some(ty) = self.inferred_receiver_type(doc, receiver, offset) {
       return shape_of_type(&ty);
     }
@@ -539,13 +588,13 @@ impl Server {
   }
 }
 
-/// A declared struct/enum and the document defining it.
-struct TypeDecl<'a> {
-  doc: &'a Document,
+/// A declared struct/enum/effect and the document defining it.
+pub struct TypeDecl<'a> {
+  pub doc: &'a Document,
   /// The declared name in `doc` (the canonical name on an aliased
   /// import).
-  name: String,
-  item: Item,
+  pub name: String,
+  pub item: Item,
 }
 
 /// The blanket member names offered after a dot when the receiver
@@ -562,7 +611,7 @@ const BLANKET_METHODS: [&str; 19] = [
 /// `Unknown`, a variable or generic parameter) keeps every
 /// candidate; a known shape keeps only its own.
 #[derive(Debug, Clone)]
-enum ReceiverShape {
+pub enum ReceiverShape {
   Permissive,
   Option,
   Result,
@@ -578,6 +627,9 @@ enum ReceiverShape {
   Nominal {
     name: String,
     module: Option<String>,
+    /// Generic arguments of the receiver type application (empty
+    /// when only the type name is known textually).
+    args: Vec<Type>,
   },
   /// A closed record type's fields.
   Record(Vec<(String, Type)>),
@@ -587,7 +639,7 @@ enum ReceiverShape {
   Union(Vec<Self>),
 }
 
-fn shape_of_type(ty: &Type) -> ReceiverShape {
+pub fn shape_of_type(ty: &Type) -> ReceiverShape {
   match ty.data().clone() {
     TypeData::Extern
     | TypeData::Unknown
@@ -608,15 +660,78 @@ fn shape_of_type(ty: &Type) -> ReceiverShape {
       "Ref" => ReceiverShape::Ref,
       _ => ReceiverShape::Other,
     },
-    TypeData::Nominal { decl, name, .. } => ReceiverShape::Nominal {
+    TypeData::Nominal { decl, name, args } => ReceiverShape::Nominal {
       name,
       module: Some(decl.module),
+      args,
     },
     _ => ReceiverShape::Other,
   }
 }
 
-fn shape_of_name(name: &str, module: Option<String>) -> ReceiverShape {
+/// Display of `ty` with generic parameters in `params` replaced
+/// by the matching entry of `args` (by name, falling back to
+/// position), for field details/hover on a generic receiver type.
+pub fn substituted_type_display(ty: &Type, params: &[String], args: &[Type]) -> String {
+  let inner = |inner_ty: &Type| substituted_type_display(inner_ty, params, args);
+  match ty.data() {
+    TypeData::Param { index, name, .. } => params
+      .iter()
+      .position(|param| param == name)
+      .or_else(|| usize::try_from(*index).ok().filter(|at| *at < params.len()))
+      .and_then(|position| args.get(position))
+      .map_or_else(|| name.clone(), ToString::to_string),
+    TypeData::Array(elem) => format!("Array<{}>", inner(elem)),
+    TypeData::Set(elem) => format!("Set<{}>", inner(elem)),
+    TypeData::Promise(elem) => format!("Promise<{}>", inner(elem)),
+    TypeData::Map(key, value) => format!("Map<{}, {}>", inner(key), inner(value)),
+    TypeData::Tuple(elems) => {
+      let parts: Vec<String> = elems.iter().map(inner).collect();
+      if parts.len() == 1 {
+        format!("({},)", parts[0])
+      } else {
+        format!("({})", parts.join(", "))
+      }
+    },
+    TypeData::Nominal {
+      name,
+      args: nominal_args,
+      ..
+    } if nominal_args.is_empty() => name.clone(),
+    TypeData::Nominal {
+      name,
+      args: nominal_args,
+      ..
+    } => {
+      let parts: Vec<String> = nominal_args.iter().map(inner).collect();
+      format!("{name}<{}>", parts.join(", "))
+    },
+    TypeData::Record { fields, .. } => {
+      let parts: Vec<String> = fields
+        .iter()
+        .map(|(field_name, field_ty)| format!("{field_name}: {}", inner(field_ty)))
+        .collect();
+      format!("{{ {} }}", parts.join(", "))
+    },
+    TypeData::Union(members) => members.iter().map(inner).collect::<Vec<_>>().join(" | "),
+    TypeData::Function {
+      params: fn_params,
+      ret,
+      effects,
+    } => {
+      let params_text: Vec<String> = fn_params.iter().map(inner).collect();
+      let row = if effects.is_empty() {
+        String::new()
+      } else {
+        format!(" with {}", effects.display())
+      };
+      format!("fn({}) -> {}{row}", params_text.join(", "), inner(ret))
+    },
+    _ => ty.to_string(),
+  }
+}
+
+pub fn shape_of_name(name: &str, module: Option<String>) -> ReceiverShape {
   match name {
     "Option" => ReceiverShape::Option,
     "Result" => ReceiverShape::Result,
@@ -630,6 +745,7 @@ fn shape_of_name(name: &str, module: Option<String>) -> ReceiverShape {
     _ => ReceiverShape::Nominal {
       name: name.to_owned(),
       module,
+      args: Vec::new(),
     },
   }
 }
@@ -678,7 +794,7 @@ fn push_completion(
 
 #[cfg(test)]
 mod tests {
-  use crate::server::Server;
+  use crate::{json::Json, server::Server};
 
   fn labels_at(server: &Server, doc: &crate::server::Document, needle: &str) -> Vec<String> {
     let offset = doc.text.find(needle).expect("fixture needle") + needle.len();
@@ -852,6 +968,161 @@ mod tests {
       assert!(
         !associated.iter().any(|label| label == absent),
         "Point derives no {absent}: {associated:?}"
+      );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn generic_dot_completion_offers_substituted_fields_and_plain_methods() {
+    fn find<'a>(items: &'a [Json], label: &str) -> Option<&'a Json> {
+      items
+        .iter()
+        .find(|item| item.get("label").and_then(|value| value.as_str()) == Some(label))
+    }
+
+    // Regression: after `b.` on a `Bag<UserId>` receiver, the
+    // struct field and its methods must complete — the method under
+    // its plain name (never `Bag::describe`), the field with its
+    // substituted type — while the associated-only `Bag::empty`
+    // stays out of dot completion (it belongs to `Bag::`).
+    let source = "struct Bag<T> { item: T }\n\
+                  struct UserId(String)\n\
+                  fn Bag<T: Inspect>::describe(self) -> String = 'x'\n\
+                  fn Bag<T>::empty() -> Bag<T> = Bag { item: fake }\n\
+                  fn useBag2(b: Bag<UserId>) {\n  b.\n  b.des\n}\n\
+                  fn useAssoc(b: Bag<UserId>) -> String = Bag::\n";
+    let (server, uri) = server_with(source);
+    let doc = &server.docs[&uri];
+    let items_at = |needle: &str| {
+      let offset = source.find(needle).expect("fixture needle") + needle.len();
+      server.completion_items(doc, offset)
+    };
+
+    for (label, needle) in [("end of line", "  b."), ("after the newline", "  b.\n")] {
+      let items = items_at(needle);
+      let field =
+        find(&items, "item").unwrap_or_else(|| panic!("{label}: field completes: {items:?}"));
+      assert_eq!(
+        field.get("kind").and_then(Json::as_i64),
+        Some(5),
+        "{label}: {field:?}"
+      );
+      assert_eq!(
+        field.get("detail").and_then(|value| value.as_str()),
+        Some("UserId"),
+        "{label}: substituted field type: {field:?}"
+      );
+      let method =
+        find(&items, "describe").unwrap_or_else(|| panic!("{label}: method completes: {items:?}"));
+      assert_eq!(
+        method.get("kind").and_then(Json::as_i64),
+        Some(2),
+        "{label}: {method:?}"
+      );
+      assert!(
+        find(&items, "empty").is_none(),
+        "{label}: associated-only `empty` must not complete after a dot: {items:?}"
+      );
+      assert!(
+        find(&items, "Bag::describe").is_none(),
+        "{label}: no Type:: prefix after a dot: {items:?}"
+      );
+    }
+
+    // A partially typed selector still completes the method.
+    let items = items_at("  b.des");
+    assert!(
+      find(&items, "describe").is_some(),
+      "prefix completion: {items:?}"
+    );
+    assert!(
+      find(&items, "item").is_none(),
+      "prefix filters the field: {items:?}"
+    );
+
+    // The associated-only function remains available after `Bag::`.
+    let items = items_at("Bag::");
+    assert!(
+      find(&items, "empty").is_some(),
+      "Bag:: completes associated functions: {items:?}"
+    );
+    assert!(
+      find(&items, "describe").is_some(),
+      "Bag:: completes methods: {items:?}"
+    );
+  }
+
+  #[test]
+  fn effect_completion_offers_operations_not_struct_helpers() {
+    let source = "effect Log { fn info(s: String) ctl fetch(n: Int) -> String }\n\
+                  fn f() {\n  let _x = Log::\n}\n";
+    let (server, uri) = server_with(source);
+    let doc = &server.docs[&uri];
+    let items = {
+      let offset = source.find("Log::").expect("Log::") + "Log::".len();
+      server.completion_items(doc, offset)
+    };
+    let labels: Vec<&str> = items
+      .iter()
+      .filter_map(|item| item.get("label").and_then(Json::as_str))
+      .collect();
+    assert_eq!(labels, ["info", "fetch"], "{items:?}");
+    for helper in ["decode", "encode", "inspect", "new"] {
+      assert!(!labels.contains(&helper), "no {helper}: {items:?}");
+    }
+    let info = items
+      .iter()
+      .find(|item| item.get("label").and_then(Json::as_str) == Some("info"))
+      .expect("info completes");
+    assert!(
+      matches!(info.get("kind").and_then(Json::as_i64), Some(2 | 3)),
+      "{info:?}"
+    );
+    assert_eq!(
+      info.get("detail").and_then(Json::as_str),
+      Some("fn info(String) -> ()"),
+      "{info:?}"
+    );
+    let fetch = items
+      .iter()
+      .find(|item| item.get("label").and_then(Json::as_str) == Some("fetch"))
+      .expect("fetch completes");
+    assert_eq!(
+      fetch.get("detail").and_then(Json::as_str),
+      Some("ctl fetch(Int) -> String"),
+      "{fetch:?}"
+    );
+  }
+
+  #[test]
+  fn imported_effect_completion_offers_operations() {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!(
+      "sumu-lsp-completion-effect-{}-{unique}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("fixture root");
+    std::fs::write(
+      root.join("lib.tg"),
+      "export effect Log { fn info(s: String) ctl fetch(n: Int) -> String }\n",
+    )
+    .expect("write lib");
+    let main = "import { Log } from './lib.tg'\nfn f() {\n  let _x = Log::\n}\n";
+    std::fs::write(root.join("main.tg"), main).expect("write main");
+    let mut server = Server::new();
+    server.set_workspace_roots(vec![root.clone()]);
+    let uri = format!("file://{}/main.tg", root.display());
+    server.open_document(uri.clone(), main.to_owned());
+    let doc = server.docs.get(&uri).expect("open main");
+    let labels = labels_at(&server, doc, "Log::");
+    assert_eq!(labels, ["info", "fetch"], "{labels:?}");
+    for helper in ["decode", "encode", "inspect", "new"] {
+      assert!(
+        !labels.iter().any(|label| label == helper),
+        "no {helper}: {labels:?}"
       );
     }
     let _ = std::fs::remove_dir_all(&root);
