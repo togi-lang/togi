@@ -1,7 +1,6 @@
 use super::{
   AnyTogiAttributeArgument,
   AnyTogiExpression,
-  AnyTogiFunctionBody,
   AnyTogiStatement,
   AstNode,
   BodyBuilder,
@@ -461,14 +460,11 @@ impl BodyBuilder {
     self.fn_depth += 1;
     let outer_loop_depth = self.loop_depth;
     self.loop_depth = 0;
-    let (mut statements, tail) = self.with_capture_boundary(|this| lower_fn_body(this, decl));
+    let (mut statements, tail, is_block) =
+      self.with_capture_boundary(|this| lower_fn_body(this, decl));
     self.loop_depth = outer_loop_depth;
     self.fn_depth -= 1;
     statements.splice(0 .. 0, param_lets);
-    let is_block = matches!(
-      decl.body().ok(),
-      Some(AnyTogiFunctionBody::TogiBlockExpression(_))
-    );
     let body = if is_block || !statements.is_empty() {
       let body_range = decl.body().ok().map_or(range, |body| body.range());
       self.push_expr(Expr::Block { statements, tail }, body_range)

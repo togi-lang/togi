@@ -490,6 +490,12 @@ struct Checker<'a> {
   /// discarded) instead of erroring, unless a concrete non-`()`
   /// expected type says otherwise (`postfix.rs`).
   unit_tail_ifs: BTreeSet<ExprId>,
+  /// Tail `if`-with-`else`/`match` expressions of an omitted-return
+  /// function (or unannotated closure): while the expected return
+  /// type is still an unconstrained variable, agreeing branches
+  /// pin it and disagreeing branches discard the tail to `()`
+  /// instead of erroring (`postfix.rs`).
+  flexible_tail_exprs: BTreeSet<ExprId>,
   /// Nesting depth of inference inside an argument of an `Extern`
   /// call/`new`/JSX attribute: an unannotated closure parameter met
   /// here (with no known expected function type) types as `Extern`,

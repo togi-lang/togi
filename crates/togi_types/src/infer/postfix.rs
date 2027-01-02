@@ -164,6 +164,61 @@ pub(super) fn unit_tail_if_exprs(body: &Body, include_item_tail: bool) -> BTreeS
   out
 }
 
+/// The tail `if`-with-`else`/`match` expressions of an
+/// omitted-return function (or unannotated closure): while the
+/// expected return type is still an unconstrained variable,
+/// branches that agree pin it (a value-returning tail) and
+/// branches that disagree discard the tail to `()` instead of
+/// erroring — the statement-like shape
+/// (`fn f(b: Bool) { if b { xs.push(2) } else { m.set('k', 1) } }`).
+/// An `if` without `else` stays with [`unit_tail_if_exprs`].
+pub(super) fn flexible_tail_exprs(body: &Body, include_item_tail: bool) -> BTreeSet<ExprId> {
+  fn collect_flexible_tail(body: &Body, id: ExprId, out: &mut BTreeSet<ExprId>) {
+    match body.exprs.get(id.index()) {
+      Some(Expr::Block {
+        tail: Some(tail), ..
+      }) => collect_flexible_tail(body, *tail, out),
+      Some(Expr::Unsafe(inner)) => collect_flexible_tail(body, *inner, out),
+      Some(Expr::If {
+        then_branch,
+        else_branch: Some(else_branch),
+        ..
+      }) => {
+        out.insert(id);
+        let (then_branch, else_branch) = (*then_branch, *else_branch);
+        collect_flexible_tail(body, then_branch, out);
+        collect_flexible_tail(body, else_branch, out);
+      },
+      Some(Expr::Match { arms, .. }) => {
+        out.insert(id);
+        for arm in arms.clone() {
+          collect_flexible_tail(body, arm.body, out);
+        }
+      },
+      _ => {},
+    }
+  }
+  let mut out = BTreeSet::new();
+  for expr in &body.exprs {
+    if let Expr::Closure {
+      return_type: None,
+      body: body_id,
+      ..
+    } = expr
+    {
+      // Only block-body closures discard a differing tail; an
+      // expression-body closure keeps its inferred return type.
+      if matches!(body.exprs.get(body_id.index()), Some(Expr::Block { .. })) {
+        collect_flexible_tail(body, *body_id, &mut out);
+      }
+    }
+  }
+  if include_item_tail && let Some(tail) = body.tail {
+    collect_flexible_tail(body, tail, &mut out);
+  }
+  out
+}
+
 impl Checker<'_> {
   /// S23 (#50): an `if` without `else` in value position. The
   /// untaken path produces `undefined`, not the then-branch value,
@@ -465,6 +520,64 @@ impl Checker<'_> {
     (Type::tuple(lowered), expected_tuple.is_some())
   }
 
+  /// Whether `id` is a flexible tail (see [`flexible_tail_exprs`])
+  /// whose expected type is still an unconstrained variable: no
+  /// explicit `return <value>` or `?` has pinned it yet.
+  fn flexible_tail(&self, id: ExprId, expected: Option<&Type>) -> bool {
+    self.flexible_tail_exprs.contains(&id)
+      && expected.is_none_or(|ty| matches!(self.resolve(ty).data(), TypeData::Var(_)))
+  }
+
+  /// Whether two branch types unify cleanly (the predicate
+  /// `unify_branch` reports on, without reporting): lenient types
+  /// (`Extern`/`Never`/`Unknown`/open variables) and either-way
+  /// assignable pairs join; anything else disagrees.
+  fn branch_types_compatible(&mut self, a: &Type, b: &Type) -> bool {
+    let a_pruned = self.resolve(a);
+    let b_pruned = self.resolve(b);
+    let lenient = |ty: &Type| {
+      ty.is_extern() || ty.is_never() || ty.is_unknown() || matches!(ty.data(), TypeData::Var(_))
+    };
+    lenient(&a_pruned)
+      || lenient(&b_pruned)
+      || self.assignable_snapshot(&a_pruned, &b_pruned)
+      || self.assignable_snapshot(&b_pruned, &a_pruned)
+  }
+
+  /// Settles an unconstrained expected variable against `ty`
+  /// through `assignable` (not a raw bind): an `Extern` result
+  /// fits the variable without binding it, so it still prunes
+  /// like any other inferred return, while a concrete type
+  /// (`Int`, `()`, …) binds it.
+  fn bind_expected_var(&mut self, expected: Option<&Type>, ty: &Type) {
+    if let Some(expected_ty) = expected
+      && matches!(self.resolve(expected_ty).data(), TypeData::Var(_))
+    {
+      let _ = self.assignable(expected_ty, ty);
+    }
+  }
+
+  /// The joined type of a flexible tail `if`'s two branches: the
+  /// branches' join when they agree, `()` (bound into the expected
+  /// variable) when they disagree — the tail value is discarded,
+  /// so no branch mismatch is reported.
+  fn flexible_join(&mut self, expected: Option<&Type>, a: &Type, b: &Type) -> Type {
+    if self.resolve(a).is_never() && self.resolve(b).is_never() {
+      let never = Type::never();
+      self.bind_expected_var(expected, &never);
+      return never;
+    }
+    if self.branch_types_compatible(a, b) {
+      let joined = self.join_types(a, b);
+      self.bind_expected_var(expected, &joined);
+      joined
+    } else {
+      let unit = Type::unit();
+      self.bind_expected_var(expected, &unit);
+      unit
+    }
+  }
+
   #[allow(clippy::too_many_lines, reason = "one arm per condition kind")]
   pub(super) fn infer_if(
     &mut self,
@@ -485,10 +598,16 @@ impl Checker<'_> {
         && expected
           .is_none_or(|ty| matches!(self.resolve(ty).data(), TypeData::Var(_) | TypeData::Unit)));
     let discarded = expected.is_none() && self.discarded_values.contains(&id);
+    // A flexible tail while the return variable is still open:
+    // infer the branches unchecked first, then pin the variable
+    // to their join — or to `()` when they disagree.
+    let flexible = self.flexible_tail(id, expected);
     let branch = |this: &mut Self, branch_id: ExprId| {
       if unit_expected {
         let ty = this.infer_as_unit(branch_id);
         this.discard_to_unit(&ty)
+      } else if flexible {
+        this.infer(branch_id, None)
       } else {
         this.infer(branch_id, expected)
       }
@@ -541,12 +660,14 @@ impl Checker<'_> {
             }
           } else if discarded {
             then_ty.clone()
+          } else if flexible {
+            self.flexible_join(expected, &then_ty, &else_ty)
           } else if expected.is_some() {
             self.join_types(&then_ty, &else_ty)
           } else {
             self.unify_branch(else_id, &then_ty, &else_ty)
           };
-          return (joined, expected.is_some());
+          return (joined, flexible || expected.is_some());
         }
         self.restore_merged_facts(&[before, then_end]);
         // G3f early exit: a diverging then-branch means control
@@ -607,12 +728,14 @@ impl Checker<'_> {
             }
           } else if discarded {
             then_ty.clone()
+          } else if flexible {
+            self.flexible_join(expected, &then_ty, &else_ty)
           } else if expected.is_some() {
             self.join_types(&then_ty, &else_ty)
           } else {
             self.unify_branch(else_id, &then_ty, &else_ty)
           };
-          return (joined, expected.is_some());
+          return (joined, flexible || expected.is_some());
         }
         self.restore_merged_facts(&[before, then_end]);
         self.check_missing_else(id, &then_ty, expected);
@@ -627,6 +750,7 @@ impl Checker<'_> {
     }
   }
 
+  #[allow(clippy::too_many_lines, reason = "one arm per match concern")]
   pub(super) fn infer_match(
     &mut self,
     match_id: ExprId,
@@ -647,6 +771,19 @@ impl Checker<'_> {
     // statement-position `match` needs no arm agreement.
     let unit_expected = expected.is_some_and(|ty| self.is_unit_ty(ty));
     let discarded = expected.is_none() && self.discarded_values.contains(&match_id);
+    // As in `infer_if`: a flexible tail match whose return
+    // variable is still open pins it to the arms' join, or
+    // discards itself to `()` when the arms disagree.
+    // An `Unknown`-subject match (dynamic dispatch) under a still-open
+    // expected variable joins its arms instead of pinning the variable
+    // to the first arm: `= match value { String(s) => s, Number(n) => n + 1, .. }`
+    // on an `Unknown` subject. Strict subjects keep the pinned check.
+    let real_flexible = self.flexible_tail(match_id, expected);
+    let unknown_join = !real_flexible
+      && !strict
+      && expected.is_some_and(|ty| matches!(self.resolve(ty).data(), TypeData::Var(_)));
+    let flexible = real_flexible || unknown_join;
+    let mut flexible_ok = true;
     let mut joined: Option<Type> = None;
     // May-analysis: each arm is an alternative path, so every arm
     // starts from the pre-match facts and the states at all arm
@@ -687,6 +824,8 @@ impl Checker<'_> {
       let body_ty = if unit_expected {
         let ty = self.infer_as_unit(arm.body);
         self.discard_to_unit(&ty)
+      } else if flexible {
+        self.infer(arm.body, None)
       } else {
         self.infer(arm.body, expected)
       };
@@ -706,6 +845,23 @@ impl Checker<'_> {
             }
           } else if discarded {
             current
+          } else if unknown_join {
+            if self.resolve(&current).is_never() && self.resolve(&body_ty).is_never() {
+              Type::never()
+            } else {
+              self.join_types(&current, &body_ty)
+            }
+          } else if flexible {
+            if self.resolve(&current).is_never() && self.resolve(&body_ty).is_never() {
+              Type::never()
+            } else if !flexible_ok {
+              Type::unit()
+            } else if self.branch_types_compatible(&current, &body_ty) {
+              self.join_types(&current, &body_ty)
+            } else {
+              flexible_ok = false;
+              Type::unit()
+            }
           } else if expected.is_some() || !strict {
             self.join_types(&current, &body_ty)
           } else {
@@ -718,7 +874,17 @@ impl Checker<'_> {
     merged.extend(arm_ends);
     self.restore_merged_facts(&merged);
     self.analyze_match(match_id, &subject_ty, arms);
-    (joined.unwrap_or_else(Type::unit), expected.is_some())
+    // Bind the still-open return variable once, to the final
+    // join — or to `()` when any arm disagreed (the tail value
+    // is discarded, so no arm mismatch is reported).
+    if flexible {
+      let ty = joined.clone().unwrap_or_else(Type::unit);
+      self.bind_expected_var(expected, &ty);
+    }
+    (
+      joined.unwrap_or_else(Type::unit),
+      flexible || expected.is_some(),
+    )
   }
 
   pub(super) fn check_bool(&mut self, at_id: ExprId, ty: &Type) {

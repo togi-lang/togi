@@ -92,9 +92,10 @@ fn or_pattern_bindings_must_agree_on_type() {
 
 #[test]
 fn refutable_for_constructor_patterns_are_rejected() {
-  // #47: a `for` constructor pattern must match every element.
-  // (Array-pattern `for` stays legal — see `new_syntax.tg`; plain
-  // `let` is checked by `plain_refutable_let_patterns_are_rejected`.)
+  // #47: a `for` pattern must match every element. (An array
+  // pattern over a 2-tuple element — `Map` iteration — stays
+  // legal; plain `let` is checked by
+  // `plain_refutable_let_patterns_are_rejected`.)
   let source =
     "let opts: Array<Option<Int>> = [Some(1), None]\nfor Some(x) in opts {\n  console.log(x)\n}\n";
   let diagnostics = check(source);
@@ -111,7 +112,7 @@ fn refutable_for_constructor_patterns_are_rejected() {
     "fn f(o: Option<Int>) -> Int {\n  let Some(x) = o else { return 0 }\n  x\n}\n",
     "let (a, b) = (1, 'x')\nconsole.log(a, b)\n",
     "for x in [1, 2] {\n  console.log(x)\n}\n",
-    "for [key, value] in [['a', 1]] {\n  console.log(key, value)\n}\n",
+    "let m: Map<String, Int> = Map::new()\nfor [key, value] in m {\n  console.log(key, value)\n}\n",
   ] {
     let diagnostics = check(source);
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
@@ -443,4 +444,70 @@ fn predicate_guard_result_subject_is_not_refined() {
     diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
     "{diagnostics:?}"
   );
+}
+
+#[test]
+fn refutable_parameter_type_tests_are_rejected() {
+  // `Int(n)` on a `Number` parameter is a runtime test that can
+  // fail (binding a float into `Int`); a constructor pattern on an
+  // `Unknown` parameter binds `undefined` on mismatch. Both go
+  // through the unified irrefutability check shared with `let`.
+  for source in [
+    "fn bad(Int(n): Number) -> Int = n\n",
+    "fn bad(Some(x): Unknown) -> Int = x\n",
+    "fn bad([a, b]: Array<Int>) -> Int = a\n",
+    "fn bad(1: Int) -> Int = 1\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/refutable-parameter")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+  for source in [
+    "fn ok(Int(n): Int) -> Int = n\n",
+    "fn ok((a, b): (Int, String)) -> Int = a\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/refutable-parameter")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn refutable_for_array_literal_and_type_test_patterns_are_rejected() {
+  for source in [
+    "let grid: Array<Array<Int>> = [[1, 2]]\nfor [a, b] in grid {\n  console.log(a)\n}\n",
+    "let xs: Array<Int> = [1, 2]\nfor 1 in xs {\n  console.log(1)\n}\n",
+    "let nums: Array<Number> = [1.5]\nfor Int(n) in nums {\n  console.log(n)\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.contains("togi/refutable-parameter") && d.contains("refutable `for`")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+  // `[k, v]`/`(k, v)` over a 2-tuple element (`Map` iteration)
+  // stays irrefutable.
+  for source in [
+    "let m: Map<String, Int> = Map::new()\nfor [k, v] in m {\n  console.log(k, v)\n}\n",
+    "let m: Map<String, Int> = Map::new()\nfor (k, v) in m {\n  console.log(k, v)\n}\n",
+    "let pairs: Array<(String, Int)> = []\nfor [k, v] in pairs {\n  console.log(k, v)\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      !diagnostics
+        .iter()
+        .any(|d| d.contains("togi/refutable-parameter")),
+      "{source}: {diagnostics:?}"
+    );
+  }
 }

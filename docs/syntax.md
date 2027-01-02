@@ -1046,7 +1046,7 @@ let mut total = 0
 for i in 1..=3 {
   total = total + i
 }
-for [key, value] in [['a', 1], ['b', 2]] {
+for [key, value] in [('a', 1), ('b', 2)] {
   console.log(`${key}=${value}`)
 }
 let mut n = 0

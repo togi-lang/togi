@@ -6,7 +6,7 @@ input_file: crates/togi_codegen/tests/fixtures/err/if_branch_mismatch.tg
 togi/type-mismatch
 
   × expected Int, found String
-   ╭─[if_branch_mismatch.tg:1:42]
+   ╭─[if_branch_mismatch.tg:1:44]
  1 │ fn pick(flag: Bool) = if flag { 1 } else { 'one' }
-   ·                                          ─────────
+   ·                                            ─────
    ╰────

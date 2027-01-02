@@ -24,18 +24,22 @@ use super::{
 
 impl Checker<'_> {
   /// A parameter pattern must match every value of the parameter
-  /// type (`togi/refutable-parameter`): normalized with the match
-  /// exhaustiveness machinery, the pattern is refutable when `_` is
-  /// still useful against it. Subjects the analysis cannot read
-  /// (still a variable after binding, `Unknown`/`Extern`, or a
-  /// normalized pattern containing an opaque test) are not reported.
+  /// type (`togi/refutable-parameter`). Routes through
+  /// [`Self::check_refutable_full`] with kind `"parameter"`, like
+  /// the `let`/`for` checks below.
   pub(super) fn check_refutable_parameter(&mut self, pattern: PatternId, subject: &Type) {
-    self.check_irrefutable(pattern, subject, "parameter");
+    self.check_refutable_full(pattern, subject, "parameter");
   }
 
-  /// #47: the same irrefutability requirement for a `for` element
-  /// pattern or a plain `let` pattern (a refutable `let` needs an
-  /// `else` block; see `check_refutable_parameter`).
+  /// The exhaustiveness core of [`Self::check_refutable_full`]:
+  /// normalized with the match machinery, the pattern is refutable
+  /// when `_` is still useful against it. `check_refutable_full`
+  /// (which `check_refutable_parameter` and the `let`/`for`
+  /// wrappers route through) runs the type-test and `Unknown`
+  /// checks first, then calls this. Subjects the analysis cannot
+  /// read (still a variable after binding, `Unknown`/`Extern`/
+  /// `Never`, or a normalized pattern containing an opaque test)
+  /// are not reported.
   pub(super) fn check_irrefutable(&mut self, pattern: PatternId, subject: &Type, kind: &str) {
     let subject = self.resolve(subject);
     if matches!(
@@ -86,18 +90,34 @@ impl Checker<'_> {
   /// pattern on an `Unknown` subject binds `undefined` on mismatch.
   /// All are reported here; `let … else` never reaches this check.
   pub(super) fn check_refutable_let(&mut self, pattern: PatternId, subject: &Type) {
+    self.check_refutable_full(pattern, subject, "let");
+  }
+
+  /// The same full irrefutability requirement for a `for` element
+  /// pattern (see `check_refutable_let`).
+  pub(super) fn check_refutable_for(&mut self, pattern: PatternId, subject: &Type) {
+    self.check_refutable_full(pattern, subject, "for");
+  }
+
+  /// The unified irrefutability check shared by `let`, `fn`
+  /// parameters, and `for` patterns: the type-test refutability
+  /// check and the `Unknown` constructor/variant check run first
+  /// (they catch shapes the exhaustiveness analysis cannot read,
+  /// notably `Int(n)` on `Number`, which normalizes to an opaque
+  /// pattern), then the exhaustiveness-based check.
+  fn check_refutable_full(&mut self, pattern: PatternId, subject: &Type, kind: &str) {
     let subject = self.resolve(subject);
     if self.let_type_test_refutable(pattern, &subject, 0) {
-      self.push_refutable_issue(pattern, "let");
+      self.push_refutable_issue(pattern, kind);
       return;
     }
     if matches!(subject.data(), TypeData::Unknown)
       && (self.pattern_has_constructor(pattern, 0) || self.pattern_is_variant(pattern, 0))
     {
-      self.push_refutable_issue(pattern, "let");
+      self.push_refutable_issue(pattern, kind);
       return;
     }
-    self.check_irrefutable(pattern, &subject, "let");
+    self.check_irrefutable(pattern, &subject, kind);
   }
 
   /// Whether `pattern` (against `subject`, tracked through the

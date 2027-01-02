@@ -188,11 +188,19 @@ impl Checker<'_> {
         for expr in exprs {
           let _ = self.infer(*expr, None);
         }
-        if !is_pure_extern_callee(&self.path_segments(tag)) && !self.extern_callee_is_pure(tag) {
+        let segments = self.path_segments(tag);
+        if !is_pure_extern_callee(&segments) && !self.extern_callee_is_pure(tag) {
           self.perform_extern_call(id, tag);
         }
         self.call_rows.insert(id, EffectRow::empty());
-        Type::extern_()
+        // `String.raw\`…\`` is pure JS producing a string: type it
+        // `String`, not the `Extern` hole, so string members on the
+        // result stay pure togi calls.
+        if segments.as_slice() == ["String", "raw"] {
+          Type::string()
+        } else {
+          Type::extern_()
+        }
       },
       _ => {
         for expr in exprs {

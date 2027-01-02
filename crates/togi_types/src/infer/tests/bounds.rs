@@ -158,6 +158,11 @@ fn tagged_template_passes_values_without_inspect() {
   // `String.raw` is a pure built-in: no `Js` effect is performed, so a
   // function without a `Js` row accepts it.
   accepts("fn f() -> String = String.raw`\\d+`\n");
+  // ...and its result is a `String`, not `Extern`: calling a string
+  // member on it performs no `Js` effect either.
+  accepts(
+    "fn testRaw() -> Bool {\n  let raw = String.raw`line1\\n${42}\\t`\n  return raw.includes('\\n42\\t')\n}\n",
+  );
 }
 
 #[test]

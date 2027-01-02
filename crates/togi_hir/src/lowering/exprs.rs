@@ -58,8 +58,8 @@ pub fn lower_expr_snippet(expr_text: &str) -> Option<BodyWithSourceMap> {
     ..BodyBuilder::default()
   };
   let signature = builder.lower_fn_signature(decl);
-  let (statements, tail) = lower_fn_body(&mut builder, decl);
-  Some(builder.finish(signature, statements, tail))
+  let (statements, tail, is_block) = lower_fn_body(&mut builder, decl);
+  Some(builder.finish(signature, statements, tail, is_block))
 }
 
 /// Lowers one item's body with its source map: a function body for `fn`
@@ -95,48 +95,48 @@ pub fn function_body_with_source_map(
       let mut signature = builder.lower_fn_signature(decl);
       let parameters = syntax_parameters(decl.parameters().ok());
       let param_lets = builder.param_pattern_lets(&parameters, &mut signature.params);
-      let (mut statements, tail) = lower_fn_body(&mut builder, decl);
+      let (mut statements, tail, is_block) = lower_fn_body(&mut builder, decl);
       statements.splice(0 .. 0, param_lets);
-      builder.finish(signature, statements, tail)
+      builder.finish(signature, statements, tail, is_block)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiLetStatement(stmt)) => {
       let statement = builder.lower_let(stmt);
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiAssignmentStatement(stmt)) => {
       let statement =
         builder.lower_statement(&AnyTogiStatement::TogiAssignmentStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiExpressionStatement(stmt)) => {
       let statement =
         builder.lower_statement(&AnyTogiStatement::TogiExpressionStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiForStatement(stmt)) => {
       let statement = builder.lower_statement(&AnyTogiStatement::TogiForStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiWhileStatement(stmt)) => {
       let statement = builder.lower_statement(&AnyTogiStatement::TogiWhileStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiReturnStatement(stmt)) => {
       let statement = builder.lower_statement(&AnyTogiStatement::TogiReturnStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiBreakStatement(stmt)) => {
       let statement = builder.lower_statement(&AnyTogiStatement::TogiBreakStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::TopLevel(_), AnyTogiItem::TogiContinueStatement(stmt)) => {
       let statement =
         builder.lower_statement(&AnyTogiStatement::TogiContinueStatement(stmt.clone()));
-      builder.finish(Signature::default(), vec![statement], None)
+      builder.finish(Signature::default(), vec![statement], None, true)
     },
     (Item::ExportDefault(_), AnyTogiItem::TogiExportDefaultDeclaration(decl)) => {
       let tail = decl.expression().ok().map(|expr| builder.lower_expr(&expr));
-      builder.finish(Signature::default(), Vec::new(), tail)
+      builder.finish(Signature::default(), Vec::new(), tail, true)
     },
     _ => BodyWithSourceMap {
       body: Body::empty(Vec::new()),
@@ -154,9 +154,9 @@ pub fn function_body(db: &dyn Db, file: SourceFile, item: ItemId) -> Body {
 pub(super) fn lower_fn_body(
   builder: &mut BodyBuilder,
   decl: &togi_syntax::TogiFnDeclaration,
-) -> (Vec<Statement>, Option<ExprId>) {
+) -> (Vec<Statement>, Option<ExprId>, bool) {
   let Some(body) = decl.body().ok() else {
-    return (Vec::new(), None);
+    return (Vec::new(), None, false);
   };
   match body {
     AnyTogiFunctionBody::TogiExpressionBody(expr_body) => {
@@ -164,9 +164,12 @@ pub(super) fn lower_fn_body(
         .expression()
         .ok()
         .map(|expr| builder.lower_expr(&expr));
-      (Vec::new(), tail)
+      (Vec::new(), tail, false)
     },
-    AnyTogiFunctionBody::TogiBlockExpression(block) => builder.lower_block(&block),
+    AnyTogiFunctionBody::TogiBlockExpression(block) => {
+      let (statements, tail) = builder.lower_block(&block);
+      (statements, tail, true)
+    },
   }
 }
 
@@ -210,6 +213,7 @@ impl BodyBuilder {
     signature: Signature,
     statements: Vec<Statement>,
     tail: Option<ExprId>,
+    is_block: bool,
   ) -> BodyWithSourceMap {
     let mut diagnostics = std::mem::take(&mut self.diagnostics);
     diagnostics.extend(std::mem::take(&mut self.types.diagnostics));
@@ -219,6 +223,7 @@ impl BodyBuilder {
         generic_params: signature.generic_params,
         generic_bounds: signature.generic_bounds,
         return_type: signature.return_type,
+        is_block,
         effects: signature.effects,
         requires: self.requires,
         ensures: self.ensures,

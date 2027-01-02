@@ -462,6 +462,129 @@ fn unit_tail_if_binds_expected_var_to_unit() {
 }
 
 #[test]
+fn omitted_return_block_fn_discards_differing_branch_types() {
+  // A block-body function with an omitted return type returns `()`:
+  // a tail `if`/`match` discards differing branch values, exactly
+  // like an explicit `-> ()`.
+  for source in [
+    "fn g(b: Bool) {\n  let mut xs = [1]\n  let mut m: Map<String, Int> = Map::new()\n  if b { xs.push(2) } else { m.set('k', 1) }\n}\n",
+    "fn g(n: Int) {\n  let mut xs = [1]\n  let mut m: Map<String, Int> = Map::new()\n  match n { 1 => xs.push(2), _ => m.set('k', 1) }\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  // Expression-body functions keep their inferred return type, as
+  // do closures.
+  for source in [
+    "fn f(x: Int) = x + 1\nfn g() -> Int = f(41)\n",
+    "fn apply(f: fn(Int) -> Int) -> Int = f(41)\nfn g() -> Int = apply(x => x + 1)\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+}
+
+#[test]
+fn omitted_return_tail_if_match_infers_when_branches_agree() {
+  // A private block function with an omitted return type whose tail
+  // `if`/`match` branches agree keeps the branches' type as its
+  // return type (only disagreeing branches discard to `()`).
+  for source in [
+    "fn pick(b: Bool) {\n  if b { 1 } else { 2 }\n}\nfn main() -> Int {\n  let n: Int = pick(true)\n  n\n}\n",
+    "fn sign(x: Int) {\n  if x >= 0 { 'positive' } else { 'negative' }\n}\nfn main() -> String {\n  let s: String = sign(1)\n  s\n}\n",
+    "fn pick(n: Int) {\n  match n { 1 => 1, _ => 2 }\n}\nfn main() -> Int {\n  let n: Int = pick(1)\n  n\n}\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+}
+
+#[test]
+fn omitted_return_tail_if_honors_explicit_return() {
+  // An explicit `return <value>` pins the return variable before
+  // the tail, so the tail branches are checked against it: agreeing
+  // branches pass, disagreeing branches still error.
+  let diagnostics = check(
+    "fn f(b: Bool) {\n  if b { return 1 }\n  if b { 2 } else { 3 }\n}\nfn main() -> Int {\n  let n: Int = f(true)\n  n\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  let diagnostics = check("fn f(b: Bool) {\n  if b { return 1 }\n  if b { 2 } else { 'no' }\n}\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn omitted_return_tail_if_after_comment_discards_differing_branches() {
+  // A comment before the tail `if` does not stop the tail from
+  // discarding to `()` when its branches disagree.
+  let diagnostics = check(
+    "fn g(b: Bool) {\n  let mut xs = [1]\n  let mut m: Map<String, Int> = Map::new()\n  // comment\n  if b { xs.push(2) } else { m.set('k', 1) }\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn expression_body_tail_mismatch_still_errors() {
+  for source in [
+    "fn pick(flag: Bool) = if flag { 1 } else { 'one' }\n",
+    "fn pick(n: Int) = match n { 1 => 1, _ => 'one' }\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+      "{source}: {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn generic_expression_body_closure_tail_mismatch_still_errors() {
+  // `call` is generic in its callback's result type, so the closure
+  // has no concrete expected return to pin (or discard) against.
+  let diagnostics = check(
+    "fn call<T>(f: fn(Bool) -> T) -> T = f(true)\nlet x = call(b => if b { 1 } else { 'no' })\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn omitted_return_nested_else_if_chain_discards() {
+  let diagnostics = check(
+    "fn g(a: Bool, b: Bool) {\n  let mut xs = [1]\n  let mut m: Map<String, Int> = Map::new()\n  if a { xs.push(2) } else if b { m.set('k', 1) } else { xs.push(3) }\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+  // Agreeing nested branches keep the inferred return type.
+  let diagnostics = check(
+    "fn sign(x: Int) {\n  if x > 0 { 'pos' } else if x < 0 { 'neg' } else { 'zero' }\n}\nfn main() -> String {\n  let s: String = sign(1)\n  s\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn omitted_return_nested_match_arm_if_discards() {
+  let diagnostics = check(
+    "fn g(n: Int, b: Bool) {\n  let mut xs = [1]\n  let mut m: Map<String, Int> = Map::new()\n  match n { 1 => if b { xs.push(2) } else { m.set('k', 1) }, _ => xs.push(3) }\n}\n",
+  );
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn omitted_return_explicit_return_pins_nested_else_if() {
+  let diagnostics = check(
+    "fn f(a: Bool, b: Bool) {\n  if a { return 1 }\n  if a { 2 } else if b { 3 } else { 'no' }\n}\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn extern_callback_typing_does_not_leak_across_calls() {
   // A closure handed to a nested *togi* call is not a JS callback,
   // even when that call is itself an argument of an `Extern` call:

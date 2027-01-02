@@ -54,8 +54,10 @@ impl<'a> Checker<'a> {
     let tree = togi_hir::module_item_tree(db, file);
     let signature = item_signature(db, package, file, item).clone();
     let resolved = togi_hir::resolve_body(db, package, file, item);
-    let include_item_tail = signature.return_type.is_none()
-      && matches!(tree.items.get(item.index()), Some(Item::Function(_)));
+    let is_function_item = matches!(tree.items.get(item.index()), Some(Item::Function(_)));
+    let include_item_tail = signature.return_type.is_none() && is_function_item;
+    let include_flexible_tail =
+      is_function_item && signature.return_type.is_none() && body.is_block;
     Self {
       db,
       package,
@@ -119,6 +121,7 @@ impl<'a> Checker<'a> {
         .collect(),
       discarded_values: discarded_value_exprs(body),
       unit_tail_ifs: super::postfix::unit_tail_if_exprs(body, include_item_tail),
+      flexible_tail_exprs: super::postfix::flexible_tail_exprs(body, include_flexible_tail),
       extern_arg_depth: 0,
       bindings: Vec::new(),
       annotated_bindings: BTreeSet::new(),
@@ -202,6 +205,7 @@ impl<'a> Checker<'a> {
       param_patterns: BTreeSet::new(),
       discarded_values: BTreeSet::new(),
       unit_tail_ifs: BTreeSet::new(),
+      flexible_tail_exprs: BTreeSet::new(),
       extern_arg_depth: 0,
       bindings: Vec::new(),
       annotated_bindings: BTreeSet::new(),
@@ -1143,6 +1147,11 @@ impl<'a> Checker<'a> {
       self.tree.items.get(self.item_id.index()),
       Some(Item::Function(_))
     );
+    // An omitted return type stays a fresh variable: a tail
+    // `if`/`match` may still pin it (agreeing branches, or an
+    // explicit `return <value>` earlier in the body). Only when
+    // the branches disagree while the variable is still open does
+    // the tail discard to `()` (`flexible_tail_exprs`, `postfix.rs`).
     let expected_ret: Option<Type> = if is_function {
       Some(
         self
@@ -1209,7 +1218,18 @@ impl<'a> Checker<'a> {
           self.annotate_unit_tail_hint(issue_count_before_tail, tail, expected_ty, &tail_ty);
         }
       } else {
-        let tail_ty = self.infer(tail, None);
+        // Pass the still-open return variable so a flexible tail
+        // `if`/`match` can pin it — or discard itself to `()` —
+        // and an explicit `return`/`?` that already pinned it is
+        // seen by the tail as a concrete expectation instead.
+        let tail_ty = self.infer(
+          tail,
+          if body_diverges {
+            None
+          } else {
+            expected_ret.as_ref()
+          },
+        );
         if is_function && !body_diverges {
           let ret = expected_ret.unwrap_or_else(Type::unknown);
           let _ = self.assignable(&ret, &tail_ty);

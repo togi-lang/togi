@@ -35,6 +35,9 @@ pub struct Body {
   pub generic_bounds: Vec<Vec<BuiltinBound>>,
   /// The `->` return type, if any, in this body's type arena.
   pub return_type: Option<TypeId>,
+  /// Whether this is a block (`{ … }`) body rather than an
+  /// expression (`= expr`) body; `true` for module top-level bodies.
+  pub is_block: bool,
   /// The owning `fn`'s declared effect row (`with …`), if written; its
   /// type arguments index this body's type arena.
   pub effects: Option<Vec<EffectTermHir>>,
@@ -86,6 +89,7 @@ impl Body {
       generic_params: Vec::new(),
       generic_bounds: Vec::new(),
       return_type: None,
+      is_block: false,
       effects: None,
       requires: Vec::new(),
       ensures: Vec::new(),

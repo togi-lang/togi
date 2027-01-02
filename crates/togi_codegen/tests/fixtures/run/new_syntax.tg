@@ -50,7 +50,7 @@ console.log(JSON.stringify(rest))
 let [x, y] = [10, 20] else { panic('length') }
 console.log(`${x} ${y}`)
 
-for [key, value] in [['a', 1], ['b', 2]] {
+for [key, value] in [('a', 1), ('b', 2)] {
   console.log(`${key}=${value}`)
 }
 
