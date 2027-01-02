@@ -116,6 +116,31 @@ pub struct BodyTypes {
   /// the convention of the slot it flows into (when inference
   /// checked it against an expected function type), by expression.
   pub value_conventions: Vec<(ExprId, ValueConvention)>,
+  /// Generic parameters this item uses as a `Map`/`Set` key in its
+  /// body, directly or transitively through a call (ADR-0025):
+  /// `togi/reference-key` checks the instantiated argument at each
+  /// call site, where the key type is concrete.
+  pub keyed_params: Vec<KeyedParam>,
+}
+
+/// One generic parameter used as a collection key inside a body,
+/// with the key type template it appears in (still in terms of the
+/// declaring item's parameters, so callers substitute first).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeyedParam {
+  /// The parameter's owner key (`module path#item name`).
+  pub owner: String,
+  /// The parameter's index within its declaration.
+  pub index: u32,
+  /// The written parameter name.
+  pub name: String,
+  /// The collection the parameter keys (`Map` or `Set`), or the
+  /// `Array` search method (`includes`, `indexOf`, `lastIndexOf`)
+  /// whose element the parameter is searched for.
+  pub collection: &'static str,
+  /// The full key type template (e.g. the parameter itself, or
+  /// `Option<T>` when the parameter is nested in the key).
+  pub key: Type,
 }
 
 /// One function-valued expression's own and slot conventions.

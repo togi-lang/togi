@@ -273,6 +273,7 @@ pub use types::{
   BindingType,
   BodyTypes,
   IntrinsicCall,
+  KeyedParam,
   MethodCall,
   MethodValue,
   PropagateKind,
@@ -346,6 +347,10 @@ use self::{
 
 #[cfg(test)]
 mod tests;
+
+/// Recorded call instantiations for the `togi/reference-key`
+/// summary check: `(call, callee owner, (owner, index) → type)`.
+type KeyInstantiations = Vec<(ExprId, String, BTreeMap<(String, u32), Type>)>;
 
 struct Checker<'a> {
   db: &'a dyn Db,
@@ -423,6 +428,13 @@ struct Checker<'a> {
   /// and check the captured types against the callee's declared
   /// bounds once arguments have pinned them (`bounds.rs`).
   instantiated_generics: BTreeMap<(String, u32), Type>,
+  /// Every call's callee owner and instantiated generics, recorded
+  /// by `check_call_bounds` for the `togi/reference-key` summary
+  /// check at the body end (`reference_keys.rs`).
+  key_instantiations: KeyInstantiations,
+  /// This body's keyed generic parameters, computed by
+  /// `check_reference_keys` and pruned into `BodyTypes`.
+  keyed_params: Vec<KeyedParam>,
   /// Per-function performed-effect frames (item body, then closures).
   effect_frames: Vec<EffectFrame>,
   /// Whether to record effect origin edges (see [`explain_effect`]).

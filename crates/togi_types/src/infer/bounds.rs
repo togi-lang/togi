@@ -404,6 +404,13 @@ impl Checker<'_> {
         }
       }
     }
+    // Record the instantiation for the `togi/reference-key`
+    // summary check at the body end (see `reference_keys.rs`).
+    if !instantiated.is_empty() {
+      self
+        .key_instantiations
+        .push((at, sig.owner.clone(), instantiated.clone()));
+    }
     let mut checks = Vec::new();
     // Both the callee's own parameters and its receiver type's
     // parameters (a method on `Box<T: Eq>` called on a `Box<P>`

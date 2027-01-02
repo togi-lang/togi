@@ -93,6 +93,8 @@ impl<'a> Checker<'a> {
       next_row_var: 0,
       instantiate_row_vars: BTreeMap::new(),
       instantiated_generics: BTreeMap::new(),
+      key_instantiations: Vec::new(),
+      keyed_params: Vec::new(),
       effect_frames: Vec::new(),
       explain: false,
       edges: BTreeMap::new(),
@@ -183,6 +185,8 @@ impl<'a> Checker<'a> {
       next_row_var: 0,
       instantiate_row_vars: BTreeMap::new(),
       instantiated_generics: BTreeMap::new(),
+      key_instantiations: Vec::new(),
+      keyed_params: Vec::new(),
       effect_frames: Vec::new(),
       pending_async: BTreeSet::new(),
       fn_clause_trackers: Vec::new(),
@@ -1529,6 +1533,7 @@ impl<'a> Checker<'a> {
         .collect(),
       call_conventions,
       value_conventions,
+      keyed_params: std::mem::take(&mut self.keyed_params),
     }
   }
 }
