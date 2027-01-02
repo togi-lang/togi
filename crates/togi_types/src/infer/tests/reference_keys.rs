@@ -107,7 +107,7 @@ fn a_key_error_suggests_a_string_key() {
   let found = reported("fn f(m: Map<P, Int>) -> Int = m.size\n");
   assert_eq!(found, [(
     "Map".to_owned(),
-    "`P` cannot be a `Map` key: JavaScript compares it by reference, so two values that are `==` do not match; use a string that identifies the value as the key, such as `'{p.x},{p.y}'`".to_owned()
+    "`P` cannot be a `Map` key: JavaScript compares it by reference, so two values that are `==` do not match; use a string that identifies the value as the key, such as `${p.x},${p.y}`".to_owned()
   )]);
   assert_accepted(
     "fn f(ps: Array<P>) -> Map<String, Int> {\n  let mut m: Map<String, Int> = Map::new()\n  for p in ps {\n    m.set(`${p.x},${p.y}`, 1)\n  }\n  m\n}\n",

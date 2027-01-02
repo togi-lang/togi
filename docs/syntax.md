@@ -333,7 +333,9 @@ the caller chooses. A parameter may carry a built-in bound, written
 `<T: Eq>`; several bounds join with `+`, as in `<T: Eq + Ord>`. The
 built-in bounds are `Eq` (admits `==`/`!=` on `T`), `Ord` (admits
 `<`, `<=`, `>` and `>=` on `T`, and comparator-free `sort`/`toSorted`
-below), `Hash` (admits `T` as a `Set`/`Map` key type) and `Inspect`
+below), `Hash` (the built-in generic bound checked where a generic
+`Set`/`Map` is instantiated; `#[derive(Hash)]` derives `Type::hash`)
+and `Inspect`
 (admits `T` in an untagged template interpolation, `` `${x}` ``). A
 call that instantiates `T` with a type that does not satisfy a bound
 is `togi/unsatisfied-bound`; a bound name that is not one of the
@@ -362,6 +364,15 @@ console.log(show(42))
 console.log(uniq([1, 1, 2]).size)
 console.log(Point::cmp(Point { x: 1, y: 2 }, Point { x: 1, y: 3 }))
 ```
+
+`Hash` is only that generic bound: it does not make a concrete
+`Set<Struct>` or `Map<Struct, V>` legal. Native JavaScript `Map`/`Set`
+still compare structs, tuples and records by reference (ADR-0025), so a
+concrete key type is checked by `togi/reference-key` and accepted only
+when JavaScript compares it by value (see `Map` and `Set` below) —
+even when the struct carries `#[derive(Hash)]`. Instantiating
+`uniq<T: Hash>` with such a struct is rejected at the call site,
+despite the bound being satisfied.
 
 A bound written on a method receiver is in scope for the method
 body, exactly as a bound on the type itself would be:
@@ -669,8 +680,13 @@ field of such a type (`struct UserId(String)`), an `enum` whose
 variants carry no data, or an `Option` of one of these. Values
 from JavaScript (`Extern`) are also allowed and compare by
 reference. Any other key type is an error, `togi/reference-key`:
-two structs or tuples can be `==` and still be two keys. Use a
-string that identifies the value:
+two structs or tuples can be `==` and still be two keys. This holds
+even for a struct with `#[derive(Hash)]`: `Hash` is the built-in
+generic bound (and `#[derive(Hash)]` derives `Type::hash`), checked
+where a generic `Set`/`Map` is instantiated, but it cannot change
+how native JavaScript `Map`/`Set` compare concrete keys — only the
+value-compared types above are accepted. Use a string that
+identifies the value:
 
 ```togi build
 struct Point { x: Int, y: Int }
@@ -2276,7 +2292,7 @@ Apply the fix and the code parses.
 | `fn f() { x: 1 }` | a record body is `= { x: 1 }` |
 | `{ greet() { … } }` | `greet: () => { … }` (a field holding a closure) |
 | `struct P(x: Number, y: Number)`, `Point(x: 1, y: 2)`, `Rect(width, height)` in a pattern | braces for named fields: `struct P { x: Number, y: Number }`, `Point { x: 1, y: 2 }`, `Rect { width, height }` |
-| `/\s+/` | no regex literals: `new RegExp(r'\s+')` |
+| `/\s+/` | no regex literals: `` new RegExp(String.raw`\s+`) `` or `new RegExp('\\s+')` |
 | `type T = { a: Int; b: String }` | fields are separated by `,`: `{ a: Int, b: String }` |
 | `{ a: 1` then `b: 2 }` on the next line | add a `,` after each field: `{ a: 1, b: 2 }` |
 | `let y = (x = 2)` | assignment is a statement, not a value: write `x = 2` on its own line |

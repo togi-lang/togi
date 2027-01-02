@@ -23,11 +23,12 @@ A side-by-side reference for TypeScript developers picking up **togi** (`.tg` / 
 
 | Concept | TypeScript | togi |
 | --- | --- | --- |
-| String literal | `"hello"` or `'hello'` | `'hello'` (single quotes only) |
-| Interpolation | `` `hi ${name}, ${1 + 1}` `` | `'hi {name}, {1 + 1}'` (no `$`) |
+| String literal | `"hello"` or `'hello'` | `'hello'` (single quotes only; never interpolates) |
+| Interpolation | `` `hi ${name}, ${1 + 1}` `` | `` `hi ${name}, ${1 + 1}` `` |
+| Tagged template | `` sql`SELECT ... ${id}` `` | `` sql`SELECT ... ${id}` `` (values pass to the tag unchecked) |
 | Interpolate a generic | — | `<T: Inspect>` bound required for `` `${x}` `` in an untagged template (tagged templates pass values unchecked) |
-| Raw string | `` String.raw`\d+\s+` `` | `r'\d+\s+'` (no escapes or `{}` interpolation) |
-| Regex | `/\s+/` | `new RegExp(r'\s+')` |
+| Raw string | `` String.raw`\d+\s+` `` | `` String.raw`\d+\s+` `` (no escapes processed) |
+| Regex | `/\s+/` | `` new RegExp(String.raw`\s+`) `` or `new RegExp('\\s+')` |
 
 ---
 

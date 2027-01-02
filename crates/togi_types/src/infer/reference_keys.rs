@@ -154,7 +154,7 @@ impl Checker<'_> {
     let (collection, key) = keyed_collection(ty)?;
     let reason = self.key_rejection(key, 0)?.reason();
     Some(format!(
-      "`{key}` cannot be a `{collection}` key: {reason}; use a string that identifies the value as the key, such as `'{{p.x}},{{p.y}}'`"
+      "`{key}` cannot be a `{collection}` key: {reason}; use a string that identifies the value as the key, such as `${{p.x}},${{p.y}}`"
     ))
   }
 
