@@ -136,7 +136,7 @@ impl Server {
   /// whole-compiler gate of `togi_types`), shadow-TypeScript extern
   /// diagnostics when the core gate is clean (ADR-0019 slice B), plus
   /// `sumu_lint` findings, each already in the shared diagnostic type.
-  fn collect_diagnostics(&self, doc: &Document) -> Vec<togi_db::Diagnostic> {
+  pub(crate) fn collect_diagnostics(&self, doc: &Document) -> Vec<togi_db::Diagnostic> {
     let mut all = Vec::new();
     let mut core_has_error = false;
     for diagnostic in togi_types::module_diagnostics(&self.db, self.package, doc.file) {

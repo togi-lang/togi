@@ -4,7 +4,7 @@ togi (研ぎ) is a statically typed language that compiles `.tg` and `.tgx` file
 
 Programs are checked before they run. There is no `any` and no `null`. Values from JavaScript arrive as `Unknown` and must be decoded before you use them. Effects are tracked in function types, so I/O, state, and async control flow stay visible at the call site.
 
-```togi
+```togi twoslash
 #[derive(Eq, Decode, Inspect)]
 enum Status {
   Open,
@@ -21,7 +21,10 @@ struct Task {
 fn title(task: Task) -> String = task.title
 
 let task = Task { title: 'Write docs', status: Status::Open }
-console.log(title(task))
+//  ^?
+let summary = title(task)
+//  ^?
+console.log(summary)
 ```
 
 ## Language highlights

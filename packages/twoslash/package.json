@@ -1,0 +1,44 @@
+{
+  "name": "@togi-lang/twoslash",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Twoslash integration for togi code blocks in Shiki and VitePress.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/togi-lang/togi.git",
+    "directory": "packages/twoslash"
+  },
+  "sideEffects": false,
+  "exports": "./src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts"
+  },
+  "scripts": {
+    "build": "pkgroll --clean-dist",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@shikijs/twoslash": "catalog:",
+    "@shikijs/vitepress-twoslash": "catalog:",
+    "@togi-lang/sumu": "workspace:*"
+  },
+  "devDependencies": {
+    "shiki": "catalog:"
+  }
+}

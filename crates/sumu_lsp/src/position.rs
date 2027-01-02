@@ -107,7 +107,7 @@ fn is_word_char(ch: char) -> bool {
   ch.is_alphanumeric() || ch == '_'
 }
 
-fn floor_char_boundary(text: &str, offset: usize) -> usize {
+pub fn floor_char_boundary(text: &str, offset: usize) -> usize {
   let mut offset = offset.min(text.len());
   while offset > 0 && !text.is_char_boundary(offset) {
     offset -= 1;

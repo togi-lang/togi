@@ -2560,6 +2560,7 @@ version = "0.1.0"
 dependencies = [
  "line-index",
  "lsp-server",
+ "serde",
  "serde_json",
  "sumu_fmt",
  "sumu_lint",

@@ -72,6 +72,8 @@ enum Command {
   Migrate(migrate::MigrateArgs),
   /// Run the stdio language server
   Lsp(LspArgs),
+  /// Emit Twoslash hover and diagnostic annotations as JSON from stdin
+  Twoslash(TwoslashArgs),
 }
 
 #[derive(clap::Args)]
@@ -79,6 +81,13 @@ struct LspArgs {
   /// Accept (and ignore) the --stdio flag LSP clients pass by default
   #[arg(long)]
   stdio: bool,
+}
+
+#[derive(clap::Args)]
+struct TwoslashArgs {
+  /// Source language (`tg` or `tgx`)
+  #[arg(long, default_value = "tg")]
+  lang: String,
 }
 
 fn main() -> ExitCode {
@@ -118,6 +127,7 @@ fn run(args: &[String]) -> ExitCode {
     Some(Command::Lint(args)) => lint::lint(args),
     Some(Command::Migrate(args)) => migrate::migrate(args),
     Some(Command::Lsp(_args)) => lsp(),
+    Some(Command::Twoslash(args)) => twoslash(&args),
   }
 }
 
@@ -128,6 +138,39 @@ fn lsp() -> ExitCode {
     Ok(_) => ExitCode::FAILURE,
     Err(error) => {
       togi_cli::report::print_message(&format!("sumu lsp: {error}"));
+      ExitCode::from(2)
+    },
+  }
+}
+
+/// `sumu twoslash`: reads a `.tg`/`.tgx` snippet from stdin and prints
+/// hover and diagnostic annotations as JSON.
+fn twoslash(args: &TwoslashArgs) -> ExitCode {
+  use std::io::Read as _;
+
+  let kind = match args.lang.as_str() {
+    "tg" | "togi" => togi_syntax::FileKind::Tg,
+    "tgx" | "togi-x" => togi_syntax::FileKind::Tgx,
+    other => {
+      togi_cli::report::print_message(&format!(
+        "sumu twoslash: unknown --lang `{other}` (expected `tg` or `tgx`)"
+      ));
+      return ExitCode::from(2);
+    },
+  };
+  let mut source = String::new();
+  if let Err(error) = std::io::stdin().read_to_string(&mut source) {
+    togi_cli::report::print_message(&format!("sumu twoslash: {error}"));
+    return ExitCode::from(2);
+  }
+  let output = sumu_lsp::analyze_snippet(&source, kind);
+  match serde_json::to_string(&output) {
+    Ok(json) => {
+      println!("{json}");
+      ExitCode::SUCCESS
+    },
+    Err(error) => {
+      togi_cli::report::print_message(&format!("sumu twoslash: {error}"));
       ExitCode::from(2)
     },
   }

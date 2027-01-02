@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 line-index.workspace = true
 lsp-server.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sumu_fmt.workspace = true
 sumu_lint.workspace = true

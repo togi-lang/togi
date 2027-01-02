@@ -25,6 +25,8 @@ catalog:
   "@kwaa/skills": 0.2.1
   "@moeru/eslint-config": ^0.1.0-beta.20
   "@moeru/tsconfig": ^0.1.0-beta.20
+  "@shikijs/twoslash": ^4.5.0
+  "@shikijs/vitepress-twoslash": ^4.5.0
   "@stylexjs/stylex": ^0.19.2
   "@stylexjs/unplugin": ^0.19.2
   "@types/mocha": ^10.0.10
@@ -46,6 +48,7 @@ catalog:
   react: ^19.2.0
   react-dom: ^19.2.0
   rollup: ^4.70.2
+  shiki: ^4.4.3
   skills: ^1.11.0
   tsdown: ^0.23.11
   turbo: ^2.11.7

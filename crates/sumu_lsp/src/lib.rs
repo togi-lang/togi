@@ -12,10 +12,14 @@ mod json;
 mod position;
 mod rename;
 mod server;
+mod twoslash;
 mod util;
 mod workspace;
 
-pub use crate::server::{serve, serve_stdio};
+pub use crate::{
+  server::{serve, serve_stdio},
+  twoslash::{TwoslashDiagnostic, TwoslashHover, TwoslashOutput, analyze_snippet},
+};
 
 /// Crate name.
 pub const NAME: &str = "sumu_lsp";

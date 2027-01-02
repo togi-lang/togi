@@ -1,5 +1,8 @@
 import type { MarkdownOptions, MarkdownRenderer } from 'vitepress'
 
+import { resolve } from 'node:path'
+
+import { transformerTogiTwoslash } from '@togi-lang/twoslash'
 import { defineConfig } from 'vitepress'
 
 import togiXGrammar from '../../packages/vscode/syntaxes/togi-x.tmLanguage.json' with { type: 'json' }
@@ -22,6 +25,11 @@ export default defineConfig({
   cleanUrls: true,
   description: 'A statically typed language that compiles to JavaScript and TypeScript declarations.',
   markdown: {
+    codeTransformers: [
+      transformerTogiTwoslash({
+        cacheDir: resolve(import.meta.dirname, 'cache/twoslash'),
+      }),
+    ],
     config: escapeInterpolation,
     languages,
   },

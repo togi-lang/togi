@@ -8,6 +8,8 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
+    "@shikijs/vitepress-twoslash": "catalog:",
+    "@togi-lang/twoslash": "workspace:*",
     "@types/node": "catalog:",
     "vitepress": "catalog:",
     "vue": "catalog:"
