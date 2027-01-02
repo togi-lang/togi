@@ -60,7 +60,6 @@ use crate::{
   analysis::body_contains_await,
   contracts::return_refinements,
   emitter::{Emitter, is_valid_ident, span_of},
-  exports::relative_method_specifier,
   tco::TcoCtx,
 };
 
@@ -1353,7 +1352,7 @@ impl<'a> Emitter<'a> {
       );
       specifiers.push(specifier);
     }
-    let specifier = relative_method_specifier(&self.from_path, module);
+    let specifier = crate::exports::method_module_specifier(&self.from_path, module);
     let declaration = ModuleDeclaration::new_import_declaration(
       span,
       Some(specifiers),

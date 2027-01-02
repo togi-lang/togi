@@ -2135,6 +2135,19 @@ fn fn_signature_by_js_name(
   module: &str,
   js_name: &str,
 ) -> Option<togi_types::FnSignature> {
+  // A cross-package method/helper: its module is the bare specifier
+  // (or the `node_modules/<pkg>` key), and its signature rides on
+  // the package's `@togi` tag.
+  let bare_specifier = module.strip_prefix("node_modules/").unwrap_or(module);
+  let is_togi_module = std::path::Path::new(module)
+    .extension()
+    .is_some_and(|ext| ext == "tg" || ext == "tgx");
+  if !is_togi_module
+    && let Some(signature) =
+      togi_types::bare_pkg_signature_by_js_name(db, package, bare_specifier, js_name)
+  {
+    return Some(signature);
+  }
   let file = togi_db::package_file(db, package, module.to_owned())?;
   let tree = togi_hir::module_item_tree(db, file);
   let item = tree.items.iter().find_map(|item| match item {
@@ -2214,6 +2227,11 @@ fn exported_fn(
   source: &str,
   exported: &str,
 ) -> Option<togi_types::FnSignature> {
+  // A bare-package import: the signature rides on its `@togi` tag.
+  if let Some(signature) = togi_types::bare_pkg_signature_by_js_name(db, package, source, exported)
+  {
+    return Some(signature);
+  }
   let target_path = togi_hir::resolve_togi_specifier(file.path(db), source)?;
   let target = togi_db::package_file(db, package, target_path)?;
   let (origin_file, origin_name) =
@@ -2509,10 +2527,11 @@ impl ScopeWalk<'_> {
         for field in &fields {
           self.walk_expr(field.value(), depth + 1);
         },
-      Expr::Template { exprs, tag, .. } =>
+      Expr::Template { exprs, tag, .. } => {
         for expr in tag.iter().copied().chain(exprs.iter().copied()) {
           self.walk_expr(expr, depth + 1);
-        },
+        }
+      },
       Expr::Range { start, end, .. } => {
         self.walk_expr(start, depth + 1);
         self.walk_expr(end, depth + 1);

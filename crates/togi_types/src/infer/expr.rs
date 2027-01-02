@@ -813,9 +813,25 @@ impl Checker<'_> {
             out
           }
         });
-        let ty = pkg_ty
-          .or_else(|| self.lookup(name))
-          .unwrap_or_else(|| self.fresh());
+        // A bare-package plain function goes through its lowered
+        // signature instead, so its bounds survive: instantiation
+        // records `instantiated_generics` for `check_call_bounds`.
+        let bare_sig = if self.scopes.iter().any(|scope| scope.contains_key(name))
+          || self.module_level_binds(name)
+        {
+          None
+        } else {
+          self.bare_imported_signature(name)
+        };
+        let ty = match bare_sig {
+          Some(sig) => {
+            let row = sig.effects.clone();
+            self.signature_function_type(&sig, row.as_ref())
+          },
+          None => pkg_ty
+            .or_else(|| self.lookup(name))
+            .unwrap_or_else(|| self.fresh()),
+        };
         (ty, false)
       },
       Expr::Path(_) => (Type::extern_(), false),

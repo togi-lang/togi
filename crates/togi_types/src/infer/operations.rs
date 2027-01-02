@@ -432,9 +432,10 @@ impl Checker<'_> {
       .receiver_type_name
       .clone()
       .unwrap_or_default();
-    (
-      format!("{}${}", type_name, method.signature.name),
-      method.file.path(self.db).to_owned(),
-    )
+    let module = method
+      .bare_specifier
+      .clone()
+      .unwrap_or_else(|| method.file.path(self.db).to_owned());
+    (format!("{}${}", type_name, method.signature.name), module)
   }
 }

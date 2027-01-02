@@ -17,6 +17,7 @@ use super::{
   TypeData,
   TypeIssue,
   UNSUPPORTED_DERIVE_CODE,
+  decl_derive_flags,
   enum_variants,
   struct_fields,
   validate_codec_ty,
@@ -52,15 +53,7 @@ impl Checker<'_> {
 
   /// Whether the declaration `decl` derives `Eq` (ADR-0009).
   pub(super) fn nominal_derives_eq(&self, decl: &DeclKey) -> bool {
-    let Some(file) = togi_db::package_file(self.db, self.package, decl.module.clone()) else {
-      return false;
-    };
-    let tree = togi_hir::module_item_tree(self.db, file);
-    tree.items.iter().any(|item| match item {
-      togi_hir::Item::Struct(item) => item.name == decl.name && item.derives.eq,
-      togi_hir::Item::Enum(item) => item.name == decl.name && item.derives.eq,
-      _ => false,
-    })
+    decl_derive_flags(self.db, self.package, decl).is_some_and(|flags| flags.eq)
   }
 
   /// The types of every field of the user type `ty`, in all variants
@@ -280,11 +273,13 @@ impl Checker<'_> {
     name: &str,
   ) -> Option<Type> {
     let pruned = self.resolve(object_ty);
-    let origin = self.nominal_origin(&pruned)?;
-    if self.has_nominal_field(&pruned, name) {
+    if self.has_nominal_field(&pruned, name) || self.bare_has_field(&pruned, name) {
       return None;
     }
-    let methods = visible_methods_of_decl(self.db, self.package, origin, self.file);
+    let methods = match self.nominal_origin(&pruned) {
+      Some(origin) => visible_methods_of_decl(self.db, self.package, origin, self.file),
+      None => self.bare_methods_of(&pruned)?,
+    };
     let method = methods.iter().find(|m| m.signature.name == name)?.clone();
     let fn_ty = self.instantiate_method(&method, Some(object_ty), None);
     let TypeData::Function {

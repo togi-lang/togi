@@ -3,7 +3,7 @@ use togi_types::Type;
 
 use super::{
   Ctx,
-  util::{derives_prefix, generics_str, param_name},
+  util::{bounded_generics_str, derives_prefix, param_name},
 };
 
 impl Ctx<'_> {
@@ -21,17 +21,37 @@ impl Ctx<'_> {
         }
         let signature = togi_types::item_signature(self.db, self.package, self.file, item.id);
         let inferred = togi_types::infer_body(self.db, self.package, self.file, item.id);
+        // Receiver generics (with their merged bounds) first, then the
+        // method's/function's own: the tag's `<…>` is the one list an
+        // importer splits back into those two groups by the receiver
+        // type's own declaration.
         let mut generics: Vec<String> = Vec::new();
-        for name in signature
-          .type_generic_params
-          .iter()
-          .chain(&signature.generic_params)
-        {
+        let mut generic_bounds: Vec<Vec<togi_hir::BuiltinBound>> = Vec::new();
+        for (index, name) in signature.type_generic_params.iter().enumerate() {
           if !generics.contains(name) {
             generics.push(name.clone());
+            generic_bounds.push(
+              signature
+                .type_generic_bounds
+                .get(index)
+                .cloned()
+                .unwrap_or_default(),
+            );
           }
         }
-        let params: Vec<String> = signature
+        for (index, name) in signature.generic_params.iter().enumerate() {
+          if !generics.contains(name) {
+            generics.push(name.clone());
+            generic_bounds.push(
+              signature
+                .generic_bounds
+                .get(index)
+                .cloned()
+                .unwrap_or_default(),
+            );
+          }
+        }
+        let mut params: Vec<String> = signature
           .params
           .iter()
           .enumerate()
@@ -44,6 +64,12 @@ impl Ctx<'_> {
             format!("{}: {ty}", param_name(&param.name, index))
           })
           .collect();
+        // The bound-evidence parameters the TS declaration carries
+        // (`$eq_T: (a: T, b: T) => boolean`, …), in togi spelling and
+        // in the declaration's order/naming, so the tag projects to
+        // the declaration (ADR-0028 trust) and an importer can tell
+        // evidence apart from written parameters.
+        params.extend(self.tag_evidence_params(signature));
         let ret = signature
           .return_type
           .clone()
@@ -56,7 +82,7 @@ impl Ctx<'_> {
         } else {
           format!(" with {}", row.display())
         };
-        let generics = generics_str(&generics);
+        let generics = bounded_generics_str(&generics, &generic_bounds);
         let retention =
           togi_types::retention::interface_attribute(self.db, self.package, self.file, item.id)
             .map_or_else(String::new, |attribute| format!("{attribute} "));
@@ -73,7 +99,7 @@ impl Ctx<'_> {
       Item::TypeAlias(item) if self.type_exported(item.exported, &item.name) => {
         let target = togi_types::type_alias_target(self.db, self.package, self.file, item.id);
         let ty = target.ty.unwrap_or_else(Type::unknown);
-        let generics = generics_str(&item.generic_params);
+        let generics = bounded_generics_str(&item.generic_params, &item.generic_bounds);
         Some(format!("type {}{generics} = {ty}", item.name))
       },
       Item::Effect(item) if self.type_exported(item.exported, &item.name) =>
@@ -82,11 +108,56 @@ impl Ctx<'_> {
     }
   }
 
+  /// The tag's bound-evidence parameters for `signature`, mirroring
+  /// `render::bound_param_texts` naming/order in togi spelling:
+  /// receiver generics first, then the function's own, one per
+  /// `(parameter, bound)` pair, deduplicated.
+  fn tag_evidence_params(&self, signature: &togi_types::FnSignature) -> Vec<String> {
+    let mut taken: std::collections::BTreeSet<String> = self.all_user_names.clone();
+    let mut seen: std::collections::BTreeSet<(String, &'static str)> =
+      std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for (names, all_bounds) in [
+      (
+        &signature.type_generic_params,
+        &signature.type_generic_bounds,
+      ),
+      (&signature.generic_params, &signature.generic_bounds),
+    ] {
+      for (index, generic) in names.iter().enumerate() {
+        let Some(bounds) = all_bounds.get(index) else {
+          continue;
+        };
+        for bound in bounds {
+          if !seen.insert((generic.clone(), bound.as_str())) {
+            continue;
+          }
+          let base = format!("${}_{generic}", bound.as_str().to_ascii_lowercase());
+          let mut candidate = base.clone();
+          let mut suffix = 2_u32;
+          while taken.contains(&candidate) {
+            candidate = format!("{base}${suffix}");
+            suffix += 1;
+          }
+          taken.insert(candidate.clone());
+          let evidence_ty = match bound {
+            togi_hir::BuiltinBound::Eq => format!("fn({generic}, {generic}) -> Bool"),
+            togi_hir::BuiltinBound::Ord => format!("fn({generic}, {generic}) -> Int"),
+            togi_hir::BuiltinBound::Hash => format!("fn({generic}) -> Int"),
+            togi_hir::BuiltinBound::Inspect => format!("fn({generic}) -> String"),
+          };
+          out.push(format!("{candidate}: {evidence_ty}"));
+        }
+      }
+    }
+    out
+  }
+
   fn togi_tag_struct(&self, item: &togi_hir::StructItem) -> String {
     let fields = togi_types::struct_fields(self.db, self.package, self.file, item.id);
     let body = if fields.fields.len() == 1 && fields.fields[0].name.is_none() {
       // Newtype: `UserId(String)`, no space before the parens.
-      let generics = generics_str(&item.generic_params);
+      let generics = bounded_generics_str(&item.generic_params, &item.generic_bounds);
       return format!(
         "{}struct {}{generics}({})",
         derives_prefix(item.derives),
@@ -110,7 +181,7 @@ impl Ctx<'_> {
         .collect();
       format!("{{ {} }}", members.join(", "))
     };
-    let generics = generics_str(&item.generic_params);
+    let generics = bounded_generics_str(&item.generic_params, &item.generic_bounds);
     format!(
       "{}struct {}{generics} {body}",
       derives_prefix(item.derives),
@@ -153,7 +224,7 @@ impl Ctx<'_> {
     } else {
       format!("#[tag('{}')] ", variants.tag.replace('\'', "\\'"))
     };
-    let generics = generics_str(&item.generic_params);
+    let generics = bounded_generics_str(&item.generic_params, &item.generic_bounds);
     format!(
       "{}{tag_attr}enum {}{generics} {{ {} }}",
       derives_prefix(item.derives),
@@ -200,7 +271,7 @@ impl Ctx<'_> {
         )
       })
       .collect();
-    let generics = generics_str(&item.generic_params);
+    let generics = bounded_generics_str(&item.generic_params, &item.generic_bounds);
     let body = if ops.is_empty() {
       "{}".to_owned()
     } else {

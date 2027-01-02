@@ -573,7 +573,7 @@ impl Checker<'_> {
     Source {
       kind: declared_kind(&method.signature),
       target: format!("{type_name}::{}", method.signature.name),
-      body: Some((method.file, method.item, None)),
+      body: (method.bare_specifier.is_none()).then_some((method.file, method.item, None)),
     }
   }
 

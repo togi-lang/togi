@@ -64,6 +64,16 @@ pub fn decl_derives(
   package: Package,
   decl: &togi_types::DeclKey,
 ) -> Option<togi_hir::DeriveFlags> {
+  // A bare-package nominal (`node_modules/<pkg>`): its derives ride
+  // on the `@togi` tag, and its helpers are imported from `<pkg>`.
+  if let Some(specifier) = decl.module.strip_prefix("node_modules/")
+    && let Some(decl_tag) = togi_types::bare_pkg_type_decl(db, package, specifier, &decl.name)
+  {
+    return Some(match decl_tag {
+      togi_types::BarePkgTypeDecl::Struct { derives, .. }
+      | togi_types::BarePkgTypeDecl::Enum { derives, .. } => derives,
+    });
+  }
   let file = togi_db::package_file(db, package, decl.module.clone())?;
   let tree = togi_hir::module_item_tree(db, file);
   tree.items.iter().find_map(|item| match item {
@@ -147,6 +157,51 @@ fn shape_of(
   ord: bool,
 ) -> Option<EqShape> {
   let has = |flags: togi_hir::DeriveFlags| if ord { flags.ord } else { flags.eq };
+  // A bare-package nominal: rebuild the shape from its `@togi` tag
+  // so evidence/`==` call the producer's `Type$eq`/`Type$cmp`
+  // helpers (imported from the bare specifier) instead of falling
+  // back to `===`/`<`.
+  if let Some(specifier) = decl.module.strip_prefix("node_modules/")
+    && let Some(decl_tag) = togi_types::bare_pkg_type_decl(db, package, specifier, &decl.name)
+  {
+    return match decl_tag {
+      togi_types::BarePkgTypeDecl::Struct {
+        generics,
+        derives,
+        fields,
+        ..
+      } if has(derives) => Some(EqShape::Struct {
+        generic_params: generics,
+        fields: fields
+          .into_iter()
+          .map(|(name, ty)| (name.unwrap_or_default(), ty))
+          .collect(),
+      }),
+      togi_types::BarePkgTypeDecl::Enum {
+        tag,
+        generics,
+        derives,
+        variants,
+        ..
+      } if has(derives) => Some(EqShape::Enum {
+        generic_params: generics,
+        tag,
+        variants: variants
+          .into_iter()
+          .map(|(name, fields)| {
+            (
+              name,
+              fields
+                .into_iter()
+                .map(|(field, ty)| (field.unwrap_or_else(|| "value".to_owned()), ty))
+                .collect(),
+            )
+          })
+          .collect(),
+      }),
+      _ => None,
+    };
+  }
   let file = togi_db::package_file(db, package, decl.module.clone())?;
   let tree = togi_hir::module_item_tree(db, file);
   for item in &tree.items {

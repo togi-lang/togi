@@ -237,6 +237,7 @@ impl Checker<'_> {
       item,
       signature: item_signature(self.db, self.package, file, item).clone(),
       exported: target.exported,
+      bare_specifier: None,
     })
   }
 
@@ -300,6 +301,99 @@ impl Checker<'_> {
     ));
   }
 
+  /// The bare specifier importing the nominal type `ty` (under the
+  /// `node_modules/<pkg>` module key) and its imported name, if any.
+  pub(super) fn bare_import_for(&self, ty: &Type) -> Option<(String, String)> {
+    let TypeData::Nominal { decl, .. } = ty.data() else {
+      return None;
+    };
+    if decl.module == "core" || !decl.module.starts_with("node_modules/") {
+      return None;
+    }
+    for item in &self.tree.items {
+      let togi_hir::Item::Import(import) = item else {
+        continue;
+      };
+      let Some(source) = import.source.as_deref() else {
+        continue;
+      };
+      if crate::pkg_interface::bare_pkg_module_key(source).as_ref() != Some(&decl.module) {
+        continue;
+      }
+      if import
+        .bindings
+        .iter()
+        .any(|binding| binding.imported == decl.name)
+      {
+        return Some((source.to_owned(), decl.name.clone()));
+      }
+    }
+    // Indirect package types (`main.tg` -> `./lib.tg` -> `'dep'`):
+    // the current file may not import the nominal at all, so derive
+    // the specifier from the nominal's own module key
+    // (`node_modules/<pkg>`) when the package's `@togi` tag declares
+    // it.
+    let specifier = decl.module.strip_prefix("node_modules/")?;
+    if crate::pkg_interface::bare_pkg_type_decl(self.db, self.package, specifier, &decl.name)
+      .is_some()
+    {
+      return Some((specifier.to_owned(), decl.name.clone()));
+    }
+    None
+  }
+
+  /// The exported methods of a bare-package nominal type `ty` from
+  /// its `@togi` interface, as method declarations over the tag
+  /// signatures (no source item exists for them). `None` when `ty`
+  /// is no imported bare-package type.
+  pub(super) fn bare_methods_of(&self, ty: &Type) -> Option<Vec<MethodDecl>> {
+    let (source, imported) = self.bare_import_for(ty)?;
+    let mut out = Vec::new();
+    for method_name in
+      crate::pkg_interface::bare_pkg_method_names(self.db, self.package, &source, &imported)
+    {
+      let Some(signature) = crate::pkg_interface::bare_pkg_method_signature(
+        self.db,
+        self.package,
+        &source,
+        &imported,
+        &method_name,
+      ) else {
+        continue;
+      };
+      out.push(MethodDecl {
+        file: self.file,
+        item: ItemId(u32::MAX),
+        signature,
+        exported: true,
+        bare_specifier: Some(source.clone()),
+      });
+    }
+    Some(out)
+  }
+
+  /// Whether a bare-package nominal type declares a field (or enum
+  /// variant field) named `name` in its `@togi` tag.
+  pub(super) fn bare_has_field(&self, ty: &Type, name: &str) -> bool {
+    let Some((source, imported)) = self.bare_import_for(ty) else {
+      return false;
+    };
+    let Some(decl) =
+      crate::pkg_interface::bare_pkg_type_decl(self.db, self.package, &source, &imported)
+    else {
+      return false;
+    };
+    match &decl {
+      crate::pkg_interface::BarePkgTypeDecl::Struct { fields, .. } => fields
+        .iter()
+        .any(|(field, _)| field.as_deref() == Some(name)),
+      crate::pkg_interface::BarePkgTypeDecl::Enum { variants, .. } => variants
+        .iter()
+        .flat_map(|(_, fields)| fields.iter())
+        .any(|(field, _)| field.as_deref() == Some(name)),
+    }
+  }
+
   /// Applies a dot call to a method when the receiver's nominal type
   /// declares one. `None` when the receiver is no user nominal type
   /// (records, `Extern`, collections and core types keep their
@@ -321,13 +415,23 @@ impl Checker<'_> {
     type_args: &[HirTypeId],
   ) -> Option<Type> {
     let pruned = self.resolve(object_ty);
-    let origin = self.nominal_origin(&pruned)?;
-    let methods = visible_methods_of_decl(self.db, self.package, origin, self.file);
+    let (methods, type_name) = if let Some(origin) = self.nominal_origin(&pruned) {
+      (
+        visible_methods_of_decl(self.db, self.package, origin, self.file),
+        decl_key_of(self.db, origin).name,
+      )
+    } else {
+      let methods = self.bare_methods_of(&pruned)?;
+      let type_name = match pruned.data() {
+        TypeData::Nominal { decl, .. } => decl.name.clone(),
+        _ => String::new(),
+      };
+      (methods, type_name)
+    };
     let Some(method) = methods.iter().find(|m| m.signature.name == name) else {
-      if self.has_nominal_field(&pruned, name) {
+      if self.has_nominal_field(&pruned, name) || self.bare_has_field(&pruned, name) {
         return None;
       }
-      let type_name = decl_key_of(self.db, origin).name;
       self.no_method(callee, &type_name, name, &methods);
       for arg in arg_refs {
         let _ = self.infer(arg.expr, None);
@@ -371,7 +475,6 @@ impl Checker<'_> {
         IssueAt::Expr(call_id),
       ));
     }
-    let type_name = decl_key_of(self.db, origin).name;
     let context = ArgContext::from_signature(&method.signature, format!("{type_name}::{name}"));
     for (index, arg) in arg_refs.iter().enumerate() {
       if arg.spread {

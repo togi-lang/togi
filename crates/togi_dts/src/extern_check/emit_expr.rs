@@ -1022,6 +1022,68 @@ impl Builder<'_> {
     true
   }
 
+  /// The number of bound-evidence parameters a bare-package plain
+  /// function callee declares (`choose<T: Ord>` takes one trailing
+  /// `$ord_T` in its `.d.ts`), or 0 for any other callee. The shadow
+  /// spelling appends placeholder evidence so tsc judges the call
+  /// against the real declaration arity.
+  fn bare_call_bound_count(&self, callee: ExprId) -> usize {
+    let signature = |source: &str, imported: &str| {
+      togi_types::bare_pkg_fn_signature(self.checker.db, self.checker.package, source, imported)
+    };
+    let from_import = |local: &str, imported: &str, namespace: bool| {
+      self.checker.tree.items.iter().find_map(|item| {
+        let togi_hir::Item::Import(import) = item else {
+          return None;
+        };
+        let kind = if namespace {
+          togi_hir::ImportBindingKind::Namespace
+        } else {
+          togi_hir::ImportBindingKind::Named
+        };
+        let binding = import
+          .bindings
+          .iter()
+          .find(|binding| binding.local == local && binding.kind == kind)?;
+        let source = import.source.as_deref()?;
+        let effective = if namespace {
+          imported
+        } else {
+          &binding.imported
+        };
+        signature(source, effective)
+      })
+    };
+    let sig = match self.ctx.body.exprs.get(callee.index()) {
+      Some(Expr::Name(name)) => from_import(name, name, false),
+      Some(Expr::Member { object, name }) => match self.ctx.body.exprs.get(object.index()) {
+        Some(Expr::Name(ns)) => from_import(ns, name, true),
+        _ => None,
+      },
+      Some(Expr::Path(segments)) if segments.len() == 2 =>
+        from_import(&segments[0], &segments[1], true),
+      _ => None,
+    };
+    let Some(sig) = sig else {
+      return 0;
+    };
+    let mut seen: Vec<(String, &'static str)> = Vec::new();
+    for (names, all_bounds) in [
+      (&sig.type_generic_params, &sig.type_generic_bounds),
+      (&sig.generic_params, &sig.generic_bounds),
+    ] {
+      for (name, bounds) in names.iter().zip(all_bounds.iter()) {
+        for bound in bounds {
+          let key = (name.clone(), bound.as_str());
+          if !seen.contains(&key) {
+            seen.push(key);
+          }
+        }
+      }
+    }
+    seen.len()
+  }
+
   #[allow(
     clippy::too_many_lines,
     reason = "one arm per call shape, mirroring the dispatch it feeds"
@@ -1336,6 +1398,17 @@ impl Builder<'_> {
     }
     self.text.push('(');
     self.emit_positional_args(args);
+    // A bounded bare-package plain function declares trailing
+    // bound-evidence parameters in its `.d.ts` that written call
+    // sites never spell: append placeholders so the shadow call
+    // matches the declaration arity.
+    let evidence = self.bare_call_bound_count(callee);
+    for index in 0 .. evidence {
+      if index > 0 || !args.is_empty() {
+        self.text.push_str(", ");
+      }
+      self.text.push_str("(undefined as any)");
+    }
     self.text.push(')');
     true
   }

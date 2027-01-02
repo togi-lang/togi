@@ -946,6 +946,24 @@ impl Checker<'_> {
     None
   }
 
+  /// The signature of a plain function `name` imported from a bare
+  /// package's `@togi` interface, with its generic bounds intact.
+  pub(super) fn bare_imported_signature(
+    &self,
+    name: &str,
+  ) -> Option<crate::signatures::FnSignature> {
+    self.tree.items.iter().find_map(|item| {
+      let Item::Import(import) = item else {
+        return None;
+      };
+      let binding = import.bindings.iter().find(|binding| {
+        binding.local == name && binding.kind == togi_hir::ImportBindingKind::Named
+      })?;
+      let source = import.source.as_deref()?;
+      crate::pkg_interface::bare_pkg_fn_signature(self.db, self.package, source, &binding.imported)
+    })
+  }
+
   /// The signature and instantiated function type of a namespace-
   /// qualified imported togi function (`ns.exported`), if `object`
   /// names an unshadowed namespace import whose export is a function
@@ -2289,7 +2307,7 @@ impl Checker<'_> {
         target,
         operator,
         value,
-      } =>
+      } => {
         if let Some(Expr::Name(name)) = body_of(ctx, &self.body).exprs.get(target.index()).cloned()
         {
           if operator.is_some() {
@@ -2313,7 +2331,8 @@ impl Checker<'_> {
               },
             }
           }
-        },
+        }
+      },
       Statement::LocalFn { name, .. } => {
         ctx.locals.remove(name);
         ctx.type_subs.remove(name);

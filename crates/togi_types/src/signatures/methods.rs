@@ -42,6 +42,11 @@ pub struct MethodDecl {
   /// Whether a caller in another module may use it (the method is
   /// exported, or its type is).
   pub exported: bool,
+  /// The bare specifier of the package declaring the method when it
+  /// comes from a bare package's `@togi` interface (no source item:
+  /// `file`/`item` then carry no meaning and the signature is
+  /// complete); `None` for a method declared in this package.
+  pub bare_specifier: Option<String>,
 }
 
 /// Every method declared on the type `origin` names, in declaration
@@ -71,6 +76,7 @@ pub fn methods_of_decl(db: &dyn Db, package: Package, origin: DeclOrigin) -> Vec
       item: fn_item.id,
       signature: item_signature(db, package, origin.file, fn_item.id).clone(),
       exported: fn_item.is_exported_value(tree),
+      bare_specifier: None,
     });
   }
   out

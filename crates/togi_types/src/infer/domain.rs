@@ -62,7 +62,9 @@ impl Checker<'_> {
               complete_possible: true,
             }
           },
-          crate::pkg_interface::BarePkgTypeDecl::Struct { generics, fields } => {
+          crate::pkg_interface::BarePkgTypeDecl::Struct {
+            generics, fields, ..
+          } => {
             let map = self.instantiate_fields(&owner, &generics, args);
             DomainInfo {
               ctors: vec![CtorInfo {

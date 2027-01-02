@@ -658,3 +658,203 @@ fn cross_pkg_poly_variants_imported_and_run() {
   cleanup(&app);
   cleanup(&dep_src);
 }
+
+/// Builds a dep deriving `Eq`/`Ord`/`Inspect` on `Point` with a
+/// bounded generic `Bag<T>` and bounded plain functions, installing
+/// its real built `.d.ts`/`.js` as `node_modules/dep-derived`.
+fn install_derived_dep(app: &Path) {
+  let dep = app.parent().unwrap().join("cross-pkg-dep-derived-src");
+  let _ = fs::remove_dir_all(&dep);
+  fs::create_dir_all(dep.join("src")).unwrap();
+  write(
+    &dep,
+    "package.json",
+    "{\n  \"name\": \"dep-derived\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    &dep,
+    "src/lib.tg",
+    "#[derive(Eq, Ord, Hash, Inspect)]\n\
+     export struct Point { x: Int }\n\
+     #[derive(Eq, Ord, Hash, Inspect)]\n\
+     export struct UserId(String)\n\
+     export struct Bag<T: Eq + Ord + Inspect> { item: T }\n\
+     export fn Bag<T: Eq + Ord + Inspect>::describe(self) -> String = `Bag(${self.item})`\n\
+     export fn Bag<T: Eq + Ord + Inspect>::contains(self, x: T) -> Bool = self.item == x\n\
+     export fn Bag<T: Eq + Ord + Inspect>::maxOf(self, other: T) -> T = if self.item < other { other } else { self.item }\n\
+     export fn choose<T: Ord>(a: T, b: T) -> T = if a < b { b } else { a }\n\
+     export fn inspectIt<T: Inspect>(x: T) -> String = `${x}`\n\
+     export fn makeBag() -> Bag<Point> = Bag { item: Point { x: 1 } }\n",
+  );
+  let (status, stdout, stderr) = run_togi(&dep, "build", ".");
+  assert_eq!(status, 0, "derived dep build must pass: {stdout}\n{stderr}");
+  let dts = fs::read_to_string(dep.join("dist/lib.d.ts")).expect("dep .d.ts");
+  let js = fs::read_to_string(dep.join("dist/lib.js")).expect("dep .js");
+  assert!(
+    dts.contains("@togi #[derive(Eq, Ord, Inspect, Hash)] struct Point"),
+    "dep .d.ts must carry Point's derives:\n{dts}"
+  );
+  assert!(
+    js.contains("Point$eq") && js.contains("Point$cmp") && js.contains("Point$inspect"),
+    "dep .js must export the derived helpers:\n{js}"
+  );
+  write(
+    app,
+    "node_modules/dep-derived/package.json",
+    "{\n  \"name\": \"dep-derived\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.js\"\n    }\n  }\n}\n",
+  );
+  write(app, "node_modules/dep-derived/dist/index.d.ts", &dts);
+  write(app, "node_modules/dep-derived/dist/index.js", &js);
+}
+
+fn node_bin() -> PathBuf {
+  env::var_os("PATH")
+    .and_then(|paths| {
+      env::split_paths(&paths)
+        .map(|dir| dir.join("node"))
+        .find(|candidate| candidate.is_file())
+    })
+    .expect("node on PATH (run through nix develop)")
+}
+
+#[test]
+fn cross_pkg_derived_helpers_and_bounds_run_in_node() {
+  let app = root("derived");
+  install_derived_dep(&app);
+  write(
+    &app,
+    "src/main.tg",
+    "import { Bag, Point, UserId, choose, inspectIt } from 'dep-derived'\n\
+     \n\
+     console.log(Bag { item: 'hello' }.describe())\n\
+     console.log(Bag { item: Point { x: 1 } }.describe())\n\
+     console.log(Bag { item: UserId('alice') }.describe())\n\
+     console.log(Point { x: 1 } == Point { x: 1 })\n\
+     console.log(Bag { item: Point { x: 1 } }.contains(Point { x: 1 }))\n\
+     console.log(inspectIt(Bag { item: Point { x: 1 } }.maxOf(Point { x: 2 })))\n\
+     console.log(inspectIt(choose(Point { x: 1 }, Point { x: 2 })))\n\
+     console.log(inspectIt(Point { x: 1 }))\n",
+  );
+  let (status, stdout, stderr) = run_togi(&app, "build", ".");
+  assert_eq!(
+    status, 0,
+    "derived consumer build must pass: {stdout}\n{stderr}"
+  );
+  let built = fs::read_to_string(app.join("dist/main.js")).expect("app main.js");
+  assert!(
+    built.contains("Point$eq")
+      && built.contains("Point$cmp")
+      && built.contains("Point$inspect")
+      && built.contains("dep-derived"),
+    "the app must import the producer's derived helpers:\n{built}"
+  );
+  let output = Command::new(node_bin())
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "node must run the app: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  let lines: Vec<&str> = stdout.lines().collect();
+  assert_eq!(
+    lines,
+    [
+      "Bag(hello)",
+      "Bag(Point { x: 1 })",
+      lines[2],
+      "true",
+      "true",
+      "Point { x: 2 }",
+      "Point { x: 2 }",
+      "Point { x: 1 }",
+    ],
+    "consumer output:\n{stdout}"
+  );
+  assert_eq!(
+    lines[2], "Bag(alice)",
+    "UserId must print through its derived Inspect:\n{stdout}"
+  );
+
+  // Unsatisfied bounds across packages: a method on `Bag<NoOrd>`
+  // and plain bounded functions both report `togi/unsatisfied-bound`.
+  for (name, body) in [
+    (
+      "bad-method",
+      "export fn bad() -> String = Bag { item: NoOrd { x: 1 } }.describe()\n",
+    ),
+    (
+      "bad-choose",
+      "export fn bad() -> NoOrd = choose(NoOrd { x: 1 }, NoOrd { x: 2 })\n",
+    ),
+    (
+      "bad-inspect",
+      "export fn bad() -> String = inspectIt(NoOrd { x: 1 })\n",
+    ),
+  ] {
+    write(
+      &app,
+      &format!("src/{name}.tg"),
+      &format!(
+        "import {{ Bag, choose, inspectIt }} from 'dep-derived'\n\
+         \n\
+         struct NoOrd {{ x: Int }}\n\
+         \n\
+         {body}"
+      ),
+    );
+    let (status, _stdout, stderr) = run_togi(&app, "check", &format!("src/{name}.tg"));
+    assert_eq!(status, 1, "{name} must be rejected: {stderr}");
+    assert!(
+      stderr.contains("togi/unsatisfied-bound"),
+      "{name} must name the unsatisfied bound: {stderr}"
+    );
+  }
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-dep-derived-src"));
+}
+
+#[test]
+fn cross_pkg_indirect_package_type_method() {
+  let app = root("derived-indirect");
+  install_derived_dep(&app);
+  write(
+    &app,
+    "package.json",
+    "{\n  \"name\": \"app\",\n  \"type\": \"module\"\n}\n",
+  );
+  // `lib.tg` imports `Bag` from the bare package; `main.tg` never
+  // does, yet `makeBag().describe()` must resolve `Bag::describe`.
+  write(
+    &app,
+    "src/lib.tg",
+    "import { Bag, Point } from 'dep-derived'\n\nexport fn makeBag() -> Bag<Point> = Bag { item: Point { x: 1 } }\n",
+  );
+  write(
+    &app,
+    "src/main.tg",
+    "import { makeBag } from './lib.tg'\n\nconsole.log(makeBag().describe())\n",
+  );
+  let (status, stdout, stderr) = run_togi(&app, "build", ".");
+  assert_eq!(
+    status, 0,
+    "indirect consumer build must pass: {stdout}\n{stderr}"
+  );
+  let output = Command::new(node_bin())
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "node must run the app: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8_lossy(&output.stdout),
+    "Bag(Point { x: 1 })\n"
+  );
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-dep-derived-src"));
+}

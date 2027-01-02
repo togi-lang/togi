@@ -143,6 +143,31 @@ pub(super) fn generics_str(names: &[String]) -> String {
   }
 }
 
+/// `<T: Eq + Ord, U>` for generic parameter names with the built-in
+/// bounds declared on each (parallel to `names`), empty when none.
+pub(super) fn bounded_generics_str(
+  names: &[String],
+  bounds: &[Vec<togi_hir::BuiltinBound>],
+) -> String {
+  if names.is_empty() {
+    return String::new();
+  }
+  let parts: Vec<String> = names
+    .iter()
+    .enumerate()
+    .map(|(index, name)| {
+      let declared = bounds.get(index).cloned().unwrap_or_default();
+      if declared.is_empty() {
+        name.clone()
+      } else {
+        let list: Vec<&str> = declared.iter().map(|bound| bound.as_str()).collect();
+        format!("{name}: {}", list.join(" + "))
+      }
+    })
+    .collect();
+  format!("<{}>", parts.join(", "))
+}
+
 /// A parameter's TypeScript name: the written name, or `arg<index>`
 /// for pattern placeholders (`$param<index>`, unwritable in source).
 pub(super) fn param_name(name: &str, index: usize) -> String {

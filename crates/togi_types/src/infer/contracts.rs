@@ -34,6 +34,17 @@ pub(super) fn decl_derive_flags(
   package: Package,
   decl: &DeclKey,
 ) -> Option<togi_hir::DeriveFlags> {
+  // A bare-package nominal (`node_modules/<pkg>`): its derives ride
+  // on the `@togi` tag's `#[derive(...)]`.
+  if let Some(specifier) = decl.module.strip_prefix("node_modules/")
+    && let Some(decl_tag) =
+      crate::pkg_interface::bare_pkg_type_decl(db, package, specifier, &decl.name)
+  {
+    return Some(match decl_tag {
+      crate::pkg_interface::BarePkgTypeDecl::Struct { derives, .. }
+      | crate::pkg_interface::BarePkgTypeDecl::Enum { derives, .. } => derives,
+    });
+  }
   let file = togi_db::package_file(db, package, decl.module.clone())?;
   let tree = togi_hir::module_item_tree(db, file);
   tree.items.iter().find_map(|item| match item {
@@ -122,7 +133,7 @@ pub(super) fn validate_codec_ty(
       for (_, field_ty) in fields {
         validate_codec_ty(db, package, field_ty, kind, owner, depth + 1, out);
       },
-    TypeData::Union(members) =>
+    TypeData::Union(members) => {
       for member in members {
         // An untagged union carries nothing that says which member's
         // encoder to run, so each member must encode to itself.
@@ -133,7 +144,8 @@ pub(super) fn validate_codec_ty(
           );
         }
         validate_codec_ty(db, package, member, kind, owner, depth + 1, out);
-      },
+      }
+    },
     TypeData::Nominal { decl, args, .. } => {
       if decl.module == "core" && (decl.name == "Option" || decl.name == "Result") {
         for arg in args {

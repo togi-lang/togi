@@ -130,7 +130,9 @@ impl Checker<'_> {
             return Some((sig.clone(), Some((self.file, fn_item.id))));
           }
         }
-        self.imported_signature(name)
+        self
+          .imported_signature(name)
+          .or_else(|| self.bare_imported_signature(name).map(|sig| (sig, None)))
       },
       [namespace, exported] => {
         let module = crate::signatures::namespace_module(

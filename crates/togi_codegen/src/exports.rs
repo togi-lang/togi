@@ -37,6 +37,23 @@ pub fn relative_method_specifier(from_path: &str, module: &str) -> String {
   }
 }
 
+/// The import specifier naming `module`: a relative `.tg` module is
+/// made relative to `from_path`; a bare-package module key
+/// (`node_modules/<pkg>`) or a bare specifier (a cross-package
+/// method's declaring specifier) is used as written.
+pub fn method_module_specifier(from_path: &str, module: &str) -> String {
+  if let Some(pkg) = module.strip_prefix("node_modules/") {
+    return pkg.to_owned();
+  }
+  let is_togi_module = std::path::Path::new(module)
+    .extension()
+    .is_some_and(|ext| ext == "tg" || ext == "tgx");
+  if is_togi_module {
+    return relative_method_specifier(from_path, module);
+  }
+  module.to_owned()
+}
+
 /// The concrete convention and polymorphic flag of the function
 /// `origin_name` in `origin_file`, when it is a function.
 fn origin_variant_info(

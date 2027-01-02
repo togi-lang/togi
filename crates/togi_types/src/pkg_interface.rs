@@ -434,6 +434,11 @@ pub enum BarePkgTypeDecl {
   Struct {
     /// Generic parameter names, in order.
     generics: Vec<String>,
+    /// The built-in bounds on each generic parameter, parallel to
+    /// `generics`.
+    bounds: Vec<Vec<togi_hir::BuiltinBound>>,
+    /// The `#[derive(...)]` traits the tag declares.
+    derives: togi_hir::DeriveFlags,
     /// Fields in declaration order.
     fields: BarePkgFields,
   },
@@ -443,6 +448,11 @@ pub enum BarePkgTypeDecl {
     tag: String,
     /// Generic parameter names, in order.
     generics: Vec<String>,
+    /// The built-in bounds on each generic parameter, parallel to
+    /// `generics`.
+    bounds: Vec<Vec<togi_hir::BuiltinBound>>,
+    /// The `#[derive(...)]` traits the tag declares.
+    derives: togi_hir::DeriveFlags,
     /// Variants in declaration order: `(name, fields)`.
     variants: Vec<(String, BarePkgFields)>,
   },
@@ -468,6 +478,286 @@ pub fn bare_pkg_type_decl(
     .and_then(|signature| parse_struct_tag(&signature, &module_key))
     .or_else(|| tag("enum").and_then(|signature| parse_enum_tag(&signature, &module_key)))
     .map(|(_, decl)| decl)
+}
+
+/// The lowered signature of the exported method `receiver$method`
+/// (or, when `receiver` is empty, the plain function `method`) from
+/// bare package `specifier`'s `@togi` interface, if any.
+///
+/// Receiver generics carry the type's owner and merged bounds (the
+/// struct's bounds plus any the receiver narrowed to), the
+/// function's own carry its owner; bound-evidence parameters are
+/// stripped.
+#[must_use]
+pub fn bare_pkg_method_signature(
+  db: &dyn Db,
+  package: Package,
+  specifier: &str,
+  receiver: &str,
+  method: &str,
+) -> Option<crate::signatures::FnSignature> {
+  let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
+  let module_key = format!("node_modules/{pkg}");
+  let js_name = if receiver.is_empty() {
+    method.to_owned()
+  } else {
+    format!("{receiver}${method}")
+  };
+  let signature = dts_tags::declared_tag(&text, "fn", &js_name)?;
+  let decl = if receiver.is_empty() {
+    None
+  } else {
+    dts_tags::declared_tag(&text, "struct", receiver)
+      .and_then(|tag| parse_struct_tag(&tag, &module_key))
+      .map(|(_, decl)| decl)
+      .or_else(|| {
+        dts_tags::declared_tag(&text, "enum", receiver)
+          .and_then(|tag| parse_enum_tag(&tag, &module_key))
+          .map(|(_, decl)| decl)
+      })
+  };
+  parse_bare_fn_tag(
+    &signature,
+    &module_key,
+    if receiver.is_empty() {
+      None
+    } else {
+      Some(receiver)
+    },
+    method,
+    decl.as_ref(),
+  )
+}
+
+/// The lowered signature of the plain exported function `name`
+/// from bare package `specifier`, with its generic bounds intact
+/// (unlike [`bare_pkg_fn_type`], which discards them), if any.
+#[must_use]
+pub fn bare_pkg_fn_signature(
+  db: &dyn Db,
+  package: Package,
+  specifier: &str,
+  name: &str,
+) -> Option<crate::signatures::FnSignature> {
+  bare_pkg_method_signature(db, package, specifier, "", name)
+}
+
+/// The exported method names on `receiver` in bare package
+/// `specifier`'s `@togi` interface, in declaration order.
+#[must_use]
+pub fn bare_pkg_method_names(
+  db: &dyn Db,
+  package: Package,
+  specifier: &str,
+  receiver: &str,
+) -> Vec<String> {
+  let Some((_pkg, _dts, text)) = bare_pkg_interface_text(db, package, specifier) else {
+    return Vec::new();
+  };
+  let prefix = format!("{receiver}$");
+  dts_tags::declared_tags(&text, "fn")
+    .iter()
+    .filter_map(|tag| tag.name.strip_prefix(&prefix).map(ToOwned::to_owned))
+    .collect()
+}
+
+/// The lowered signature of the export named `js_name` (`Type$name`
+/// for a method, the plain name otherwise) from bare package
+/// `specifier`, for codegen's bound-evidence recovery.
+#[must_use]
+pub fn bare_pkg_signature_by_js_name(
+  db: &dyn Db,
+  package: Package,
+  specifier: &str,
+  js_name: &str,
+) -> Option<crate::signatures::FnSignature> {
+  match js_name.rsplit_once('$') {
+    Some((receiver, method)) if !receiver.is_empty() && !method.is_empty() =>
+      bare_pkg_method_signature(db, package, specifier, receiver, method),
+    _ => bare_pkg_method_signature(db, package, specifier, "", js_name),
+  }
+}
+
+/// Parses one trusted `@togi fn …` tag into a [`crate::signatures::FnSignature`];
+/// `receiver` is the method's type, `decl` its declaration if read.
+#[allow(
+  clippy::too_many_lines,
+  reason = "one pass over the tag: generics split, receiver merge, params, result"
+)]
+fn parse_bare_fn_tag(
+  signature: &str,
+  module: &str,
+  receiver: Option<&str>,
+  method: &str,
+  decl: Option<&BarePkgTypeDecl>,
+) -> Option<crate::signatures::FnSignature> {
+  let body = strip_attrs(signature);
+  let after_fn = body.strip_prefix("fn")?.trim_start();
+  let name_end = after_fn
+    .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
+    .unwrap_or(after_fn.len());
+  if &after_fn[.. name_end] != method {
+    return None;
+  }
+  let rest = after_fn[name_end ..].trim_start();
+  let (generics, rest) = if let Some(stripped) = rest.strip_prefix('<') {
+    let full = format!("<{stripped}");
+    let close = matching(&full, 0, '<', '>')?;
+    let parsed = parse_generics_text(&full[1 .. close]);
+    (parsed, rest[close + 1 ..].trim_start())
+  } else {
+    ((Vec::new(), Vec::new()), rest)
+  };
+  let (tag_generics, tag_bounds) = generics;
+  let open = rest.find('(')?;
+  let close = matching(rest, open, '(', ')')?;
+  let params_text = &rest[open + 1 .. close];
+  let tail = &rest[close + 1 ..];
+  let arrow = tail.find("->")?;
+  let (ret_text, row_text) = split_with(tail[arrow + 2 ..].trim());
+  let param_texts: Vec<String> = if params_text.trim().is_empty() {
+    Vec::new()
+  } else {
+    split_top_level(params_text, ',')
+      .into_iter()
+      .filter(|text| !is_evidence_param(text, &tag_generics))
+      .collect()
+  };
+  // Receiver generics: the type declaration's own parameters when
+  // read, else the generic arguments of a `self: Type<…>` parameter.
+  let decl_head: Option<(&[String], &[Vec<togi_hir::BuiltinBound>])> = match decl {
+    Some(
+      BarePkgTypeDecl::Struct {
+        generics, bounds, ..
+      }
+      | BarePkgTypeDecl::Enum {
+        generics, bounds, ..
+      },
+    ) => Some((generics, bounds)),
+    None => None,
+  };
+  let receiver_params: Vec<String> = if let Some((names, _)) = decl_head {
+    names.to_vec()
+  } else if receiver.is_some() {
+    param_texts.first().map_or_else(Vec::new, |first| {
+      let ty_text = param_ty_text(first).trim();
+      match ty_text.find('<') {
+        Some(lt) if matching(ty_text, lt, '<', '>').is_some_and(|c| c == ty_text.len() - 1) =>
+          split_top_level(&ty_text[lt + 1 .. ty_text.len() - 1], ',')
+            .iter()
+            .map(|arg| arg.trim().to_owned())
+            .filter(|arg| tag_generics.contains(arg))
+            .collect(),
+        _ => Vec::new(),
+      }
+    })
+  } else {
+    Vec::new()
+  };
+  let tag_bound_for = |name: &str| -> Vec<togi_hir::BuiltinBound> {
+    tag_generics
+      .iter()
+      .position(|generic| generic == name)
+      .and_then(|index| tag_bounds.get(index).cloned())
+      .unwrap_or_default()
+  };
+  let type_generic_bounds: Vec<Vec<togi_hir::BuiltinBound>> = receiver_params
+    .iter()
+    .enumerate()
+    .map(|(index, name)| {
+      let mut merged = decl_head
+        .and_then(|(_, bounds)| bounds.get(index).cloned())
+        .unwrap_or_default();
+      for bound in tag_bound_for(name) {
+        if !merged.contains(&bound) {
+          merged.push(bound);
+        }
+      }
+      merged
+    })
+    .collect();
+  let own_generics: Vec<String> = tag_generics
+    .iter()
+    .filter(|name| !receiver_params.contains(name))
+    .cloned()
+    .collect();
+  let own_bounds: Vec<Vec<togi_hir::BuiltinBound>> = own_generics
+    .iter()
+    .map(|name| tag_bound_for(name))
+    .collect();
+  let type_owner = receiver.map_or_else(String::new, |name| format!("{module}#{name}"));
+  let owner = receiver.map_or_else(
+    || format!("{module}#{method}"),
+    |name| format!("{module}#{name}::{method}"),
+  );
+  let generic_owners: Vec<(String, u32)> = tag_generics
+    .iter()
+    .map(|name| {
+      receiver_params
+        .iter()
+        .position(|param| param == name)
+        .map_or_else(
+          || {
+            let index = own_generics
+              .iter()
+              .position(|param| param == name)
+              .unwrap_or(u32::MAX as usize);
+            (owner.clone(), u32::try_from(index).unwrap_or(u32::MAX))
+          },
+          |index| (type_owner.clone(), u32::try_from(index).unwrap_or(u32::MAX)),
+        )
+    })
+    .collect();
+  let ctx = TypeCtx {
+    generics: tag_generics.clone(),
+    generic_owners,
+    owner: owner.clone(),
+    module: module.to_owned(),
+  };
+  let params: Vec<crate::signatures::ParamSig> = param_texts
+    .iter()
+    .enumerate()
+    .map(|(index, text)| {
+      let head = top_level_colon(text).map_or_else(
+        || text.trim().to_owned(),
+        |colon| {
+          text[.. colon]
+            .trim()
+            .trim_start_matches("mut ")
+            .trim()
+            .to_owned()
+        },
+      );
+      let name = if head.is_empty() || head.starts_with('$') {
+        format!("arg{index}")
+      } else {
+        head
+      };
+      crate::signatures::ParamSig {
+        name,
+        ty: Some(parse_type(param_ty_text(text), &ctx)),
+        mutable: text.trim_start().starts_with("mut "),
+        pattern_text: None,
+      }
+    })
+    .collect();
+  let row = row_text.map_or_else(EffectRow::empty, |text| parse_row(text, &ctx));
+  Some(crate::signatures::FnSignature {
+    name: method.to_owned(),
+    exported: true,
+    receiver_type_name: receiver.map(ToOwned::to_owned),
+    has_self: receiver.is_some() && params.first().is_some_and(|param| param.name == "self"),
+    type_generic_params: receiver_params,
+    type_generic_bounds,
+    type_owner,
+    generic_params: own_generics,
+    generic_bounds: own_bounds,
+    owner,
+    params,
+    return_type: Some(parse_type(ret_text, &ctx)),
+    effects: Some(row),
+    issues: Vec::new(),
+  })
 }
 
 /// The resolved `@togi` interface text of `specifier`: `(package,
@@ -1024,8 +1314,23 @@ fn split_with(text: &str) -> (&str, Option<&str>) {
 
 struct TypeCtx {
   generics: Vec<String>,
+  /// Per-generic `(owner, index within that owner)` parallel to
+  /// `generics` (a method's receiver parameters carry the type's
+  /// owner and indexes, its own the function's); empty falls back
+  /// to `owner` with the combined index for every parameter.
+  generic_owners: Vec<(String, u32)>,
   owner: String,
   module: String,
+}
+
+impl TypeCtx {
+  fn owner_at(&self, index: usize) -> (String, u32) {
+    self
+      .generic_owners
+      .get(index)
+      .cloned()
+      .unwrap_or_else(|| (self.owner.clone(), u32::try_from(index).unwrap_or(u32::MAX)))
+  }
 }
 
 #[allow(clippy::too_many_lines, reason = "one branch per type shape")]
@@ -1147,11 +1452,8 @@ fn parse_type(text: &str, ctx: &TypeCtx) -> Type {
     },
     _ => {
       if let Some(idx) = ctx.generics.iter().position(|g| g == name) {
-        return Type::param(
-          ctx.owner.clone(),
-          u32::try_from(idx).unwrap_or(u32::MAX),
-          name.to_owned(),
-        );
+        let (owner, param_index) = ctx.owner_at(idx);
+        return Type::param(owner, param_index, name.to_owned());
       }
       // A dotted name (`mod.Type`): the last segment is the name.
       let bare = name.rsplit("::").next().unwrap_or(name);
@@ -1221,10 +1523,10 @@ fn parse_row(row: &str, ctx: &TypeCtx) -> EffectRow {
       .is_some_and(|first| first.is_lowercase() || first == '_')
       && let Some(index) = ctx.generics.iter().position(|g| g == bare)
     {
-      let index = u32::try_from(index).unwrap_or(u32::MAX);
+      let (owner, param_index) = ctx.owner_at(index);
       out.vars.push(crate::ty::EffectVar::Param {
-        owner: ctx.owner.clone(),
-        index,
+        owner,
+        index: param_index,
         name: bare.to_owned(),
       });
       continue;
@@ -1254,6 +1556,112 @@ fn parse_row(row: &str, ctx: &TypeCtx) -> EffectRow {
 }
 
 /// Parses `fn name<…>(params) -> Ret with Row` into a function type;
+/// Parses generic parameter texts (`T: Eq + Ord`, `U`, `e`) into
+/// `(names, bounds)` with bounds parallel to names. Unknown bound
+/// names are dropped (they are not built-in bounds).
+fn parse_generics_text(inner: &str) -> (Vec<String>, Vec<Vec<togi_hir::BuiltinBound>>) {
+  let mut names = Vec::new();
+  let mut bounds: Vec<Vec<togi_hir::BuiltinBound>> = Vec::new();
+  if inner.trim().is_empty() {
+    return (names, bounds);
+  }
+  for part in split_top_level(inner, ',') {
+    let part = part.trim().trim_start_matches("type ").trim();
+    if part.is_empty() {
+      continue;
+    }
+    let (name_text, bounds_text) = top_level_colon(part).map_or((part, None), |colon| {
+      (part[.. colon].trim(), Some(part[colon + 1 ..].trim()))
+    });
+    let name = name_text
+      .split_whitespace()
+      .next()
+      .unwrap_or_default()
+      .trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'))
+      .to_owned();
+    if name.is_empty() {
+      continue;
+    }
+    let mut declared = Vec::new();
+    if let Some(bounds_text) = bounds_text {
+      for piece in split_top_level(bounds_text, '+') {
+        let piece = piece.trim();
+        let bare = piece.rsplit("::").next().unwrap_or(piece);
+        if let Some(bound) = togi_hir::BuiltinBound::from_name(bare)
+          && !declared.contains(&bound)
+        {
+          declared.push(bound);
+        }
+      }
+    }
+    names.push(name);
+    bounds.push(declared);
+  }
+  (names, bounds)
+}
+
+/// Whether the parameter text `param` is a bound-evidence parameter
+/// (`$eq_T`, `$ord_T$2`, …) for one of `generics`: emitted by
+/// `togi_dts` after the written parameters, never a written one.
+fn is_evidence_param(param: &str, generics: &[String]) -> bool {
+  let Some(colon) = top_level_colon(param) else {
+    return false;
+  };
+  let head = param[.. colon].trim();
+  let Some(rest) = head.strip_prefix('$') else {
+    return false;
+  };
+  let Some((bound_name, generic)) = rest.split_once('_') else {
+    return false;
+  };
+  if togi_hir::BuiltinBound::from_name(
+    &bound_name
+      .chars()
+      .next()
+      .map_or_else(String::new, |first| first.to_ascii_uppercase().to_string()),
+  )
+  .is_none()
+    && !matches!(
+      bound_name.to_ascii_lowercase().as_str(),
+      "eq" | "ord" | "hash" | "inspect"
+    )
+  {
+    return false;
+  }
+  let generic = match generic.rsplit_once('$') {
+    Some((base, suffix)) if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) =>
+      base,
+    _ => generic,
+  };
+  generics.iter().any(|name| name == generic)
+}
+
+/// The `#[derive(...)]` traits a tag signature declares.
+fn tag_derives(signature: &str) -> togi_hir::DeriveFlags {
+  let mut flags = togi_hir::DeriveFlags::default();
+  let Some(start) = signature.find("derive(") else {
+    return flags;
+  };
+  let rest = &signature[start + "derive(".len() ..];
+  let Some(end) = rest.find(')') else {
+    return flags;
+  };
+  for part in rest[.. end].split(',') {
+    match part.trim() {
+      "Eq" => flags.eq = true,
+      "Ord" => flags.ord = true,
+      "Inspect" => flags.inspect = true,
+      "Decode" => flags.decode = true,
+      "Encode" => flags.encode = true,
+      "Default" => flags.default = true,
+      "Hash" => flags.hash = true,
+      "Arbitrary" => flags.arbitrary = true,
+      _ => {},
+    }
+  }
+  flags
+}
+
 /// `None` when the shape is not a plain function or has no
 /// parameters/return (an unannotated parameter degrades to
 /// `Unknown`, matching the interim discipline).
@@ -1262,25 +1670,13 @@ fn parse_fn_signature(signature: &str, module: &str) -> Option<Type> {
   let body = strip_attrs(signature);
   let after_name = body.strip_prefix("fn")?.trim_start();
   let rest = &after_name[name.len() ..];
-  // Optional generics `<T, E>` between name and `(`.
+  // Optional generics `<T: Eq, E>` between name and `(`.
   let (generics, rest) = if let Some(stripped) = rest.strip_prefix('<') {
     // find matching '>' — reuse matching on a reconstructed view
     let full = format!("<{stripped}");
     let close = matching(&full, 0, '<', '>')?;
     let inner = &full[1 .. close];
-    let gens = split_top_level(inner, ',')
-      .iter()
-      .map(|g| {
-        g.trim()
-          .trim_start_matches("type ")
-          .split_whitespace()
-          .next()
-          .unwrap_or_default()
-          .trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'))
-          .to_owned()
-      })
-      .filter(|g| !g.is_empty())
-      .collect();
+    let (gens, _bounds) = parse_generics_text(inner);
     (gens, &rest[close + 1 ..])
   } else {
     (Vec::new(), rest)
@@ -1293,7 +1689,8 @@ fn parse_fn_signature(signature: &str, module: &str) -> Option<Type> {
   let (ret_text, row_text) = split_with(tail[arrow + 2 ..].trim());
   let owner = format!("{module}#{name}");
   let ctx = TypeCtx {
-    generics,
+    generics: generics.clone(),
+    generic_owners: Vec::new(),
     owner,
     module: module.to_owned(),
   };
@@ -1302,6 +1699,7 @@ fn parse_fn_signature(signature: &str, module: &str) -> Option<Type> {
   } else {
     split_top_level(params_text, ',')
       .iter()
+      .filter(|p| !is_evidence_param(p, &generics))
       .map(|p| {
         let ty_text = param_ty_text(p);
         if ty_text.is_empty() || ty_text == p.trim() && !p.contains(':') {
@@ -1325,10 +1723,17 @@ fn parse_fn_signature(signature: &str, module: &str) -> Option<Type> {
   ))
 }
 
-/// The `(name, generics, rest)` of a `struct`/`enum` tag signature:
-/// the identifier after the keyword, any `<…>` generics, and the text
-/// after them.
-fn tag_decl_head<'a>(signature: &'a str, keyword: &str) -> Option<(String, Vec<String>, &'a str)> {
+type TagDeclHead<'a> = (
+  String,
+  Vec<String>,
+  Vec<Vec<togi_hir::BuiltinBound>>,
+  &'a str,
+);
+
+/// The `(name, generics, bounds, rest)` of a `struct`/`enum` tag
+/// signature: the identifier after the keyword, any `<…>` generics,
+/// and the text after them.
+fn tag_decl_head<'a>(signature: &'a str, keyword: &str) -> Option<TagDeclHead<'a>> {
   let body = strip_attrs(signature);
   let after = body.strip_prefix(keyword)?.trim_start();
   let end = after
@@ -1343,22 +1748,10 @@ fn tag_decl_head<'a>(signature: &'a str, keyword: &str) -> Option<(String, Vec<S
     let full = format!("<{stripped}");
     let close = matching(&full, 0, '<', '>')?;
     let inner = &full[1 .. close];
-    let generics = split_top_level(inner, ',')
-      .iter()
-      .map(|g| {
-        g.trim()
-          .trim_start_matches("type ")
-          .split_whitespace()
-          .next()
-          .unwrap_or_default()
-          .trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'))
-          .to_owned()
-      })
-      .filter(|g| !g.is_empty())
-      .collect();
-    return Some((name, generics, rest[close + 1 ..].trim_start()));
+    let (generics, bounds) = parse_generics_text(inner);
+    return Some((name, generics, bounds, rest[close + 1 ..].trim_start()));
   }
-  Some((name, Vec::new(), rest))
+  Some((name, Vec::new(), Vec::new(), rest))
 }
 
 /// The fields of a `{ … }` tag body: `name: Type` parts (a part
@@ -1398,9 +1791,11 @@ fn parse_tag_tuple_fields(inner: &str, ctx: &TypeCtx) -> Vec<(Option<String>, Ty
 
 /// Parses an `@togi struct …` tag into `(name, declaration)`.
 fn parse_struct_tag(signature: &str, module: &str) -> Option<(String, BarePkgTypeDecl)> {
-  let (name, generics, rest) = tag_decl_head(signature, "struct")?;
+  let (name, generics, bounds, rest) = tag_decl_head(signature, "struct")?;
+  let derives = tag_derives(signature);
   let ctx = TypeCtx {
     generics: generics.clone(),
+    generic_owners: Vec::new(),
     owner: format!("{module}#{name}"),
     module: module.to_owned(),
   };
@@ -1413,7 +1808,12 @@ fn parse_struct_tag(signature: &str, module: &str) -> Option<(String, BarePkgTyp
   } else {
     Vec::new()
   };
-  Some((name, BarePkgTypeDecl::Struct { generics, fields }))
+  Some((name, BarePkgTypeDecl::Struct {
+    generics,
+    bounds,
+    derives,
+    fields,
+  }))
 }
 
 /// The `#[tag('…')]` discriminant of an enum tag signature, if
@@ -1450,9 +1850,11 @@ fn tag_attr_value(signature: &str) -> String {
 
 /// Parses an `@togi enum …` tag into `(name, declaration)`.
 fn parse_enum_tag(signature: &str, module: &str) -> Option<(String, BarePkgTypeDecl)> {
-  let (name, generics, rest) = tag_decl_head(signature, "enum")?;
+  let (name, generics, bounds, rest) = tag_decl_head(signature, "enum")?;
+  let derives = tag_derives(signature);
   let ctx = TypeCtx {
     generics: generics.clone(),
+    generic_owners: Vec::new(),
     owner: format!("{module}#{name}"),
     module: module.to_owned(),
   };
@@ -1491,6 +1893,8 @@ fn parse_enum_tag(signature: &str, module: &str) -> Option<(String, BarePkgTypeD
   Some((name, BarePkgTypeDecl::Enum {
     tag,
     generics,
+    bounds,
+    derives,
     variants,
   }))
 }

@@ -154,7 +154,9 @@ impl Checker<'_> {
     let (generics, raw_fields) = match (target.kind, decl) {
       (
         ConstructorKind::Struct,
-        crate::pkg_interface::BarePkgTypeDecl::Struct { generics, fields },
+        crate::pkg_interface::BarePkgTypeDecl::Struct {
+          generics, fields, ..
+        },
       ) => (generics, fields),
       (
         ConstructorKind::Variant,
