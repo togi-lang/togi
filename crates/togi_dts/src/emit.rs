@@ -45,6 +45,10 @@ struct Ctx<'a> {
   listed: BTreeMap<String, String>,
   /// Exported names a declaration item already covers.
   emitted: BTreeSet<String>,
+  /// Exported names already emitted by a named `export { … } from`
+  /// in this module, so companion re-exports never duplicate an
+  /// identifier across specifiers or statements.
+  emitted_exports: rustc_hash::FxHashSet<String>,
   /// `jsxImportSource` from the nearest `tsconfig.json`, when the
   /// project configures one (ADR-0018); `None` renders `Jsx` as
   /// self-contained `unknown`.

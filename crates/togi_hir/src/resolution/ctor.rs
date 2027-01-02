@@ -286,19 +286,14 @@ pub(super) fn lenient_declared_decl(
   None
 }
 
-/// A struct/enum declaration a bare package's `@togi` interface tags
-/// export as `imported`, for constructor resolution: HIR needs only
-/// names (fields, variants, discriminant) — the typed fields live in
-/// `togi_types::pkg_interface`. `None` for uninstalled packages,
-/// non-togi or unreadable interfaces, and non-struct/enum exports
-/// (the import then resolves as a plain value, as before).
-fn bare_pkg_decl(
+/// The entry `.d.ts` of the bare package `source` names, as
+/// `(package, package dir, .d.ts path, text)`, when it carries a
+/// readable `@togi` interface.
+fn bare_pkg_entry(
   db: &dyn Db,
   package: Package,
   source: &str,
-  imported: &str,
-  local: &str,
-) -> Option<ExportedDecl> {
+) -> Option<(String, std::path::PathBuf, std::path::PathBuf, String)> {
   let (pkg, sub) = split_bare_specifier(source)?;
   let root = package.root(db);
   if root.is_empty() {
@@ -329,9 +324,118 @@ fn bare_pkg_decl(
   if !interface_readable(&text) {
     return None;
   }
+  Some((pkg, pkg_dir, dts, text))
+}
+
+/// The derived associated function `method` on the bare-package
+/// type `imported` from `source`, if its `@togi` tag (followed
+/// through barrel re-exports) derives it (ADR-0009): the bare twin
+/// of `origins::find_derived_target`, with the package-root module
+/// key (`node_modules/<pkg>`) codegen imports the helper from.
+pub(super) fn bare_derived_target(
+  db: &dyn Db,
+  package: Package,
+  source: &str,
+  imported: &str,
+  method: &str,
+) -> Option<crate::DerivedTarget> {
+  let kind = match method {
+    "encode" => crate::DerivedKind::Encode,
+    "decode" => crate::DerivedKind::Decode,
+    "inspect" => crate::DerivedKind::Inspect,
+    "default" => crate::DerivedKind::Default,
+    "hash" => crate::DerivedKind::Hash,
+    "cmp" => crate::DerivedKind::Ord,
+    _ => return None,
+  };
+  let (pkg, pkg_dir, dts, text) = bare_pkg_entry(db, package, source)?;
+  let signature = find_bare_tag(
+    db,
+    package,
+    &pkg_dir,
+    &dts,
+    &text,
+    "struct",
+    imported,
+    &mut BTreeSet::new(),
+    0,
+  )
+  .or_else(|| {
+    find_bare_tag(
+      db,
+      package,
+      &pkg_dir,
+      &dts,
+      &text,
+      "enum",
+      imported,
+      &mut BTreeSet::new(),
+      0,
+    )
+  })?;
+  let derives = tag_derive_names(&signature);
+  let requested = match kind {
+    crate::DerivedKind::Encode => derives.iter().any(|name| name == "Encode"),
+    crate::DerivedKind::Decode => derives.iter().any(|name| name == "Decode"),
+    crate::DerivedKind::Inspect => derives.iter().any(|name| name == "Inspect"),
+    crate::DerivedKind::Default => derives.iter().any(|name| name == "Default"),
+    crate::DerivedKind::Hash => derives.iter().any(|name| name == "Hash"),
+    crate::DerivedKind::Ord => derives.iter().any(|name| name == "Ord"),
+  };
+  if !requested {
+    return None;
+  }
+  Some(crate::DerivedTarget {
+    type_name: imported.to_owned(),
+    kind,
+    module: format!("node_modules/{pkg}"),
+    item: 0,
+    exported: true,
+  })
+}
+
+/// The trait names in a tag signature's `#[derive(...)]`, if any.
+fn tag_derive_names(signature: &str) -> Vec<String> {
+  let Some(at) = signature.find("#[derive(") else {
+    return Vec::new();
+  };
+  let open = at + "#[derive".len();
+  let Some(close) = togi_db::dts_surface::matching(signature, open, '(', ')') else {
+    return Vec::new();
+  };
+  signature[open + 1 .. close]
+    .split(',')
+    .map(|name| name.trim().to_owned())
+    .filter(|name| !name.is_empty())
+    .collect()
+}
+
+/// A struct/enum declaration a bare package's `@togi` interface tags
+/// export as `imported`, for constructor resolution: HIR needs only
+/// names (fields, variants, discriminant) — the typed fields live in
+/// `togi_types::pkg_interface`. `None` for uninstalled packages,
+/// non-togi or unreadable interfaces, and non-struct/enum exports
+/// (the import then resolves as a plain value, as before).
+fn bare_pkg_decl(
+  db: &dyn Db,
+  package: Package,
+  source: &str,
+  imported: &str,
+  local: &str,
+) -> Option<ExportedDecl> {
+  let (pkg, pkg_dir, dts, text) = bare_pkg_entry(db, package, source)?;
   let origin = format!("node_modules/{pkg}");
-  if let Some(sig) = togi_db::dts_tags::declared_tag(&text, "struct", imported)
-    && let Some((_, rest)) = tag_decl_head(&sig, "struct")
+  if let Some(sig) = find_bare_tag(
+    db,
+    package,
+    &pkg_dir,
+    &dts,
+    &text,
+    "struct",
+    imported,
+    &mut BTreeSet::new(),
+    0,
+  ) && let Some((_, rest)) = tag_decl_head(&sig, "struct")
   {
     return Some(ExportedDecl::Struct(ConstructorTarget {
       kind: ConstructorKind::Struct,
@@ -342,7 +446,17 @@ fn bare_pkg_decl(
       invariants: Vec::new(),
     }));
   }
-  let sig = togi_db::dts_tags::declared_tag(&text, "enum", imported)?;
+  let sig = find_bare_tag(
+    db,
+    package,
+    &pkg_dir,
+    &dts,
+    &text,
+    "enum",
+    imported,
+    &mut BTreeSet::new(),
+    0,
+  )?;
   let (_, rest) = tag_decl_head(&sig, "enum")?;
   // `EnumDecl::from_item` cannot be used (no item tree); these
   // fields are exactly what resolution reads.
@@ -352,6 +466,206 @@ fn bare_pkg_decl(
     tag: tag_attr_value(&sig),
     variants: tag_variants(rest),
   }))
+}
+
+/// The trusted `@togi <keyword> …` signature exported as `name` by
+/// the `.d.ts` at `file`, following `export *` and named re-export
+/// chains inside the package (barrel entries): a named re-export
+/// is followed under the name it re-exports, a star under `name`
+/// itself. Cycles and paths leaving `pkg_dir` do not resolve.
+/// Mirrors `togi_types::pkg_interface`'s chain following for the
+/// struct/enum names constructor resolution needs.
+#[allow(
+  clippy::too_many_arguments,
+  reason = "one lookup: file, keyword, name, cycle state"
+)]
+fn find_bare_tag(
+  db: &dyn Db,
+  package: Package,
+  pkg_dir: &std::path::Path,
+  file: &std::path::Path,
+  text: &str,
+  keyword: &str,
+  name: &str,
+  visited: &mut BTreeSet<(std::path::PathBuf, String)>,
+  depth: usize,
+) -> Option<String> {
+  if depth > 32 {
+    return None;
+  }
+  let key = (
+    file.canonicalize().unwrap_or_else(|_| file.to_path_buf()),
+    name.to_owned(),
+  );
+  if !visited.insert(key) {
+    return None;
+  }
+  if let Some(signature) = togi_db::dts_tags::declared_tag(text, keyword, name) {
+    return Some(signature);
+  }
+  for (specifier, wanted) in bare_reexport_targets(text, name) {
+    let Some(target) = resolve_bare_relative_dts(db, package, pkg_dir, file, &specifier) else {
+      continue;
+    };
+    let Some(target_text) =
+      togi_db::external_text(db, package, togi_db::external::path_key(&target))
+    else {
+      continue;
+    };
+    if !interface_readable(&target_text) {
+      continue;
+    }
+    if let Some(signature) = find_bare_tag(
+      db,
+      package,
+      pkg_dir,
+      &target,
+      &target_text,
+      keyword,
+      &wanted,
+      visited,
+      depth + 1,
+    ) {
+      return Some(signature);
+    }
+  }
+  None
+}
+
+/// The `(specifier, wanted name)` pairs `name` is re-exported
+/// through in `text`: every star target (wanted is `name` itself)
+/// and every named entry whose alias is `name` (wanted is the
+/// original name).
+fn bare_reexport_targets(text: &str, name: &str) -> Vec<(String, String)> {
+  let mut out = Vec::new();
+  let mut rest = text;
+  while let Some(at) = find_bare_word(rest, "export") {
+    let after = &rest[at + "export".len() ..];
+    let Some(end) = after.find(';') else {
+      break;
+    };
+    let statement = &after[.. end];
+    rest = &after[end + 1 ..];
+    let search_from = statement
+      .find('{')
+      .and_then(|open| statement[open ..].find('}').map(|close| open + close + 1))
+      .unwrap_or(0);
+    let Some(from) = find_bare_word(&statement[search_from ..], "from").map(|at| at + search_from)
+    else {
+      continue;
+    };
+    let quoted = statement[from + "from".len() ..].trim_start();
+    let Some(quote) = quoted.chars().next().filter(|ch| *ch == '\'' || *ch == '"') else {
+      continue;
+    };
+    let Some(quote_end) = quoted[1 ..].find(quote) else {
+      continue;
+    };
+    let specifier = quoted[1 ..= quote_end].to_owned();
+    let body = statement[.. from].trim();
+    let body = body
+      .strip_prefix("type ")
+      .or_else(|| body.strip_prefix("type\t"))
+      .map_or(body, |tail| tail.trim_start())
+      .trim();
+    if body.starts_with('*') {
+      if !body.contains(" as ") {
+        out.push((specifier, name.to_owned()));
+      }
+    } else if body.starts_with('{') {
+      let Some(close) = body.find('}') else {
+        continue;
+      };
+      for part in body[1 .. close].split(',') {
+        let part = part.trim();
+        let part = part
+          .strip_prefix("type ")
+          .or_else(|| part.strip_prefix("type\t"))
+          .map_or(part, |tail| tail.trim_start())
+          .trim();
+        if part.is_empty() {
+          continue;
+        }
+        let (original, alias) = match part.split_once(" as ") {
+          Some((original, alias)) => (original.trim(), alias.trim()),
+          None => (part, part),
+        };
+        if alias == name {
+          out.push((specifier.clone(), original.to_owned()));
+        }
+      }
+    }
+  }
+  out
+}
+
+/// The word `word` in `text`, skipping identifier-glued matches.
+fn find_bare_word(text: &str, word: &str) -> Option<usize> {
+  let ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
+  let mut from = 0_usize;
+  while let Some(at) = text[from ..].find(word) {
+    let start = from + at;
+    let end = start + word.len();
+    let before_ok = text[.. start]
+      .chars()
+      .next_back()
+      .is_none_or(|ch| !ident(ch));
+    let after_ok = text[end ..].chars().next().is_none_or(|ch| !ident(ch));
+    if before_ok && after_ok {
+      return Some(start);
+    }
+    from = start + 1;
+  }
+  None
+}
+
+/// The `.d.ts` a relative re-export specifier in `from_file` names
+/// inside `pkg_dir` (`.js` to `.d.ts`, index fallbacks), never a
+/// path leaving the package.
+fn resolve_bare_relative_dts(
+  db: &dyn Db,
+  package: Package,
+  pkg_dir: &std::path::Path,
+  from_file: &std::path::Path,
+  specifier: &str,
+) -> Option<std::path::PathBuf> {
+  if !specifier.starts_with("./") && !specifier.starts_with("../") {
+    return None;
+  }
+  let base = from_file.parent()?.join(specifier);
+  let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+  let name = base
+    .file_name()
+    .and_then(|name| name.to_str())
+    .unwrap_or_default();
+  let is_dts = name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts");
+  if is_dts {
+    candidates.push(base.clone());
+  }
+  match base.extension().and_then(|ext| ext.to_str()) {
+    Some("js") => candidates.push(base.with_extension("d.ts")),
+    Some("mjs") => {
+      candidates.push(base.with_extension("d.mts"));
+      candidates.push(base.with_extension("d.ts"));
+    },
+    Some("cjs") => {
+      candidates.push(base.with_extension("d.cts"));
+      candidates.push(base.with_extension("d.ts"));
+    },
+    _ if !name.contains('.') => {
+      candidates.push(base.with_extension("d.ts"));
+      candidates.push(base.with_extension("d.mts"));
+      candidates.push(base.with_extension("d.cts"));
+      candidates.push(base.join("index.d.ts"));
+      candidates.push(base.join("index.d.mts"));
+      candidates.push(base.join("index.d.cts"));
+    },
+    _ => {},
+  }
+  candidates.into_iter().find(|candidate| {
+    togi_db::dts_tags::stays_inside(pkg_dir, candidate)
+      && togi_db::external_is_file(db, package, togi_db::external::path_key(candidate))
+  })
 }
 
 /// Whether `text` carries a readable supported `@togi-interface`

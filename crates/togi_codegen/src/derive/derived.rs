@@ -79,8 +79,9 @@ pub fn derived_functions(
     // for a value whose type it never names (e.g. `make() == make()`
     // or interpolating `make()` for a private type leaked through an
     // exported function's return type), and the import must link.
-    // JS-side only; `$eq` has no `.d.ts` declaration and `$hash`'s is
-    // emitted only for exported types, as before.
+    // `$eq` (like `$hash` and the other derived helpers) now has a
+    // `.d.ts` declaration for exported types; for an unexported type
+    // the JS export alone lets another module's import link.
     match item {
       Item::Struct(struct_item) => {
         let fields = togi_types::struct_fields(db, package, file, struct_item.id).fields;

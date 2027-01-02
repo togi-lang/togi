@@ -147,6 +147,10 @@ pub enum PatternUseCtx {
 )]
 pub struct Emitter<'a> {
   pub builder: AstBuilder<'a>,
+  /// Exported names already emitted by a named re-export in this
+  /// module, so companion re-exports never duplicate an identifier
+  /// across specifiers or `export { … } from '…'` statements.
+  pub emitted_exports: rustc_hash::FxHashSet<String>,
   pub temp_counter: usize,
   pub scopes: Vec<Scope>,
   pub all_user_names: BTreeSet<String>,

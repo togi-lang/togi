@@ -431,6 +431,7 @@ pub fn lower_invariant_test(
   all_user_names.insert(temp.to_owned());
   let mut emitter = Emitter {
     builder,
+    emitted_exports: rustc_hash::FxHashSet::default(),
     temp_counter: 0,
     scopes: vec![ctx.module_scope.clone()],
     jsx_helper: jsx_helper_name("_jsx", &all_user_names),

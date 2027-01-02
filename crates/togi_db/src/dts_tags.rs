@@ -48,12 +48,21 @@ pub fn declared_tag(dts: &str, keyword: &str, name: &str) -> Option<String> {
     .map(|tag| tag.signature)
 }
 
-/// Whether `path` stays under `dir`, without following symbolic links.
+/// Whether `path` stays under `dir`.
 ///
 /// The `types` and `exports` paths of a dependency's `package.json`
-/// must not name a file of another package.
+/// must not name a file of another package. Lexically the path must
+/// stay under `dir`; when both canonicalize (the candidate exists),
+/// the canonical candidate must also stay under the canonical `dir`,
+/// so a symlink escaping the package root is rejected.
 #[must_use]
 pub fn stays_inside(dir: &Path, path: &Path) -> bool {
+  if path.exists()
+    && let (Ok(canon_dir), Ok(canon_path)) = (dir.canonicalize(), path.canonicalize())
+    && !canon_path.starts_with(&canon_dir)
+  {
+    return false;
+  }
   let Ok(relative) = path.strip_prefix(dir) else {
     return false;
   };

@@ -858,3 +858,349 @@ fn cross_pkg_indirect_package_type_method() {
   cleanup(&app);
   cleanup(&app.parent().unwrap().join("cross-pkg-dep-derived-src"));
 }
+
+/// Builds `pkg-a` (`eff.tg` declaring a derived `Item` with a
+/// `label` method, `index.tg` the given barrel) and installs its
+/// real built output as `node_modules/pkg-a` in `app`, its
+/// `exports["."]` naming the barrel `dist/index.js`/`.d.ts`.
+fn install_barrel_dep(app: &Path, barrel: &str, tag: &str) {
+  let dep = app
+    .parent()
+    .unwrap()
+    .join(format!("cross-pkg-barrel-{tag}-src"));
+  let _ = fs::remove_dir_all(&dep);
+  fs::create_dir_all(dep.join("src")).unwrap();
+  write(
+    &dep,
+    "package.json",
+    "{\n  \"name\": \"pkg-a\",\n  \"type\": \"module\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.js\"\n    }\n  }\n}\n",
+  );
+  write(
+    &dep,
+    "src/eff.tg",
+    "#[derive(Eq, Decode, Encode, Inspect)]\n\
+     export struct Item { name: String }\n\
+     export fn Item::label(self) -> String = `Item(${self.name})`\n",
+  );
+  write(&dep, "src/index.tg", barrel);
+  let (status, stdout, stderr) = run_togi(&dep, "build", ".");
+  assert_eq!(status, 0, "barrel dep build must pass: {stdout}\n{stderr}");
+  let index_js = fs::read_to_string(dep.join("dist/index.js")).expect("barrel index.js");
+  let index_dts = fs::read_to_string(dep.join("dist/index.d.ts")).expect("barrel index.d.ts");
+  if barrel.contains("export {") {
+    for companion in [
+      "Item$eq",
+      "Item$decode",
+      "Item$encode",
+      "Item$inspect",
+      "Item$label",
+    ] {
+      assert!(
+        index_js.contains(companion),
+        "barrel index.js must re-export {companion}:\n{index_js}"
+      );
+      assert!(
+        index_dts.contains(companion),
+        "barrel index.d.ts must re-export {companion}:\n{index_dts}"
+      );
+    }
+  }
+  if barrel.contains("as Renamed") {
+    // Aliased companions take the exported prefix, exactly once.
+    for kind in ["eq", "decode", "encode", "inspect", "label"] {
+      let exported = format!("Renamed${kind}");
+      assert_eq!(
+        index_js.matches(&exported).count(),
+        1,
+        "barrel index.js must export {exported} exactly once:\n{index_js}"
+      );
+      assert_eq!(
+        index_dts.matches(&exported).count(),
+        1,
+        "barrel index.d.ts must export {exported} exactly once:\n{index_dts}"
+      );
+      assert!(
+        index_js.contains(&format!("Item${kind} as {exported}")),
+        "barrel index.js must alias Item${kind} to {exported}:\n{index_js}"
+      );
+      assert!(
+        index_dts.contains(&format!("Item${kind} as {exported}")),
+        "barrel index.d.ts must alias Item${kind} to {exported}:\n{index_dts}"
+      );
+    }
+  }
+  if !barrel.contains("export {") {
+    assert!(
+      index_js.contains("export * from \"./eff.js\";")
+        || index_js.contains("export * from './eff.js';"),
+      "barrel index.js must star re-export:\n{index_js}"
+    );
+  }
+  write(
+    app,
+    "node_modules/pkg-a/package.json",
+    &fs::read_to_string(dep.join("package.json")).expect("dep package.json"),
+  );
+  for entry in fs::read_dir(dep.join("dist")).expect("dep dist") {
+    let entry = entry.expect("dist entry");
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let is_output = Path::new(&name)
+      .extension()
+      .is_some_and(|ext| ext == "js" || ext == "ts");
+    if is_output {
+      write(
+        app,
+        &format!("node_modules/pkg-a/dist/{name}"),
+        &fs::read_to_string(entry.path()).expect("dep dist file"),
+      );
+    }
+  }
+}
+
+/// The consumer end of the barrel tests: brace construction,
+/// method, `==`, codec roundtrip and interpolation over `pkg-a`.
+fn run_barrel_consumer(app: &Path, tag: &str) {
+  write(
+    app,
+    "package.json",
+    "{\n  \"name\": \"app\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    app,
+    "src/main.tg",
+    "import { Item } from 'pkg-a'\n\
+     \n\
+     let a = Item { name: 'a' }\n\
+     console.log(a.label(), a == Item { name: 'a' })\n\
+     export fn roundtrip() -> String {\n\
+       match Item::decode(Item::encode(a)) {\n\
+         Ok(v) => v.label(),\n\
+         Err(e) => e,\n\
+       }\n\
+     }\n\
+     console.log(roundtrip())\n\
+     console.log(`${a}`)\n",
+  );
+  let (status, _stdout, stderr) = run_togi(app, "check", "src/main.tg");
+  assert_eq!(
+    status, 0,
+    "{tag}: consumer check through the barrel must pass (no habit-brace-fields): {stderr}"
+  );
+  let (status, stdout, stderr) = run_togi(app, "build", ".");
+  assert_eq!(
+    status, 0,
+    "{tag}: consumer build must pass: {stdout}\n{stderr}"
+  );
+  let output = Command::new(node_bin())
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{tag}: node must run the consumer: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8_lossy(&output.stdout),
+    "Item(a) true\nItem(a)\nItem { name: a }\n",
+    "{tag}: consumer output"
+  );
+}
+
+#[test]
+fn cross_pkg_barrel_named_reexport_companions_run_in_node() {
+  let app = root("barrel-named");
+  install_barrel_dep(&app, "export { Item } from './eff.tg'\n", "named");
+  run_barrel_consumer(&app, "named barrel");
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-barrel-named-src"));
+}
+
+/// An aliased named barrel (`Item as Renamed`): companions are
+/// re-exported under the aliased prefix and the consumer resolves
+/// construction, method, `==` and the codec roundtrip through
+/// `Renamed` in Node.
+#[test]
+fn cross_pkg_barrel_aliased_reexport_companions_run_in_node() {
+  let app = root("barrel-aliased");
+  install_barrel_dep(
+    &app,
+    "export { Item as Renamed } from './eff.tg'\n",
+    "aliased",
+  );
+  write(
+    &app,
+    "package.json",
+    "{\n  \"name\": \"app\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    &app,
+    "src/main.tg",
+    "import { Renamed } from 'pkg-a'\n\
+     \n\
+     let a = Renamed { name: 'a' }\n\
+     console.log(a.label(), a == Renamed { name: 'a' })\n\
+     export fn roundtrip() -> String {\n\
+       match Renamed::decode(Renamed::encode(a)) {\n\
+         Ok(v) => v.label(),\n\
+         Err(e) => e,\n\
+       }\n\
+     }\n\
+     console.log(roundtrip())\n",
+  );
+  let (status, _stdout, stderr) = run_togi(&app, "check", "src/main.tg");
+  assert_eq!(
+    status, 0,
+    "aliased barrel: consumer check through Renamed must pass: {stderr}"
+  );
+  let (status, stdout, stderr) = run_togi(&app, "build", ".");
+  assert_eq!(
+    status, 0,
+    "aliased barrel: consumer build must pass: {stdout}\n{stderr}"
+  );
+  let output = Command::new(node_bin())
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "aliased barrel: node must run the consumer: {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8_lossy(&output.stdout),
+    "Item(a) true\nItem(a)\n",
+    "aliased barrel: consumer output"
+  );
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-barrel-aliased-src"));
+}
+
+/// Both spellings in one barrel (`Item, Item as Renamed`): the
+/// companions are exported under both prefixes with no duplicate
+/// identifier (no Node `SyntaxError`), and both names run.
+#[test]
+fn cross_pkg_barrel_dual_spelling_reexport_runs_in_node() {
+  let app = root("barrel-dual");
+  install_barrel_dep(
+    &app,
+    "export { Item, Item as Renamed } from './eff.tg'\n",
+    "dual",
+  );
+  write(
+    &app,
+    "package.json",
+    "{\n  \"name\": \"app\",\n  \"type\": \"module\"\n}\n",
+  );
+  write(
+    &app,
+    "src/main.tg",
+    "import { Item, Renamed } from 'pkg-a'\n\
+     \n\
+     let a = Item { name: 'a' }\n\
+     let b = Renamed { name: 'b' }\n\
+     console.log(a.label(), b.label())\n\
+     console.log(b == Renamed { name: 'b' })\n",
+  );
+  let (status, _stdout, stderr) = run_togi(&app, "check", "src/main.tg");
+  assert_eq!(status, 0, "dual barrel: consumer check must pass: {stderr}");
+  let (status, stdout, stderr) = run_togi(&app, "build", ".");
+  assert_eq!(
+    status, 0,
+    "dual barrel: consumer build must pass: {stdout}\n{stderr}"
+  );
+  let output = Command::new(node_bin())
+    .arg(app.join("dist/main.js"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "dual barrel: node must run the consumer (no duplicate-export SyntaxError): {}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert_eq!(
+    String::from_utf8_lossy(&output.stdout),
+    "Item(a) Item(b)\ntrue\n",
+    "dual barrel: consumer output"
+  );
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-barrel-dual-src"));
+}
+
+#[test]
+fn cross_pkg_barrel_star_reexport_companions_run_in_node() {
+  let app = root("barrel-star");
+  install_barrel_dep(&app, "export * from './eff.tg'\n", "star");
+  run_barrel_consumer(&app, "star barrel");
+  cleanup(&app);
+  cleanup(&app.parent().unwrap().join("cross-pkg-barrel-star-src"));
+}
+
+/// Cyclic `export *` chains between a package's `.d.ts` files (and
+/// a re-export escaping the package) must terminate: the cycle
+/// still resolves its struct, the escape resolves nothing.
+#[test]
+fn cross_pkg_cyclic_dts_reexports_terminate() {
+  let dir = root("cyclic-dts");
+  write(
+    &dir,
+    "node_modules/cy/package.json",
+    "{\n  \"name\": \"cy\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/a.d.ts\",\n      \"import\": \"./dist/a.js\"\n    }\n  }\n}\n",
+  );
+  write(
+    &dir,
+    "node_modules/cy/dist/a.d.ts",
+    "/** @togi-interface 1 */\n\nexport * from \"./b.js\";\n",
+  );
+  write(
+    &dir,
+    "node_modules/cy/dist/b.d.ts",
+    "/** @togi-interface 1 */\n\n/** @togi struct Item { name: String } */\nexport interface Item {\n  name: string;\n}\n\nexport * from \"./a.js\";\n",
+  );
+  write(
+    &dir,
+    "node_modules/cy/dist/a.js",
+    "export * from \"./b.js\";\n",
+  );
+  write(&dir, "node_modules/cy/dist/b.js", "export {};\n");
+  write(
+    &dir,
+    "main.tg",
+    "import { Item } from 'cy'\n\nexport fn mk() -> Item = Item { name: 'x' }\n",
+  );
+  let (status, _stdout, stderr) = run_togi(&dir, "check", "main.tg");
+  assert_eq!(
+    status, 0,
+    "cyclic barrel re-exports must still resolve Item (and terminate): {stderr}"
+  );
+
+  // A re-export naming a `.d.ts` outside the package contributes
+  // nothing: the escaped struct is not seen as a `@togi` struct.
+  write(
+    &dir,
+    "node_modules/esc/package.json",
+    "{\n  \"name\": \"esc\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.js\"\n    }\n  }\n}\n",
+  );
+  write(
+    &dir,
+    "node_modules/esc/dist/index.d.ts",
+    "/** @togi-interface 1 */\n\nexport * from \"../../outside.js\";\n",
+  );
+  write(&dir, "node_modules/esc/dist/index.js", "export {};\n");
+  write(
+    &dir,
+    "node_modules/outside.d.ts",
+    "/** @togi-interface 1 */\n\n/** @togi struct Item { name: String } */\nexport interface Item {\n  name: string;\n}\n",
+  );
+  write(
+    &dir,
+    "esc.tg",
+    "import { Item } from 'esc'\n\nexport fn mk() -> Item = Item { name: 'x' }\n",
+  );
+  let (status, _stdout, stderr) = run_togi(&dir, "check", "esc.tg");
+  assert_eq!(
+    status, 1,
+    "a re-export escaping the package must not resolve its struct: {stderr}"
+  );
+  cleanup(&dir);
+}

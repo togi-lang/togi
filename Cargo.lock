@@ -2759,6 +2759,7 @@ dependencies = [
  "oxc_span",
  "oxc_str",
  "proptest",
+ "rustc-hash",
  "salsa",
  "serde_json",
  "togi_db",

@@ -90,6 +90,79 @@ fn origin_variant_info(
   None
 }
 
+/// The runtime companion names a named re-export of the type `name`
+/// from the `.tg` module `source` (written in the module at
+/// `from_path`) must carry along: the derived helpers
+/// (`Type$eq`, `Type$cmp`, …) the declaring module exports for the
+/// type's origin declaration, plus the exported methods on it
+/// (`Type$label`, …). `Arbitrary` emits no JavaScript function, so
+/// it contributes nothing. Empty for non-type names and for
+/// specifiers this module cannot resolve to a package `.tg` file.
+fn type_companion_names(
+  db: &dyn Db,
+  package: togi_db::Package,
+  from_path: &str,
+  source: &str,
+  name: &str,
+) -> Vec<String> {
+  let Some(target_path) = togi_hir::resolve_togi_specifier(from_path, source) else {
+    return Vec::new();
+  };
+  let Some(target) = togi_db::package_file(db, package, target_path) else {
+    return Vec::new();
+  };
+  let Some((origin_file, origin_name)) = togi_types::signatures::export_origin(
+    db,
+    package,
+    target,
+    name,
+    &mut std::collections::BTreeSet::new(),
+  ) else {
+    return Vec::new();
+  };
+  let tree = togi_hir::module_item_tree(db, origin_file);
+  let mut out: Vec<String> = Vec::new();
+  for item in &tree.items {
+    let derives = match item {
+      Item::Struct(item) if item.name == origin_name => item.derives,
+      Item::Enum(item) if item.name == origin_name => item.derives,
+      _ => continue,
+    };
+    for (kind, derives_kind) in [
+      ("eq", derives.eq),
+      ("cmp", derives.ord),
+      ("hash", derives.hash),
+      ("inspect", derives.inspect),
+      ("decode", derives.decode),
+      ("encode", derives.encode),
+      ("default", derives.default),
+    ] {
+      if derives_kind {
+        let companion = format!("{origin_name}${kind}");
+        if !out.contains(&companion) {
+          out.push(companion);
+        }
+      }
+    }
+  }
+  for item in &tree.items {
+    if let Item::Function(item) = item
+      && !item.is_test
+      && item
+        .receiver
+        .as_ref()
+        .is_some_and(|receiver| receiver.base_name() == origin_name)
+      && item.is_exported_value(tree)
+    {
+      let companion = item.js_name();
+      if !out.contains(&companion) {
+        out.push(companion);
+      }
+    }
+  }
+  out
+}
+
 impl<'a> Emitter<'a> {
   /// `export { … }` (local) and `export { … } from '…'` (ADR-0018),
   /// dropping type-only specifiers and specifiers already exported by
@@ -99,7 +172,7 @@ impl<'a> Emitter<'a> {
     reason = "one arm per export shape, with suffixed variants inline"
   )]
   pub fn lower_export_named(
-    &self,
+    &mut self,
     db: &dyn Db,
     item: &togi_hir::ExportNamedItem,
     tree: &togi_hir::ModuleItemTree,
@@ -114,6 +187,7 @@ impl<'a> Emitter<'a> {
     let mut specifiers = ArenaVec::new_in(&self.builder);
     for (specifier, range) in item.specifiers.iter().zip(&item_map.specifiers) {
       let spec_span = span_of(*range);
+      let mut skip_main = false;
       let local = if item.source.is_none() {
         if !self.local_is_value(db, tree, &specifier.name) {
           continue;
@@ -136,25 +210,30 @@ impl<'a> Emitter<'a> {
               .as_deref()
               .is_some_and(|source| self.export_is_operation(db, source, &specifier.name)))
         {
-          continue;
+          // An erased type name carries no runtime export of its
+          // own, but its companions (below) still re-export.
+          skip_main = true;
         }
         if item
           .source
           .as_deref()
           .is_some_and(|source| self.bare_export_is_erased_type(db, source, &specifier.name))
         {
-          continue;
+          skip_main = true;
         }
         self.module_export_name(spec_span, &specifier.name)
       };
       let exported_plain = specifier.exported().to_owned();
-      specifiers.push(ExportSpecifier::new(
-        spec_span,
-        local,
-        self.module_export_name(spec_span, &exported_plain),
-        ImportOrExportKind::Value,
-        &self.builder,
-      ));
+      if !skip_main {
+        self.emitted_exports.insert(exported_plain.clone());
+        specifiers.push(ExportSpecifier::new(
+          spec_span,
+          local.clone(),
+          self.module_export_name(spec_span, &exported_plain),
+          ImportOrExportKind::Value,
+          &self.builder,
+        ));
+      }
       // Suffixed variants of a polymorphic function re-export
       // under the suffixed alias too, so an importer naming the
       // alias at another convention can import it (ADR-0007).
@@ -233,6 +312,43 @@ impl<'a> Emitter<'a> {
             spec_span,
             self.module_export_name(spec_span, &local_variant),
             self.module_export_name(spec_span, &exported_variant),
+            ImportOrExportKind::Value,
+            &self.builder,
+          ));
+        }
+      }
+      // A named type re-export also carries the type's runtime
+      // companions (derived helpers and exported methods), which
+      // the declaring module exports alongside the erased type
+      // name; an importer through this barrel resolves them here.
+      // Companion names keep the origin type's spelling when not
+      // aliased (`Item$eq`); under an alias they take the exported
+      // prefix (`Item as Renamed` re-exports `Item$eq as Renamed$eq`),
+      // deduplicated module-wide by exported name so a second
+      // specifier or statement never re-emits the same identifier.
+      if let Some(source) = item.source.as_deref() {
+        let aliased = exported_plain != specifier.name;
+        for companion in
+          type_companion_names(db, self.package, &self.from_path, source, &specifier.name)
+        {
+          let exported_companion = if aliased {
+            companion.find('$').map_or_else(
+              || companion.clone(),
+              |at| format!("{exported_plain}{}", &companion[at ..]),
+            )
+          } else {
+            companion.clone()
+          };
+          if exported_companion == exported_plain {
+            continue;
+          }
+          if !self.emitted_exports.insert(exported_companion.clone()) {
+            continue;
+          }
+          specifiers.push(ExportSpecifier::new(
+            spec_span,
+            self.module_export_name(spec_span, &companion),
+            self.module_export_name(spec_span, &exported_companion),
             ImportOrExportKind::Value,
             &self.builder,
           ));

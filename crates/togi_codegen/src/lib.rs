@@ -225,6 +225,7 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
   let plan = variant_plan(db, package, file, &tree.tree);
   let mut emitter = Emitter {
     builder,
+    emitted_exports: rustc_hash::FxHashSet::default(),
     temp_counter: 0,
     scopes: vec![seed_module_scope(&tree.tree, &all_user_names)],
     jsx_helper: jsx_helper_name("_jsx", &all_user_names),

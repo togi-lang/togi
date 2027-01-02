@@ -23,6 +23,7 @@ use super::{
   TextRange,
   UNKNOWN_VARIANT_CODE,
   UNRESOLVED_NAME_CODE,
+  bare_derived_target,
   did_you_mean,
   effect_env,
   effect_origin_decl,
@@ -317,9 +318,24 @@ impl Resolver<'_> {
   /// The derived associated function a `Type::name` path denotes, when
   /// the type derives that function (ADR-0009).
   pub(super) fn derived_target(&self, segments: &[String]) -> Option<crate::DerivedTarget> {
-    let (origin_file, declared) = self.path_type_origin(segments)?;
-    let method = segments.last()?;
-    find_derived_target(self.db, origin_file, &declared, method)
+    if let Some((origin_file, declared)) = self.path_type_origin(segments) {
+      let method = segments.last()?;
+      return find_derived_target(self.db, origin_file, &declared, method);
+    }
+    // A bare package's type has no source module to trace: its
+    // `@togi` tag (through barrel re-exports) is the declaration.
+    let [ty, method] = segments else {
+      return None;
+    };
+    if self.lookup_lexical(ty).is_some() || self.value_shadowed(ty) {
+      return None;
+    }
+    let (import_item, binding) = import_binding(self.tree, ty)?;
+    if binding.kind != crate::ImportBindingKind::Named {
+      return None;
+    }
+    let source = import_item.source.as_deref()?;
+    bare_derived_target(self.db, self.package, source, &binding.imported, method)
   }
 }
 

@@ -92,7 +92,8 @@ impl Ctx<'_> {
 
   /// Declarations for a type's derived functions (ADR-0009):
   /// `Type$encode` / `Type$decode` / `Type$inspect` / `Type$default` /
-  /// `Type$hash` for each trait the type derives.
+  /// `Type$hash` / `Type$cmp` / `Type$eq` for each trait the type
+  /// derives (`$eq` included, matching the emitted JavaScript).
   pub(super) fn derived_blocks(
     &self,
     name: &str,
@@ -160,6 +161,25 @@ impl Ctx<'_> {
       }
       blocks.push(format!(
         "export function {name}$cmp{generics}({params}): {int_text};"
+      ));
+    }
+    if derives.eq {
+      let bool_text = self.ty(&Type::bool_(), false);
+      let mut params = format!("a: {nominal_text}, b: {nominal_text}");
+      for (index, generic) in generic_params.iter().enumerate() {
+        let arg = Type::param(
+          owner.clone(),
+          u32::try_from(index).unwrap_or(u32::MAX),
+          generic.clone(),
+        );
+        let text = self.ty(&arg, false);
+        let _ = write!(
+          params,
+          ", $eq_{generic}: (a: {text}, b: {text}) => {bool_text}"
+        );
+      }
+      blocks.push(format!(
+        "export function {name}$eq{generics}({params}): {bool_text};"
       ));
     }
     blocks

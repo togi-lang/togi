@@ -38,6 +38,7 @@ impl<'a> Ctx<'a> {
       imports: BTreeMap::new(),
       listed,
       emitted: BTreeSet::new(),
+      emitted_exports: rustc_hash::FxHashSet::default(),
       jsx_import_source,
       jsx_alias: "_TogiJsx".to_owned(),
       jsx_used: std::cell::Cell::new(false),

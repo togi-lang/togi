@@ -111,7 +111,7 @@ pub use self::{
 };
 use self::{
   bodies::{Resolver, module_value_candidates},
-  ctor::{CtorEnv, EnumDecl, ctor_env, field_runtime_key, struct_target},
+  ctor::{CtorEnv, EnumDecl, bare_derived_target, ctor_env, field_runtime_key, struct_target},
   diagnostics::PositionalCheck,
   effects::{BindingKind, EffectEnv, effect_env, effect_origin_decl},
   imports::{

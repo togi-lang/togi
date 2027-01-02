@@ -389,9 +389,9 @@ pub fn bare_pkg_fn_type_with_origin(
   specifier: &str,
   imported: &str,
 ) -> Option<(Type, PathBuf)> {
-  let (pkg, dts, text) = bare_pkg_interface_text(db, package, specifier)?;
-  let module_key = format!("node_modules/{pkg}");
-  let signature = dts_tags::declared_tag(&text, "fn", imported)?;
+  let iface = bare_pkg_interface(db, package, specifier)?;
+  let module_key = format!("node_modules/{}", iface.pkg);
+  let (signature, dts) = iface.tag("fn", imported)?;
   parse_fn_signature(&signature, &module_key).map(|ty| (ty, dts))
 }
 
@@ -403,9 +403,9 @@ pub(crate) fn bare_pkg_fn_tag(
   specifier: &str,
   imported: &str,
 ) -> Option<(String, usize)> {
-  let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
-  let sig = dts_tags::declared_tag(&text, "fn", imported)?;
-  let ty = parse_fn_signature(&sig, &format!("node_modules/{pkg}"))?;
+  let iface = bare_pkg_interface(db, package, specifier)?;
+  let (sig, _dts) = iface.tag("fn", imported)?;
+  let ty = parse_fn_signature(&sig, &format!("node_modules/{}", iface.pkg))?;
   let crate::ty::TypeData::Function { params, .. } = ty.data() else {
     return None;
   };
@@ -471,9 +471,9 @@ pub fn bare_pkg_type_decl(
   specifier: &str,
   imported: &str,
 ) -> Option<BarePkgTypeDecl> {
-  let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
-  let module_key = format!("node_modules/{pkg}");
-  let tag = |keyword| dts_tags::declared_tag(&text, keyword, imported);
+  let iface = bare_pkg_interface(db, package, specifier)?;
+  let module_key = format!("node_modules/{}", iface.pkg);
+  let tag = |keyword| iface.tag(keyword, imported).map(|(signature, _)| signature);
   tag("struct")
     .and_then(|signature| parse_struct_tag(&signature, &module_key))
     .or_else(|| tag("enum").and_then(|signature| parse_enum_tag(&signature, &module_key)))
@@ -496,23 +496,45 @@ pub fn bare_pkg_method_signature(
   receiver: &str,
   method: &str,
 ) -> Option<crate::signatures::FnSignature> {
-  let (pkg, _dts, text) = bare_pkg_interface_text(db, package, specifier)?;
-  let module_key = format!("node_modules/{pkg}");
+  let iface = bare_pkg_interface(db, package, specifier)?;
+  let module_key = format!("node_modules/{}", iface.pkg);
   let js_name = if receiver.is_empty() {
     method.to_owned()
   } else {
     format!("{receiver}${method}")
   };
-  let signature = dts_tags::declared_tag(&text, "fn", &js_name)?;
+  let (signature, _dts) = iface.tag("fn", &js_name)?;
+  // An aliased receiver (`Item as Renamed`, exported `Renamed$label`)
+  // resolves cleanly alongside the origin: rewrite the origin
+  // receiver name in the tag to the exported one, so the `self`
+  // (and any returned) type parses as the nominal the consumer
+  // named.
+  let signature = if receiver.is_empty() {
+    signature
+  } else {
+    match iface.tag_origin("fn", &js_name) {
+      Some(origin) if !origin.starts_with(&format!("{receiver}$")) => {
+        let origin_receiver = origin.split('$').next().unwrap_or(&origin);
+        if origin_receiver == receiver {
+          signature
+        } else {
+          rewrite_receiver_name(&signature, origin_receiver, receiver)
+        }
+      },
+      _ => signature,
+    }
+  };
   let decl = if receiver.is_empty() {
     None
   } else {
-    dts_tags::declared_tag(&text, "struct", receiver)
-      .and_then(|tag| parse_struct_tag(&tag, &module_key))
+    iface
+      .tag("struct", receiver)
+      .and_then(|(tag, _)| parse_struct_tag(&tag, &module_key))
       .map(|(_, decl)| decl)
       .or_else(|| {
-        dts_tags::declared_tag(&text, "enum", receiver)
-          .and_then(|tag| parse_enum_tag(&tag, &module_key))
+        iface
+          .tag("enum", receiver)
+          .and_then(|(tag, _)| parse_enum_tag(&tag, &module_key))
           .map(|(_, decl)| decl)
       })
   };
@@ -551,13 +573,15 @@ pub fn bare_pkg_method_names(
   specifier: &str,
   receiver: &str,
 ) -> Vec<String> {
-  let Some((_pkg, _dts, text)) = bare_pkg_interface_text(db, package, specifier) else {
+  let Some(iface) = bare_pkg_interface(db, package, specifier) else {
     return Vec::new();
   };
   let prefix = format!("{receiver}$");
-  dts_tags::declared_tags(&text, "fn")
+  iface
+    .tags
     .iter()
-    .filter_map(|tag| tag.name.strip_prefix(&prefix).map(ToOwned::to_owned))
+    .filter(|((keyword, _), _)| keyword == "fn")
+    .filter_map(|((_, name), _)| name.strip_prefix(&prefix).map(ToOwned::to_owned))
     .collect()
 }
 
@@ -576,6 +600,33 @@ pub fn bare_pkg_signature_by_js_name(
       bare_pkg_method_signature(db, package, specifier, receiver, method),
     _ => bare_pkg_method_signature(db, package, specifier, "", js_name),
   }
+}
+
+/// Replaces whole-identifier occurrences of `from` with `to` in a
+/// `@togi fn` tag (the receiver rewrite for an aliased re-export).
+fn rewrite_receiver_name(signature: &str, from: &str, to: &str) -> String {
+  let is_ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
+  let mut out = String::with_capacity(signature.len());
+  let mut rest = signature;
+  while let Some(at) = rest.find(from) {
+    let before_ok = rest[.. at]
+      .chars()
+      .next_back()
+      .is_none_or(|ch| !is_ident(ch));
+    let after_ok = rest[at + from.len() ..]
+      .chars()
+      .next()
+      .is_none_or(|ch| !is_ident(ch));
+    out.push_str(&rest[.. at]);
+    if before_ok && after_ok {
+      out.push_str(to);
+    } else {
+      out.push_str(from);
+    }
+    rest = &rest[at + from.len() ..];
+  }
+  out.push_str(rest);
+  out
 }
 
 /// Parses one trusted `@togi fn …` tag into a [`crate::signatures::FnSignature`];
@@ -760,15 +811,353 @@ fn parse_bare_fn_tag(
   })
 }
 
-/// The resolved `@togi` interface text of `specifier`: `(package,
-/// .d.ts path, text)`. `None` when no readable supported interface
-/// resolves (uninstalled, non-togi, or an unreadable version, which
-/// warns once as in [`bare_pkg_fn_type_with_origin`]).
-fn bare_pkg_interface_text(
-  db: &dyn Db,
-  package: Package,
+/// Whether an `@togi-interface` version is one this build reads
+/// precisely (the current version and the one before, ADR-0028).
+fn interface_readable(version: u32) -> bool {
+  (PREVIOUS_INTERFACE_VERSION ..= SUPPORTED_INTERFACE_VERSION).contains(&version)
+}
+
+/// One trusted `@togi` tag reachable from a package's entry
+/// `.d.ts`, keyed by `(keyword, exported name)`: its origin file
+/// (inside the package) and the name the declaration has there.
+/// An alias re-export maps the exported name to a differently
+/// named origin, so the two halves of the key need not match.
+type InterfaceTag = ((String, String), (PathBuf, String));
+
+/// The resolved `@togi` interface of `specifier`: its package, the
+/// entry `.d.ts`, every file reached from it through re-exports
+/// (for signature lookup), and the tag table those files export.
+/// `None` when no readable supported interface resolves
+/// (uninstalled, non-togi, or an unreadable version, which warns
+/// once as in [`bare_pkg_fn_type_with_origin`]).
+struct BareInterface {
+  pkg: String,
+  /// `(keyword, exported name) -> (origin file, origin name)`, in
+  /// first-exported order.
+  tags: Vec<InterfaceTag>,
+  /// Every `.d.ts` text the tags were collected from, by path.
+  texts: BTreeMap<PathBuf, String>,
+}
+
+impl BareInterface {
+  /// The trusted `@togi <keyword> …` signature exported as `name`,
+  /// with the path of the file declaring it.
+  fn tag(&self, keyword: &str, name: &str) -> Option<(String, PathBuf)> {
+    let ((_, _), (file, origin)) = self
+      .tags
+      .iter()
+      .find(|((found_keyword, found_name), _)| found_keyword == keyword && found_name == name)?;
+    let text = self.texts.get(file)?;
+    Some((dts_tags::declared_tag(text, keyword, origin)?, file.clone()))
+  }
+
+  /// The origin (declaring-file) name the tag exported as `name`
+  /// maps to, if any.
+  fn tag_origin(&self, keyword: &str, name: &str) -> Option<String> {
+    self
+      .tags
+      .iter()
+      .find(|((found_keyword, found_name), _)| found_keyword == keyword && found_name == name)
+      .map(|(_, (_, origin))| origin.clone())
+  }
+}
+
+/// A re-export statement of a `.d.ts`: `export * from …` (namespace
+/// re-exports excluded, their names are not top-level exports) or
+/// `export { A, B as C } from …`, with its module specifier.
+enum DtsReexport {
+  Star(String),
+  Named(Vec<(String, String)>, String),
+}
+
+/// The word `word` in `text` at or after `from`, skipping matches
+/// glued to identifier characters (`export` inside `reexport`).
+fn find_word(text: &str, word: &str) -> Option<usize> {
+  let ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
+  let mut from = 0_usize;
+  while let Some(at) = text[from ..].find(word) {
+    let start = from + at;
+    let end = start + word.len();
+    let before_ok = text[.. start]
+      .chars()
+      .next_back()
+      .is_none_or(|ch| !ident(ch));
+    let after_ok = text[end ..].chars().next().is_none_or(|ch| !ident(ch));
+    if before_ok && after_ok {
+      return Some(start);
+    }
+    from = start + 1;
+  }
+  None
+}
+
+/// The first quoted string of `text`, decoded (escapes kept
+/// literal except for the quote and backslash, enough for module
+/// specifiers).
+fn quoted_specifier(text: &str) -> Option<String> {
+  let text = text.trim_start();
+  let quote = text.chars().next()?;
+  if quote != '\'' && quote != '"' {
+    return None;
+  }
+  let mut out = String::new();
+  let mut chars = text[1 ..].chars();
+  while let Some(ch) = chars.next() {
+    match ch {
+      '\\' => match chars.next() {
+        Some(escaped @ ('\'' | '"' | '\\')) => out.push(escaped),
+        Some(other) => {
+          out.push('\\');
+          out.push(other);
+        },
+        None => out.push('\\'),
+      },
+      ch if ch == quote => return Some(out),
+      _ => out.push(ch),
+    }
+  }
+  None
+}
+
+/// Whether `name` is a plain identifier usable as an export name.
+fn is_export_name(name: &str) -> bool {
+  !name.is_empty()
+    && name
+      .chars()
+      .next()
+      .is_some_and(|ch| ch.is_alphabetic() || ch == '_' || ch == '$')
+    && name
+      .chars()
+      .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
+}
+
+/// Every `export *` / `export { … }` re-export statement of a
+/// `.d.ts`, wherever line breaks fall inside the statement.
+fn dts_reexports(text: &str) -> Vec<DtsReexport> {
+  let mut out = Vec::new();
+  let mut rest = text;
+  while let Some(at) = find_word(rest, "export") {
+    let after = &rest[at + "export".len() ..];
+    let Some(end) = after.find(';') else {
+      break;
+    };
+    let statement = &after[.. end];
+    rest = &after[end + 1 ..];
+    // The `from` introducing the specifier follows the braces (a
+    // specifier may itself be named `from`).
+    let search_from = statement
+      .find('{')
+      .and_then(|open| statement[open ..].find('}').map(|close| open + close + 1))
+      .unwrap_or(0);
+    let Some(from) = find_word(&statement[search_from ..], "from").map(|at| at + search_from)
+    else {
+      continue;
+    };
+    let Some(specifier) = quoted_specifier(&statement[from + "from".len() ..]) else {
+      continue;
+    };
+    let body = statement[.. from].trim();
+    let body = body
+      .strip_prefix("type ")
+      .or_else(|| body.strip_prefix("type\t"))
+      .map_or(body, |tail| tail.trim_start())
+      .trim();
+    if body.starts_with('*') {
+      if !body.contains(" as ") {
+        out.push(DtsReexport::Star(specifier));
+      }
+    } else if let Some(close) = body.find('}') {
+      let inner = body
+        .trim_start_matches('{')
+        .trim_end_matches([' ', '\t', '\n', '\r']);
+      let inner = &inner[.. inner.find('}').unwrap_or(inner.len()).min(close)];
+      let mut named = Vec::new();
+      for part in inner.split(',') {
+        let part = part.trim();
+        let part = part
+          .strip_prefix("type ")
+          .or_else(|| part.strip_prefix("type\t"))
+          .map_or(part, |tail| tail.trim_start())
+          .trim();
+        if part.is_empty() {
+          continue;
+        }
+        let (original, alias) = match part.split_once(" as ") {
+          Some((original, alias)) => (original.trim(), alias.trim()),
+          None => (part, part),
+        };
+        if is_export_name(original) && is_export_name(alias) {
+          named.push((original.to_owned(), alias.to_owned()));
+        }
+      }
+      out.push(DtsReexport::Named(named, specifier));
+    }
+  }
+  out
+}
+
+/// The `.d.ts` a relative re-export specifier written in `from_file`
+/// names inside `pkg_dir`: `.js` to `.d.ts` and friends (the same
+/// candidates [`add_candidate`] tries for an entry, relative to the
+/// re-exporting file). A path leaving the package never resolves.
+fn resolve_relative_dts(
+  from_file: &Path,
   specifier: &str,
-) -> Option<(String, PathBuf, String)> {
+  pkg_dir: &Path,
+  ctx: ExtCtx<'_>,
+) -> Option<PathBuf> {
+  if !specifier.starts_with("./") && !specifier.starts_with("../") {
+    return None;
+  }
+  let base = from_file.parent()?.join(specifier);
+  let mut candidates: Vec<PathBuf> = Vec::new();
+  if is_dts_path(&base) {
+    candidates.push(base.clone());
+  }
+  let name = base
+    .file_name()
+    .and_then(|name| name.to_str())
+    .unwrap_or_default();
+  match base.extension().and_then(|ext| ext.to_str()) {
+    Some("js") => candidates.push(base.with_extension("d.ts")),
+    Some("mjs") => {
+      candidates.push(base.with_extension("d.mts"));
+      candidates.push(base.with_extension("d.ts"));
+    },
+    Some("cjs") => {
+      candidates.push(base.with_extension("d.cts"));
+      candidates.push(base.with_extension("d.ts"));
+    },
+    _ if !name.contains('.') => {
+      candidates.push(base.with_extension("d.ts"));
+      candidates.push(base.with_extension("d.mts"));
+      candidates.push(base.with_extension("d.cts"));
+      candidates.push(base.join("index.d.ts"));
+      candidates.push(base.join("index.d.mts"));
+      candidates.push(base.join("index.d.cts"));
+    },
+    _ => {},
+  }
+  candidates
+    .into_iter()
+    .find(|candidate| dts_tags::stays_inside(pkg_dir, candidate) && ext_is_file(ctx, candidate))
+}
+
+/// Collects the exported `@togi` tags of one `.d.ts` and, through
+/// its re-exports, of the files they name (recursively, cycle-
+/// safe, never leaving the package). A named re-export brings in
+/// the named origin under its alias, plus the origin's
+/// `Name$companion` tags under their own names; a star brings in
+/// everything the target exports. Files whose interface version
+/// this build cannot read contribute no tags (the plain-`.d.ts`
+/// fallback covers them), warning once like the entry does.
+struct InterfaceCollector<'a> {
+  db: &'a dyn Db,
+  package: Package,
+  pkg: String,
+  pkg_dir: PathBuf,
+  texts: BTreeMap<PathBuf, String>,
+  visited: BTreeSet<PathBuf>,
+}
+
+impl InterfaceCollector<'_> {
+  fn collect(&mut self, file: &Path, text: &str, depth: usize) -> Vec<InterfaceTag> {
+    let mut out: Vec<InterfaceTag> = Vec::new();
+    if depth > 32 {
+      return out;
+    }
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !self.visited.insert(key) {
+      return out;
+    }
+    self
+      .texts
+      .entry(file.to_path_buf())
+      .or_insert_with(|| text.to_owned());
+    for keyword in ["fn", "struct", "enum", "type", "effect"] {
+      for tag in dts_tags::declared_tags(text, keyword) {
+        push_tag(
+          &mut out,
+          (
+            (keyword.to_owned(), tag.name.clone()),
+            (file.to_path_buf(), tag.name),
+          ),
+        );
+      }
+    }
+    let ctx = Some((self.db, self.package));
+    for reexport in dts_reexports(text) {
+      let (specifier, named) = match &reexport {
+        DtsReexport::Star(specifier) => (specifier, None),
+        DtsReexport::Named(list, specifier) => (specifier, Some(list)),
+      };
+      let Some(target) = resolve_relative_dts(file, specifier, &self.pkg_dir, ctx) else {
+        continue;
+      };
+      let Some(target_text) = ext_text(ctx, &target) else {
+        continue;
+      };
+      match interface_version(&target_text) {
+        Some(version) if interface_readable(version) => {},
+        Some(_) => {
+          warn_unreadable_interface(&self.pkg, &target);
+          continue;
+        },
+        None if has_togi_tags(&target_text) => {
+          warn_unreadable_interface(&self.pkg, &target);
+          continue;
+        },
+        None => continue,
+      }
+      let sub = self.collect(&target, &target_text, depth + 1);
+      match named {
+        None =>
+          for entry in sub {
+            push_tag(&mut out, entry);
+          },
+        Some(list) =>
+          for (original, alias) in list {
+            let prefix = format!("{original}$");
+            for ((keyword, name), origin) in &sub {
+              if name == original {
+                push_tag(&mut out, ((keyword.clone(), alias.clone()), origin.clone()));
+              } else if let Some(suffix) = name.strip_prefix(&prefix) {
+                // A companion/method tag (`Item$label`) is reachable
+                // under its origin name and, under an alias
+                // (`Item as Renamed`), under the exported name
+                // (`Renamed$label`) — the name a consumer naming
+                // `Renamed` resolves the receiver by.
+                push_tag(&mut out, ((keyword.clone(), name.clone()), origin.clone()));
+                if alias != original {
+                  push_tag(
+                    &mut out,
+                    (
+                      (keyword.clone(), format!("{alias}${suffix}")),
+                      origin.clone(),
+                    ),
+                  );
+                }
+              }
+            }
+          },
+      }
+    }
+    out
+  }
+}
+
+fn push_tag(tags: &mut Vec<InterfaceTag>, entry: InterfaceTag) {
+  if !tags.contains(&entry) {
+    tags.push(entry);
+  }
+}
+
+/// The resolved `@togi` interface of `specifier`, following
+/// re-export chains within the package's `.d.ts` files (barrel
+/// entries). `None` when no readable supported interface resolves
+/// (uninstalled, non-togi, or an unreadable version, which warns
+/// once as in [`bare_pkg_fn_type_with_origin`]).
+fn bare_pkg_interface(db: &dyn Db, package: Package, specifier: &str) -> Option<BareInterface> {
   let ctx = Some((db, package));
   let (pkg, sub) = split_bare(specifier)?;
   let root = package.root(db);
@@ -776,22 +1165,34 @@ fn bare_pkg_interface_text(
   let pkg_json = fs_read_json(ctx, &pkg_dir.join("package.json"));
   let dts = resolve_dts(&pkg_dir, pkg_json.as_ref(), &sub, ctx)?;
   let text = external_text(db, package, togi_db::external::path_key(&dts))?;
-  let readable =
-    |version: u32| (PREVIOUS_INTERFACE_VERSION ..= SUPPORTED_INTERFACE_VERSION).contains(&version);
   match interface_version(&text) {
-    Some(version) if readable(version) => Some((pkg, dts, text)),
+    Some(version) if interface_readable(version) => {},
     // A newer format than this build reads: plain-`.d.ts` fallback.
     Some(_) => {
       warn_unreadable_interface(&pkg, &dts);
-      None
+      return None;
     },
     // Tags survived but the header is gone: a stripped togi package.
     None if has_togi_tags(&text) => {
       warn_unreadable_interface(&pkg, &dts);
-      None
+      return None;
     },
-    None => None,
+    None => return None,
   }
+  let mut collector = InterfaceCollector {
+    db,
+    package,
+    pkg: pkg.clone(),
+    pkg_dir,
+    texts: BTreeMap::new(),
+    visited: BTreeSet::new(),
+  };
+  let tags = collector.collect(&dts, &text, 0);
+  Some(BareInterface {
+    pkg,
+    tags,
+    texts: collector.texts,
+  })
 }
 
 // ---------- same-package entry-module boundary (ADR-0031) ----------

@@ -245,12 +245,79 @@ impl Ctx<'_> {
     blocks
   }
 
+  /// The runtime companion names declared for the type `name`
+  /// re-exported from the `.tg` module `source`: each derived
+  /// helper the origin declaration derives (`Type$eq`, … — every
+  /// one has a declaration in the target `.d.ts`, `Arbitrary`
+  /// emitting none) plus each exported method on the type
+  /// (`Type$label`, …), in origin spelling (an aliased re-export
+  /// renames the prefix at the call site).
+  /// Empty for non-type names and unresolvable specifiers.
+  pub(super) fn type_companion_names(&self, source: &str, name: &str) -> Vec<String> {
+    let Some(target_path) = togi_hir::resolve_togi_specifier(&self.module, source) else {
+      return Vec::new();
+    };
+    let Some(target) = togi_db::package_file(self.db, self.package, target_path) else {
+      return Vec::new();
+    };
+    let Some((origin_file, origin_name)) = togi_types::signatures::export_origin(
+      self.db,
+      self.package,
+      target,
+      name,
+      &mut std::collections::BTreeSet::new(),
+    ) else {
+      return Vec::new();
+    };
+    let tree = togi_hir::module_item_tree(self.db, origin_file);
+    let mut out: Vec<String> = Vec::new();
+    for item in &tree.items {
+      let derives = match item {
+        Item::Struct(item) if item.name == origin_name => item.derives,
+        Item::Enum(item) if item.name == origin_name => item.derives,
+        _ => continue,
+      };
+      for (kind, derives_kind) in [
+        ("eq", derives.eq),
+        ("cmp", derives.ord),
+        ("hash", derives.hash),
+        ("inspect", derives.inspect),
+        ("decode", derives.decode),
+        ("encode", derives.encode),
+        ("default", derives.default),
+      ] {
+        if derives_kind {
+          let companion = format!("{origin_name}${kind}");
+          if !out.contains(&companion) {
+            out.push(companion);
+          }
+        }
+      }
+    }
+    for item in &tree.items {
+      if let Item::Function(item) = item
+        && !item.is_test
+        && item
+          .receiver
+          .as_ref()
+          .is_some_and(|receiver| receiver.base_name() == origin_name)
+        && item.is_exported_value(tree)
+      {
+        let companion = item.js_name();
+        if !out.contains(&companion) {
+          out.push(companion);
+        }
+      }
+    }
+    out
+  }
+
   /// Renders `export { … } from '…'`, rewriting `.tg` to `.js`.
   /// Specifiers that are type-only in the target module (a
   /// `struct`/`enum`/`type`/`effect` with no JavaScript runtime
   /// export) go in an `export type { … }` statement; the rest keep
   /// the value form.
-  pub(super) fn export_named_from(&self, item: &togi_hir::ExportNamedItem) -> Vec<String> {
+  pub(super) fn export_named_from(&mut self, item: &togi_hir::ExportNamedItem) -> Vec<String> {
     let Some(source) = &item.source else {
       return Vec::new();
     };
@@ -263,17 +330,64 @@ impl Ctx<'_> {
     };
     let mut values: Vec<String> = Vec::new();
     let mut types: Vec<String> = Vec::new();
+    // `(local, exported)` companion pairs, deduplicated by exported
+    // name across specifiers and statements (module-wide).
+    let mut companions: Vec<(String, String)> = Vec::new();
     for specifier in &item.specifiers {
       let text = specifier.alias.as_ref().map_or_else(
         || specifier.name.clone(),
         |alias| format!("{} as {alias}", specifier.name),
       );
+      self.emitted_exports.insert(specifier.exported().to_owned());
       if self.target_is_type_only(source, &specifier.name) {
         types.push(text);
       } else {
         values.push(text);
       }
+      // A re-exported type also carries its runtime companions
+      // (derived helpers and exported methods) as values, matching
+      // the emitted JavaScript barrel. Under an alias the
+      // companions take the exported prefix (`Item$eq as
+      // Renamed$eq`); otherwise they keep the origin spelling.
+      let exported_plain = specifier.exported().to_owned();
+      let aliased = exported_plain != specifier.name;
+      for companion in self.type_companion_names(source, &specifier.name) {
+        let exported_companion = if aliased {
+          companion.find('$').map_or_else(
+            || companion.clone(),
+            |at| format!("{exported_plain}{}", &companion[at ..]),
+          )
+        } else {
+          companion.clone()
+        };
+        if companions
+          .iter()
+          .any(|(_, exported)| *exported == exported_companion)
+        {
+          continue;
+        }
+        companions.push((companion, exported_companion));
+      }
     }
+    let value_names: std::collections::BTreeSet<String> = item
+      .specifiers
+      .iter()
+      .filter(|specifier| !self.target_is_type_only(source, &specifier.name))
+      .map(|specifier| specifier.exported().to_owned())
+      .collect();
+    let companions: Vec<String> = companions
+      .into_iter()
+      .filter(|(_, exported)| {
+        !value_names.contains(exported) && self.emitted_exports.insert(exported.clone())
+      })
+      .map(|(local, exported)| {
+        if local == exported {
+          local
+        } else {
+          format!("{local} as {exported}")
+        }
+      })
+      .collect();
     let mut blocks = Vec::new();
     if !values.is_empty() {
       blocks.push(render(&values));
@@ -284,6 +398,9 @@ impl Ctx<'_> {
         types.join(", "),
         json_quote(&togi_hir::rewrite_specifier(source))
       ));
+    }
+    if !companions.is_empty() {
+      blocks.push(render(&companions));
     }
     blocks
   }
