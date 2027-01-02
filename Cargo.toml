@@ -97,6 +97,9 @@ ast-grep-config = "=0.51.4"
 
 anyhow = "1.0.104"
 miette = { version = "7.6.0", features = ["fancy"] }
+# textwrap: match the `smawk` feature unified by `oxc_diagnostics` in workspace
+# builds so `miette` wraps diagnostics identically under `-p` and `--workspace`.
+textwrap = { version = "0.16.4", features = ["smawk"] }
 clap = { version = "4.6.10", features = ["derive"] }
 insta = { version = "1.49.0", features = ["glob"] }
 napi = "3"

@@ -39,6 +39,6 @@ togi/habit-optional-chain
    ·                ─
    ╰────
   help: written without a space, `?.` is `?` (return from the function)
-        followed by a member access; for optional access use a method such as
-        `.map(u => u.city)`, or `match` first: `match user { Some(u) =>
+        followed by a member access; for optional access use a method such
+        as `.map(u => u.city)`, or `match` first: `match user { Some(u) =>
         u.city, None => … }`

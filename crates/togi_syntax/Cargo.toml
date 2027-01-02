@@ -17,6 +17,7 @@ biome_rowan = { workspace = true, features = ["serde"] }
 logos.workspace = true
 miette.workspace = true
 serde = { workspace = true, features = ["derive"] }
+textwrap.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

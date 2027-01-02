@@ -2848,6 +2848,7 @@ dependencies = [
  "miette",
  "proptest",
  "serde",
+ "textwrap",
 ]
 
 [[package]]
