@@ -1179,7 +1179,7 @@ fn open_record_param_cannot_widen_to_wider_record() {
 #[test]
 fn nested_capture_in_an_inner_call_names_the_trap_and_the_fix() {
   // `_.price` lifts at `addTax`, not at the outer `map`: the error
-  // must say so and point at the arrow/composition spellings.
+  // must say so and point at the arrow spelling.
   let diagnostics = check(
     "struct Item { name: String, price: Number }\n\
      fn addTax(rate: Number, price: Number) -> Number = price + price * rate\n\
@@ -1190,16 +1190,14 @@ fn nested_capture_in_an_inner_call_names_the_trap_and_the_fix() {
     diagnostics.iter().any(|d| d.contains(
       "lifts only the \
          innermost call argument"
-    ) && d.contains("x => f(..., x.field)")
-      && d.contains("_.field >> f(..., _)")),
+    ) && d.contains("x => f(..., x.field)")),
     "{diagnostics:?}"
   );
-  // Both spellings the hint names do type-check.
+  // The spelling the hint names does type-check.
   let diagnostics = check(
     "struct Item { name: String, price: Number }\n\
      fn addTax(rate: Number, price: Number) -> Number = price + price * rate\n\
      let items = [Item { name: 'pen', price: 10 }]\n\
-     let a = items.map(_.price >> addTax(0.2, _))\n\
      let b = items.map(item => addTax(0.2, item.price))\n",
   );
   assert!(diagnostics.is_empty(), "{diagnostics:?}");

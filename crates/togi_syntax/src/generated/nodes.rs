@@ -879,55 +879,6 @@ pub struct TogiClosureExpressionFields {
   pub body: SyntaxResult<AnyTogiArmBody>,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct TogiComposeExpression {
-  pub(crate) syntax: SyntaxNode,
-}
-impl TogiComposeExpression {
-  /// Create an AstNode from a SyntaxNode without checking its kind
-  ///
-  /// # Safety
-  /// This function must be guarded with a call to [AstNode::can_cast]
-  /// or a match on [SyntaxNode::kind]
-  #[inline]
-  pub const fn new_unchecked(syntax: SyntaxNode) -> Self {
-    Self { syntax }
-  }
-
-  pub fn as_fields(&self) -> TogiComposeExpressionFields {
-    TogiComposeExpressionFields {
-      left: self.left(),
-      rangle2_token: self.rangle2_token(),
-      right: self.right(),
-    }
-  }
-
-  pub fn left(&self) -> SyntaxResult<AnyTogiExpression> {
-    support::required_node(&self.syntax, 0usize)
-  }
-
-  pub fn rangle2_token(&self) -> SyntaxResult<SyntaxToken> {
-    support::required_token(&self.syntax, 1usize)
-  }
-
-  pub fn right(&self) -> SyntaxResult<AnyTogiExpression> {
-    support::required_node(&self.syntax, 2usize)
-  }
-}
-impl Serialize for TogiComposeExpression {
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    self.as_fields().serialize(serializer)
-  }
-}
-#[derive(Serialize)]
-pub struct TogiComposeExpressionFields {
-  pub left: SyntaxResult<AnyTogiExpression>,
-  pub rangle2_token: SyntaxResult<SyntaxToken>,
-  pub right: SyntaxResult<AnyTogiExpression>,
-}
-#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TogiContinueExpression {
   pub(crate) syntax: SyntaxNode,
 }
@@ -7236,7 +7187,6 @@ pub enum AnyTogiExpression {
   TogiCallExpression(TogiCallExpression),
   TogiCastExpression(TogiCastExpression),
   TogiClosureExpression(TogiClosureExpression),
-  TogiComposeExpression(TogiComposeExpression),
   TogiContinueExpression(TogiContinueExpression),
   TogiFnClosureExpression(TogiFnClosureExpression),
   TogiHandleExpression(TogiHandleExpression),
@@ -7327,13 +7277,6 @@ impl AnyTogiExpression {
   pub fn as_togi_closure_expression(&self) -> Option<&TogiClosureExpression> {
     match &self {
       AnyTogiExpression::TogiClosureExpression(item) => Some(item),
-      _ => None,
-    }
-  }
-
-  pub fn as_togi_compose_expression(&self) -> Option<&TogiComposeExpression> {
-    match &self {
-      AnyTogiExpression::TogiComposeExpression(item) => Some(item),
       _ => None,
     }
   }
@@ -9240,54 +9183,6 @@ impl From<TogiClosureExpression> for SyntaxNode {
 }
 impl From<TogiClosureExpression> for SyntaxElement {
   fn from(n: TogiClosureExpression) -> SyntaxElement {
-    n.syntax.into()
-  }
-}
-impl AstNode for TogiComposeExpression {
-  type Language = Language;
-
-  const KIND_SET: SyntaxKindSet<Language> =
-    SyntaxKindSet::from_raw(RawSyntaxKind(TOGI_COMPOSE_EXPRESSION as u16));
-
-  fn can_cast(kind: SyntaxKind) -> bool {
-    kind == TOGI_COMPOSE_EXPRESSION
-  }
-
-  fn cast(syntax: SyntaxNode) -> Option<Self> {
-    if Self::can_cast(syntax.kind()) {
-      Some(Self { syntax })
-    } else {
-      None
-    }
-  }
-
-  fn syntax(&self) -> &SyntaxNode {
-    &self.syntax
-  }
-
-  fn into_syntax(self) -> SyntaxNode {
-    self.syntax
-  }
-}
-impl std::fmt::Debug for TogiComposeExpression {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.debug_struct("TogiComposeExpression")
-      .field("left", &support::DebugSyntaxResult(self.left()))
-      .field(
-        "rangle2_token",
-        &support::DebugSyntaxResult(self.rangle2_token()),
-      )
-      .field("right", &support::DebugSyntaxResult(self.right()))
-      .finish()
-  }
-}
-impl From<TogiComposeExpression> for SyntaxNode {
-  fn from(n: TogiComposeExpression) -> SyntaxNode {
-    n.syntax
-  }
-}
-impl From<TogiComposeExpression> for SyntaxElement {
-  fn from(n: TogiComposeExpression) -> SyntaxElement {
     n.syntax.into()
   }
 }
@@ -15995,11 +15890,6 @@ impl From<TogiClosureExpression> for AnyTogiExpression {
     AnyTogiExpression::TogiClosureExpression(node)
   }
 }
-impl From<TogiComposeExpression> for AnyTogiExpression {
-  fn from(node: TogiComposeExpression) -> AnyTogiExpression {
-    AnyTogiExpression::TogiComposeExpression(node)
-  }
-}
 impl From<TogiContinueExpression> for AnyTogiExpression {
   fn from(node: TogiContinueExpression) -> AnyTogiExpression {
     AnyTogiExpression::TogiContinueExpression(node)
@@ -16157,7 +16047,6 @@ impl AstNode for AnyTogiExpression {
     .union(TogiCallExpression::KIND_SET)
     .union(TogiCastExpression::KIND_SET)
     .union(TogiClosureExpression::KIND_SET)
-    .union(TogiComposeExpression::KIND_SET)
     .union(TogiContinueExpression::KIND_SET)
     .union(TogiFnClosureExpression::KIND_SET)
     .union(TogiHandleExpression::KIND_SET)
@@ -16200,7 +16089,6 @@ impl AstNode for AnyTogiExpression {
         | TOGI_CALL_EXPRESSION
         | TOGI_CAST_EXPRESSION
         | TOGI_CLOSURE_EXPRESSION
-        | TOGI_COMPOSE_EXPRESSION
         | TOGI_CONTINUE_EXPRESSION
         | TOGI_FN_CLOSURE_EXPRESSION
         | TOGI_HANDLE_EXPRESSION
@@ -16251,8 +16139,6 @@ impl AstNode for AnyTogiExpression {
       TOGI_CAST_EXPRESSION => AnyTogiExpression::TogiCastExpression(TogiCastExpression { syntax }),
       TOGI_CLOSURE_EXPRESSION =>
         AnyTogiExpression::TogiClosureExpression(TogiClosureExpression { syntax }),
-      TOGI_COMPOSE_EXPRESSION =>
-        AnyTogiExpression::TogiComposeExpression(TogiComposeExpression { syntax }),
       TOGI_CONTINUE_EXPRESSION =>
         AnyTogiExpression::TogiContinueExpression(TogiContinueExpression { syntax }),
       TOGI_FN_CLOSURE_EXPRESSION =>
@@ -16324,7 +16210,6 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiCallExpression(it) => &it.syntax,
       AnyTogiExpression::TogiCastExpression(it) => &it.syntax,
       AnyTogiExpression::TogiClosureExpression(it) => &it.syntax,
-      AnyTogiExpression::TogiComposeExpression(it) => &it.syntax,
       AnyTogiExpression::TogiContinueExpression(it) => &it.syntax,
       AnyTogiExpression::TogiFnClosureExpression(it) => &it.syntax,
       AnyTogiExpression::TogiHandleExpression(it) => &it.syntax,
@@ -16368,7 +16253,6 @@ impl AstNode for AnyTogiExpression {
       AnyTogiExpression::TogiCallExpression(it) => it.syntax,
       AnyTogiExpression::TogiCastExpression(it) => it.syntax,
       AnyTogiExpression::TogiClosureExpression(it) => it.syntax,
-      AnyTogiExpression::TogiComposeExpression(it) => it.syntax,
       AnyTogiExpression::TogiContinueExpression(it) => it.syntax,
       AnyTogiExpression::TogiFnClosureExpression(it) => it.syntax,
       AnyTogiExpression::TogiHandleExpression(it) => it.syntax,
@@ -16413,7 +16297,6 @@ impl std::fmt::Debug for AnyTogiExpression {
       AnyTogiExpression::TogiCallExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiCastExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiClosureExpression(it) => std::fmt::Debug::fmt(it, f),
-      AnyTogiExpression::TogiComposeExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiContinueExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiFnClosureExpression(it) => std::fmt::Debug::fmt(it, f),
       AnyTogiExpression::TogiHandleExpression(it) => std::fmt::Debug::fmt(it, f),
@@ -16458,7 +16341,6 @@ impl From<AnyTogiExpression> for SyntaxNode {
       AnyTogiExpression::TogiCallExpression(it) => it.into(),
       AnyTogiExpression::TogiCastExpression(it) => it.into(),
       AnyTogiExpression::TogiClosureExpression(it) => it.into(),
-      AnyTogiExpression::TogiComposeExpression(it) => it.into(),
       AnyTogiExpression::TogiContinueExpression(it) => it.into(),
       AnyTogiExpression::TogiFnClosureExpression(it) => it.into(),
       AnyTogiExpression::TogiHandleExpression(it) => it.into(),
@@ -18771,11 +18653,6 @@ impl std::fmt::Display for TogiCastExpression {
   }
 }
 impl std::fmt::Display for TogiClosureExpression {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    std::fmt::Display::fmt(self.syntax(), f)
-  }
-}
-impl std::fmt::Display for TogiComposeExpression {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
   }

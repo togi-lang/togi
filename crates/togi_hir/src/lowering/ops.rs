@@ -5,13 +5,10 @@ use super::{
   AstNode,
   BinaryOp,
   BodyBuilder,
-  CallArg,
   Expr,
   ExprId,
-  Param,
   TextRange,
   TogiClosureExpression,
-  TogiComposeExpression,
   UnaryOp,
   call_hole_count,
   lower_parameter,
@@ -61,85 +58,6 @@ impl BodyBuilder {
         self.push_expr(Expr::Pipe { left, right }, range)
       },
     }
-  }
-
-  /// Lowers `f >> g` (ADR-0008) to the closure `$x => g(f($x))`: two
-  /// ordinary calls inside a synthetic closure, so type inference,
-  /// effect evidence, constructor/method values and codegen all see the
-  /// calls they already understand. A `_` in an operand lifts that
-  /// operand to its own `$capture` closure first (never an outer lift
-  /// site's frame), so `_.text >> trim` as a call argument composes the
-  /// lifted operand with no second wrapping around the composition.
-  pub(super) fn lower_compose(
-    &mut self,
-    compose: &TogiComposeExpression,
-    range: TextRange,
-  ) -> ExprId {
-    let left_node = compose.left().ok();
-    let right_node = compose.right().ok();
-    // Each operand is its own lift site: a `_` in an operand makes that
-    // operand the closure `$capture => <operand>` first, and only then
-    // is it composed — `_.trim() >> lower` is `(x => x.trim()) >> lower`,
-    // not a call of the string the operand produces.
-    self.capture_frames.push(Vec::new());
-    let left = self.lower_required_expr(left_node.clone(), range);
-    let left_holes = self.capture_frames.pop().unwrap_or_default();
-    let left = if left_holes.is_empty() {
-      left
-    } else {
-      let hole_range = left_holes[0];
-      self.check_capture_holes(&left_holes);
-      let operand_range = left_node.as_ref().map_or(range, AstNode::range);
-      self.wrap_capture(left, operand_range, hole_range)
-    };
-    self.capture_frames.push(Vec::new());
-    let right = self.lower_required_expr(right_node.clone(), range);
-    let right_holes = self.capture_frames.pop().unwrap_or_default();
-    let right = if right_holes.is_empty() {
-      right
-    } else {
-      let hole_range = right_holes[0];
-      self.check_capture_holes(&right_holes);
-      let operand_range = right_node.as_ref().map_or(range, AstNode::range);
-      self.wrap_capture(right, operand_range, hole_range)
-    };
-    let param_range = left_node.as_ref().map_or(range, AstNode::range);
-    let capture = self.push_expr(Expr::Name("$capture".to_owned()), param_range);
-    let inner = self.push_expr(
-      Expr::Call {
-        callee: left,
-        args: vec![CallArg::Positional(capture)],
-        type_args: Vec::new(),
-        brace_fields: false,
-      },
-      range,
-    );
-    let outer = self.push_expr(
-      Expr::Call {
-        callee: right,
-        args: vec![CallArg::Positional(inner)],
-        type_args: Vec::new(),
-        brace_fields: false,
-      },
-      range,
-    );
-    let id = self.push_expr(
-      Expr::Closure {
-        params: vec![Param {
-          name: "$capture".to_owned(),
-          mutable: false,
-          ty: None,
-          pattern: None,
-          pattern_text: None,
-        }],
-        return_type: None,
-        effects: None,
-        body: outer,
-      },
-      range,
-    );
-    self.closure_param_ranges[id.index()] = vec![param_range];
-    id
   }
 }
 
@@ -353,8 +271,8 @@ impl BodyBuilder {
     let Some(segments) = path_segment_names(&path.segments()) else {
       return self.unsupported_expr("bogus expressions".to_owned(), range, true);
     };
-    // A lone `_` with a capture frame open (a call argument, a pipe
-    // segment, a composition operand) is the placeholder: it becomes
+    // A lone `_` with a capture frame open (a call argument or a pipe
+    // segment) is the placeholder: it becomes
     // `$capture` and the innermost lift site wraps it in a closure.
     // With no frame open it stays the ordinary name `_`, unresolved as
     // before. A whole-argument `_` never reaches here (the call lowering

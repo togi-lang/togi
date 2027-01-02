@@ -48,7 +48,6 @@ use togi_syntax::{
   TogiBlockExpression,
   TogiCallArguments,
   TogiClosureExpression,
-  TogiComposeExpression,
   TogiFieldList,
   TogiLetStatement,
   TogiModule,

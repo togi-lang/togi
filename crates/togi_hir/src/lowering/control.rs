@@ -252,7 +252,6 @@ impl BodyBuilder {
         self.lower_tagged_template(tagged, range),
       AnyTogiExpression::TogiIfExpression(if_expr) => self.lower_if(if_expr, range),
       AnyTogiExpression::TogiPipeExpression(pipe) => self.lower_pipe(pipe, range),
-      AnyTogiExpression::TogiComposeExpression(compose) => self.lower_compose(compose, range),
       AnyTogiExpression::TogiRangeExpression(_)
       | AnyTogiExpression::TogiSpreadExpression(_)
       | AnyTogiExpression::TogiCastExpression(_) => self.lower_special_expr(expr, range),

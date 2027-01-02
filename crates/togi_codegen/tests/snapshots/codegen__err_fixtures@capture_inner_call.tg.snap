@@ -1,16 +1,16 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// A `_` lifts only the innermost call argument, so `_.price`\n// becomes `x => x.price` passed to `addTax`'s `price: Number`\n// parameter. The diagnostic names the trap and the spellings that\n// mean what the writer most likely meant: an explicit arrow\n// `item => addTax(0.2, item.price)`, or composition\n// `_.price >> addTax(0.2, _)`.\nstruct Item { name: String, price: Number }\nfn addTax(rate: Number, price: Number) -> Number = price + price * rate\nlet items = [Item { name: 'pen', price: 10 }]\nlet taxes: Array<Number> = items.map(addTax(0.2, _.price))\nconsole.log(taxes)\n"
+description: "// A `_` lifts only the innermost call argument, so `_.price`\n// becomes `x => x.price` passed to `addTax`'s `price: Number`\n// parameter. The diagnostic names the trap and the spellings that\n// mean what the writer most likely meant: an explicit arrow\n// `item => addTax(0.2, item.price)`.\nstruct Item { name: String, price: Number }\nfn addTax(rate: Number, price: Number) -> Number = price + price * rate\nlet items = [Item { name: 'pen', price: 10 }]\nlet taxes: Array<Number> = items.map(addTax(0.2, _.price))\nconsole.log(taxes)\n"
 input_file: crates/togi_codegen/tests/fixtures/err/capture_inner_call.tg
 ---
 togi/type-mismatch
 
   × expected fn(Item, Int, Array<Item>) -> Unknown, found Number
-    ╭─[capture_inner_call.tg:10:38]
-  9 │ let items = [Item { name: 'pen', price: 10 }]
- 10 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
+    ╭─[capture_inner_call.tg:9:38]
+  8 │ let items = [Item { name: 'pen', price: 10 }]
+  9 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
     ·                                      ────────────────────
- 11 │ console.log(taxes)
+ 10 │ console.log(taxes)
     ╰────
 togi/needs-type-annotation
 
@@ -18,22 +18,21 @@ togi/needs-type-annotation
   │ unknown where this field access `.price` uses it, so the operation was
   │ never checked; annotate the parameter (or annotate it `Unknown` for a
   │ deliberately dynamic value)
-    ╭─[capture_inner_call.tg:10:50]
-  9 │ let items = [Item { name: 'pen', price: 10 }]
- 10 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
+    ╭─[capture_inner_call.tg:9:50]
+  8 │ let items = [Item { name: 'pen', price: 10 }]
+  9 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
     ·                                                  ───────
- 11 │ console.log(taxes)
+ 10 │ console.log(taxes)
     ╰────
 togi/type-mismatch
 
   × expected Number, found fn(Unknown) -> Unknown from a `_` capture; a `_`
   │ lifts only the innermost call argument, so this capture is the argument to
   │ the inner call, not the outer one — write an explicit arrow `x => f(...,
-  │ x.field)` or compose it with the outer call as `_.field >> f(..., _)`
-  │ (parameter `price` of `addTax`)
-    ╭─[capture_inner_call.tg:10:50]
-  9 │ let items = [Item { name: 'pen', price: 10 }]
- 10 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
+  │ x.field)` (parameter `price` of `addTax`)
+    ╭─[capture_inner_call.tg:9:50]
+  8 │ let items = [Item { name: 'pen', price: 10 }]
+  9 │ let taxes: Array<Number> = items.map(addTax(0.2, _.price))
     ·                                                  ───────
- 11 │ console.log(taxes)
+ 10 │ console.log(taxes)
     ╰────

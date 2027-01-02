@@ -627,7 +627,6 @@ impl<'a> Formatter<'a> {
           tok.kind,
           TogiSyntaxKind::DOT
             | TogiSyntaxKind::PIPE_GT
-            | TogiSyntaxKind::RANGLE2
             | TogiSyntaxKind::R_PAREN
             | TogiSyntaxKind::R_BRACK
             | TogiSyntaxKind::R_CURLY

@@ -1,5 +1,5 @@
-// Composition `>>`, pipe-into-`match` and `_` placeholder expressions
-// (ADR-0008), alongside the older whole-argument capture.
+// Pipe-into-`match` and `_` placeholder expressions (ADR-0008),
+// alongside the older whole-argument capture.
 effect Log {
   fn log(message: String) -> ()
 }
@@ -25,13 +25,12 @@ console.log(items.map(_.price * 2))
 console.log([1, 2, 3].map(_ * 2))
 console.log([1, 2, 3].map(10 - _))
 console.log([[1, 2], [3, 4]].map(_[0]))
-console.log(['  Ada  ', ' Bo '].map(_.trim() >> lower))
+console.log(['  Ada  ', ' Bo '].map(x => lower(x.trim())))
 console.log(' x ' |> _.trim())
-console.log([1, 2].map(inc >> double))
-console.log((inc >> double)(10))
-console.log(10 |> inc >> double)
-let shoutLower = shout
-  >> lower
+console.log([1, 2].map(x => double(inc(x))))
+console.log((x => double(inc(x)))(10))
+console.log(10 |> inc |> double)
+let shoutLower = x => lower(shout(x))
 console.log(shoutLower('AB'))
 console.log(41 |> inc)
 fn add(a: Int, b: Int) -> Int = a + b
@@ -53,7 +52,7 @@ console.log(deep.length)
 
 struct Box(Int)
 
-console.log([1, 2].map(double >> Box))
+console.log([1, 2].map(x => Box(double(x))))
 
 enum Shape {
   Circle { radius: Number },
@@ -67,8 +66,8 @@ fn Shape::area(self) -> Number = match self {
 
 fn widen(n: Number) -> Number = n + 1
 
-console.log([Circle { radius: 2 }, Empty].map(Shape::area >> widen))
-console.log((inc >> double >> inc)(10))
+console.log([Circle { radius: 2 }, Empty].map(x => widen(Shape::area(x))))
+console.log((x => inc(double(inc(x))))(10))
 
 fn announce(text: String) -> String with Log {
   log(text)
@@ -77,7 +76,7 @@ fn announce(text: String) -> String with Log {
 
 fn quoted(text: String) -> String = '[' + text + ']'
 
-console.log(handle (announce >> quoted)('hi') {
+console.log(handle (x => quoted(announce(x)))('hi') {
   log(message) => {
     console.log(`LOG ${message}`)
   }

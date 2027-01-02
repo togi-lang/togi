@@ -74,10 +74,6 @@ const PUNCT: &[(&str, &str, &str)] = &[
   ("#", "HASH", "hash"),
   ("...", "DOT3", "dot3"),
   ("..=", "DOT2EQ", "dot2eq"),
-  // `>>` composition (ADR-0008): never lexed as one token (see the
-  // grammar); the parser remaps two adjacent `>` tokens to this kind in
-  // expression position only, so nested generics keep their `>`s.
-  (">>", "RANGLE2", "rangle2"),
 ];
 
 /// Reserved words: the language's own (`where` for refinements, ADR-0029),

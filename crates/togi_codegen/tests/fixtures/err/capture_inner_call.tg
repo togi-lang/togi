@@ -2,8 +2,7 @@
 // becomes `x => x.price` passed to `addTax`'s `price: Number`
 // parameter. The diagnostic names the trap and the spellings that
 // mean what the writer most likely meant: an explicit arrow
-// `item => addTax(0.2, item.price)`, or composition
-// `_.price >> addTax(0.2, _)`.
+// `item => addTax(0.2, item.price)`.
 struct Item { name: String, price: Number }
 fn addTax(rate: Number, price: Number) -> Number = price + price * rate
 let items = [Item { name: 'pen', price: 10 }]

@@ -1020,7 +1020,7 @@ fn applied_closures_are_followed() {
                 fn capture() -> Int = 1 |> add(_, 2)\n\
                 fn first(n: Int) -> Int {\n  console.log(n)\n  n\n}\n\
                 fn second(n: Int) -> Int = n\n\
-                fn composed() -> Int {\n  let both = first >> second\n  both(1)\n}\n\
+                fn composed() -> Int {\n  let both = x => second(first(x))\n  both(1)\n}\n\
                 fn local() {\n  fn say() {\n    console.log(1)\n  }\n  say()\n}\n\
                 fn bound() {\n  let say = () => console.log(2)\n  say()\n}\n\
                 fn passed(xs: Array<Int>) {\n  let say = (n: Int) => console.log(n)\n  let _ = xs.map(say)\n}\n\
@@ -1041,8 +1041,7 @@ fn applied_closures_are_followed() {
     ),
     (
       "composed",
-      "call both `both(1)` > call first `first >> second` > extern_call console.log \
-       `console.log(n)`",
+      "call both `both(1)` > call first `first(x)` > extern_call console.log `console.log(n)`",
     ),
     (
       "local",

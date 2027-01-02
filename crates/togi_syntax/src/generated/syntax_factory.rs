@@ -591,39 +591,6 @@ impl SyntaxFactory for TogiSyntaxFactory {
         }
         slots.into_node(TOGI_CLOSURE_EXPRESSION, children)
       },
-      TOGI_COMPOSE_EXPRESSION => {
-        let mut elements = (&children).into_iter();
-        let mut slots: RawNodeSlots<3usize> = RawNodeSlots::default();
-        let mut current_element = elements.next();
-        if let Some(element) = &current_element {
-          if AnyTogiExpression::can_cast(element.kind()) {
-            slots.mark_present();
-            current_element = elements.next();
-          }
-        }
-        slots.next_slot();
-        if let Some(element) = &current_element {
-          if element.kind() == T ! [>>] {
-            slots.mark_present();
-            current_element = elements.next();
-          }
-        }
-        slots.next_slot();
-        if let Some(element) = &current_element {
-          if AnyTogiExpression::can_cast(element.kind()) {
-            slots.mark_present();
-            current_element = elements.next();
-          }
-        }
-        slots.next_slot();
-        if current_element.is_some() {
-          return RawSyntaxNode::new(
-            TOGI_COMPOSE_EXPRESSION.to_bogus(),
-            children.into_iter().map(Some),
-          );
-        }
-        slots.into_node(TOGI_COMPOSE_EXPRESSION, children)
-      },
       TOGI_CONTINUE_EXPRESSION => {
         let mut elements = (&children).into_iter();
         let mut slots: RawNodeSlots<1usize> = RawNodeSlots::default();

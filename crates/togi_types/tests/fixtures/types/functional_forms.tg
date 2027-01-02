@@ -1,5 +1,5 @@
-// Composition, pipe-into-match and `_` placeholder expressions
-// (ADR-0008): types flow through the desugared closures.
+// Pipe-into-match and `_` placeholder expressions (ADR-0008):
+// types flow through the closures.
 fn inc(n: Int) -> Int = n + 1
 
 fn double(n: Int) -> Int = n * 2
@@ -13,9 +13,9 @@ let items = [
   Item { name: 'book', kind: 'other', price: 7 },
 ]
 
-let composed = inc >> double
+let composed = x => double(inc(x))
 
-let pipedCompose = 10 |> inc >> double
+let pipedCompose = 10 |> inc |> double
 
 let names = items.map(_.name)
 

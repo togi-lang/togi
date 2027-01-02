@@ -9,10 +9,6 @@ use biome_parser::{
 use biome_rowan::TextRange;
 
 /// Binding power and node kind of an infix operator, lowest first.
-/// Composition `>>` (power 2) binds tighter than the pipe (1) and looser
-/// than every binary operator, so `x |> f >> g` and `f >> g |> h` need no
-/// parentheses (ADR-0008). It is not in this table: its token is two
-/// adjacent `>`s (see [`at_compose`]), never one `>>` token from the lexer.
 use super::parse_expression;
 use super::{
   at_expression_end,
@@ -44,19 +40,6 @@ pub(super) const fn infix(kind: TogiSyntaxKind) -> Option<(u8, TogiSyntaxKind)> 
     _ => return None,
   };
   Some(found)
-}
-
-/// Binding power of `>>` composition (see [`infix`]).
-pub(super) const COMPOSE_POWER: u8 = 2;
-
-/// Whether the cursor is the `>>` composition operator (ADR-0008): two
-/// `>` tokens with nothing between them. The lexer deliberately never
-/// emits `>>` as one token, so the closing angles of
-/// `Option<Option<Int>>` in type position stay two `>`s; only here, in
-/// expression position, do adjacent `>` `>` combine. A spaced `> >` is
-/// two comparisons (and then a missing operand), as written.
-pub(super) fn at_compose(p: &mut TogiParser) -> bool {
-  p.at(T![>]) && p.lookahead(1) == T![>] && adjacent_byte(p, p.cur_range(), b'>')
 }
 
 /// Parses operands joined by operators that bind at least as tightly as
@@ -97,22 +80,6 @@ fn parse_binary_inner(p: &mut TogiParser, min_power: u8, in_match_guard: bool) -
         break;
       }
       left = parse_strict_equality_habit(p, left, in_match_guard);
-      continue;
-    }
-    // `f >> g`: two adjacent `>`s (see `at_compose`). The first `>` becomes
-    // the node's single `>>` token; the second rides along as skipped
-    // trivia on the right operand's first token, exactly as a `;` does,
-    // so the composed node keeps its three slots.
-    if at_compose(p) {
-      if COMPOSE_POWER < min_power {
-        break;
-      }
-      let m = left.precede(p);
-      p.bump_remap(T![>>]);
-      p.parse_as_skipped_trivia_tokens(|p| p.bump(T![>]));
-      parse_binary_inner(p, COMPOSE_POWER + 1, in_match_guard)
-        .or_add_diagnostic(p, |p, range| expected_node("expression", range, p));
-      left = m.complete(p, TOGI_COMPOSE_EXPRESSION);
       continue;
     }
     // `expr |> match { … }` (ADR-0008): the subjectless match parses only
@@ -448,7 +415,9 @@ fn turbofish_ahead_inner(p: &mut TogiParser, allow_dotted: bool) -> bool {
       | T![match]
       | T![handle]
         if bracket == 0 =>
-        return false,
+      {
+        return false;
+      },
       _ => {},
     }
   }

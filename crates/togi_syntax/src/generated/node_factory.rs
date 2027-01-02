@@ -268,20 +268,6 @@ pub fn togi_closure_expression(
     ],
   ))
 }
-pub fn togi_compose_expression(
-  left: AnyTogiExpression,
-  rangle2_token: SyntaxToken,
-  right: AnyTogiExpression,
-) -> TogiComposeExpression {
-  TogiComposeExpression::unwrap_cast(SyntaxNode::new_detached(
-    TogiSyntaxKind::TOGI_COMPOSE_EXPRESSION,
-    [
-      Some(SyntaxElement::Node(left.into_syntax())),
-      Some(SyntaxElement::Token(rangle2_token)),
-      Some(SyntaxElement::Node(right.into_syntax())),
-    ],
-  ))
-}
 pub fn togi_continue_expression(continue_token: SyntaxToken) -> TogiContinueExpression {
   TogiContinueExpression::unwrap_cast(SyntaxNode::new_detached(
     TogiSyntaxKind::TOGI_CONTINUE_EXPRESSION,

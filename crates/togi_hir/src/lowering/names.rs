@@ -202,7 +202,6 @@ pub(super) const fn expr_label(expr: &AnyTogiExpression) -> &'static str {
     | AnyTogiExpression::TogiTaggedTemplateExpression(_)
     | AnyTogiExpression::TogiTupleExpression(_)
     | AnyTogiExpression::TogiCastExpression(_)
-    | AnyTogiExpression::TogiComposeExpression(_)
     | AnyTogiExpression::TogiSpreadExpression(_)
     | AnyTogiExpression::TogiUnaryExpression(_)
     | AnyTogiExpression::TogiBreakExpression(_)

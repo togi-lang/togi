@@ -612,7 +612,6 @@ AnyTogiExpression =
   | TogiBinaryExpression
   | TogiRangeExpression
   | TogiPipeExpression
-  | TogiComposeExpression
   | TogiIfExpression
   | TogiMatchExpression
   | TogiSpreadExpression
@@ -858,15 +857,6 @@ TogiRangeExpression =
 TogiPipeExpression =
   left: AnyTogiExpression
   '|>'
-  right: AnyTogiExpression
-
-// f >> g (ADR-0008: left-to-right composition, `x => g(f(x))`). The
-// lexer never emits `>>` as one token (that would split the closing
-// angles of `Option<Option<Int>>`); the parser combines two adjacent
-// `>` expression tokens into this operator by remapping both.
-TogiComposeExpression =
-  left: AnyTogiExpression
-  '>>'
   right: AnyTogiExpression
 
 // unsafe { ... } (ADR-0024: `unsafe { Array::fromJsUnchecked(jsArray) }` is a value)

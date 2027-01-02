@@ -41,8 +41,7 @@ use crate::{
 };
 /// Tokens that continue the expression on the previous line (ADR-0008). `<`,
 /// `-`, `+` and `!` are left out on purpose: a line starting with them always
-/// starts a new statement. `>>` composition needs no entry of its own: a line
-/// starting with `>>` starts with `>`, which is already here.
+/// starts a new statement.
 const CONTINUATION: TokenSet<TogiSyntaxKind> = token_set![
   T![*],
   T![**],

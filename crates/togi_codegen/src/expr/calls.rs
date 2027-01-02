@@ -772,10 +772,9 @@ impl<'a> Emitter<'a> {
   }
 
   /// The body of `id` when it is a synthetic `$capture` closure (the
-  /// `_` placeholder lift and `>>` compositions, ADR-0008) a call to
-  /// it can inline: one immutable `$capture` parameter, and the same
-  /// escaping-construct and evidence conditions as
-  /// [`Self::combinator_closure`].
+  /// `_` placeholder lift, ADR-0008) that a call can inline: one
+  /// immutable `$capture` parameter, and the same escaping-construct
+  /// and evidence conditions as [`Self::combinator_closure`].
   pub fn synthetic_capture_body(&self, body: &Body, id: ExprId) -> Option<(Param, ExprId)> {
     let Expr::Closure {
       params,

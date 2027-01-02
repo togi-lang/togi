@@ -22,10 +22,8 @@ console.log(JSON.stringify(summed(parts)))
 console.log(JSON.stringify((xs => xs.map(n => n + 1))([1, 2])))
 
 // A `_` lifts only the innermost call argument: to feed a field of
-// the outer callback's parameter into an inner call, compose the
-// capture with the call hole, or write the arrow out.
+// the outer callback's parameter into an inner call, write the arrow out.
 struct Item { name: String, price: Number }
 fn addTax(rate: Number, price: Number) -> Number = price + price * rate
 let items = [Item { name: 'pen', price: 10 }, Item { name: 'book', price: 20 }]
-console.log(JSON.stringify(items.map(_.price >> addTax(0.2, _))))
 console.log(JSON.stringify(items.map(item => addTax(0.2, item.price))))

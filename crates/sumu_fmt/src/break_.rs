@@ -175,10 +175,8 @@ impl Formatter<'_> {
   /// (the parameter-list pull-back), while this measurement never
   /// looks past the segment end.
   pub fn width_break(&self, index: usize, tok: &Tok) -> Option<Break> {
-    let is_chain_op = matches!(
-      tok.kind,
-      TogiSyntaxKind::DOT | TogiSyntaxKind::PIPE_GT | TogiSyntaxKind::RANGLE2
-    ) && !tok.in_type
+    let is_chain_op = matches!(tok.kind, TogiSyntaxKind::DOT | TogiSyntaxKind::PIPE_GT)
+      && !tok.in_type
       && !matches!(
         tok.parent,
         Some(

@@ -226,7 +226,6 @@ pub const fn is_value_end(kind: TogiSyntaxKind) -> bool {
         | TogiSyntaxKind::R_BRACK
         | TogiSyntaxKind::R_CURLY
         | TogiSyntaxKind::R_ANGLE
-        | TogiSyntaxKind::RANGLE2
         | TogiSyntaxKind::QUESTION
     )
     || is_literal(kind)

@@ -166,9 +166,6 @@ pub fn needs_space(prev: &Tok, cur: &Tok) -> bool {
     }
     return true;
   }
-  if cur.kind == K::RANGLE2 || prev.kind == K::RANGLE2 {
-    return true;
-  }
   if cur.kind == K::SLASH && cur.in_jsx {
     return false;
   }

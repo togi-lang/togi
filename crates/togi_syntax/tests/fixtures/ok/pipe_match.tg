@@ -1,8 +1,5 @@
-// Composition `>>` and piping into `match` (ADR-0008).
-let f = trim >> lower
-let g = trim
-  >> lower
-let h = x |> trim >> lower
+// Piping into `match` (ADR-0008).
+let h = x |> trim
 let label = part
   |> match {
     'a' => 'apple'

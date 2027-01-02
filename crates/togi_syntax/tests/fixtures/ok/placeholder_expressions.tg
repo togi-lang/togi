@@ -5,7 +5,7 @@ let kept = items.filter(_.kind == 'summary')
 let doubled = nums.map(_ * 2)
 let flipped = nums.map(10 - _)
 let firsts = rows.map(_[0])
-let labels = items.map(_.text >> trim)
+let labels = items.map(x => trim(x.text))
 let sized = xs |> _.length
 let inc = add(1, _)
 let piped = xs |> add(1, _)

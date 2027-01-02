@@ -1688,7 +1688,7 @@ impl Checker<'_> {
   /// argument, so it can never satisfy this parameter — and a
   /// closure's expected-type check is otherwise skipped, leaving
   /// only a confusing downstream mismatch. Names the trap and the
-  /// two spellings that mean what the writer most likely meant.
+  /// spelling that means what the writer most likely meant.
   pub(super) fn capture_argument_mismatch(&mut self, arg: ExprId, expected: &Type, found: &Type) {
     let is_capture = matches!(
       self.body.exprs.get(arg.index()),
@@ -1711,8 +1711,7 @@ impl Checker<'_> {
           "expected {}, found {} from a `_` capture; a `_` lifts \
            only the innermost call argument, so this capture is \
            the argument to the inner call, not the outer one — \
-           write an explicit arrow `x => f(..., x.field)` or \
-           compose it with the outer call as `_.field >> f(..., _)`",
+           write an explicit arrow `x => f(..., x.field)`",
           expected_pruned.print_abbreviated(),
           found_pruned.print_abbreviated(),
         ),
