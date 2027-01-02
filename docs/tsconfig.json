@@ -1,0 +1,8 @@
+{
+  "extends": "@moeru/tsconfig",
+  "compilerOptions": {
+    "resolveJsonModule": true,
+    "types": ["node", "vitepress/client"]
+  },
+  "include": [".vitepress/**/*.ts", ".vitepress/**/*.vue"]
+}
