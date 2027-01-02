@@ -120,8 +120,8 @@ fn construction_is_checked_after_the_key_is_inferred() {
     reported_at("fn f() {\n  let mut m = Map::new()\n  m.set(P { x: 1, y: 2 }, 'a')\n}\n"),
     ["Map::new()"]
   );
-  assert_eq!(reported_at("fn f() = new Set([(1, 2)])\n"), [
-    "new Set([(1, 2)])"
+  assert_eq!(reported_at("fn f() = Set::new([(1, 2)])\n"), [
+    "Set::new([(1, 2)])"
   ]);
   // A key that is never determined is not reported.
   assert_accepted("fn f() {\n  let m = Map::new()\n  m.size\n}\n");
@@ -158,7 +158,7 @@ fn a_generic_key_is_checked_where_it_is_instantiated() {
   // Bounds (Slice 2): the unbounded generic body itself is now
   // rejected where it builds the `Set`; the bounded form below is
   // the one whose instantiations this test checks.
-  let unbounded = "fn unique<T>(xs: Array<T>) -> Set<T> = new Set(xs)\n";
+  let unbounded = "fn unique<T>(xs: Array<T>) -> Set<T> = Set::new(xs)\n";
   let diagnostics = check(unbounded);
   assert!(
     diagnostics
@@ -166,7 +166,7 @@ fn a_generic_key_is_checked_where_it_is_instantiated() {
       .any(|d| d.contains("togi/unsatisfied-bound") && d.contains("`Hash`")),
     "{diagnostics:?}"
   );
-  let unique = "fn unique<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)\n";
+  let unique = "fn unique<T: Hash>(xs: Array<T>) -> Set<T> = Set::new(xs)\n";
   assert_accepted(&format!("{unique}fn f() = unique([1, 2])\n"));
   let diagnostics = check(&format!("{TYPES}{unique}fn f(ps: Array<P>) = unique(ps)\n"));
   assert!(

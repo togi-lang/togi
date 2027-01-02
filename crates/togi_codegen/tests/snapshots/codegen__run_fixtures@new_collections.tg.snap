@@ -1,11 +1,11 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "console.log(new Set([1, 2]) == new Set([1, 2]))\nconsole.log(new Map([['a', 1]]) == new Map([['a', 1]]))\n\nlet numbers = [3, 1, 2]\nconsole.log(new Set(numbers).has(1))\nconsole.log(new Map([['x', 9]]).get('x'))\n\nlet mut mapped = new Map([['k', 1]])\nmapped.set('k', 2)\nconsole.log(mapped.get('k'))\n"
+assertion_line: 235
+description: "console.log(Set::new([1, 2]) == Set::new([1, 2]))\nconsole.log(Map::new([('a', 1)]) == Map::new([('a', 1)]))\n\nlet numbers = [3, 1, 2]\nconsole.log(Set::new(numbers).has(1))\nconsole.log(Map::new([('x', 9)]).get('x'))\n\nlet mut mapped: Map<String, Int> = Map::new([('k', 1)])\nmapped.set('k', 2)\nconsole.log(mapped.get('k'))\n"
 input_file: crates/togi_codegen/tests/fixtures/run/new_collections.tg
 ---
 ## JavaScript
 
-const _togi_none_1 = Symbol.for('togi.none:1');
 let _t0;
 _t0 = new Set([1, 2]);
 let _t1;
@@ -15,23 +15,14 @@ let _t3;
 _t3 = new Map([['a', 1]]);
 let _t4;
 _t4 = new Map([['a', 1]]);
-console.log(_t3.size === _t4.size && [..._t3].every((_t5) => [..._t3].filter((_t6) => _t5[0] === _t6[0] && _t5[1] === _t6[1]).length === [..._t4].filter((_t7) => _t5[0] === _t7[0] && _t5[1] === _t7[1]).length));
+console.log(_t3.size === _t4.size && [..._t3].every((_t5) => _t4.has(_t5[0]) && _t5[1] === _t4.get(_t5[0])));
 const numbers = [
   3,
   1,
   2
 ];
 console.log(new Set(numbers).has(1));
-const _t8 = new Map([['x', 9]]);
-let _t9;
-const _t10 = 'x';
-if (_t8.has(_t10)) {
-  const _t11 = _t8.get(_t10);
-  _t9 = _t11 == null ? _togi_none_1 : typeof _t11 === 'symbol' && Symbol.keyFor(_t11) !== undefined && Symbol.keyFor(_t11).startsWith('togi.none:') ? Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t11).slice(10), 10) + 1)) : _t11;
-} else {
-  _t9 = undefined;
-}
-console.log(_t9);
+console.log(new Map([['x', 9]]).get('x'));
 let mapped = new Map([['k', 1]]);
 mapped.set('k', 2);
 console.log(mapped.get('k'));

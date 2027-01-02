@@ -1,10 +1,10 @@
-console.log(new Set([1, 2]) == new Set([1, 2]))
-console.log(new Map([['a', 1]]) == new Map([['a', 1]]))
+console.log(Set::new([1, 2]) == Set::new([1, 2]))
+console.log(Map::new([('a', 1)]) == Map::new([('a', 1)]))
 
 let numbers = [3, 1, 2]
-console.log(new Set(numbers).has(1))
-console.log(new Map([['x', 9]]).get('x'))
+console.log(Set::new(numbers).has(1))
+console.log(Map::new([('x', 9)]).get('x'))
 
-let mut mapped: Map<String, Int> = new Map([['k', 1]])
+let mut mapped: Map<String, Int> = Map::new([('k', 1)])
 mapped.set('k', 2)
 console.log(mapped.get('k'))

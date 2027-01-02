@@ -30,6 +30,18 @@ A habit diagnostic: syntax borrowed from another language that togi deliberately
 
 Example message: `[]` after a type is not togi syntax
 
+<a id="togi-habit-new-collection"></a>
+
+### `togi/habit-new-collection`
+
+A habit diagnostic: `new Map(...)` / `new Set(...)` borrowed from JavaScript.
+Collections are built with `Map::new(...)` / `Set::new(...)` (tuple pairs for
+`Map`, e.g. `Map::new([('a', 1)])`); `new` is only for JS extern classes
+(`new URL(...)`, `new RegExp(...)`). An exact fix rewrites the constructor
+when the arguments already have the `::new` form.
+
+Example message: `new Map(...)` is not togi: build collections with `Map::new(...)` (with tuple pairs, e.g. `Map::new([('a', 1)])`); `new` is only for JS extern classes (e.g. `new URL(...)`)
+
 <a id="togi-habit-as-cast"></a>
 
 ### `togi/habit-as-cast`
@@ -812,7 +824,13 @@ Two effects in scope share a name.
 
 ### `togi/invalid-method-receiver`
 
-A method is defined on a type that cannot carry methods.
+A method declaration whose receiver is not usable: the receiver is not a
+`struct`/`enum` declared in this module, a generic receiver omits its type
+parameters (`fn Pair::swap(self)` — write `fn Pair<T>::swap(self)`), or the
+first parameter carries a redundant type annotation (`self: Point` — write
+plain `self` / `mut self`).
+
+Example message: method `swap` on generic type `Pair` must declare its type parameter on the receiver: write `fn Pair<T>::swap` (e.g. `fn Pair<T>::swap(self)`), or specialize the receiver with concrete types
 
 <a id="togi-termination"></a>
 

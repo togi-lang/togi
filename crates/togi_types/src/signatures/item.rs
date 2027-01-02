@@ -70,6 +70,48 @@ pub fn item_signature(
         )
       },
     );
+  // A generic receiver declares its type parameters on the receiver
+  // (`fn Pair<T>::swap(self)`); omitting them (`fn Pair::swap(self)`)
+  // is rejected so the one canonical spelling is unambiguous. A
+  // specialized receiver (`fn Bag<Int>::sum(self)`) writes concrete
+  // arguments and stays as-is.
+  if let Some(receiver) = &receiver
+    && !type_generic_params.is_empty()
+    && receiver.args.is_empty()
+    && !fn_item
+      .generic_params
+      .iter()
+      .any(|param| type_generic_params.contains(param))
+  {
+    let base = receiver.base_name();
+    let params = type_generic_params.join(", ");
+    let example_self = if fn_item
+      .params
+      .first()
+      .is_some_and(|param| param.name == "self")
+    {
+      "(self)"
+    } else {
+      ""
+    };
+    issues.push(TypeIssue::new(
+      INVALID_METHOD_RECEIVER_CODE,
+      format!(
+        "method `{}` on generic type `{base}` must declare its type parameter{} on the \
+         receiver: write `fn {base}<{params}>::{}` (e.g. `fn {base}<{params}>::{}{example_self}`), \
+         or specialize the receiver with concrete types",
+        fn_item.name,
+        if type_generic_params.len() == 1 {
+          ""
+        } else {
+          "s"
+        },
+        fn_item.name,
+        fn_item.name
+      ),
+      IssueAt::Receiver,
+    ));
+  }
   let has_self = receiver.is_some()
     && fn_item
       .params
@@ -122,10 +164,8 @@ pub fn item_signature(
     }
     let mut ty = param.ty.map(|id| ctx.lower(tree, file, id, true));
     if has_self && index == 0 {
-      // `self` needs no annotation: unannotated, its type is the
-      // receiver type; annotated, it must name the receiver type
-      // (its arguments may be the method's own generics, as in
-      // `fn Pair::swap<T>(self: Pair<T>)`).
+      // `self` takes no annotation on a method: its type is the
+      // receiver type, already named by `fn Type::name(…)`.
       let pattern = self_pattern(
         db,
         &mut ctx,
@@ -135,19 +175,23 @@ pub fn item_signature(
         &type_generic_params,
       );
       match (&ty, &pattern) {
-        (Some(annotated), Some(expected)) => {
-          if let (Some(found_decl), Some(expected_decl)) =
-            (annotated.nominal_decl(), expected.nominal_decl())
-            && found_decl != expected_decl
-          {
-            issues.push(TypeIssue::new(
-              INVALID_METHOD_RECEIVER_CODE,
-              format!(
-                "the `self` type `{annotated}` does not match the receiver type `{expected}`"
-              ),
-              at_param,
-            ));
-          }
+        (Some(_), _) => {
+          // Any `self: Type` annotation on a method is redundant: the
+          // receiver type is already named by `fn Type::name(…)`.
+          // (A free function whose first parameter is named `self`
+          // never reaches here: `has_self` requires a receiver.)
+          let plain = if param.mutable { "mut self" } else { "self" };
+          let expected_note = pattern.as_ref().map_or_else(String::new, |expected| {
+            format!("; the receiver type `{expected}` is implicit")
+          });
+          issues.push(TypeIssue::new(
+            INVALID_METHOD_RECEIVER_CODE,
+            format!(
+              "a method's `self` takes no type annotation{expected_note}: write `{plain}` instead"
+            ),
+            at_param,
+          ));
+          ty.clone_from(&pattern);
         },
         (None, Some(pattern)) => ty = Some(pattern.clone()),
         _ => {},

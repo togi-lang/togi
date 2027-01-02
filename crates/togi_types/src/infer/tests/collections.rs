@@ -100,9 +100,9 @@ let mut turbo: Map<String, Int> = Map::new::<String, Int>()
 turbo.set('x', 2)
 let mut turboSet: Set<Int> = Set::new::<Int>()
 turboSet.add(3)
-let mut freshMap = new Map()
+let mut freshMap = Map::new()
 freshMap.set(1, 'one')
-let mut freshSet = new Set()
+let mut freshSet = Set::new()
 freshSet.add('y')
 `${hasA} ${size1} ${gone} ${counts.size} ${hasX} ${size2} ${gone2} ${seen.size} ${turbo.get('x').unwrapOr(0)} ${turboSet.has(3)} ${freshMap.get(1).unwrapOr('?')} ${freshSet.has('y')}`
 }

@@ -10,9 +10,9 @@ export fn Shape::area(self) -> Number = match self {
 
 struct Pair<T> { first: T, second: T }
 
-fn Pair::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }
+fn Pair<T>::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }
 
-fn Pair::mapFirst<U>(self, f: fn(T) -> U) -> (U, T) =
+fn Pair<T>::mapFirst<U>(self, f: fn(T) -> U) -> (U, T) =
   (f(self.first), self.second)
 
 struct Point { x: Number, y: Number }

@@ -268,15 +268,15 @@ let c: Option<Option<Array<Int>>> = Some(None)\n\
 console.log('some-none array pair:', c == Some(None))\n\
 console.log('helper some-none vs some-some:', R { y: Some(None) } == R { y: Some(Some(P { x: None })) })\n\
 console.log('helper some-none vs some-none:', R { y: Some(None) } == R { y: Some(None) })\n\
-let s1 = S { items: new Set([N(1), N(3)]) }\n\
-let s2 = S { items: new Set([N(1), N(2)]) }\n\
+let s1 = S { items: Set::new([N(1), N(3)]) }\n\
+let s2 = S { items: Set::new([N(1), N(2)]) }\n\
 console.log('helper set sym:', s1 == s2, s2 == s1)\n\
 let bagNone: Bag<Option<Option<Array<Int>>>> = Bag { v: Some(None) }\n\
 let bagSome: Bag<Option<Option<Array<Int>>>> = Bag { v: Some(Some([1])) }\n\
 console.log('generic some-none vs some-some:', bagNone == bagSome)\n\
 console.log('generic some-none vs some-none:', bagNone == Bag { v: Some(None) })\n\
-let m1: Map<K, Int> = new Map([[K(1), 1], [K(2), 1]])\n\
-let m2: Map<K, Int> = new Map([[K(1), 1], [K(2), 2]])\n\
+let m1: Map<K, Int> = Map::new([(K(1), 1), (K(2), 1)])\n\
+let m2: Map<K, Int> = Map::new([(K(1), 1), (K(2), 2)])\n\
 console.log('map sym:', m1 == m2, m2 == m1)\n";
   let code = emit(source, false);
   let stdout = run_node("nested-option-eq", &code, "import './m.js';\n");

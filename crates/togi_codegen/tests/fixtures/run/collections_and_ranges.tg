@@ -46,7 +46,7 @@ let mut turboSet: Set<Int> = Set::new::<Int>()
 turboSet.add(3)
 console.log(turboSet.has(3))
 
-let mut fresh: Map<Int, String> = new Map()
+let mut fresh: Map<Int, String> = Map::new()
 fresh.set(1, 'one')
 console.log(fresh.get(1).unwrapOr('?'))
 

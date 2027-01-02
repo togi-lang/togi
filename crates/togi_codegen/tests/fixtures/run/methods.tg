@@ -19,7 +19,7 @@ fn Point::origin() -> Point = Point { x: 0, y: 0 }
 fn Point::moveBy(self, dx: Number, dy: Number) -> Point =
   Point { x: self.x + dx, y: self.y + dy }
 
-fn Point::lengthSq(self: Point) -> Number = self.x * self.x + self.y * self.y
+fn Point::lengthSq(self) -> Number = self.x * self.x + self.y * self.y
 
 fn Point::sum(self) = self.x + self.y
 
@@ -30,9 +30,9 @@ fn UserId::display(self) -> String = `user ${self}`
 
 struct Pair<T> { first: T, second: T }
 
-fn Pair::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }
+fn Pair<T>::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }
 
-fn Pair::mapFirst<U>(self, f: fn(T) -> U) -> (U, T) =
+fn Pair<T>::mapFirst<U>(self, f: fn(T) -> U) -> (U, T) =
   (f(self.first), self.second)
 
 struct Counter { value: Int }

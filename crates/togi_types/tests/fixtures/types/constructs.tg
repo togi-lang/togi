@@ -77,7 +77,7 @@ let totalCount = total([1, 2, 3])
 let joined = greetAll(['a', 'b'])
 let shouted = shoutAll(['a'])
 let found = firstOver([1, 20])
-let table: Map<String, Int> = new Map()
+let table: Map<String, Int> = Map::new()
 let maybeValue = lookup(table, 'key')
 let trimmed = '  padded  '.trim()
 let splitParts = 'a,b'.split(',')
@@ -96,7 +96,7 @@ let sumOrZero = match firstOver([3]) {
   Some(value) => value
   None => 0
 }
-let unique = uniqueCount(new Set())
+let unique = uniqueCount(Set::new())
 let wider = { name: 'Ada', age: 36 }
 let greetingName = nameOf(wider)
 let renamed = { ...wider, name: 'Grace' }

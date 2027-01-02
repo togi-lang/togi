@@ -352,7 +352,7 @@ struct Point { x: Int, y: Int }
 fn contains<T: Eq>(xs: Array<T>, x: T) -> Bool = xs.some(y => y == x)
 fn larger<T: Ord>(a: T, b: T) -> T = if a > b { a } else { b }
 fn show<T: Inspect>(x: T) -> String = `value=${x}`
-fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)
+fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = Set::new(xs)
 console.log(contains([Point { x: 1, y: 2 }], Point { x: 1, y: 2 }))
 console.log(larger(3, 9))
 console.log(show(42))
@@ -384,7 +384,7 @@ console.log(Bag { items: [1, 2] }.map(n => n * 2))
 
 ```togi error
 struct Bag<T> { v: T }
-fn Bag::describe<T: Inspect>(self) -> String = 'x'
+fn Bag<T>::describe<T: Inspect>(self) -> String = 'x'
 ```
 
 `#[derive(Ord)]` on a `struct` or `enum` orders its values field by
@@ -1355,10 +1355,10 @@ There is no `impl` block and no `class`. The rules:
   declares its type, as in Rust and MoonBit. A method on a `type`
   alias, on a built-in type such as `Int`, or in another module is
   an error (`togi/invalid-method-receiver`) pointing at the receiver.
-- `self` is the first parameter and may be written without an
-  annotation (its type is the receiver type) or with one, as in
-  `fn Point::lengthSq(self: Point)`. It may also be written
-  `mut self` (with or without the annotation): the method then
+- `self` is the first parameter and takes no type annotation — its
+  type is the receiver type — so `fn Point::lengthSq(self: Point)` is
+  `togi/invalid-method-receiver`; write plain `self`. It may also be
+  written `mut self`: the method then
   writes a local copy of the receiver, and the caller's value is
   unchanged (ADR-0006), as in `fn Type::moved(mut self) -> Type`.
   An associated function has no `self` parameter and is called
@@ -1377,11 +1377,14 @@ There is no `impl` block and no `class`. The rules:
 - A call that names no method and no field of function type is
   `togi/no-method`, with a did-you-mean suggestion over the type's
   methods when one is close.
-- Generic types carry their parameters into their methods: with
-  `struct Pair<T> { first: T, second: T }`, the declaration
-  `fn Pair::swap(self) -> Pair<T>` sees `T` in scope; the receiver
-  may also be written `fn Pair<T>::swap(self)` or specialized, as
-  in `fn Bag<Int>::sum(self)` and `fn Box<Array<Int>>::f(self)`. A
+- Generic types carry their parameters into their methods, and a
+  method on a generic type declares the type's parameters on the
+  receiver: with
+  `struct Pair<T> { first: T, second: T }`, the declaration is
+  `fn Pair<T>::swap(self) -> Pair<T>`; omitting `<T>` on a generic
+  receiver is `togi/invalid-method-receiver`. The receiver may also
+  be specialized, as in `fn Bag<Int>::sum(self)` and
+  `fn Box<Array<Int>>::f(self)`. A
   bound on a receiver parameter goes directly on the receiver:
   `fn Bag<T: Inspect>::describe(self) -> String`,
   `fn Pair<A: Eq + Ord, B: Hash>::check(self)` — the same shape as

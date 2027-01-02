@@ -86,7 +86,7 @@ console.log(wrappedLabel)
 console.log(wrap(42).unwrapOr(0))
 console.log(wrap(()).isSome())
 
-let mut table: Map<String, Option<Int>> = new Map()
+let mut table: Map<String, Option<Int>> = Map::new()
 table.set('present', None)
 table.set('value', Some(5))
 

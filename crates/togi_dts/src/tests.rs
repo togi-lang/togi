@@ -361,7 +361,7 @@ fn emits_methods_generics_and_tsdoc() {
   let dts = emit(
     "/** A point. */\n\
      export struct Point<T> { x: T, y: T }\n\
-     fn Point::swap(self) -> Point<T> = Point { x: self.y, y: self.x }\n\
+     fn Point<T>::swap(self) -> Point<T> = Point { x: self.y, y: self.x }\n\
      export fn identity<T>(value: T) -> T = value\n",
     &[],
   )

@@ -211,9 +211,9 @@ Native JavaScript `Array`, `Map`, `Set` — zero wrapper runtime, with structura
 | --- | --- | --- |
 | Array type | `number[]` / `Array<number>` | `Array<Int>` |
 | Tuple | `[number, string]` | `(Int, String)` |
-| Map | `new Map<string, number>([['a', 1]])` | `Map::new()` or `Map::new([('a', 1)])` or `new Map([['a', 1]])` |
-| Set | `new Set<number>([1, 2])` | `Set::new()` or `Set::new([1, 2])` or `new Set([1, 2])` |
-| Structural equality | manual deep-equal helper | `[1, 2] == [1, 2]`, `new Set([1, 2]) == new Set([1, 2])` |
+| Map | `new Map<string, number>([['a', 1]])` | `Map::new()` or `Map::new([('a', 1)])` (plain `new Map(...)` is `togi/habit-new-collection`) |
+| Set | `new Set<number>([1, 2])` | `Set::new()` or `Set::new([1, 2])` (plain `new Set(...)` is `togi/habit-new-collection`) |
+| Structural equality | manual deep-equal helper | `[1, 2] == [1, 2]`, `Set::new([1, 2]) == Set::new([1, 2])` |
 | Checked index | `xs[i]` is `undefined` out of range | `xs[i]` panics out of range (`Array`/`JsArray`; elided in `for i in 0..xs.length` when not mutated); `xs.at(i)` stays `Option<T>` |
 | Sort by `Ord` | `xs.sort()` (string order!) | `xs.sort()` / `xs.toSorted()` with no comparator order by `Ord`: `[10, 9, 1].toSorted()` is `[1, 9, 10]` |
 

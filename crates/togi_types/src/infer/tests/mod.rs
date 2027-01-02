@@ -147,7 +147,7 @@ fn mut_self_allows_writing_the_receiver_copy() {
   // stays immutable.
   for source in [
     "struct Counter { n: Int }\nfn Counter::inc(mut self) -> Counter {\n  self.n += 1\n  self\n}\n",
-    "struct Counter { n: Int }\nfn Counter::inc(mut self: Counter) -> Counter {\n  self.n += 1\n  self\n}\n",
+    "struct Counter { n: Int }\nfn Counter::inc(mut self) -> Counter {\n  self.n += 1\n  self\n}\n",
     "struct Bag { xs: Array<Int> }\nfn Bag::add(mut self, x: Int) -> Bag {\n  self.xs.push(x)\n  self\n}\n",
   ] {
     let diagnostics = check(source);
@@ -1256,6 +1256,161 @@ fn missing_return_type_fix_inserts_the_inferred_return_type() {
   assert!(
     after.is_empty(),
     "after the fix the program must type-check: {after:?}"
+  );
+}
+
+#[test]
+fn new_collection_is_rejected_with_exact_fix() {
+  for (source, expected) in [
+    (
+      "let m: Map<String, Int> = new Map()\n",
+      "let m: Map<String, Int> = Map::new()\n",
+    ),
+    (
+      "let s: Set<Int> = new Set([1, 2])\n",
+      "let s: Set<Int> = Set::new([1, 2])\n",
+    ),
+    (
+      "let m: Map<String, Int> = new Map([('a', 1)])\n",
+      "let m: Map<String, Int> = Map::new([('a', 1)])\n",
+    ),
+    (
+      "let xs = [1, 2]\nlet s: Set<Int> = new Set(xs)\n",
+      "let xs = [1, 2]\nlet s: Set<Int> = Set::new(xs)\n",
+    ),
+  ] {
+    let diagnostics = diagnostics_of(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.code() == "togi/habit-new-collection"),
+      "{source:?}: {diagnostics:?}"
+    );
+    let edited = apply_fix(source, &diagnostics, "togi/habit-new-collection");
+    assert_eq!(edited, expected, "{source:?}");
+    let after = diagnostics_of(&edited);
+    assert!(
+      after.is_empty(),
+      "after the fix the program must type-check: {after:?}"
+    );
+  }
+  // JavaScript nested-array entries are not rewritable exactly:
+  // `Map::new` wants tuple pairs, so no fix is offered.
+  let source = "let m = new Map([['a', 1]])\n";
+  let diagnostics = diagnostics_of(source);
+  let diagnostic = diagnostics
+    .iter()
+    .find(|d| d.code() == "togi/habit-new-collection")
+    .unwrap_or_else(|| panic!("no habit diagnostic: {diagnostics:?}"));
+  assert!(
+    diagnostic.fixes().is_empty(),
+    "nested-array entries must not get an exact fix: {diagnostic:?}"
+  );
+}
+
+#[test]
+fn shadowed_map_does_not_trigger_new_collection_habit() {
+  let diagnostics = check("fn f() with Js { let Map = new Error('x'); let y = new Map(); y }\n");
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("togi/habit-new-collection")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn generic_method_receiver_must_declare_type_parameters() {
+  let diagnostics = check(
+    "struct Pair<T> { first: T, second: T }\nfn Pair::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }\n",
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/invalid-method-receiver") && d.contains("fn Pair<T>::swap")),
+    "{diagnostics:?}"
+  );
+  // An associated fn (no `self`) omits `(self)` from the example.
+  let diagnostics = check("struct Bag<T> { v: T }\nfn Bag::empty() -> Bag<Int> = Bag { v: 1 }\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/invalid-method-receiver")
+        && d.contains("`fn Bag<T>::empty`")
+        && !d.contains("(self)")),
+    "{diagnostics:?}"
+  );
+  // A colliding own generic parameter reports only the shadowing
+  // error, not also the missing-receiver-arguments error.
+  let diagnostics =
+    check("struct Pair<T> { first: T, second: T }\nfn Pair::empty<T>() -> Int = 1\n");
+  assert_eq!(
+    diagnostics
+      .iter()
+      .filter(|d| d.contains("togi/invalid-method-receiver"))
+      .count(),
+    1,
+    "{diagnostics:?}"
+  );
+  // The canonical form and specialized/non-generic receivers are fine.
+  for source in [
+    "struct Pair<T> { first: T, second: T }\nfn Pair<T>::swap(self) -> Pair<T> = Pair { first: self.second, second: self.first }\n",
+    "struct Bag<T> { v: T }\nfn Bag<Int>::sum(self) -> Int = self.v\n",
+    "struct Point { x: Int }\nfn Point::len(self) -> Int = self.x\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source:?}: {diagnostics:?}");
+  }
+}
+
+#[test]
+fn method_self_annotation_is_forbidden_with_exact_fix() {
+  for (source, expected) in [
+    (
+      "struct Point { x: Int }\nfn Point::len(self: Point) -> Int = self.x\n",
+      "struct Point { x: Int }\nfn Point::len(self) -> Int = self.x\n",
+    ),
+    (
+      "struct Counter { n: Int }\nfn Counter::inc(mut self: Counter) -> Counter {\n  self.n += 1\n  self\n}\n",
+      "struct Counter { n: Int }\nfn Counter::inc(mut self) -> Counter {\n  self.n += 1\n  self\n}\n",
+    ),
+    (
+      "struct Pair<T> { first: T }\nfn Pair<T>::first(self: Pair<T>) -> T = self.first\n",
+      "struct Pair<T> { first: T }\nfn Pair<T>::first(self) -> T = self.first\n",
+    ),
+    (
+      "struct Point { x: Int }\nfn Point::len(self:\n  Point) -> Int = self.x\n",
+      "struct Point { x: Int }\nfn Point::len(self) -> Int = self.x\n",
+    ),
+    (
+      "struct Counter { n: Int }\nfn Counter::inc(mut\n  self: Counter) -> Counter {\n  self.n += 1\n  self\n}\n",
+      "struct Counter { n: Int }\nfn Counter::inc(mut self) -> Counter {\n  self.n += 1\n  self\n}\n",
+    ),
+  ] {
+    let diagnostics = diagnostics_of(source);
+    assert!(
+      diagnostics
+        .iter()
+        .any(|d| d.code() == "togi/invalid-method-receiver"
+          && d.message().contains("takes no type annotation")),
+      "{source:?}: {diagnostics:?}"
+    );
+    let edited = apply_fix(source, &diagnostics, "togi/invalid-method-receiver");
+    assert_eq!(edited, expected, "{source:?}");
+    let after = diagnostics_of(&edited);
+    assert!(
+      after.is_empty(),
+      "after the fix the program must type-check: {after:?}"
+    );
+  }
+  // A free function whose first parameter is named `self` is not a
+  // method: its annotation is required, never forbidden.
+  let diagnostics = check("fn f(self: Int) -> Int = self\n");
+  assert!(
+    !diagnostics
+      .iter()
+      .any(|d| d.contains("takes no type annotation")),
+    "{diagnostics:?}"
   );
 }
 

@@ -330,7 +330,7 @@ export struct Holder { v: Int }
 export fn Holder::has<T: Eq>(self, x: T) -> Bool = [x].some(y => y == x)
 
 export struct Wrap<T: Eq> { v: T }
-export fn Wrap::isEq(self, other: T) -> Bool = self.v == other
+export fn Wrap<T>::isEq(self, other: T) -> Bool = self.v == other
 
 export fn hashForward<T: Hash>(x: T) -> Bool = hashPass(x)
 export fn hashPass<T: Hash>(x: T) -> Bool = true
@@ -610,7 +610,7 @@ export struct Bag<T> { items: Array<T>, v: T }
 export fn Bag<T: Inspect>::describe(self) -> String = `${self.items}`
 export fn Bag<T: Eq>::contains(self, x: T) -> Bool = self.items.some(y => y == x)
 export fn Bag<T: Ord>::isMax(self, other: T) -> Bool = self.v >= other
-export fn Bag<T: Hash>::hasV(self, other: T) -> Bool = new Set([other]).has(self.v)
+export fn Bag<T: Hash>::hasV(self, other: T) -> Bool = Set::new([other]).has(self.v)
 export fn Bag<T: Eq + Ord>::maxOf(self, other: T) -> T = if self.v < other { other } else { self.v }
 
 export fn runDescribeInts() -> String = Bag { items: [1, 2], v: 0 }.describe()

@@ -1,4 +1,9 @@
-use togi_db::{ASSIGN_TO_IMMUTABLE_CODE, MUTABLE_CAPTURE_CODE};
+use togi_db::{
+  ASSIGN_TO_IMMUTABLE_CODE,
+  HABIT_NEW_COLLECTION_CODE,
+  INVALID_METHOD_RECEIVER_CODE,
+  MUTABLE_CAPTURE_CODE,
+};
 
 use super::{
   AMBIGUOUS_VARIANT_CODE,
@@ -31,6 +36,7 @@ use super::{
   TextEdit,
   TextRange,
   TextSize,
+  TypeData,
   UNHANDLED_EFFECT_CODE,
   contains_unknown,
   declares_var,
@@ -48,6 +54,10 @@ use super::{
 /// The signature diagnostics of one item (missing annotations, cyclic
 /// aliases), with CST ranges.
 #[salsa::tracked(returns(clone))]
+#[allow(
+  clippy::too_many_lines,
+  reason = "the fix construction per diagnostic code"
+)]
 pub fn signature_diagnostics(
   db: &dyn Db,
   package: Package,
@@ -103,6 +113,32 @@ pub fn signature_diagnostics(
             replacement: format!(": {param_ty}"),
           }],
         });
+      }
+      if issue.code == INVALID_METHOD_RECEIVER_CODE
+        && matches!(issue.at, IssueAt::Param(0))
+        && let Some(param_range) = item_map.params.first().copied()
+        && let Some(togi_hir::Item::Function(fn_item)) = with.tree.items.get(item.index())
+        && fn_item.receiver.is_some()
+        && fn_item
+          .params
+          .first()
+          .is_some_and(|param| param.name == "self" && param.ty.is_some())
+      {
+        let plain = if fn_item.params.first().is_some_and(|param| param.mutable) {
+          "mut self"
+        } else {
+          "self"
+        };
+        if let Some(range) = self_annotation_range(&text, param_range) {
+          diagnostic = diagnostic.with_fix(Fix {
+            safety: FixSafety::Exact,
+            message: format!("remove the redundant annotation: write `{plain}`"),
+            edits: vec![TextEdit {
+              range,
+              replacement: plain.to_owned(),
+            }],
+          });
+        }
       }
       if issue.code == MISSING_RETURN_TYPE_CODE
         && let Some(return_ty) = infer_body(db, package, file, item)
@@ -350,6 +386,27 @@ pub fn infer_body_diagnostics(
           }
         }
       }
+      if issue.code == HABIT_NEW_COLLECTION_CODE
+        && let IssueAt::Expr(new_id) = issue.at
+        && let Some(togi_hir::Expr::New { callee, args }) = with.body.exprs.get(new_id.index())
+        && let Some(callee_range) = map.expr_ranges.get(callee.index()).copied()
+        && let Some(name) = match with.body.exprs.get(callee.index()) {
+          Some(togi_hir::Expr::Name(name)) if name == "Map" || name == "Set" => {
+            Some(name.clone())
+          },
+          _ => None,
+        }
+        && new_collection_rewrite_is_safe(name.as_str(), args, &with.body, types)
+      {
+        diagnostic = diagnostic.with_fix(Fix {
+          safety: FixSafety::Exact,
+          message: format!("rewrite as `{name}::new(...)`"),
+          edits: vec![TextEdit {
+            range: TextRange::new(range.start(), callee_range.end()),
+            replacement: format!("{name}::new"),
+          }],
+        });
+      }
       if issue.code == AMBIGUOUS_VARIANT_CODE {
         let candidates = match issue.at {
           IssueAt::Expr(id) => expr_candidates.get(&id),
@@ -384,6 +441,42 @@ pub fn infer_body_diagnostics(
       .map_or(0, |range| u32::from(range.start()))
   });
   diagnostics
+}
+
+/// Whether rewriting `new Map(…)`/`new Set(…)` to `Map::new(…)`/`Set::new(…)`
+/// is exact: no argument, or one argument whose inferred type `::new`
+/// accepts unchanged (tuple pairs or a `Map` for `Map`, an `Array` or a
+/// `Set` for `Set`). JavaScript nested-array entries (`[['a', 1]]`) are
+/// not exact — `Map::new` wants tuple pairs — so they get no fix.
+fn new_collection_rewrite_is_safe(
+  name: &str,
+  args: &[ExprId],
+  body: &togi_hir::Body,
+  types: &BodyTypes,
+) -> bool {
+  match args {
+    [] => true,
+    [arg] => {
+      if matches!(body.exprs.get(arg.index()), Some(togi_hir::Expr::Spread(_))) {
+        return false;
+      }
+      let Some(arg_ty) = types
+        .expr_types
+        .iter()
+        .find_map(|(id, ty)| (*id == *arg).then(|| ty.clone()))
+      else {
+        return false;
+      };
+      match (name, arg_ty.data()) {
+        ("Set", TypeData::Array(_) | TypeData::Set(_)) | ("Map", TypeData::Map(..)) => true,
+        ("Map", TypeData::Array(elem)) => {
+          matches!(elem.data(), TypeData::Tuple(elems) if elems.len() == 2)
+        },
+        _ => false,
+      }
+    },
+    _ => false,
+  }
 }
 
 /// The origin chains of the effects that each issue of `types` reports,
@@ -501,6 +594,51 @@ fn with_origins(mut diagnostic: Diagnostic, origins: Vec<EffectExplanation>) -> 
     }
   }
   diagnostic
+}
+
+/// The range of a `self` parameter with its annotation (`mut self: Pair<T>`),
+/// from an optional `mut` through the end of the annotated type. The
+/// parameter's own range covers only the `self` name token.
+fn self_annotation_range(text: &str, param_range: TextRange) -> Option<TextRange> {
+  let bytes = text.as_bytes();
+  let mut start = usize::from(param_range.start());
+  let mut look = start;
+  while look > 0 && bytes[look - 1].is_ascii_whitespace() {
+    look -= 1;
+  }
+  if look >= 3
+    && &text[look - 3 .. look] == "mut"
+    && (look == 3 || !bytes[look - 4].is_ascii_alphanumeric() && bytes[look - 4] != b'_')
+  {
+    start = look - 3;
+  }
+  let mut stack: Vec<char> = Vec::new();
+  let mut end = usize::from(param_range.end());
+  for (offset, ch) in text[usize::from(param_range.end()) ..].char_indices() {
+    let at = usize::from(param_range.end()) + offset;
+    match ch {
+      '<' | '(' | '[' | '{' => stack.push(ch),
+      '>' =>
+        if stack.last() == Some(&'<') {
+          stack.pop();
+        },
+      ')' | ']' | '}' => {
+        if stack.is_empty() {
+          break;
+        }
+        stack.pop();
+      },
+      ',' if stack.is_empty() => break,
+      _ => {},
+    }
+    end = at + ch.len_utf8();
+  }
+  while end > start && bytes[end - 1].is_ascii_whitespace() {
+    end -= 1;
+  }
+  let start_size = TextSize::from(u32::try_from(start).ok()?);
+  let end_size = TextSize::from(u32::try_from(end).ok()?);
+  Some(TextRange::new(start_size, end_size))
 }
 
 /// The byte position just after a function's parameter list — where a

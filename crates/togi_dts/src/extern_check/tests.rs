@@ -2676,12 +2676,12 @@ fn c3_branded_second_pass_proves_generic_flows() {
 /// operand must be an iterable of the element type.
 #[test]
 fn spread_boundary_checks_operand_as_iterable() {
-  let diagnostics = check("let xs: Array<Int> = [...new Set([1, 2]).values()]\n");
+  let diagnostics = check("let xs: Array<Int> = [...Set::new([1, 2]).values()]\n");
   assert!(
     diagnostics.is_empty(),
     "Set values spread into Array<Int> must pass, got {diagnostics:?}"
   );
-  let diagnostics = check("let xs: Array<String> = [...new Map([['a', 1]]).keys()]\n");
+  let diagnostics = check("let xs: Array<String> = [...Map::new([('a', 1)]).keys()]\n");
   assert!(
     diagnostics.is_empty(),
     "Map keys spread into Array<String> must pass, got {diagnostics:?}"

@@ -6,6 +6,7 @@ use super::{
   EffectRow,
   Expr,
   ExprId,
+  HABIT_NEW_COLLECTION_CODE,
   HirTypeId,
   IssueAt,
   NOT_CALLABLE_CODE,
@@ -296,13 +297,15 @@ impl Checker<'_> {
     }
     // A togi binding called `Map`/`Set` shadows the global (its
     // inferred type is then not the JS-global `Extern` hole).
-    .filter(|_| {
+    .filter(|name| {
       self.resolve(&callee_ty).is_extern()
+        && !self.global_name_shadowed(name)
         && !matches!(
           self.resolved_exprs.get(&callee),
           Some(ResolvedExpr::Constructor(_) | ResolvedExpr::Method(_))
         )
     });
+    self.check_new_collection(id, global_collection.as_deref());
     // Arguments of an `Extern` constructor (other than the native
     // collections, whose argument is a collection, not a callback)
     // are extern arguments: a direct or record-nested callback's
@@ -396,6 +399,40 @@ impl Checker<'_> {
       self.trace_native(id, EffectOriginKind::ExternNew, callee, native_js_app);
     }
     Type::extern_()
+  }
+
+  /// Whether a lexical, module-level, or imported binding shadows
+  /// the JS global `name` (mirroring how `lookup` resolves a name).
+  fn global_name_shadowed(&self, name: &str) -> bool {
+    self.scopes.iter().any(|scope| scope.contains_key(name))
+      || self.bindings.iter().any(|(bound, _, _)| bound == name)
+      || self.signature.params.iter().any(|param| param.name == name)
+      || self.body.params.iter().any(|param| param.name == name)
+      || self.module_lets.contains_key(name)
+      || self.module_let_binds(name)
+      || super::queries::module_binding_candidates(self.db, self.file).contains_key(name)
+      || super::queries::module_import_bindings(self.db, self.file).contains_key(name)
+      || self.imported_signature(name).is_some()
+  }
+
+  /// `new Map(...)`/`new Set(...)` are rejected in favor of
+  /// `Map::new(...)`/`Set::new(...)`: `new` is for JS extern classes.
+  fn check_new_collection(&mut self, id: ExprId, global_collection: Option<&str>) {
+    if let Some(name) = global_collection {
+      let entries = if name == "Map" {
+        "`Map::new(...)` (with tuple pairs, e.g. `Map::new([('a', 1)])`)"
+      } else {
+        "`Set::new(...)`"
+      };
+      self.issues.push(TypeIssue::new(
+        HABIT_NEW_COLLECTION_CODE,
+        format!(
+          "`new {name}(...)` is not togi: build collections with {entries}; \
+           `new` is only for JS extern classes (e.g. `new URL(...)`)"
+        ),
+        IssueAt::Expr(id),
+      ));
+    }
   }
 
   /// Runs ADR-0016 escape checks on every argument handed to a

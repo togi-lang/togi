@@ -39,7 +39,7 @@ fn array_spread_elements_are_checked() {
   ]);
   rejects("let xs = [...5]\n", &["expected an iterable value"]);
   rejects("let o = Some([1])\nlet xs = [...o]\n", &["unwrapOr([])"]);
-  accepts("let ys = [1]\nlet xs: Array<Number> = [...ys, 1.5, ...new Set([1]), ...(1, 2)]\n");
+  accepts("let ys = [1]\nlet xs: Array<Number> = [...ys, 1.5, ...Set::new([1]), ...(1, 2)]\n");
   accepts("let xs: Array<'l' | 'r'> = [...['l'], ...(if true { ['r'] } else { [] })]\n");
   accepts("let xs: Array<Int> = [...JSON.parse('[1]')]\n");
 }
@@ -307,7 +307,7 @@ fn type_argument_counts_are_checked() {
     &["`Box` takes 1 type argument"],
   );
   accepts(&format!(
-    "{decls}fn Box::get(self) -> T = self.v\nfn f(x: Box<Int>, y: E<Int>, z: Two<Int>) -> Int = x.get()\n"
+    "{decls}fn Box<T>::get(self) -> T = self.v\nfn f(x: Box<Int>, y: E<Int>, z: Two<Int>) -> Int = x.get()\n"
   ));
 }
 

@@ -183,17 +183,17 @@ fn interpolation_needs_inspect() {
 #[test]
 fn set_in_generic_body_needs_hash() {
   rejects_with(
-    "fn uniq<T>(xs: Array<T>) -> Set<T> = new Set(xs)\n",
+    "fn uniq<T>(xs: Array<T>) -> Set<T> = Set::new(xs)\n",
     "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
   );
-  accepts("fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = new Set(xs)\n");
+  accepts("fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = Set::new(xs)\n");
   rejects_with(
     "fn f<T>() -> Set<T> = Set::new::<T>()\n",
     "does not satisfy bound `Hash` required by parameter `T` of a `Set`",
   );
   accepts("fn f<T: Hash>() -> Set<T> = Set::new::<T>()\n");
   // Concrete elements keep their existing (non-bound) verdicts.
-  accepts("fn f() -> Set<Int> = new Set([1, 2])\n");
+  accepts("fn f() -> Set<Int> = Set::new([1, 2])\n");
 }
 
 #[test]
@@ -225,13 +225,13 @@ fn method_calls_check_receiver_type_bounds() {
   rejects_with(
     "struct P { x: Int }\n\
      struct Box<T: Eq> { v: T }\n\
-     fn Box::get(self) -> T = self.v\n\
+     fn Box<T>::get(self) -> T = self.v\n\
      fn f(b: Box<P>) -> Int = b.get().x\n",
     "does not satisfy bound `Eq` required by parameter `T` of `Box::get`",
   );
   accepts(
     "struct Box<T: Eq> { v: T }\n\
-     fn Box::get(self) -> T = self.v\n\
+     fn Box<T>::get(self) -> T = self.v\n\
      fn f(b: Box<Int>) -> Int = b.get()\n",
   );
 }
@@ -405,13 +405,13 @@ fn receiver_bounds_merge_with_declared_bounds() {
 fn method_calls_check_their_own_bounds() {
   accepts(
     "struct Box<T> { v: T }\n\
-     fn Box::hasEq<U: Eq>(self: Box<T>, other: U) -> Bool = other == other\n\
+     fn Box<T>::hasEq<U: Eq>(self, other: U) -> Bool = other == other\n\
      fn f(b: Box<Int>) -> Bool = b.hasEq(1)\n",
   );
   rejects_with(
     "struct P { x: Int }\n\
      struct Box<T> { v: T }\n\
-     fn Box::hasEq<U: Eq>(self: Box<T>, other: U) -> Bool = other == other\n\
+     fn Box<T>::hasEq<U: Eq>(self, other: U) -> Bool = other == other\n\
      fn f(b: Box<Int>, p: P) -> Bool = b.hasEq(p)\n",
     "does not satisfy bound `Eq` required by parameter `U` of `Box::hasEq`",
   );
@@ -425,7 +425,7 @@ fn method_generic_cannot_shadow_receiver_type_parameter() {
     "struct Bag<T> { v: T }\n\
      fn Bag<T: Eq>::same<T: Eq>(a: T, b: T) -> Bool = a == b\n",
     "struct Bag<T> { v: T }\n\
-     fn Bag::describe<T: Inspect>(self) -> String = 'x'\n",
+     fn Bag<T>::describe<T: Inspect>(self) -> String = 'x'\n",
   ] {
     let diagnostics = check(source);
     assert!(

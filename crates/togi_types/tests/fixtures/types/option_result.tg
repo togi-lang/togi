@@ -73,7 +73,7 @@ let wrappedNone: Option<Option<Unknown>> = wrapValue(None)
 let wrappedUnit = wrapValue(())
 let unitSlot: Option<()> = Some(())
 
-let table: Map<String, Option<Int>> = new Map()
+let table: Map<String, Option<Int>> = Map::new()
 let lookedUp = table.get('key')
 
 console.log(unwrapped)
