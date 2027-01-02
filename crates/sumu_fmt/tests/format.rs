@@ -387,6 +387,13 @@ fn measured_op_lists_expand_only_when_they_overflow() {
 fn parse_errors_refused() {
   let err = format_source("fn broken( {\n", FileKind::Tg);
   assert!(err.is_err());
+  let messages = err.unwrap_err().messages;
+  assert!(
+    messages
+      .iter()
+      .any(|message| message.chars().next().is_some_and(|c| c.is_ascii_digit())),
+    "parse error messages should carry a <line>:<col> prefix: {messages:?}"
+  );
   let err = format_source("let x = 'unterminated\n", FileKind::Tg);
   assert!(err.is_err());
 }

@@ -91,6 +91,20 @@ fn fmt_stdin_check_and_parse_errors() {
 }
 
 #[test]
+fn fmt_stdin_parse_error_includes_line_and_column() {
+  let source = "let a = 1\nlet b = 2\nlet c = ;\n";
+  let output = run_with_stdin(&["fmt", "--stdin"], source);
+  assert_eq!(output.status.code(), Some(1), "{output:?}");
+  assert_eq!(output.stdout.len(), 0);
+  let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+  // The stray `;` is on line 3, column 9 (1-indexed).
+  assert!(
+    stderr.contains("stdin:3:9:"),
+    "expected stdin:<line>:<col> location, got: {stderr}"
+  );
+}
+
+#[test]
 fn migrate_list_and_help() {
   let listed = sumu()
     .args(["migrate", "--list"])

@@ -784,13 +784,38 @@ export fn parseBoxed(raw: String) -> Result<{ v: Option<Int> }, String> {\n\
     lines,
     [
       "{\"ok\":true,\"value\":{\"id\":7,\"name\":\"Ada\"}}",
-      "{\"ok\":false,\"error\":\"expected { id: Int, name: String }.id to be Int (or BigInt or String)\"}",
+      "{\"ok\":false,\"error\":\"expected { id: Int, name: String }.id to be Int\"}",
       "{\"ok\":false,\"error\":\"expected { id: Int, name: String }.name to be String\"}",
       "{\"ok\":true,\"value\":{}}",
       "{\"ok\":true,\"value\":{\"v\":3}}",
-      "{\"ok\":false,\"error\":\"expected { v: Option<Int> }.v to be Int (or BigInt or String)\"}",
+      "{\"ok\":false,\"error\":\"expected { v: Option<Int> }.v to be Int\"}",
     ],
     "decode results:\n{stdout}"
+  );
+}
+
+#[test]
+fn decode_error_names_int_and_enum_variant_field() {
+  if !has_node() {
+    eprintln!("skipping node decode-error-path test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Decode)]\nexport struct Box { n: Int }\n\
+#[derive(Decode)]\nexport enum Shape { Rect { w: Int, h: Int }, Empty }\n";
+  let code = emit(source, false);
+  let stdout = run_node(
+    "derive-decode-error-paths",
+    &code,
+    "import * as m from './m.js';\n\
+     console.log(JSON.stringify(m.Box$decode({ n: '42' })));\n\
+     console.log(JSON.stringify(m.Shape$decode({ type: 'Rect', w: 1.5, h: 2 })));\n",
+  );
+  assert_eq!(
+    stdout,
+    "{\"ok\":false,\"error\":\"expected Box.n to be Int\"}\n\
+     {\"ok\":false,\"error\":\"expected Shape.Rect.w to be Int\"}\n",
+    "decode error paths:\n{stdout}"
   );
 }
 

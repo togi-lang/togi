@@ -66,12 +66,12 @@ pub fn decode_expr(
   let check =
     |cond: String, what: &str| format!("({cond} ? {{ ok: true, value: {expr} }} : {})", err(what));
   match ty.data() {
-    // ADR-0017: an out-of-safe-range integer has already lost
-    // precision in a `Number`, so the failure suggests the
-    // lossless `BigInt` (or `String`) forms instead.
+    // ADR-0017: only a safe-integer `number` is accepted (a
+    // `BigInt` or `String` is rejected), so the failure names
+    // `Int` alone rather than forms decode does not accept.
     togi_types::TypeData::Int => check(
       format!("typeof {expr} === 'number' && Number.isSafeInteger({expr})"),
-      "Int (or BigInt or String)",
+      "Int",
     ),
     togi_types::TypeData::Number => check(format!("typeof {expr} === 'number'"), "Number"),
     togi_types::TypeData::Str => check(format!("typeof {expr} === 'string'"), "String"),

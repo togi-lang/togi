@@ -511,7 +511,7 @@ impl Derived<'_> {
           self.package,
           &field.ty,
           &js_prop("raw", &key),
-          &format!("{name}.{}", variant.name),
+          &format!("{name}.{}.{}", variant.name, key),
           &self.current,
           &mut self.imports,
           self.none_prefix,

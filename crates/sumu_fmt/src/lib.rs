@@ -69,7 +69,19 @@ pub fn format_source(source: &str, kind: FileKind) -> Result<String, FormatError
       parsed
         .diagnostics()
         .iter()
-        .map(|diagnostic| diagnostic.message().to_owned())
+        // Prefix the 1-indexed `<line>:<col>` of the span start so
+        // callers printing bare messages (`sumu fmt --stdin`, file
+        // mode) still locate the error.
+        .map(|diagnostic| {
+          diagnostic.range().map_or_else(
+            || diagnostic.message().to_owned(),
+            |range| {
+              let offset = usize::from(range.start()).min(source.len());
+              let (line, col) = line_col(source, offset);
+              format!("{line}:{col}: {}", diagnostic.message())
+            },
+          )
+        })
         .collect(),
     ));
   }
@@ -90,6 +102,19 @@ pub fn format_source(source: &str, kind: FileKind) -> Result<String, FormatError
     ]));
   }
   Ok(formatted)
+}
+
+/// The 1-indexed `(line, column)` of `offset` in `source`; the
+/// column counts characters since the last `\n`.
+fn line_col(source: &str, offset: usize) -> (usize, usize) {
+  let clamped = source.floor_char_boundary(offset.min(source.len()));
+  let before = &source[.. clamped];
+  let line = before.matches('\n').count() + 1;
+  let col = before
+    .rsplit('\n')
+    .next()
+    .map_or(1, |tail| tail.chars().count() + 1);
+  (line, col)
 }
 
 /// Crate name.

@@ -173,7 +173,12 @@ fn format_file(file: &Path, check: bool) -> FileOutcome {
     Ok(formatted) => formatted,
     Err(error) => {
       for message in &error.messages {
-        eprintln!("{}: {}", display, esc(message));
+        let escaped = esc(message);
+        if escaped.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+          eprintln!("{display}:{escaped}");
+        } else {
+          eprintln!("{display}: {escaped}");
+        }
       }
       return FileOutcome::Failed;
     },
@@ -214,7 +219,15 @@ pub fn fmt_stdin_source(
       },
     Err(error) => {
       for message in &error.messages {
-        eprintln!("{}", togi_syntax::escape_terminal_controls(message));
+        // Located messages start with `<line>:<col>:` (see
+        // `sumu_fmt`); then the prefix joins canonically as
+        // `stdin:<line>:<col>: <message>`.
+        let escaped = togi_syntax::escape_terminal_controls(message);
+        if escaped.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+          eprintln!("stdin:{escaped}");
+        } else {
+          eprintln!("stdin: {escaped}");
+        }
       }
       (ExitCode::FAILURE, None)
     },
