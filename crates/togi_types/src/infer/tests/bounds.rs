@@ -488,3 +488,55 @@ fn receiver_bounds_only_target_matching_type_parameters() {
     "{diagnostics:?}"
   );
 }
+
+#[test]
+fn union_ord_and_inspect_bounds_reject_heterogeneous_or_nominal_unions() {
+  // Heterogeneous (`Int | String`) and nominal (`P | Int`) unions have
+  // no cross-variant total order or runtime `$inspect` dispatch.
+  rejects_with(
+    "#[derive(Ord, Inspect)]\n\
+     struct P { x: Int }\n\
+     fn f(xs: Array<P | Int>) -> Array<P | Int> = xs.toSorted()\n",
+    "`Ord`",
+  );
+  rejects_with(
+    "fn f(xs: Array<Int | String>) -> Array<Int | String> = xs.toSorted()\n",
+    "`Ord`",
+  );
+  rejects_with(
+    "#[derive(Inspect)]\n\
+     struct P { x: Int }\n\
+     fn show<T: Inspect>(x: T) -> String = `${x}`\n\
+     fn f(v: P | Int) -> String = show(v)\n",
+    "`Inspect`",
+  );
+
+  // Homogeneous scalar unions (`Number | 3`, `'a' | 'b'`, nested
+  // `(Int | Never) | Int`) still satisfy `Ord` and `Inspect`, and
+  // multi-scalar unions (`Int | String`) still satisfy `Inspect`.
+  accepts(
+    "fn sortNums(xs: Array<Number | 3>) -> Array<Number | 3> = xs.toSorted()\n\
+     fn sortStrs(xs: Array<'a' | 'b'>) -> Array<'a' | 'b'> = xs.toSorted()\n\
+     fn sortNestedNever(xs: Array<(Int | Never) | Int>) -> Array<(Int | Never) | Int> = xs.toSorted()\n\
+     fn show<T: Inspect>(x: T) -> String = `${x}`\n\
+     fn showScalarUnion(v: Int | String) -> String = show(v)\n",
+  );
+
+  // An unsolved `Var` before a non-`Ord` member must not short-circuit
+  // the union check and accept `T | P`.
+  let var_before_nominal = check(
+    "struct P { x: Int }\n\
+     #[derive(Ord)]\n\
+     struct W<T: Ord> { v: T }\n\
+     fn make<T: Ord>() -> T | P = P { x: 0 }\n\
+     fn f() -> Bool {\n\
+       let w = W { v: make() }\n\
+       let w2 = w\n\
+       w < w2\n\
+     }\n",
+  );
+  assert!(
+    !var_before_nominal.is_empty(),
+    "T | P with unsolved Var before P must be rejected: {var_before_nominal:?}"
+  );
+}

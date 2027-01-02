@@ -484,7 +484,8 @@ impl<'a> Emitter<'a> {
           .cloned()
           .unwrap_or_else(togi_types::Type::unknown);
         let evidence = self.bound_evidence_expr(span, BuiltinBound::Inspect, &inner);
-        let rendered = self.call_expr(span, evidence, vec![self.ident_expr(span, x)]);
+        let decoded = self.decode_option_expr(span, &inner, || self.ident_expr(span, x));
+        let rendered = self.call_expr(span, evidence, vec![decoded]);
         self.conditional_expr(
           span,
           Expression::new_binary_expression(
@@ -568,7 +569,6 @@ impl<'a> Emitter<'a> {
       | TypeData::Str
       | TypeData::Bool
       | TypeData::BigInt
-      | TypeData::Unit
       | TypeData::Literal(_)
       | TypeData::Var(_)
       | TypeData::Extern
@@ -580,7 +580,7 @@ impl<'a> Emitter<'a> {
       | TypeData::Map(..)
       | TypeData::Record { .. }
       | TypeData::Union(_) => false,
-      TypeData::Param { .. } | TypeData::Array(_) | TypeData::Tuple(_) => true,
+      TypeData::Unit | TypeData::Param { .. } | TypeData::Array(_) | TypeData::Tuple(_) => true,
       TypeData::Nominal { decl, .. } if decl.module == "core" => {
         matches!(decl.name.as_str(), "Option" | "Result")
       },
@@ -914,10 +914,7 @@ impl<'a> Emitter<'a> {
         self.cmp_spread_array(span, &togi_types::Type::array(pair), l, r, depth)
       },
       TypeData::Number => self.number_cmp(span, l, r),
-      TypeData::Union(members)
-        if members
-          .iter()
-          .any(|member| matches!(member.data(), TypeData::Number)) =>
+      TypeData::Union(members) if super::ord_helper::union_contains_number(members) =>
         self.number_cmp(span, l, r),
       _ => self.scalar_cmp(span, l, r),
     }

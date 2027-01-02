@@ -265,14 +265,18 @@ impl<'x> OrdStr<'x> {
         )
       },
       TypeData::Number => Self::number_scalar(a, b),
-      TypeData::Union(members)
-        if members
-          .iter()
-          .any(|member| matches!(member.data(), TypeData::Number)) =>
-        Self::number_scalar(a, b),
+      TypeData::Union(members) if union_contains_number(members) => Self::number_scalar(a, b),
       _ => Self::scalar(a, b),
     }
   }
+}
+
+pub(super) fn union_contains_number(members: &[togi_types::Type]) -> bool {
+  members.iter().any(|member| match member.data() {
+    togi_types::TypeData::Number => true,
+    togi_types::TypeData::Union(nested) => union_contains_number(nested),
+    _ => false,
+  })
 }
 
 fn cmp_header(name: &str, prefix: &str, generic_params: &[String]) -> String {
@@ -378,7 +382,7 @@ pub fn emit_enum_ord(
 /// mirror of `EqStr::decoded_option` in `eq_helper.rs`): a marker
 /// shifts down one level (marker 1 is the empty payload,
 /// `undefined`).
-fn decoded_option(ty: &togi_types::Type, expr: &str) -> String {
+pub(super) fn decoded_option(ty: &togi_types::Type, expr: &str) -> String {
   if !ty.may_be_empty() {
     return expr.to_owned();
   }

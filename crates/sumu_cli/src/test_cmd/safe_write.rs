@@ -160,12 +160,20 @@ fn temp_sibling(target: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-  use std::fs;
+  use std::{
+    fs,
+    sync::atomic::{AtomicU32, Ordering},
+  };
 
   use super::write_replacing_atomically;
 
   fn setup() -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("sumu-safe-write-{}", std::process::id()));
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+      "sumu-safe-write-{}-{}",
+      std::process::id(),
+      COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("pkg")).expect("pkg dir");
     fs::create_dir_all(dir.join("outside")).expect("outside dir");

@@ -93,7 +93,7 @@ pub(super) fn at_method_receiver(p: &mut TogiParser) -> bool {
 pub(super) fn parse_method_receiver(p: &mut TogiParser) -> ParsedSyntax {
   let m = p.start();
   parse_method_receiver_type(p);
-  p.bump(T![::]);
+  p.expect(T![::]);
   Present(m.complete(p, TOGI_METHOD_RECEIVER))
 }
 /// What a lookahead scan of one delimited run (`( … )` or `{ … }`) found

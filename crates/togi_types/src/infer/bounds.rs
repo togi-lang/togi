@@ -74,8 +74,12 @@ impl Checker<'_> {
         bound != BuiltinBound::Inspect
           && self.satisfies_bound_seen(&key, bound, seen, depth + 1)
           && self.satisfies_bound_seen(&value, bound, seen, depth + 1),
-      TypeData::Tuple(elems) | TypeData::Union(elems) =>
-        self.parts_satisfy(&elems, bound, seen, depth),
+      TypeData::Tuple(elems) => self.parts_satisfy(&elems, bound, seen, depth),
+      TypeData::Union(elems) => match bound {
+        BuiltinBound::Ord => self.union_satisfies_ord(&elems),
+        BuiltinBound::Inspect => self.union_satisfies_inspect(&elems),
+        BuiltinBound::Eq | BuiltinBound::Hash => self.parts_satisfy(&elems, bound, seen, depth),
+      },
       TypeData::Record { fields, .. } => {
         // A record prints as `[object Object]`, so no field types
         // make it inspectable.
@@ -110,6 +114,63 @@ impl Checker<'_> {
     parts
       .iter()
       .all(|part| self.satisfies_bound_seen(part, bound, seen, depth + 1))
+  }
+
+  /// A union satisfies `Ord` only when all resolved non-`Never`,
+  /// non-`Var` members belong to one JS-orderable scalar family
+  /// (`Number`, `BigInt`, or `String`): heterogeneous or nominal unions
+  /// such as `P | Int` have no cross-variant total order.
+  fn union_satisfies_ord(&self, members: &[Type]) -> bool {
+    let mut class: Option<&'static str> = None;
+    self.union_members_ord_class(members, &mut class)
+  }
+
+  fn union_members_ord_class(&self, members: &[Type], class: &mut Option<&'static str>) -> bool {
+    for member in members {
+      let resolved = self.resolve(member);
+      match resolved.data() {
+        TypeData::Never | TypeData::Var(_) => {},
+        TypeData::Union(nested) => {
+          if !self.union_members_ord_class(nested, class) {
+            return false;
+          }
+        },
+        _ => {
+          let Some(member_class) = Self::ordering_class(&resolved) else {
+            return false;
+          };
+          if let Some(prev) = *class
+            && prev != member_class
+          {
+            return false;
+          }
+          *class = Some(member_class);
+        },
+      }
+    }
+    true
+  }
+
+  /// A union satisfies `Inspect` only when all resolved members are
+  /// JS-printable scalars (`String(x)` renders them directly without
+  /// runtime nominal `$inspect` dispatch, which untagged JS structs
+  /// cannot distinguish).
+  fn union_satisfies_inspect(&self, members: &[Type]) -> bool {
+    members.iter().all(|member| {
+      let resolved = self.resolve(member);
+      match resolved.data() {
+        TypeData::Never
+        | TypeData::Number
+        | TypeData::Int
+        | TypeData::BigInt
+        | TypeData::Str
+        | TypeData::Bool
+        | TypeData::Literal(_)
+        | TypeData::Var(_) => true,
+        TypeData::Union(nested) => self.union_satisfies_inspect(nested),
+        _ => false,
+      }
+    })
   }
 
   /// Whether a core nominal (`Option`, `Result`, the live JS

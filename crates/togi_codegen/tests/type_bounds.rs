@@ -741,3 +741,46 @@ export fn showRect() -> String = `${Shape::Rect { w: 2, h: 3 }}`
     "{stdout}\n{code}"
   );
 }
+
+#[test]
+fn unit_and_nested_option_interpolation_decode_cleanly() {
+  if !has_node() {
+    eprintln!("skipping node unit/nested-option inspect test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Inspect)]
+export struct Boxed { v: Option<Option<Int>> }
+
+export fn showUnit() -> String {
+  let u: () = ()
+  `u=${u}`
+}
+
+export fn showNestedNone() -> String {
+  let a: Option<Option<Int>> = None
+  let b: Option<Option<Int>> = Some(None)
+  let c: Option<Option<Int>> = Some(Some(42))
+  `${a}|${b}|${c}`
+}
+
+export fn showDerivedNested() -> String {
+  let b = Boxed { v: Some(None) }
+  `${b}`
+}
+";
+  let code = emit(source);
+  let stdout = run_node(
+    "unit-and-nested-option-inspect",
+    &code,
+    "import * as m from './m.js';\n\
+     console.log(m.showUnit());\n\
+     console.log(m.showNestedNone());\n\
+     console.log(m.showDerivedNested());\n",
+  );
+  assert_eq!(
+    stdout.trim(),
+    "u=()\nNone|None|42\nBoxed { v: None }",
+    "{stdout}\n{code}"
+  );
+}

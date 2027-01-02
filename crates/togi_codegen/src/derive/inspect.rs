@@ -99,9 +99,10 @@ pub fn inspect_expr(
         .first()
         .cloned()
         .unwrap_or_else(togi_types::Type::unknown);
+      let decoded = super::ord_helper::decoded_option(&inner_ty, expr);
       format!(
         "({expr} === undefined ? 'None' : {})",
-        inspect_expr(db, package, &inner_ty, expr, current, imports)
+        inspect_expr(db, package, &inner_ty, &decoded, current, imports)
       )
     },
     togi_types::TypeData::Nominal { decl, .. } if decl.module != "core" => {
