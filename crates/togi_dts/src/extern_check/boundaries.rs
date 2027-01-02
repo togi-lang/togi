@@ -222,7 +222,14 @@ impl ModuleChecker<'_> {
         };
         for (elem, elem_ty) in elems.iter().zip(elem_tys) {
           if let Some(elem_ty) = elem_ty {
-            self.maybe_boundary(index, *elem, elem_ty, found);
+            self.maybe_boundary(index, *elem, elem_ty.clone(), found);
+            // Decompose nested composite literals against their
+            // expected type too: an array element typed as a tuple
+            // (a `Map::new` entry `(K, V)`) whose items include an
+            // extern value must boundary-check each item against
+            // its expected part type, exactly as the array itself
+            // decomposes against its element type.
+            self.literal_boundaries(index, *elem, Some(elem_ty), found);
           }
         }
       },

@@ -81,6 +81,10 @@ impl Item {
 }
 
 /// A `fn` declaration's signature: everything but the body.
+#[allow(
+  clippy::struct_excessive_bools,
+  reason = "exported, is_test, is_total and is_block are independent declaration facts"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FnItem {
   /// The item's ID.
@@ -98,6 +102,11 @@ pub struct FnItem {
   pub exported: bool,
   /// The `->` return type, if any.
   pub return_type: Option<TypeId>,
+  /// Whether the body is a block (`{ … }`) rather than an expression
+  /// body (`= expr`). An exported block-body function with no `->`
+  /// return type defaults to `-> ()` (see `togi_types` signatures);
+  /// an exported expression-body function must still write one.
+  pub is_block: bool,
   /// The declared effect row (`with …`), if written; its type
   /// arguments index the item tree's type arena.
   pub effects: Option<Vec<EffectTermHir>>,

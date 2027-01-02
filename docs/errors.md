@@ -638,7 +638,7 @@ A parameter or binding that needs an annotation has none (and cannot be inferred
 
 ### `togi/missing-return-type`
 
-An exported function has no declared return type.
+An exported expression-body function has no declared return type. (An exported block-body function may omit `-> ()` and defaults to `()`; only the expression-body form still requires `-> Type`.)
 
 <a id="togi-cyclic-alias"></a>
 

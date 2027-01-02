@@ -176,9 +176,16 @@ pub fn item_signature(
       pattern_text: param.pattern_text.clone(),
     });
   }
-  let return_type = fn_item
+  // An exported block-body function with no `->` type defaults to
+  // `-> ()` (its body is then checked against `()`, exactly like an
+  // explicit `-> ()`); an exported expression-body function must
+  // still write one.
+  let mut return_type = fn_item
     .return_type
     .map(|id| ctx.lower(tree, file, id, false));
+  if return_type.is_none() && fn_item.exported && fn_item.is_block {
+    return_type = Some(Type::unit());
+  }
   let effects = fn_item
     .effects
     .as_ref()

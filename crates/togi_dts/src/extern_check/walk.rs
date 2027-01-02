@@ -540,6 +540,34 @@ impl ModuleChecker<'_> {
           togi_types::TypeData::Function { params, .. } => params.clone(),
           _ => Vec::new(),
         });
+    // `Map::new(entries)` / `Set::new(items)`: the entry/item
+    // collection's expected type comes from the call's inferred
+    // result type (or the outer expected type it flows into), so a
+    // literal argument decomposes against `Array<(K, V)>` /
+    // `Array<T>` — and a variable holding `Extern` entries is
+    // boundary-checked against it — even when the constructor's
+    // recorded function type carries unresolved variables.
+    let builtin_new_arg_ty = match self.contexts[index].resolved.get(&callee).cloned() {
+      Some(togi_hir::ResolvedExpr::BuiltinNew(name)) => {
+        use togi_types::TypeData;
+        let result_ty = expected
+          .cloned()
+          .or_else(|| self.contexts[index].expr_type(call_id));
+        match (
+          name.as_str(),
+          result_ty.as_ref().map(togi_types::Type::data),
+        ) {
+          ("Map", Some(TypeData::Map(key, value))) =>
+            Some(togi_types::Type::array(togi_types::Type::tuple(vec![
+              (**key).clone(),
+              (**value).clone(),
+            ]))),
+          ("Set", Some(TypeData::Set(elem))) => Some(togi_types::Type::array((**elem).clone())),
+          _ => None,
+        }
+      },
+      _ => None,
+    };
     let mut position = 0_usize;
     for arg in args {
       // A closure argument of an already-emitted extern call is
@@ -552,9 +580,13 @@ impl ModuleChecker<'_> {
         togi_hir::CallArg::Positional(_) | togi_hir::CallArg::Spread(_)
       );
       let arg_expected = if is_positional {
-        let expected = fn_params.get(position).cloned();
+        let pos = position;
         position += 1;
-        expected
+        if pos == 0 && builtin_new_arg_ty.is_some() {
+          builtin_new_arg_ty.clone()
+        } else {
+          fn_params.get(pos).cloned()
+        }
       } else {
         None
       };

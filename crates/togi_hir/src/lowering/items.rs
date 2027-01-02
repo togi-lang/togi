@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use super::{
   AnyTogiEffectOperation,
+  AnyTogiFunctionBody,
   AnyTogiItem,
   AstNode,
   AttributePosition,
@@ -269,6 +270,7 @@ pub(super) fn lower_fn_header(
     params: signature.params,
     exported: decl.export_token().is_some(),
     return_type: signature.return_type,
+    is_block: matches!(decl.body(), Ok(AnyTogiFunctionBody::TogiBlockExpression(_))),
     effects: signature.effects,
     generic_params: signature.generic_params,
     generic_bounds: signature.generic_bounds,

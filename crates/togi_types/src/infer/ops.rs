@@ -100,9 +100,12 @@ impl Checker<'_> {
   }
 
   /// Warns on `x == x` / `x != x` for an `Int`/`Number` local `x`:
-  /// under `SameValueZero` `NaN == NaN` is true, so the classic
-  /// `n != n` NaN guard is silently always false. A warning, not an
-  /// error, so existing code keeps compiling.
+  /// the comparison is a tautology. For a `Number` (or a union
+  /// containing one) the warning also names the `NaN` trap: under
+  /// `SameValueZero` `NaN == NaN` is true, so the classic `n != n`
+  /// NaN guard is silently always false. An `Int` can never hold
+  /// `NaN`, so its warning is a plain tautology note. A warning, not
+  /// an error, so existing code keeps compiling.
   pub(super) fn check_nan_self_comparison(
     &mut self,
     op: BinaryOp,
@@ -111,6 +114,32 @@ impl Checker<'_> {
     left_id: ExprId,
     right_id: ExprId,
   ) {
+    // Whether the value can hold `NaN`: a `Number`, or a union
+    // containing one (at any depth). A plain `Int` cannot, and a
+    // union cannot only when *every* member is `Int` or an integer
+    // literal — `Int | String` and `Int | Unknown` stay unclassified.
+    fn can_hold_nan(checker: &Checker<'_>, ty: &Type, depth: usize) -> Option<bool> {
+      if depth > 64 {
+        return None;
+      }
+      match checker.resolve(ty).data() {
+        TypeData::Number => Some(true),
+        TypeData::Int => Some(false),
+        TypeData::Literal(text) if text.trim().parse::<i128>().is_ok() => Some(false),
+        TypeData::Union(members) => {
+          let mut all_int = !members.is_empty();
+          for member in members {
+            match can_hold_nan(checker, member, depth + 1) {
+              Some(true) => return Some(true),
+              Some(false) => {},
+              None => all_int = false,
+            }
+          }
+          all_int.then_some(false)
+        },
+        _ => None,
+      }
+    }
     let name_of = |id: ExprId| match self.body.exprs.get(id.index()) {
       Some(Expr::Name(name)) => Some(name.clone()),
       Some(Expr::Path(segments)) if segments.len() == 1 => segments.first().cloned(),
@@ -122,25 +151,30 @@ impl Checker<'_> {
     if left_name != right_name {
       return;
     }
-    let numeric_name = |ty: &Type| match self.resolve(ty).data() {
-      TypeData::Int => Some("Int"),
-      TypeData::Number => Some("Number"),
-      _ => None,
-    };
-    let Some(ty_name) = numeric_name(left).or_else(|| numeric_name(right)) else {
+    let classified = can_hold_nan(self, left, 0).or_else(|| can_hold_nan(self, right, 0));
+    let Some(can_nan) = classified else {
       return;
     };
+    let ty_name = can_hold_nan(self, left, 0).map_or_else(
+      || self.resolve(right).print_abbreviated(),
+      |_| self.resolve(left).print_abbreviated(),
+    );
     let (symbol, truth) = match op {
       BinaryOp::Equal => ("==", "always true"),
       _ => ("!=", "always false"),
     };
-    self.issues.push(TypeIssue::warning(
-      NAN_SELF_COMPARISON_CODE,
+    let message = if can_nan {
       format!(
         "`{left_name} {symbol} {left_name}` on {ty_name} is {truth}: togi `==` uses \
          SameValueZero (`NaN == NaN` is true), so it can never detect NaN; \
          use `Number.isNaN({left_name})` to test for NaN"
-      ),
+      )
+    } else {
+      format!("`{left_name} {symbol} {left_name}` on {ty_name} is {truth}")
+    };
+    self.issues.push(TypeIssue::warning(
+      NAN_SELF_COMPARISON_CODE,
+      message,
       IssueAt::Expr(right_id),
     ));
   }

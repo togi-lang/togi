@@ -183,9 +183,12 @@ console.log(label(3))
 habit; the compiler rejects it and suggests `->`. Named functions
 declare their parameter types: a parameter without one is
 `togi/missing-annotation`, with a fix that inserts the type when
-the body determines it. An exported function must also write
-`-> Type`; without one it is `togi/missing-return-type`, again
-with a fix when the return type can be inferred. A private
+the body determines it. An exported expression-body function
+must also write `-> Type`; without one it is
+`togi/missing-return-type`, again with a fix when the return
+type can be inferred. An exported block-body function may
+instead omit `-> ()` and defaults to `()` (its tail value, if
+any, is discarded). A private
 function may omit `-> Type`: the compiler infers it from the
 body (a recursive private function must write one). Closures and
 `let` bindings are inferred throughout. The unit type `()` is
@@ -2433,7 +2436,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Associated paths on built-in types (`Map::new()`, `Set::new()` — turbofish included) | Compiles |
 | Ranges as values (`let r = 1..3` is an `Array<Int>`; `1..=3` includes the end; in a `for` they stay counting loops) | Compiles |
 | Nested `None` (`Some(None)`, matching `Some(None)`, `Map<K, Option<V>>` lookups, a generic `wrap<T>(x: T) -> Option<T>`) | Compiles — a nested absence is stored as `Symbol.for('togi.none:n')` and wrapped/unwrapped inline (ADR-0015, see the `Option` section) |
-| Type checking of togi's own types: parameter annotations required, exported return types required (private returns inferred), mismatches (`togi/type-mismatch`, naming the parameter at a call), record excess/missing fields and unknown field access (`togi/excess-field`, `togi/no-field`), nominal `struct`/`enum` construction and patterns, generics and turbofish, `Int` rules, `==` same-type rule, compile-time `match` exhaustiveness, method resolution, `?` against the return type | Compiles — a violation is a compile error (see Type checking) |
+| Type checking of togi's own types: parameter annotations required, exported expression-body return types required (exported block-body functions may omit `-> ()` and default to `()`; private returns inferred), mismatches (`togi/type-mismatch`, naming the parameter at a call), record excess/missing fields and unknown field access (`togi/excess-field`, `togi/no-field`), nominal `struct`/`enum` construction and patterns, generics and turbofish, `Int` rules, `==` same-type rule, compile-time `match` exhaustiveness, method resolution, `?` against the return type | Compiles — a violation is a compile error (see Type checking) |
 | Values from JavaScript: JS globals (MDN Web APIs such as `CSS`, `Intl`, `Temporal`, `Worker`, `BroadcastChannel`, `WebSocket` and the typed arrays, Web Audio (`AudioContext`, `GainNode`), Canvas2D/WebGL (`CanvasRenderingContext2D`, `WebGLRenderingContext`), WebRTC (`RTCPeerConnection`, `MediaStream`), and DOM event/element classes (`MouseEvent`, `HTMLCanvasElement`, `SVGElement`), plus `Bun`/`Deno`, recognized bare with no `globalThis.` workaround), npm and `node:` imports, `import.meta` (an `Extern` expression performing `Js`, including in statement position: `new URL('./worker.mjs', import.meta.url)`), and members, calls, indexes, and `new` on such values; `Array`/`String`/`Map`/`Set` members outside the built-in table; `undefined`; direct field/index writes on `Extern`/`JsArray`/`JsMap` values need no `let mut`; unannotated callback parameters passed directly to `Extern` calls, `new`, or intrinsic/`Extern` JSX attributes, or assigned to `Extern` members (`channel.onmessage = e => ...`, `pc.onicecandidate = e => ...`), infer from the body or bind to `Extern` | Compiles — typed `Extern` inside togi, but every such interaction is shadow-checked by TypeScript (ADR-0019, `togi/extern-type-error`) against the bundled libraries and installed `node_modules`/`@types/*`; a package that is not installed is skipped until it is, and its untyped callbacks do not trigger shadow TS7006 (full contextual typing still applies once `.d.ts` files are installed); `Unknown` is checked strictly (only patterns and type tests narrow it) |
 | Optional or default parameters | Not syntax |
 | Irrefutable patterns as function parameters (`fn f((a, b): (Int, Int))`); a refutable one is `togi/refutable-parameter` | Compiles |

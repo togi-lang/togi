@@ -114,9 +114,10 @@ pub struct FnSignature {
   pub owner: String,
   /// Parameters, in order.
   pub params: Vec<ParamSig>,
-  /// The `->` return type, if annotated. An exported function without
-  /// one records a `togi/missing-return-type` issue; a private one has
-  /// its return type inferred by `infer_body`.
+  /// The `->` return type, if annotated. An exported expression-body
+  /// function without one records a `togi/missing-return-type` issue;
+  /// an exported block-body function without one defaults to `()`; a
+  /// private one has its return type inferred by `infer_body`.
   pub return_type: Option<Type>,
   /// The declared effect row (`with …`), if written. `None` means the
   /// row is inferred (private) or a missing-effects problem (exported,

@@ -146,6 +146,42 @@ fn aliased_map_and_set_bindings_copy_on_bind() {
 }
 
 #[test]
+fn builtin_new_with_initial_entries_and_items_runs() {
+  // `Map::new(entries)` / `Set::new(items)` emit
+  // `new Map(entries)` / `new Set(items)`; the empty forms emit
+  // `new Map()` / `new Set()`.
+  let stdout = compile_and_run(
+    "builtin-new-entries",
+    "let m = Map::new([('a', 1), ('b', 2)])\n\
+     console.log(m.size)\n\
+     console.log(m.get('a').unwrapOr(0))\n\
+     console.log(m.get('b').unwrapOr(0))\n\
+     let s = Set::new([1, 2, 3])\n\
+     console.log(s.size)\n\
+     console.log(s.has(2))\n\
+     let emptyMap: Map<String, Int> = Map::new()\n\
+     console.log(emptyMap.size)\n\
+     let emptySet: Set<Int> = Set::new()\n\
+     console.log(emptySet.size)\n",
+  );
+  assert_eq!(stdout, "2\n1\n2\n3\ntrue\n0\n0\n");
+}
+
+#[test]
+fn builtin_new_piped_entries_and_items_run() {
+  // Piping into `Map::new` / `Set::new` emits `new Map(lhs)` /
+  // `new Set(lhs)` directly, carrying the piped entries/items.
+  let stdout = compile_and_run(
+    "builtin-new-pipe",
+    "let m = [('a', 1)] |> Map::new\n\
+     console.log(m.get('a').unwrapOr(0))\n\
+     let s = [1, 2] |> Set::new\n\
+     console.log(s.size)\n",
+  );
+  assert_eq!(stdout, "1\n2\n");
+}
+
+#[test]
 fn aliased_record_binding_copies_on_bind() {
   // ADR-0006 records half (ACS 30): `let s = r` copies, so mutating
   // `r` afterwards leaves `s` alone.

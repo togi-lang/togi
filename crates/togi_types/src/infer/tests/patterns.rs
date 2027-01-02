@@ -229,10 +229,12 @@ fn unreachable_arm_is_a_warning() {
 
 #[test]
 fn nan_self_comparison_is_a_warning() {
+  // `Number` (and a union containing it) can hold `NaN`: the warning
+  // names the SameValueZero trap and `Number.isNaN`.
   for source in [
     "fn f(n: Number) -> Bool = n != n\n",
     "fn f(n: Number) -> Bool = n == n\n",
-    "fn f(n: Int) -> Bool = n != n\n",
+    "fn f(n: Int | Number) -> Bool = n != n\n",
   ] {
     let diagnostics = diagnostics_of(source);
     assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
@@ -241,6 +243,30 @@ fn nan_self_comparison_is_a_warning() {
     assert!(
       diagnostics[0].message().contains("SameValueZero")
         && diagnostics[0].message().contains("Number.isNaN(n)"),
+      "{source}: {diagnostics:?}"
+    );
+  }
+  // An `Int` can never hold `NaN`: a plain tautology warning, with
+  // no mention of `NaN`, SameValueZero or `Number.isNaN`.
+  for (source, expected) in [
+    (
+      "fn f(k: Int) -> Bool = k == k\n",
+      "`k == k` on Int is always true",
+    ),
+    (
+      "fn f(k: Int) -> Bool = k != k\n",
+      "`k != k` on Int is always false",
+    ),
+  ] {
+    let diagnostics = diagnostics_of(source);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), "togi/nan-self-comparison");
+    assert!(diagnostics[0].is_warning(), "{source}: {diagnostics:?}");
+    assert!(
+      diagnostics[0].message().contains(expected)
+        && !diagnostics[0].message().contains("NaN")
+        && !diagnostics[0].message().contains("SameValueZero")
+        && !diagnostics[0].message().contains("Number.isNaN"),
       "{source}: {diagnostics:?}"
     );
   }

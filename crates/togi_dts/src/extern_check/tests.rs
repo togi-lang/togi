@@ -4123,3 +4123,34 @@ fn bare_bun_with_mismatched_types_or_empty_types_falls_back_cleanly() {
     "custom `typeRoots` with only `node_modules/bun-types` must fall back cleanly, got {diagnostics:?}"
   );
 }
+
+#[test]
+fn map_new_tuple_entry_extern_number_reports() {
+  // `Map::new([('a', num())])` against `Map<String, Int>`: the tuple
+  // entry decomposes against `(String, Int)`, so the extern
+  // `number` value reports `togi/extern-type-error` exactly like
+  // `Set::new([num()])` against `Set<Int>`.
+  let dts = "export declare function num(): number;\n";
+  for source in [
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Map<String, Int> with Js = Map::new([('a', num())])\n",
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Set<Int> with Js = Set::new([num()])\n",
+  ] {
+    let diagnostics = check_with_libpkg_dts(source, false, dts, &[]);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), EXTERN_TYPE_ERROR_CODE, "{source}");
+  }
+  // An integer literal entry passes.
+  let diagnostics = check_with_libpkg_dts(
+    "import { num } from 'libpkg'\n\
+     export fn f() -> Map<String, Int> with Js = Map::new([('a', 1)])\n",
+    false,
+    dts,
+    &[],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "integer entry must pass, got {diagnostics:?}"
+  );
+}

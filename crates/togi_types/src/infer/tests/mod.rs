@@ -1292,6 +1292,41 @@ fn recursive_private_function_without_return_type_is_an_error() {
 }
 
 #[test]
+fn exported_block_body_without_return_type_defaults_to_unit() {
+  // An omitted return type on an exported block-body function is
+  // `-> ()`: no missing-return-type issue, and the body is checked
+  // against `()` just like an explicit `-> ()`.
+  for source in [
+    "export fn log(s: String) with Js {\n  console.log(s)\n}\n",
+    "export fn log(s: String) with Js { console.log(s) }\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  // Returning a value is an error against the defaulted `()`.
+  let diagnostics = check("export fn bad() { return 1 }\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("expected (), found Int") || d.contains("expected `()`")),
+    "{diagnostics:?}"
+  );
+  // A tail expression is discarded exactly as with an explicit
+  // `-> ()` (the unit discard slot): identical diagnostics.
+  let tail = check("export fn bad() {\n  1\n}\n");
+  let explicit = check("export fn bad() -> () {\n  1\n}\n");
+  assert_eq!(tail, explicit, "tail vs explicit -> ()");
+  // An exported expression-body function must still write `-> Type`.
+  let diagnostics = check("export fn f(x: Int) = x + 1\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/missing-return-type")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn missing_annotations_are_errors() {
   let diagnostics = check("fn add(a: Int, b) -> Int = a\n");
   assert!(

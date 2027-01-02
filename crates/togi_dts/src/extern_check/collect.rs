@@ -360,7 +360,21 @@ impl ModuleChecker<'_> {
                 visited,
                 depth + 1,
               )
-            })),
+            }))
+          // `Map::new(entries)` / `Set::new(items)` carry their
+          // argument into the result, so an extern-tainted entries
+          // literal/variable taints the whole call at a boundary.
+          || (matches!(
+            ctx.resolved.get(&callee),
+            Some(togi_hir::ResolvedExpr::BuiltinNew(_))
+          ) && args.iter().any(|arg| {
+            self.tainted_go(
+              index,
+              super::await_::call_arg_value(arg),
+              visited,
+              depth + 1,
+            )
+          })),
       Some(Expr::New { callee, args }) =>
         self.callee_definition_tainted(index, callee, id, visited, depth)
           || (self.has_local_definition(index, callee, id)

@@ -66,7 +66,7 @@ console.log(out, score)
 | Block body | `function f(x: number) { ... }` | `fn f(x: Int) -> Int { ... }` |
 | Unit return | `function log(s: string): void { ... }` | `export fn log(s: String) -> () { ... }` |
 
-> Note: exported functions returning `()` still require an explicit `-> ()` return type annotation (`togi/missing-return-type` otherwise); only private functions may omit it and have `()` inferred.
+> Note: exported block-body functions may omit `-> ()` and default to `()`; exported expression-body functions still require an explicit `-> Type` (`togi/missing-return-type` otherwise), and private functions may omit `-> Type` entirely with the return type inferred from the body.
 | Pipe into match | `switch (compute(x)) { ... }` | `compute(x) \|> match { ... }` |
 | Optional / default param | `fn(a: number, b = 2)` | `fn f(a: Int, b: Option<Int>)` (pass `None`) |
 | Generic bound | `<T extends object>` | `<T: Eq>`, `<T: Eq + Ord>`, `<T: Hash>`, `<T: Inspect>` (built-in bounds; unsatisfied is `togi/unsatisfied-bound`). On a method the bound goes on the receiver: `fn Bag<T: Inspect>::describe(self)` — a method's own `<U>` only adds new parameters and cannot shadow a receiver parameter (`togi/invalid-method-receiver`) |
@@ -209,8 +209,8 @@ Native JavaScript `Array`, `Map`, `Set` — zero wrapper runtime, with structura
 | --- | --- | --- |
 | Array type | `number[]` / `Array<number>` | `Array<Int>` |
 | Tuple | `[number, string]` | `(Int, String)` |
-| Map | `new Map<string, number>([['a', 1]])` | `Map::new()` or `new Map([['a', 1]])` |
-| Set | `new Set<number>([1, 2])` | `Set::new()` or `new Set([1, 2])` |
+| Map | `new Map<string, number>([['a', 1]])` | `Map::new()` or `Map::new([('a', 1)])` or `new Map([['a', 1]])` |
+| Set | `new Set<number>([1, 2])` | `Set::new()` or `Set::new([1, 2])` or `new Set([1, 2])` |
 | Structural equality | manual deep-equal helper | `[1, 2] == [1, 2]`, `new Set([1, 2]) == new Set([1, 2])` |
 | Checked index | `xs[i]` is `undefined` out of range | `xs[i]` panics out of range (`Array`/`JsArray`; elided in `for i in 0..xs.length` when not mutated); `xs.at(i)` stays `Option<T>` |
 | Sort by `Ord` | `xs.sort()` (string order!) | `xs.sort()` / `xs.toSorted()` with no comparator order by `Ord`: `[10, 9, 1].toSorted()` is `[1, 9, 10]` |

@@ -165,6 +165,28 @@ fn emits_option_unit_with_symbol() {
 }
 
 #[test]
+fn exported_block_body_without_return_type_emits_void() {
+  // An omitted return type on an exported block-body function
+  // defaults to `-> ()`, emitted as `: void` like an explicit one;
+  // an exported expression-body function without one is an error
+  // (asserted in `togi_types`).
+  let dts = emit(
+    "export fn log(s: String) with Js { console.log(s) }\n\
+     export fn explicit(s: String) -> () with Js { console.log(s) }\n",
+    &[],
+  )
+  .unwrap();
+  assert!(
+    dts.contains("export function log(s: string): void;"),
+    "{dts}"
+  );
+  assert!(
+    dts.contains("export function explicit(s: string): void;"),
+    "{dts}"
+  );
+}
+
+#[test]
 fn emits_jsx_as_unknown() {
   // `Jsx` (ADR-0018) renders self-contained: `unknown`, never `any`
   // and never a `JSX.Element` name that needs React's types.

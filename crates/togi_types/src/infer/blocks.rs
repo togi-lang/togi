@@ -448,10 +448,13 @@ impl Checker<'_> {
   }
 
   /// Applies a built-in associated constructor (`Map::new()` /
-  /// `Set::new()`): the result is the native collection, its type
-  /// arguments fresh variables unless a turbofish pinned them; the
-  /// constructor itself is pure. Arguments (JavaScript accepts an
-  /// iterable) are inferred unchecked.
+  /// `Set::new()`, optionally with initial entries/items): the
+  /// result is the native collection, its type arguments fresh
+  /// variables unless a turbofish pinned them; the constructor
+  /// itself is pure. One optional argument is accepted — entries
+  /// `Array<(K, V)>` for `Map`, items `Array<T>` for `Set` — checked
+  /// against the (fresh or turbofish-pinned) type arguments, so a
+  /// literal pins them and a variable must fit them.
   pub(super) fn apply_builtin_new(
     &mut self,
     call_id: ExprId,
@@ -480,15 +483,74 @@ impl Checker<'_> {
         ));
       }
     }
-    for arg in arg_refs {
-      let _ = self.infer(arg.expr, None);
-    }
     while given.len() < arity {
       given.push(self.fresh());
+    }
+    // The constructor's parameter type when an argument is given:
+    // `Array<(K, V)>` for `Map`, `Array<T>` for `Set`.
+    let expected_arg = if name == "Map" {
+      Type::array(Type::tuple(vec![
+        given.first().cloned().unwrap_or_else(Type::unknown),
+        given.get(1).cloned().unwrap_or_else(Type::unknown),
+      ]))
+    } else {
+      Type::array(given.first().cloned().unwrap_or_else(Type::unknown))
+    };
+    if arg_refs.len() > 1 {
+      self.issues.push(TypeIssue::new(
+        TYPE_MISMATCH_CODE,
+        format!("expected at most 1 argument, found {}", arg_refs.len()),
+        IssueAt::Expr(call_id),
+      ));
+      for arg in arg_refs {
+        let _ = self.infer(arg.expr, None);
+      }
+    } else if let Some(arg) = arg_refs.first() {
+      if arg.spread {
+        let _ = self.infer(arg.expr, None);
+        self.issues.push(TypeIssue::new(
+          TYPE_MISMATCH_CODE,
+          format!(
+            "`{name}::new` does not accept a spread argument; pass a single `{expected_arg}` value instead"
+          ),
+          IssueAt::Expr(arg.expr),
+        ));
+      } else {
+        // Infer without the expected type (as `new Map`/`new Set`
+        // do), then check once against it: that binds the fresh
+        // type arguments from a literal's element types and reports
+        // a turbofish/variable mismatch exactly once. A collection
+        // of the same kind (`Set::new(s)`, `Map::new(m)`) is also
+        // accepted. `Map::new` strictly requires `Array<(K, V)>`
+        // tuple pairs (matching `for (k, v) in map`); JavaScript
+        // `Array<Array<_>>` entry pairs are not accepted here —
+        // they belong to `new Map(...)` only.
+        let arg_ty = self.infer(arg.expr, None);
+        let resolved = self.resolve(&arg_ty);
+        let same_kind_expected = match (name, resolved.data()) {
+          ("Map", TypeData::Map(..)) => Some(Type::map(
+            given.first().cloned().unwrap_or_else(Type::unknown),
+            given.get(1).cloned().unwrap_or_else(Type::unknown),
+          )),
+          ("Set", TypeData::Set(_)) => Some(Type::set(
+            given.first().cloned().unwrap_or_else(Type::unknown),
+          )),
+          _ => None,
+        };
+        let effective_expected = same_kind_expected.as_ref().unwrap_or(&expected_arg);
+        if !self.assignable(effective_expected, &arg_ty) {
+          self.mismatch(IssueAt::Expr(arg.expr), effective_expected, &resolved);
+        }
+      }
     }
     if name == "Set"
       && let Some(elem) = given.first().cloned()
     {
+      // Resolve first: with an entries argument the element type
+      // argument is a fresh variable the argument check just bound
+      // (to the generic parameter, for `Set::new(xs)`), and the
+      // bound check must see that parameter, not the variable.
+      let elem = self.resolve(&elem);
       self.check_set_elem_hash(call_id, &elem);
     }
     let result = if name == "Map" {
@@ -499,9 +561,14 @@ impl Checker<'_> {
     } else {
       Type::set(given.into_iter().next().unwrap_or_else(Type::unknown))
     };
+    let params = if arg_refs.is_empty() {
+      Vec::new()
+    } else {
+      vec![expected_arg]
+    };
     self
       .expr_types
-      .insert(callee, Type::function(Vec::new(), result.clone()));
+      .insert(callee, Type::function(params, result.clone()));
     self.call_rows.insert(call_id, EffectRow::empty());
     result
   }

@@ -275,6 +275,18 @@ impl<'a> Emitter<'a> {
           return expr;
         }
       }
+      if let Some(ResolvedExpr::BuiltinNew(name)) = self.expr_resolved.get(&callee.0).cloned() {
+        let first = self.lower_expr(body, map, left, sink);
+        let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
+        let arguments = self.lower_call_args(body, map, &args, sink, Some(first));
+        return Expression::new_new_expression(
+          span,
+          self.ident_expr(span, &name),
+          None,
+          arguments,
+          &self.builder,
+        );
+      }
       if let Some(target) = self.ctor_of_expr(callee).cloned() {
         let mut all_args = vec![CallArg::Positional(left)];
         all_args.extend(args);
@@ -370,6 +382,18 @@ impl<'a> Emitter<'a> {
       expr
     } else if let Some(expr) = self.try_lower_int_div_pipe(left, right, span, body, map, sink) {
       expr
+    } else if let Some(ResolvedExpr::BuiltinNew(name)) = self.expr_resolved.get(&right.0).cloned() {
+      let first = self.lower_expr(body, map, left, sink);
+      let first = self.pipe_transfer(body, span_of(map.expr_range(left)), right, left, first);
+      let mut arguments = ArenaVec::new_in(&self.builder);
+      arguments.push(Argument::from(first));
+      Expression::new_new_expression(
+        span,
+        self.ident_expr(span, &name),
+        None,
+        arguments,
+        &self.builder,
+      )
     } else {
       let saved_callee = self.callee.replace(right);
       let lowered_callee = self.lower_callee_seq(right, body, map, sink);

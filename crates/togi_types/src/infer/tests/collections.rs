@@ -138,6 +138,85 @@ fn range_value_needs_int_bounds() {
 }
 
 #[test]
+fn builtin_new_accepts_initial_entries_and_items() {
+  // `Map::new(entries)` / `Set::new(items)` with one argument, and
+  // the empty forms, all type the native collections.
+  for source in [
+    "fn f() -> Map<String, Int> = Map::new([('a', 1), ('b', 2)])\n",
+    "fn f() -> Set<Int> = Set::new([1, 2, 3])\n",
+    "fn f(entries: Array<(String, Int)>) -> Map<String, Int> = Map::new(entries)\n",
+    "fn f(items: Array<Int>) -> Set<Int> = Set::new(items)\n",
+    "let m: Map<String, Int> = Map::new([('a', 1)])\nlet v = m.get('a').unwrapOr(0)\n",
+    "let s: Set<Int> = Set::new([1, 2, 3])\nlet b = s.has(2)\n",
+    "fn f() -> Map<String, Int> = Map::new()\n",
+    "fn f() -> Set<Int> = Set::new()\n",
+    "fn f() -> Map<String, Int> = Map::new::<String, Int>([('a', 1)])\n",
+    "fn f() -> Set<Int> = Set::new::<Int>([1, 2])\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+  }
+  // More than one argument is an error.
+  let diagnostics = check("let m = Map::new([('a', 1)], [('b', 2)])\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("expected at most 1 argument, found 2")),
+    "{diagnostics:?}"
+  );
+  // A wrongly-typed argument is an error against the expected type.
+  let diagnostics = check("fn f() -> Map<String, Int> = Map::new::<String, Int>([(1, 'a')])\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  let diagnostics = check("let s = Set::new(1)\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+  // JavaScript `Array<Array<_>>` entry pairs are not accepted by
+  // `Map::new`: it strictly requires `Array<(K, V)>` tuple pairs, so
+  // binding `1` as a `String` here must error.
+  let diagnostics = check("fn f() -> Map<String, String> = Map::new([['a', 1]])\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/type-mismatch")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
+fn builtin_new_entries_check_set_hash_bound() {
+  // Generic elements need `Hash`, exactly as with `new Set` /
+  // `Set::new()` (asserted in `bounds` for the empty forms).
+  let diagnostics = check("fn uniq<T>(xs: Array<T>) -> Set<T> = Set::new(xs)\n");
+  assert!(
+    diagnostics
+      .iter()
+      .any(|d| d.contains("does not satisfy bound `Hash` required by parameter `T` of a `Set`")),
+    "{diagnostics:?}"
+  );
+  let diagnostics = check("fn uniq<T: Hash>(xs: Array<T>) -> Set<T> = Set::new(xs)\n");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn builtin_new_entries_check_reference_keys() {
+  // A concrete reference key is rejected, exactly as with
+  // `new Map` / `new Set`.
+  let diagnostics = check("let s = Set::new([(1, 2)])\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/reference-key")),
+    "{diagnostics:?}"
+  );
+  let diagnostics = check("let m = Map::new([((1, 2), 'a')])\n");
+  assert!(
+    diagnostics.iter().any(|d| d.contains("togi/reference-key")),
+    "{diagnostics:?}"
+  );
+}
+
+#[test]
 fn builtin_new_turbofish_arity_is_checked() {
   let diagnostics = check("let m: Map<String, Int> = Map::new::<String>()\n");
   assert!(
