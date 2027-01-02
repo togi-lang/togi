@@ -560,7 +560,7 @@ impl Derived<'_> {
     } else if fields.is_empty() {
       let _ = writeln!(out, "  return {};", js_sq(&format!("{name} {{}}")));
     } else {
-      let mut out_expr = format!("{} + ' {{'", js_sq(name));
+      let mut out_expr = format!("{} + ' {{ '", js_sq(name));
       for (index, field) in fields.iter().enumerate() {
         let key = field.name.clone().unwrap_or_default();
         if index > 0 {
@@ -619,7 +619,7 @@ impl Derived<'_> {
             )
           );
         } else {
-          let mut expr = format!("{} + ' {{'", js_sq(&variant.name));
+          let mut expr = format!("{} + ' {{ '", js_sq(&variant.name));
           for (index, field) in variant.fields.iter().enumerate() {
             let key = field.name.clone().unwrap_or_else(|| "value".to_owned());
             if index > 0 {

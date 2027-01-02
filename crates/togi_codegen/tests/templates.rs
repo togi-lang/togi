@@ -93,7 +93,7 @@ fn untagged_template_interpolates_with_inspect() {
     &code,
     "import * as m from './m.js';\nconsole.log(m.show({ x: 1, y: 2 }, 42));\n",
   );
-  assert_eq!(stdout, "p=Point {x: 1, y: 2 } n=42\n", "{code}");
+  assert_eq!(stdout, "p=Point { x: 1, y: 2 } n=42\n", "{code}");
 }
 
 #[test]

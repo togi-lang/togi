@@ -241,6 +241,49 @@ export fn sortedArrays() -> Array<Array<Int>> = sorted([[2], [1, 9], [1, 2]])
 }
 
 #[test]
+fn sort_numbers_total_orders_nan_last() {
+  if !has_node() {
+    eprintln!("skipping node sort-numbers test: no node on PATH");
+    return;
+  }
+  let source = "\
+#[derive(Ord)]
+export struct Measure { value: Number, name: String }
+
+export fn sortedNumbers() -> Array<Number> {
+  let mut xs: Array<Number> = [3.5, 0.0 / 0.0, -1.5, 2.0, -0.0, 0.0]
+  xs.sort()
+  xs
+}
+export fn sortedNumbersCopy() -> Array<Number> = [3.5, 0.0 / 0.0, -1.5, 2.0, -0.0, 0.0].toSorted()
+export fn sortedMeasures() -> Array<String> = [Measure { value: 0.0 / 0.0, name: 'nan' }, Measure { value: -1.5, name: 'neg' }, Measure { value: 2.0, name: 'pos' }].toSorted().map(m => m.name)
+export fn measureCmpNan() -> Int = Measure::cmp(Measure { value: 0.0 / 0.0, name: 'a' }, Measure { value: 1.0, name: 'b' })
+export fn measureCmpBothNan() -> Int = Measure::cmp(Measure { value: 0.0 / 0.0, name: 'a' }, Measure { value: 0.0 / 0.0, name: 'a' })
+";
+  let code = emit(source);
+  assert!(
+    code.contains("Number.isNaN("),
+    "number comparator must total-order NaN:\n{code}"
+  );
+  let stdout = run_node(
+    "bounds-sort-numbers",
+    &code,
+    "import * as m from './m.js';\n\
+     const xs = m.sortedNumbers();\n\
+     const ys = m.sortedNumbersCopy();\n\
+     const ok = (a) => a[0] === -1.5 && Object.is(a[1], -0) && Object.is(a[2], 0) && !Object.is(a[2], -0) && a[3] === 2 && a[4] === 3.5 && Number.isNaN(a[5]);\n\
+     console.log(ok(xs), ok(ys));\n\
+     console.log(JSON.stringify(m.sortedMeasures()));\n\
+     console.log(m.measureCmpNan(), m.measureCmpBothNan());\n",
+  );
+  assert_eq!(
+    stdout.trim(),
+    "true true\n[\"neg\",\"pos\",\"nan\"]\n1 0",
+    "{stdout}\n{code}"
+  );
+}
+
+#[test]
 fn inspect_interpolation_on_derived_and_generic() {
   if !has_node() {
     eprintln!("skipping node inspect test: no node on PATH");
@@ -264,7 +307,7 @@ fn inspect_interpolation_on_derived_and_generic() {
   );
   assert_eq!(
     stdout.trim(),
-    "p=Point {x: 1, y: a }\nval=42\nval=hi\nval=Point {x: 2, y: b }\nn=7",
+    "p=Point { x: 1, y: a }\nval=42\nval=hi\nval=Point { x: 2, y: b }\nn=7",
     "{stdout}\n{code}"
   );
 }
@@ -522,7 +565,7 @@ fn bounded_function_values_carry_evidence() {
   );
   assert_eq!(
     stdout.trim(),
-    "9 9\n[\"val=1\",\"val=2\"]\n[\"val=Point {x: 1 }\"]\n-1",
+    "9 9\n[\"val=1\",\"val=2\"]\n[\"val=Point { x: 1 }\"]\n-1",
     "{stdout}\n{code}"
   );
 }
@@ -631,7 +674,7 @@ export fn makeSecret() -> Secret = Secret { x: 1, y: 'a' }
   if has_node() {
     assert_eq!(
       stdout.trim(),
-      "2 banana\ns=Secret {x: 1, y: a }",
+      "2 banana\ns=Secret { x: 1, y: a }",
       "{stdout}\n{emitted:?}"
     );
   }
@@ -643,5 +686,58 @@ export fn makeSecret() -> Secret = Secret { x: 1, y: 'a' }
   assert!(
     lib_code.contains("export function Secret$inspect"),
     "private $inspect helper must be exported:\n{lib_code}"
+  );
+}
+
+#[test]
+fn sort_numeric_union_total_orders_nan_last_and_enum_named_inspect_spacing() {
+  if !has_node() {
+    eprintln!("skipping node union-ord/enum-inspect test: no node on PATH");
+    return;
+  }
+  let source = "\
+type MaybeNum = Number | 3
+
+#[derive(Ord, Eq)]
+export struct Wrap { value: MaybeNum, tag: String }
+
+#[derive(Inspect)]
+export enum Shape {
+  Empty,
+  Rect { w: Int, h: Int },
+}
+
+export fn sortUnion() -> Array<MaybeNum> {
+  let mut xs: Array<MaybeNum> = [3.5, 0.0 / 0.0, -1.5, 2.0, 3]
+  xs.sort()
+  xs
+}
+
+export fn sortWraps() -> Array<String> {
+  let mut ws = [
+    Wrap { value: 0.0 / 0.0, tag: 'nan' },
+    Wrap { value: 3, tag: 'three' },
+    Wrap { value: -1.5, tag: 'neg' },
+  ]
+  ws.sort()
+  ws.map(w => w.tag)
+}
+
+export fn showRect() -> String = `${Shape::Rect { w: 2, h: 3 }}`
+";
+  let code = emit(source);
+  let stdout = run_node(
+    "union-ord-and-enum-inspect",
+    &code,
+    "import * as m from './m.js';\n\
+     const u = m.sortUnion();\n\
+     console.log(u.slice(0, 4).join(','), Number.isNaN(u[4]));\n\
+     console.log(m.sortWraps().join(','));\n\
+     console.log(m.showRect());\n",
+  );
+  assert_eq!(
+    stdout.trim(),
+    "-1.5,2,3,3.5 true\nneg,three,nan\nRect { w: 2, h: 3 }",
+    "{stdout}\n{code}"
   );
 }

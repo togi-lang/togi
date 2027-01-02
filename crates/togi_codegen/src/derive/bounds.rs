@@ -228,6 +228,38 @@ impl<'a> Emitter<'a> {
     )
   }
 
+  /// Total-order `Number` comparison: `NaN` sorts last (both `NaN`
+  /// are equal), so the comparator is a strict weak ordering for
+  /// V8 `TimSort` even when either operand is `NaN`. Mirror of
+  /// `OrdStr::number_scalar` in `ord_helper.rs`.
+  fn number_cmp(&self, span: Span, l: &EqOperand, r: &EqOperand) -> Expression<'a> {
+    let is_nan_l = || {
+      self.call_expr(
+        span,
+        self.member_expr(span, self.ident_expr(span, "Number"), "isNaN"),
+        vec![self.eq_operand_expr(span, l)],
+      )
+    };
+    let is_nan_r = || {
+      self.call_expr(
+        span,
+        self.member_expr(span, self.ident_expr(span, "Number"), "isNaN"),
+        vec![self.eq_operand_expr(span, r)],
+      )
+    };
+    self.conditional_expr(
+      span,
+      is_nan_l(),
+      self.conditional_expr(span, is_nan_r(), self.zero(span), self.one(span)),
+      self.conditional_expr(
+        span,
+        is_nan_r(),
+        self.neg_one(span),
+        self.scalar_cmp(span, l, r),
+      ),
+    )
+  }
+
   /// The evidence expression for `bound` on `ty`: the forwarded
   /// parameter for a bounded generic parameter, the derived
   /// helper for a deriving nominal (bare, or wrapped with
@@ -881,6 +913,12 @@ impl<'a> Emitter<'a> {
         let pair = togi_types::Type::tuple(vec![(**key_ty).clone(), (**value_ty).clone()]);
         self.cmp_spread_array(span, &togi_types::Type::array(pair), l, r, depth)
       },
+      TypeData::Number => self.number_cmp(span, l, r),
+      TypeData::Union(members)
+        if members
+          .iter()
+          .any(|member| matches!(member.data(), TypeData::Number)) =>
+        self.number_cmp(span, l, r),
       _ => self.scalar_cmp(span, l, r),
     }
   }

@@ -804,7 +804,7 @@ fn generic_derive_codec_runs_on_node() {
   // must typecheck (`emit` asserts a clean compile) and run.
   // (`Encode`/`Decode` on a generic parameter is diagnosed
   // instead; see `derive_codec_diagnoses_unsupported_field_shapes`.)
-  let source = "#[derive(Eq, Inspect)]\nexport struct Box<T> { value: T }\n\nexport fn sameBox(first: Box<Int>, second: Box<Int>) -> Bool = first == second\n\nexport fn check() -> String {\nlet b = Box { value: 42 }\ninspect(Box::inspect(b), 'Box {value: 42 }')\nBox::inspect(b)\n}\n";
+  let source = "#[derive(Eq, Inspect)]\nexport struct Box<T> { value: T }\n\nexport fn sameBox(first: Box<Int>, second: Box<Int>) -> Bool = first == second\n\nexport fn check() -> String {\nlet b = Box { value: 42 }\ninspect(Box::inspect(b), 'Box { value: 42 }')\nBox::inspect(b)\n}\n";
   let code = emit(source, false);
   let dir = env::temp_dir().join(format!("togi-derive-generic-{}", std::process::id()));
   let _ = fs::remove_dir_all(&dir);
@@ -831,7 +831,7 @@ fn generic_derive_codec_runs_on_node() {
     "node generic-derive test failed: {stdout}\n{stderr}"
   );
   assert_eq!(
-    stdout.matches("Box {value: 42 }").count(),
+    stdout.matches("Box { value: 42 }").count(),
     2,
     "inspect (direct and via check):\n{stdout}"
   );
@@ -935,7 +935,7 @@ fn derived_round_trip_runs_on_node() {
     stdout.contains("{\"ok\":true,\"value\":{\"id\":7,\"name\":\"Ada\"}}"),
     "decode(encode(user)) must round-trip, got:\n{stdout}"
   );
-  assert!(stdout.contains("User {id: 7, name: Ada }"), "{stdout}");
+  assert!(stdout.contains("User { id: 7, name: Ada }"), "{stdout}");
   assert!(stdout.contains("true"), "sameUser structural: {stdout}");
   assert!(stdout.contains("false"), "sameUser differs: {stdout}");
   assert!(

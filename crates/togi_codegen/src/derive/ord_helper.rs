@@ -50,6 +50,16 @@ impl<'x> OrdStr<'x> {
     format!("({a} < {b} ? -1 : {a} > {b} ? 1 : 0)")
   }
 
+  /// Total-order `Number` comparison: `NaN` sorts last (both `NaN`
+  /// are equal), so the comparator is a strict weak ordering for
+  /// V8 `TimSort` even when either operand is `NaN`.
+  fn number_scalar(a: &str, b: &str) -> String {
+    format!(
+      "(Number.isNaN({a}) ? (Number.isNaN({b}) ? 0 : 1) : Number.isNaN({b}) ? -1 : \
+       ({a} < {b} ? -1 : {a} > {b} ? 1 : 0))"
+    )
+  }
+
   /// `((da, db) => { stmts })(a, b)` with fresh parameter names.
   fn iife(
     &mut self,
@@ -254,6 +264,12 @@ impl<'x> OrdStr<'x> {
           depth + 1,
         )
       },
+      TypeData::Number => Self::number_scalar(a, b),
+      TypeData::Union(members)
+        if members
+          .iter()
+          .any(|member| matches!(member.data(), TypeData::Number)) =>
+        Self::number_scalar(a, b),
       _ => Self::scalar(a, b),
     }
   }
