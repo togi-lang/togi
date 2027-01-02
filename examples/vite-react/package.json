@@ -1,22 +1,22 @@
 {
   "name": "@togi-lang/example-vite-react",
-  "private": true,
   "type": "module",
+  "private": true,
   "scripts": {
-    "dev": "vite --configLoader runner",
-    "build": "vite build --configLoader runner"
+    "build": "vite build --configLoader runner",
+    "dev": "vite --configLoader runner"
   },
   "dependencies": {
-    "@stylexjs/stylex": "^0.19.2",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "@stylexjs/stylex": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@stylexjs/unplugin": "^0.19.2",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "@vitejs/plugin-react": "^5.1.0",
+    "@stylexjs/unplugin": "catalog:",
     "@togi-lang/unplugin": "workspace:*",
-    "vite": "^7.2.0"
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "vite": "catalog:"
   }
 }

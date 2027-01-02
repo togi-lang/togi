@@ -1,7 +1,11 @@
-import react from '@vitejs/plugin-react'
-import stylex from '@stylexjs/unplugin'
-import { togi } from '@togi-lang/unplugin'
+import process from 'node:process'
+
 import { resolve } from 'node:path'
+
+import stylex from '@stylexjs/unplugin'
+import react from '@vitejs/plugin-react'
+
+import { togi } from '@togi-lang/unplugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({

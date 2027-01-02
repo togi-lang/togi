@@ -23,7 +23,7 @@ export fn App() -> Jsx with Js {
   let (draft, setDraft) = useState('')
   let (editing, setEditing) = useState::<Int>(-1)
   let (editText, setEditText) = useState('')
-  useEffect(() => { save(todos) }, [todos])
+  useEffect(() => { save(todos) }, [encodedTodos])
   let shown = visibleTodos(
     todos,
     if filter == 0 { Filter::All } else if filter == 1 { Filter::Active } else { Filter::Completed },
