@@ -868,7 +868,7 @@ fn handler_clause_pattern_params_resolve_and_carry_taint() {
      fn f() -> Int with Feed = handle feed({ a: 1, b: 2 }) {\n\
        feed({ a, b }) => a + b\n\
      }\n\
-     fn g() -> Int = handle { a: 1, b: 2 } {\n\
+     fn g() -> Int = handle ({ a: 1, b: 2 }) {\n\
        return({ a, b }) => a + b\n\
      }\n",
   );

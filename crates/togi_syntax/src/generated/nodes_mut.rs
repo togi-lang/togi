@@ -1241,7 +1241,7 @@ impl TogiHandleExpression {
     )
   }
 
-  pub fn with_expression(self, element: AnyTogiExpression) -> Self {
+  pub fn with_expression(self, element: AnyTogiHandleSubject) -> Self {
     Self::unwrap_cast(
       self
         .syntax

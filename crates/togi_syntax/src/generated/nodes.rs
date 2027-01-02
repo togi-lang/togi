@@ -2374,7 +2374,7 @@ impl TogiHandleExpression {
     support::required_token(&self.syntax, 0usize)
   }
 
-  pub fn expression(&self) -> SyntaxResult<AnyTogiExpression> {
+  pub fn expression(&self) -> SyntaxResult<AnyTogiHandleSubject> {
     support::required_node(&self.syntax, 1usize)
   }
 
@@ -2401,7 +2401,7 @@ impl Serialize for TogiHandleExpression {
 #[derive(Serialize)]
 pub struct TogiHandleExpressionFields {
   pub handle_token: SyntaxResult<SyntaxToken>,
-  pub expression: SyntaxResult<AnyTogiExpression>,
+  pub expression: SyntaxResult<AnyTogiHandleSubject>,
   pub l_curly_token: SyntaxResult<SyntaxToken>,
   pub clauses: TogiHandlerClauseList,
   pub r_curly_token: SyntaxResult<SyntaxToken>,
@@ -7559,6 +7559,26 @@ impl AnyTogiFunctionBody {
   pub fn as_togi_expression_body(&self) -> Option<&TogiExpressionBody> {
     match &self {
       AnyTogiFunctionBody::TogiExpressionBody(item) => Some(item),
+      _ => None,
+    }
+  }
+}
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum AnyTogiHandleSubject {
+  AnyTogiExpression(AnyTogiExpression),
+  TogiBlockExpression(TogiBlockExpression),
+}
+impl AnyTogiHandleSubject {
+  pub fn as_any_togi_expression(&self) -> Option<&AnyTogiExpression> {
+    match &self {
+      AnyTogiHandleSubject::AnyTogiExpression(item) => Some(item),
+      _ => None,
+    }
+  }
+
+  pub fn as_togi_block_expression(&self) -> Option<&TogiBlockExpression> {
+    match &self {
+      AnyTogiHandleSubject::TogiBlockExpression(item) => Some(item),
       _ => None,
     }
   }
@@ -16544,6 +16564,75 @@ impl From<AnyTogiFunctionBody> for SyntaxElement {
     node.into()
   }
 }
+impl From<TogiBlockExpression> for AnyTogiHandleSubject {
+  fn from(node: TogiBlockExpression) -> AnyTogiHandleSubject {
+    AnyTogiHandleSubject::TogiBlockExpression(node)
+  }
+}
+impl AstNode for AnyTogiHandleSubject {
+  type Language = Language;
+
+  const KIND_SET: SyntaxKindSet<Language> =
+    AnyTogiExpression::KIND_SET.union(TogiBlockExpression::KIND_SET);
+
+  fn can_cast(kind: SyntaxKind) -> bool {
+    match kind {
+      TOGI_BLOCK_EXPRESSION => true,
+      k if AnyTogiExpression::can_cast(k) => true,
+      _ => false,
+    }
+  }
+
+  fn cast(syntax: SyntaxNode) -> Option<Self> {
+    let res = match syntax.kind() {
+      TOGI_BLOCK_EXPRESSION =>
+        AnyTogiHandleSubject::TogiBlockExpression(TogiBlockExpression { syntax }),
+      _ => {
+        if let Some(any_togi_expression) = AnyTogiExpression::cast(syntax) {
+          return Some(AnyTogiHandleSubject::AnyTogiExpression(any_togi_expression));
+        }
+        return None;
+      },
+    };
+    Some(res)
+  }
+
+  fn syntax(&self) -> &SyntaxNode {
+    match self {
+      AnyTogiHandleSubject::TogiBlockExpression(it) => &it.syntax,
+      AnyTogiHandleSubject::AnyTogiExpression(it) => it.syntax(),
+    }
+  }
+
+  fn into_syntax(self) -> SyntaxNode {
+    match self {
+      AnyTogiHandleSubject::TogiBlockExpression(it) => it.syntax,
+      AnyTogiHandleSubject::AnyTogiExpression(it) => it.into_syntax(),
+    }
+  }
+}
+impl std::fmt::Debug for AnyTogiHandleSubject {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      AnyTogiHandleSubject::AnyTogiExpression(it) => std::fmt::Debug::fmt(it, f),
+      AnyTogiHandleSubject::TogiBlockExpression(it) => std::fmt::Debug::fmt(it, f),
+    }
+  }
+}
+impl From<AnyTogiHandleSubject> for SyntaxNode {
+  fn from(n: AnyTogiHandleSubject) -> SyntaxNode {
+    match n {
+      AnyTogiHandleSubject::AnyTogiExpression(it) => it.into(),
+      AnyTogiHandleSubject::TogiBlockExpression(it) => it.into(),
+    }
+  }
+}
+impl From<AnyTogiHandleSubject> for SyntaxElement {
+  fn from(n: AnyTogiHandleSubject) -> SyntaxElement {
+    let node: SyntaxNode = n.into();
+    node.into()
+  }
+}
 impl From<TogiOperationClause> for AnyTogiHandlerClause {
   fn from(node: TogiOperationClause) -> AnyTogiHandlerClause {
     AnyTogiHandlerClause::TogiOperationClause(node)
@@ -18497,6 +18586,11 @@ impl std::fmt::Display for AnyTogiExpression {
   }
 }
 impl std::fmt::Display for AnyTogiFunctionBody {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(self.syntax(), f)
+  }
+}
+impl std::fmt::Display for AnyTogiHandleSubject {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     std::fmt::Display::fmt(self.syntax(), f)
   }

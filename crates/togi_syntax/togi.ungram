@@ -1056,9 +1056,15 @@ TogiMatchGuard =
   condition: AnyTogiExpression
 
 // handle checkout(items) { return(order) => Ok(order) abort(reason) => Err(reason) }
+// The subject may be a statement block directly: `handle { stmts } { … }`
+// (a record literal subject is parenthesized: `handle ({ a: 1 }) { … }`).
+AnyTogiHandleSubject =
+  AnyTogiExpression
+  | TogiBlockExpression
+
 TogiHandleExpression =
   'handle'
-  expression: AnyTogiExpression
+  expression: AnyTogiHandleSubject
   '{'
   clauses: TogiHandlerClauseList
   '}'

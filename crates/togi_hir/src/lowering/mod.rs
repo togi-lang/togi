@@ -24,6 +24,7 @@ use togi_syntax::{
   AnyTogiElseBody,
   AnyTogiExpression,
   AnyTogiFunctionBody,
+  AnyTogiHandleSubject,
   AnyTogiHandlerClause,
   AnyTogiIfCondition,
   AnyTogiImportSpecifiers,

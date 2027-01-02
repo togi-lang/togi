@@ -750,19 +750,24 @@ Braces mean different things in different positions:
 | after `=` or in an expression, `{ ... }` | a record |
 | after a constructor name, `Point { ... }` | named-field construction |
 | as a function body, loop body, or `if` body, `{ ... }` | a block |
+| right after `handle`, `handle { ... } { ... }` | a block subject |
 | right after `=>` (a `match` arm or an arrow closure body), `{ ... }` | a block |
 
-In expression position `{ ... }` always starts a record; there is
-no bare block expression and no `do { ... }` keyword. A bare struct
-literal is not allowed directly in an `if`, `while`, `for`, `match`,
-or `handle` header expression, where its `{` would clash with the
-body block: parenthesize it, as in `(Point { x: 1, y: 2 })`. A record
-after `=>` must be wrapped in parentheses, as in JS arrow
-functions that return an object. When a multi-statement
-computation needs its own scope or a postfix operator such as
-`.try`, extract a local `fn` or use `(() => { ... })()`; a record
-that holds statements is an error. `do`, `requires`, and
-`ensures` are ordinary identifiers, not keywords.
+In ordinary expression position `{ ... }` always starts a record;
+there is no bare block expression and no `do { ... }` keyword,
+except directly after `handle` (`handle { ... } { ... }`), where
+`{ ... }` opens a statement block subject (a record literal as the
+`handle` subject is written `handle ({ ... }) { ... }`, just like
+a record after `=>`). A bare struct literal is not allowed
+directly in an `if`, `while`, `for`, `match`, or `handle` header
+expression, where its `{` would clash with the body block:
+parenthesize it, as in `(Point { x: 1, y: 2 })`. A record after
+`=>` must be wrapped in parentheses, as in JS arrow functions that
+return an object. When another multi-statement computation needs
+its own scope or a postfix operator such as `.try`, extract a
+local `fn` or use `(() => { ... })()`; a record that holds
+statements is an error. `do`, `requires`, and `ensures` are
+ordinary identifiers, not keywords.
 
 ```togi build
 fn box() = { x: 1 }
@@ -2031,8 +2036,10 @@ an effect variable is not marked. `.await` on a value that is
 neither a `Promise`/`Extern` nor such a call is needless, and
 its fix removes it. `.await` itself performs `Async`.
 
-`handle expr { ... }` runs a computation with handlers
-installed. Each clause names an operation of a handled effect,
+`handle expr { ... }` (or `handle { stmts } { ... }`, with a
+statement block directly as the subject; wrap a record literal
+subject in parentheses as `handle ({ ... }) { ... }`) runs a
+computation with handlers installed. Each clause names an operation of a handled effect,
 and every operation of a handled effect must have a clause. A
 `return(value) => ...` clause transforms the result (identity
 by default). The expression's row is its own row minus the

@@ -2,6 +2,7 @@ use super::{
   AnyTogiArmBody,
   AnyTogiElseBody,
   AnyTogiExpression,
+  AnyTogiHandleSubject,
   AnyTogiHandlerClause,
   AstNode,
   BodyBuilder,
@@ -94,7 +95,12 @@ impl BodyBuilder {
     handle: &togi_syntax::TogiHandleExpression,
     range: TextRange,
   ) -> ExprId {
-    let expr = self.lower_required_expr(handle.expression().ok(), range);
+    let expr = match handle.expression().ok() {
+      Some(AnyTogiHandleSubject::TogiBlockExpression(block)) => self.lower_block_expr(&block),
+      Some(AnyTogiHandleSubject::AnyTogiExpression(subject)) =>
+        self.lower_required_expr(Some(subject), range),
+      None => self.lower_required_expr(None, range),
+    };
     let mut clauses = Vec::new();
     // Manual child scan (see `lower_effect_header`): the generated
     // list accessor panics on a mutated CST whose list slot holds a

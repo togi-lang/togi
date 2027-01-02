@@ -1153,7 +1153,7 @@ impl TogiGenericParameterBuilder {
 }
 pub fn togi_handle_expression(
   handle_token: SyntaxToken,
-  expression: AnyTogiExpression,
+  expression: AnyTogiHandleSubject,
   l_curly_token: SyntaxToken,
   clauses: TogiHandlerClauseList,
   r_curly_token: SyntaxToken,

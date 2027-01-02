@@ -1,0 +1,25 @@
+// A statement block directly as the `handle` subject.
+fn total() {
+  let total = handle {
+    let mut sum = 0
+    for i in 0..5 {
+      Emit::emit(i)
+      sum += i
+    }
+    sum
+  } {
+    emit(x) => resume(())
+  }
+  total
+}
+
+fn doWork() = handle {
+  doWork()
+} {
+  work() => resume(())
+}
+
+// A record literal subject stays parenthesized.
+fn record() = handle ({ a: 1 }) {
+  work() => resume(())
+}

@@ -231,10 +231,17 @@ pub(in crate::grammar) fn at_record_start(p: &mut TogiParser) -> bool {
 pub(super) fn parse_handle_expression(p: &mut TogiParser) -> CompletedMarker {
   let m = p.start();
   p.bump(T![handle]);
-  // A bare struct literal here would clash with the clauses block.
-  p.with_struct_literals_banned(true, |p| {
-    parse_expression(p).or_add_diagnostic(p, |p, range| expected_node("expression", range, p));
-  });
+  if p.at(T!['{']) {
+    // A `{` directly after `handle` starts a statement block subject:
+    // `handle { stmts } { clauses }`. A record literal subject is
+    // written parenthesized, `handle ({ a: 1 }) { … }`, as with match.
+    parse_block(p);
+  } else {
+    // A bare struct literal here would clash with the clauses block.
+    p.with_struct_literals_banned(true, |p| {
+      parse_expression(p).or_add_diagnostic(p, |p, range| expected_node("expression", range, p));
+    });
+  }
   if p.at(T!['{']) {
     let open_range = p.cur_range();
     p.bump(T!['{']);
