@@ -631,12 +631,15 @@ let user = { name: 'Ada', age: 36 }
 let scores = [1, 2, 3]
 let pair = (user.name, scores[0])
 console.log(user.name)
-console.log(pair[1])
+console.log(pair.1)
 console.log({ user }.user.name)
 ```
 
 Member access uses `.` (`user.name`). Indexing uses `[ ]`
-(`scores[0]`). Types and values are in separate namespaces, so the
+(`scores[0]`). Tuples use Rust-style numeric members (`pair.1`,
+`pairs[0].0`, `nested.0.1`); `pair[1]` on a tuple is an error whose
+fix rewrites it to `pair.1`, and an out-of-range index (`pair.2` on a
+2-tuple) is a type error. Types and values are in separate namespaces, so the
 type `String` and the JS global `String` never clash.
 
 Indexing an `Array<T>` (or `JsArray<T>`) with `xs[i]` is checked:

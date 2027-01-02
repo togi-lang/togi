@@ -108,8 +108,8 @@ fn pdestr({ mut items }: { items: Array<Int> }) -> Int {
 }
 fn tup(t: (Array<Int>, Int)) -> Int {
   let mut u = t
-  u[0].push(1)
-  u[0].length
+  u.0.push(1)
+  u.0.length
 }
 let c0 = Cart { items: [1], n: 0 }
 show('let alias', letAlias(c0) == 2 && c0.items.length == 1 && c0.items[0] == 1)
@@ -141,7 +141,7 @@ show('destr', destr(c0) == 2 && c0.items.length == 1)
 let rec = { items: [1] }
 show('pdestr', pdestr(rec) == 2 && rec.items.length == 1)
 let tp = ([1], 2)
-show('tup', tup(tp) == 2 && tp[0].length == 1)
+show('tup', tup(tp) == 2 && tp.0.length == 1)
 let f = (mut c: Cart) => {
   c.items.push(1)
   c.items.length

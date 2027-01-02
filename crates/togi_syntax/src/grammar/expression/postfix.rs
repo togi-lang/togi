@@ -200,8 +200,25 @@ pub(super) fn parse_dot(p: &mut TogiParser, left: CompletedMarker) -> CompletedM
   }
 }
 
-/// A member name after `.`: any identifier or keyword, as in JavaScript.
+/// A member name after `.`: any identifier or keyword, as in JavaScript,
+/// or a decimal integer tuple index (`pair.0`, `nested.0.1`).
 pub(in crate::grammar) fn parse_member_name(p: &mut TogiParser) {
+  if p.at(TOGI_NUMBER_LITERAL) {
+    // `nested.0.1` lexes `0.1` as one float; split it so the `.1` parses
+    // as the next member access.
+    p.split_number_for_member();
+    let text = p.cur_text();
+    let integer = !text.is_empty()
+      && text
+        .chars()
+        .all(|character| character.is_ascii_digit() || character == '_');
+    if integer {
+      let m = p.start();
+      p.bump_remap(IDENT);
+      m.complete(p, TOGI_NAME);
+      return;
+    }
+  }
   if p.at(IDENT) || TogiSyntaxKind::from_keyword(p.cur_text()).is_some() {
     let m = p.start();
     p.bump_remap(IDENT);

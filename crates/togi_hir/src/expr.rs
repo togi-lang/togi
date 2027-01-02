@@ -44,6 +44,28 @@ pub enum UnaryOp {
   Not,
 }
 
+/// Whether a member name is a decimal tuple index (`.0`, `.12`).
+///
+/// Tuples are JS arrays, so path analyses treat it as an element step.
+/// The first byte must be a digit, so `_`, `__`, `_0` are ordinary
+/// identifiers, never tuple indexes.
+#[must_use]
+pub fn is_tuple_index_name(name: &str) -> bool {
+  name.as_bytes().first().is_some_and(u8::is_ascii_digit)
+    && name.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+}
+
+/// The index of a decimal tuple member (`.0`, `.12`), if `name` is one
+/// (see [`is_tuple_index_name`]); `None` on overflow.
+#[must_use]
+pub fn parse_tuple_index(name: &str) -> Option<usize> {
+  if !is_tuple_index_name(name) {
+    return None;
+  }
+  let clean: String = name.chars().filter(|character| *character != '_').collect();
+  clean.parse().ok()
+}
+
 /// One member of a record expression.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RecordField {

@@ -1,5 +1,5 @@
 use oxc_allocator::ArenaVec;
-use oxc_ast::ast::{ArrowFunctionBody, Expression, IdentifierName, Statement};
+use oxc_ast::ast::{ArrowFunctionBody, Expression, Statement};
 use oxc_span::Span;
 use togi_hir::{self, Body, BodySourceMap, CallArg, Expr, ExprId, ResolvedExpr};
 pub mod array_hom;
@@ -467,14 +467,7 @@ impl<'a> Emitter<'a> {
         if let Some(receiver) = self.ref_get_pure_receiver(object, id, body) {
           let receiver_expr = self.lower_expr(body, map, receiver, sink);
           let value = self.member_expr(span, receiver_expr, "value");
-          let property = IdentifierName::new(span, self.ident(&name), &self.builder);
-          return Expression::new_static_member_expression(
-            span,
-            value,
-            property,
-            false,
-            &self.builder,
-          );
+          return self.member_expr(span, value, &name);
         }
         if let Some(crate::emitter::PolyTarget::NsMember { concrete, .. }) =
           self.poly_targets.get(&id.0).cloned()
@@ -486,8 +479,7 @@ impl<'a> Emitter<'a> {
           return value;
         }
         let object_expr = self.lower_expr(body, map, object, sink);
-        let property = IdentifierName::new(span, self.ident(&name), &self.builder);
-        Expression::new_static_member_expression(span, object_expr, property, false, &self.builder)
+        self.member_expr(span, object_expr, &name)
       },
       Expr::Index { object, index } => {
         // Out-of-range indexing of an `Array`/`JsArray` throws

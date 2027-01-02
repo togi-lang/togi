@@ -698,6 +698,9 @@ impl Checker<'_> {
       return Type::extern_();
     }
     match pruned.data() {
+      TypeData::Tuple(elems) => togi_hir::parse_tuple_index(name)
+        .and_then(|index| elems.get(index).cloned())
+        .unwrap_or_else(Type::extern_),
       TypeData::Array(_) | TypeData::Str | TypeData::Map(..) | TypeData::Set(_) => {
         let sized = (name == "length"
           && matches!(pruned.data(), TypeData::Array(_) | TypeData::Str))

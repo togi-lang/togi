@@ -631,7 +631,14 @@ impl Walk<'_> {
           steps.reverse();
           return Some((binding.key, steps, reference));
         },
-        Expr::Member { object, name } => (*object, PathStep::Field(name.clone())),
+        Expr::Member { object, name } => (
+          *object,
+          if togi_hir::is_tuple_index_name(name) {
+            PathStep::Element
+          } else {
+            PathStep::Field(name.clone())
+          },
+        ),
         Expr::Index { object, .. } => (*object, PathStep::Element),
         _ => return None,
       };
@@ -963,7 +970,11 @@ impl Walk<'_> {
         }
         self.read(
           &value,
-          &PathStep::Field(name.clone()),
+          &if togi_hir::is_tuple_index_name(name) {
+            PathStep::Element
+          } else {
+            PathStep::Field(name.clone())
+          },
           self.is_reference(*object),
         )
       },

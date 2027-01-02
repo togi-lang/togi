@@ -92,6 +92,10 @@ pub const TERMINATION_CODE: &str = "togi/termination";
 /// (ADR-0003).
 pub const TYPE_MISMATCH_CODE: &str = "togi/type-mismatch";
 
+/// A tuple indexed with `[N]` instead of `.N`, an out-of-range tuple
+/// index, or a `.N` access on a non-tuple value.
+pub const TUPLE_INDEX_CODE: &str = "togi/tuple-index";
+
 /// A tagged-template tag (or other callee position) whose type is
 /// not callable: not a function, not `Extern`, and not an unbound
 /// variable that can still be pinned to a function type.

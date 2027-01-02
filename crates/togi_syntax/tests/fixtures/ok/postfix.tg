@@ -7,3 +7,6 @@ fn keywordMembers(x) = x.type.match.new
 fn paths() = Shape::Circle { radius: 1 }
 fn turbofish(s) = Int::parse::<Array<Int>>(s)
 fn receiver() = self.radius
+fn tupleIndex(pair, pairs, nested) = pair.0 + pair.1
+fn tupleInArray(pairs) = pairs[0].0
+fn nestedTuple(nested) = nested.0.1

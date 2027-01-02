@@ -319,7 +319,11 @@ pub fn access_path(body: &Body, id: ExprId) -> Option<(String, Vec<Step>)> {
         return Some((name.clone(), steps));
       },
       Expr::Member { object, name } => {
-        steps.push(Step::Field(name.clone()));
+        steps.push(if togi_hir::is_tuple_index_name(name) {
+          Step::Elem
+        } else {
+          Step::Field(name.clone())
+        });
         cur = *object;
       },
       Expr::Index { object, .. } => {

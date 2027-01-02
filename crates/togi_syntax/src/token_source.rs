@@ -279,6 +279,40 @@ impl<'source> TogiTokenSource<'source> {
     Some(range)
   }
 
+  /// Splits a decimal float current token (`0.1` in `nested.0.1`) at its
+  /// `.` so the integer part can be a tuple-index member and the rest
+  /// re-lexes as `.1`. Returns whether a split happened.
+  pub fn split_number_for_member(&mut self) -> bool {
+    if self.current.kind != crate::TogiSyntaxKind::TOGI_NUMBER_LITERAL {
+      return false;
+    }
+    let (start, end) = Self::usize_range(self.current.range);
+    let text = &self.source[start .. end];
+    let Some(dot) = text.find('.') else {
+      return false;
+    };
+    let int_part = &text[.. dot];
+    if int_part.is_empty()
+      || !int_part
+        .chars()
+        .all(|character| character.is_ascii_digit() || character == '_')
+    {
+      return false;
+    }
+    let new_end = start + dot;
+    self.clear_lookahead();
+    self.lexer.rewind(self.current_checkpoint.clone());
+    self.lexer.set_position(new_end);
+    self.current = Token {
+      kind: self.current.kind,
+      range: TextRange::new(
+        biome_rowan::TextSize::try_from(start).expect("sources are smaller than 4 GiB"),
+        biome_rowan::TextSize::try_from(new_end).expect("sources are smaller than 4 GiB"),
+      ),
+    };
+    true
+  }
+
   /// Re-lexes the current token in a new lexing context (JSX child text over
   /// a regularly-lexed word, during opening-tag recovery). Returns the new
   /// current kind.

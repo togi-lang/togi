@@ -258,6 +258,7 @@ impl Checker<'_> {
 
   /// The postfix shapes (`?`, `.try`, `.await`, `return`, `break`,
   /// member access), split out of `infer_inner` like `infer_simple`.
+  #[allow(clippy::too_many_lines, reason = "one arm per postfix shape")]
   pub(super) fn infer_postfix(
     &mut self,
     id: ExprId,
@@ -351,7 +352,18 @@ impl Checker<'_> {
       Expr::Break | Expr::Continue => (Type::never(), true),
       Expr::Member { object, name } => {
         let object_ty = self.infer(*object, None);
-        if let Some((_, fn_ty)) = self.namespace_function_binding(*object, name) {
+        if togi_hir::is_tuple_index_name(name) {
+          if let Some(index) = togi_hir::parse_tuple_index(name) {
+            let ty = self.tuple_index_result(id, &object_ty, index);
+            return Some((ty, false));
+          }
+          self.issues.push(TypeIssue::new(
+            super::TUPLE_INDEX_CODE,
+            format!("tuple index `.{name}` is out of range: it does not fit in a usize"),
+            IssueAt::Expr(id),
+          ));
+          return Some((Type::extern_(), false));
+        } else if let Some((_, fn_ty)) = self.namespace_function_binding(*object, name) {
           return Some((fn_ty, false));
         }
         // Access prefers a field over a same-named method; a method
@@ -904,6 +916,53 @@ impl Checker<'_> {
     }
   }
 
+  /// The element type of `value.N` (Rust-style tuple indexing): bounds
+  /// checked against `TypeData::Tuple`; a concrete non-tuple is an error.
+  pub(super) fn tuple_index_result(&mut self, id: ExprId, object_ty: &Type, index: usize) -> Type {
+    let pruned = self.resolve(object_ty);
+    match pruned.data().clone() {
+      TypeData::Tuple(elems) => elems.get(index).cloned().unwrap_or_else(|| {
+        let shown = self.prune(&pruned).print_abbreviated();
+        self.issues.push(TypeIssue::new(
+          super::TUPLE_INDEX_CODE,
+          format!(
+            "tuple index `.{index}` is out of range: `{shown}` has {} element(s)",
+            elems.len()
+          ),
+          IssueAt::Expr(id),
+        ));
+        Type::extern_()
+      }),
+      TypeData::Var(var) => {
+        let elems: Vec<Type> = (0 ..= index).map(|_| self.fresh()).collect();
+        let elem = elems[index].clone();
+        let _ = self.bind_var(var, &Type::tuple(elems));
+        elem
+      },
+      TypeData::Unknown | TypeData::Extern | TypeData::Never | TypeData::Union(_) =>
+        Type::extern_(),
+      TypeData::Param { name, .. } => {
+        self.issues.push(TypeIssue::new(
+          super::TUPLE_INDEX_CODE,
+          format!("cannot use tuple index `.{index}` on a value of generic type `{name}`"),
+          IssueAt::Expr(id),
+        ));
+        Type::extern_()
+      },
+      _ => {
+        let shown = self.prune(&pruned).print_abbreviated();
+        self.issues.push(TypeIssue::new(
+          super::TUPLE_INDEX_CODE,
+          format!(
+            "cannot use tuple index `.{index}` on a value of type `{shown}`: `.N` is only for tuples"
+          ),
+          IssueAt::Expr(id),
+        ));
+        Type::extern_()
+      },
+    }
+  }
+
   pub(super) fn index_result(
     &mut self,
     object_ty: &Type,
@@ -924,17 +983,25 @@ impl Checker<'_> {
         (**elem).clone()
       },
       TypeData::Tuple(elems) => {
-        self.check_int(index_id, index_ty);
+        let _ = index_ty;
         let elems = elems.clone();
+        let shown = self.prune(&pruned).print_abbreviated();
+        let hint = match self.body.exprs.get(index_id.index()) {
+          Some(Expr::NumberLiteral(text)) => togi_hir::parse_tuple_index(text)
+            .map_or_else(|| "`.N`".to_owned(), |index| format!("`.{index}`")),
+          _ => "`.N`".to_owned(),
+        };
+        self.issues.push(TypeIssue::new(
+          super::TUPLE_INDEX_CODE,
+          format!(
+            "tuples are indexed with `.N`, not `[N]`: write `{hint}` (on a `{shown}` value), or destructure it with `let (a, b) = …`"
+          ),
+          IssueAt::Expr(index_id),
+        ));
         match self.body.exprs.get(index_id.index()) {
-          Some(Expr::NumberLiteral(text)) => {
-            let clean: String = text.chars().filter(|ch| *ch != '_').collect();
-            clean
-              .parse::<usize>()
-              .ok()
-              .and_then(|index| elems.get(index).cloned())
-              .unwrap_or_else(Type::extern_)
-          },
+          Some(Expr::NumberLiteral(text)) => togi_hir::parse_tuple_index(text)
+            .and_then(|index| elems.get(index).cloned())
+            .unwrap_or_else(Type::extern_),
           _ => Type::extern_(),
         }
       },

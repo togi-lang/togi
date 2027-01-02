@@ -1,0 +1,36 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "struct R { _0: Int, _: Int }\n\nlet r = R { _0: 3, _: 7 }\nconsole.log(r._0, r._, 'want 3 7')\n\nlet obj = { _: 7 }\nconsole.log(obj._, 'want 7')\n\nlet nested = ((1, (2, 3, 4)), 'x')\nconsole.log(nested.0.1.2, 'want 4')\n"
+input_file: crates/togi_codegen/tests/fixtures/run/underscore_fields.tg
+---
+## JavaScript
+
+const r = {
+  _0: 3,
+  _: 7
+};
+console.log(r._0, r._, 'want 3 7');
+const obj = { _: 7 };
+console.log(obj._, 'want 7');
+const nested = [[1, [
+  2,
+  3,
+  4
+]], 'x'];
+console.log(nested[0][1][2], 'want 4');
+//# sourceMappingURL=underscore_fields.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+3 7 want 3 7
+7 want 7
+4 want 4
+```
+
+stderr:
+```
+```

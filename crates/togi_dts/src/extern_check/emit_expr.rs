@@ -627,7 +627,14 @@ impl Builder<'_> {
     if !self.emit_expr(object) {
       return false;
     }
-    if is_ident(name) {
+    if togi_hir::is_tuple_index_name(name) {
+      self.text.push('[');
+      self.text.push_str(
+        &togi_hir::parse_tuple_index(name)
+          .map_or_else(|| quote_string(name), |index| index.to_string()),
+      );
+      self.text.push(']');
+    } else if is_ident(name) {
       self.text.push('.');
       self.text.push_str(name);
     } else {

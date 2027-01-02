@@ -27,6 +27,7 @@ use super::{
   RETURN_EFFECT_VAR_CODE,
   RelatedLocation,
   SourceFile,
+  TUPLE_INDEX_CODE,
   TextEdit,
   TextRange,
   TextSize,
@@ -296,6 +297,58 @@ pub fn infer_body_diagnostics(
             replacement: String::new(),
           }],
         });
+      }
+      if issue.code == TUPLE_INDEX_CODE
+        && let IssueAt::Expr(index_id) = issue.at
+      {
+        // `pair[0]` -> `pair.0`: replace `[` with `.` and drop `]`.
+        let text = file.text(db).to_owned();
+        let index_expr = with
+          .body
+          .exprs
+          .iter()
+          .enumerate()
+          .find_map(|(position, expr)| match expr {
+            togi_hir::Expr::Index { object, index } if *index == index_id => {
+              // Only a plain integer literal index rewrites exactly to
+              // `.N`; compound/non-literal indexes (`pair[i]`,
+              // `pair[0 + 1]`, `pair[-1]`, `pair['0']`, `pair[1.0]`) get
+              // no machine-applicable fix.
+              match with.body.exprs.get(index_id.index()) {
+                Some(togi_hir::Expr::NumberLiteral(raw))
+                  if togi_hir::parse_tuple_index(raw).is_some() => {},
+                _ => return None,
+              }
+              let whole = map.expr_ranges.get(position).copied()?;
+              let object_range = map.expr_ranges.get(object.index()).copied()?;
+              Some((whole, object_range))
+            },
+            _ => None,
+          });
+        if let Some((whole, object_range)) = index_expr {
+          let bytes = text.as_bytes();
+          let open = (usize::from(object_range.end()) .. usize::from(range.start()))
+            .find(|at| bytes.get(*at) == Some(&b'['));
+          let close = (usize::from(range.end()) .. usize::from(whole.end()))
+            .find(|at| bytes.get(*at) == Some(&b']'));
+          if let (Some(open), Some(close)) = (open, close) {
+            let size = |at: usize| TextSize::from(u32::try_from(at).unwrap_or(u32::MAX));
+            diagnostic = diagnostic.with_fix(Fix {
+              safety: FixSafety::Exact,
+              message: "rewrite tuple indexing as `.N`".to_owned(),
+              edits: vec![
+                TextEdit {
+                  range: TextRange::new(size(open), size(open + 1)),
+                  replacement: ".".to_owned(),
+                },
+                TextEdit {
+                  range: TextRange::new(size(close), size(close + 1)),
+                  replacement: String::new(),
+                },
+              ],
+            });
+          }
+        }
       }
       if issue.code == AMBIGUOUS_VARIANT_CODE {
         let candidates = match issue.at {

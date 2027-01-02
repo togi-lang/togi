@@ -1,0 +1,51 @@
+---
+source: crates/togi_codegen/tests/codegen.rs
+description: "fn first(pair: (Int, String)) -> Int = pair.0\nfn second(pair: (Int, String)) -> String = pair.1\nfn fromPairs(pairs: Array<(Int, Int)>) -> Int = pairs[0].0 + pairs[1].1\nfn nestedSecond(nested: ((Int, Int), Int)) -> Int = nested.0.1\n\nlet pair = (3, 'x')\nconsole.log(first(pair), second(pair), fromPairs([(1, 2), (3, 4)]), nestedSecond(((5, 6), 7)))\n\nlet mut t = (1, 2)\nt.0 = 9\nt.1 += 1\nconsole.log(t.0, t.1)\n"
+input_file: crates/togi_codegen/tests/fixtures/run/tuple_index.tg
+---
+## JavaScript
+
+function first(pair) {
+  return pair[0];
+}
+function second(pair) {
+  return pair[1];
+}
+function fromPairs(pairs) {
+  const _t0 = pairs;
+  const _t1 = 0;
+  if (_t1 < 0 || _t1 >= _t0.length) {
+    throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
+  }
+  const _t4 = _t0[_t1][0];
+  const _t2 = pairs;
+  const _t3 = 1;
+  if (_t3 < 0 || _t3 >= _t2.length) {
+    throw new Error('index out of bounds: ' + _t3 + (' (length ' + _t2.length));
+  }
+  return _t4 + _t2[_t3][1];
+}
+function nestedSecond(nested) {
+  return nested[0][1];
+}
+const pair = [3, 'x'];
+console.log(first(pair), second(pair), fromPairs([[1, 2], [3, 4]]), nestedSecond([[5, 6], 7]));
+let t = [1, 2];
+t[0] = 9;
+t[1] += 1;
+console.log(t[0], t[1]);
+//# sourceMappingURL=tuple_index.js.map
+
+## Node
+
+exit code: 0
+
+stdout:
+```
+3 x 5 6
+9 3
+```
+
+stderr:
+```
+```

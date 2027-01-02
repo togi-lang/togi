@@ -604,6 +604,18 @@ Example message: `new` cannot construct a togi value: `{display}` is a togi cons
 
 A `.tg` module is imported without its extension resolving, or the specifier lacks one.
 
+<a id="togi-tuple-index"></a>
+
+### `togi/tuple-index`
+
+A tuple is indexed with `.N` (Rust-style), not with brackets: write `pair.0` / `pair.1`
+for the first and second elements, chain them for nested tuples (`nested.0.1.2`), or
+destructure with `let (a, b) = …`. Tuples are not arrays, so `pair[0]` is rejected in
+favor of `pair.0` — unlike an `Array`, a tuple has a fixed length and known element
+types, and a bracket index could be any runtime value. The same error covers a `.N`
+index that is out of range for the tuple (or too large to represent), and a `.N` index
+applied to a value that is not a tuple (for example `n.0` on an `Int`).
+
 <a id="togi-type-mismatch"></a>
 
 ### `togi/type-mismatch`

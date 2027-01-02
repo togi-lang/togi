@@ -143,8 +143,8 @@ fn refd() -> Int {
   r.get().length
 }
 fn mutTuple(mut t: (Array<Int>, Int)) -> Int {
-  t[0].push(1)
-  t[0].length
+  t.0.push(1)
+  t.0.length
 }
 fn mapped() -> Int {
   let ys = [[1]]
@@ -191,7 +191,7 @@ check('piped', piped(), 1)
 check('ref', refd(), 2)
 let t = ([1], 0)
 check('mutTuple', mutTuple(t), 2)
-check('mutTuple2', t[0].length, 1)
+check('mutTuple2', t.0.length, 1)
 check('mapped', mapped(), 1)
 check('prop', propagated([[1]]).unwrapOr(0), 1)
 check('mapVals', mapVals(), 1)

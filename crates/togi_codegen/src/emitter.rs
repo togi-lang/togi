@@ -1019,8 +1019,25 @@ impl<'a> Emitter<'a> {
     }
   }
 
-  /// `base.name` as a static member expression.
+  /// `base.name` as a static member expression; a decimal tuple index
+  /// (`base.0` in togi) becomes the computed `base[0]` (tuples are arrays).
   pub fn member_expr(&self, span: Span, base: Expression<'a>, name: &str) -> Expression<'a> {
+    if togi_hir::is_tuple_index_name(name) {
+      let clean: String = name.chars().filter(|character| *character != '_').collect();
+      #[allow(
+        clippy::cast_precision_loss,
+        reason = "tuple indexes are small; the f64 fallback below handles overflow"
+      )]
+      let value = togi_hir::parse_tuple_index(name)
+        .map_or_else(|| clean.parse::<f64>().unwrap_or(0.0), |index| index as f64);
+      let index = Expression::new_numeric_literal(
+        span,
+        value,
+        Some(self.alloc(&clean).into()),
+        &self.builder,
+      );
+      return Expression::new_computed_member_expression(span, base, index, false, &self.builder);
+    }
     let property = IdentifierName::new(span, self.ident(name), &self.builder);
     Expression::new_static_member_expression(span, base, property, false, &self.builder)
   }

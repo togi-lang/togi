@@ -1,11 +1,11 @@
 ---
 source: crates/togi_syntax/tests/spec.rs
-description: "fn chain(x) = x.await.try?\nfn reversed(x) = x?.try.await\nfn awaited(x) = x?.await\nfn calls(x) = f(x)(y)[0].method::<Int>(1).field\nfn promise() = Promise.try(() => 1)\nfn keywordMembers(x) = x.type.match.new\nfn paths() = Shape::Circle { radius: 1 }\nfn turbofish(s) = Int::parse::<Array<Int>>(s)\nfn receiver() = self.radius\n"
+description: "fn chain(x) = x.await.try?\nfn reversed(x) = x?.try.await\nfn awaited(x) = x?.await\nfn calls(x) = f(x)(y)[0].method::<Int>(1).field\nfn promise() = Promise.try(() => 1)\nfn keywordMembers(x) = x.type.match.new\nfn paths() = Shape::Circle { radius: 1 }\nfn turbofish(s) = Int::parse::<Array<Int>>(s)\nfn receiver() = self.radius\nfn tupleIndex(pair, pairs, nested) = pair.0 + pair.1\nfn tupleInArray(pairs) = pairs[0].0\nfn nestedTuple(nested) = nested.0.1\n"
 input_file: crates/togi_syntax/tests/fixtures/ok/postfix.tg
 ---
-0: TOGI_MODULE@0..321
+0: TOGI_MODULE@0..446
   0: (empty)
-  1: TOGI_ITEM_LIST@0..320
+  1: TOGI_ITEM_LIST@0..445
     0: TOGI_FN_DECLARATION@0..26
       0: (empty)
       1: (empty)
@@ -399,4 +399,136 @@ input_file: crates/togi_syntax/tests/fixtures/ok/postfix.tg
           2: TOGI_NAME@314..320
             0: IDENT@314..320 "radius" [] []
           3: (empty)
-  2: EOF@320..321 "" [Newline("\n")] []
+    9: TOGI_FN_DECLARATION@320..373
+      0: (empty)
+      1: (empty)
+      2: FN_KW@320..324 "fn" [Newline("\n")] [Whitespace(" ")]
+      3: (empty)
+      4: TOGI_NAME@324..334
+        0: IDENT@324..334 "tupleIndex" [] []
+      5: (empty)
+      6: TOGI_PARAMETERS@334..356
+        0: L_PAREN@334..335 "(" [] []
+        1: TOGI_PARAMETER_LIST@335..354
+          0: TOGI_PARAMETER@335..339
+            0: TOGI_IDENTIFIER_PATTERN@335..339
+              0: (empty)
+              1: TOGI_NAME@335..339
+                0: IDENT@335..339 "pair" [] []
+            1: (empty)
+          1: COMMA@339..341 "," [] [Whitespace(" ")]
+          2: TOGI_PARAMETER@341..346
+            0: TOGI_IDENTIFIER_PATTERN@341..346
+              0: (empty)
+              1: TOGI_NAME@341..346
+                0: IDENT@341..346 "pairs" [] []
+            1: (empty)
+          3: COMMA@346..348 "," [] [Whitespace(" ")]
+          4: TOGI_PARAMETER@348..354
+            0: TOGI_IDENTIFIER_PATTERN@348..354
+              0: (empty)
+              1: TOGI_NAME@348..354
+                0: IDENT@348..354 "nested" [] []
+            1: (empty)
+        2: R_PAREN@354..356 ")" [] [Whitespace(" ")]
+      7: (empty)
+      8: (empty)
+      9: TOGI_EXPRESSION_BODY@356..373
+        0: EQ@356..358 "=" [] [Whitespace(" ")]
+        1: TOGI_BINARY_EXPRESSION@358..373
+          0: TOGI_MEMBER_EXPRESSION@358..365
+            0: TOGI_PATH_EXPRESSION@358..362
+              0: TOGI_PATH_SEGMENT_LIST@358..362
+                0: TOGI_NAME@358..362
+                  0: IDENT@358..362 "pair" [] []
+              1: (empty)
+            1: DOT@362..363 "." [] []
+            2: TOGI_NAME@363..365
+              0: IDENT@363..365 "0" [] [Whitespace(" ")]
+            3: (empty)
+          1: PLUS@365..367 "+" [] [Whitespace(" ")]
+          2: TOGI_MEMBER_EXPRESSION@367..373
+            0: TOGI_PATH_EXPRESSION@367..371
+              0: TOGI_PATH_SEGMENT_LIST@367..371
+                0: TOGI_NAME@367..371
+                  0: IDENT@367..371 "pair" [] []
+              1: (empty)
+            1: DOT@371..372 "." [] []
+            2: TOGI_NAME@372..373
+              0: IDENT@372..373 "1" [] []
+            3: (empty)
+    10: TOGI_FN_DECLARATION@373..409
+      0: (empty)
+      1: (empty)
+      2: FN_KW@373..377 "fn" [Newline("\n")] [Whitespace(" ")]
+      3: (empty)
+      4: TOGI_NAME@377..389
+        0: IDENT@377..389 "tupleInArray" [] []
+      5: (empty)
+      6: TOGI_PARAMETERS@389..397
+        0: L_PAREN@389..390 "(" [] []
+        1: TOGI_PARAMETER_LIST@390..395
+          0: TOGI_PARAMETER@390..395
+            0: TOGI_IDENTIFIER_PATTERN@390..395
+              0: (empty)
+              1: TOGI_NAME@390..395
+                0: IDENT@390..395 "pairs" [] []
+            1: (empty)
+        2: R_PAREN@395..397 ")" [] [Whitespace(" ")]
+      7: (empty)
+      8: (empty)
+      9: TOGI_EXPRESSION_BODY@397..409
+        0: EQ@397..399 "=" [] [Whitespace(" ")]
+        1: TOGI_MEMBER_EXPRESSION@399..409
+          0: TOGI_INDEX_EXPRESSION@399..407
+            0: TOGI_PATH_EXPRESSION@399..404
+              0: TOGI_PATH_SEGMENT_LIST@399..404
+                0: TOGI_NAME@399..404
+                  0: IDENT@399..404 "pairs" [] []
+              1: (empty)
+            1: L_BRACK@404..405 "[" [] []
+            2: TOGI_NUMBER_LITERAL_EXPRESSION@405..406
+              0: TOGI_NUMBER_LITERAL@405..406 "0" [] []
+            3: R_BRACK@406..407 "]" [] []
+          1: DOT@407..408 "." [] []
+          2: TOGI_NAME@408..409
+            0: IDENT@408..409 "0" [] []
+          3: (empty)
+    11: TOGI_FN_DECLARATION@409..445
+      0: (empty)
+      1: (empty)
+      2: FN_KW@409..413 "fn" [Newline("\n")] [Whitespace(" ")]
+      3: (empty)
+      4: TOGI_NAME@413..424
+        0: IDENT@413..424 "nestedTuple" [] []
+      5: (empty)
+      6: TOGI_PARAMETERS@424..433
+        0: L_PAREN@424..425 "(" [] []
+        1: TOGI_PARAMETER_LIST@425..431
+          0: TOGI_PARAMETER@425..431
+            0: TOGI_IDENTIFIER_PATTERN@425..431
+              0: (empty)
+              1: TOGI_NAME@425..431
+                0: IDENT@425..431 "nested" [] []
+            1: (empty)
+        2: R_PAREN@431..433 ")" [] [Whitespace(" ")]
+      7: (empty)
+      8: (empty)
+      9: TOGI_EXPRESSION_BODY@433..445
+        0: EQ@433..435 "=" [] [Whitespace(" ")]
+        1: TOGI_MEMBER_EXPRESSION@435..445
+          0: TOGI_MEMBER_EXPRESSION@435..443
+            0: TOGI_PATH_EXPRESSION@435..441
+              0: TOGI_PATH_SEGMENT_LIST@435..441
+                0: TOGI_NAME@435..441
+                  0: IDENT@435..441 "nested" [] []
+              1: (empty)
+            1: DOT@441..442 "." [] []
+            2: TOGI_NAME@442..443
+              0: IDENT@442..443 "0" [] []
+            3: (empty)
+          1: DOT@443..444 "." [] []
+          2: TOGI_NAME@444..445
+            0: IDENT@444..445 "1" [] []
+          3: (empty)
+  2: EOF@445..446 "" [Newline("\n")] []

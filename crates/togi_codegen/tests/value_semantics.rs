@@ -423,7 +423,7 @@ fn tuple_and_array_elements_copy_on_construction() {
   // P0: `let t = (a, a)` copies both slots; `[a]` does too.
   let stdout = compile_and_run(
     "tuple-element-alias",
-    "let mut a = [1, 2]\nlet t = (a, a)\nlet arr = [a]\nlet _ = a.push(3)\nconsole.log(t[0].length)\nconsole.log(t[1].length)\nconsole.log(arr[0].length)\n",
+    "let mut a = [1, 2]\nlet t = (a, a)\nlet arr = [a]\nlet _ = a.push(3)\nconsole.log(t.0.length)\nconsole.log(t.1.length)\nconsole.log(arr[0].length)\n",
   );
   assert_eq!(stdout, "2\n2\n2\n");
 }

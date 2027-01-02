@@ -329,6 +329,12 @@ impl<'source> TogiParser<'source> {
     self.source.re_lex_jsx_ident()
   }
 
+  /// Splits a float current token at `.` for a chained tuple index
+  /// (`nested.0.1` is `(nested.0).1`, not the literal `0.1`).
+  pub fn split_number_for_member(&mut self) -> bool {
+    self.source.split_number_for_member()
+  }
+
   /// Re-lexes the current token in a new lexing context (JSX child text over
   /// a regularly-lexed word, during opening-tag recovery).
   pub fn re_lex_in_context(&mut self, context: LexContext) -> TogiSyntaxKind {
