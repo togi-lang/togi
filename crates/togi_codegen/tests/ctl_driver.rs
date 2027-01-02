@@ -1580,3 +1580,53 @@ fn fn_return_clause_loop_exits_rejected() {
     "break in fn return clause must be rejected, got:\n{text}"
   );
 }
+
+/// Regression (fuzz case 721): a nested inline `ctl` handle inside
+/// `.try` inside an outer handle's clause, all inside a plain
+/// (non-generator) closure, must not emit `yield` to forward
+/// unhandled effects: the inline clause replay must not upgrade
+/// the enclosing plain arrow to a generator context.
+#[test]
+fn ctl_nested_inline_handle_in_clause_of_plain_closure() {
+  check(
+    "nested_inline_handle_in_clause_of_plain_closure",
+    r"effect E { ctl eop(x: Int) -> Int }
+effect F { fn fop(x: Int) -> Int }
+fn id(x: Int) -> Int = x
+fn boom() -> Int = panic('kaboom')
+fn df(x: Int) -> Int with F {
+  fop(x)
+}
+fn run(a: Int) -> Int with E + F {
+  let g = (y: Int) => (match ((id((handle unsafe {
+    df(a)
+  } {
+    eop(p) => {
+      (match ((match ((id((handle unsafe {
+    boom()
+  } {
+    eop(q) => {
+      boom()
+    }
+  })))).try {
+    Ok(ok5) => boom()
+    Err(_) => boom()
+  })) {
+    0 => resume(5)
+    _ => p
+  })
+    }
+  })))).try {
+    Ok(ok6) => y
+    Err(_) => 7
+  })
+  g(3)
+}
+console.log((handle run(1) {
+  eop(t) => resume(t + 1)
+  fop(t) => t * 10
+}))
+",
+    "3\n",
+  );
+}

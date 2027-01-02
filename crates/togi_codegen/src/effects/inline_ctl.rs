@@ -839,8 +839,8 @@ impl<'a> Emitter<'a> {
 
   /// Whether a nested `handle` at simulated context (`in_gen`,
   /// `in_async_gen`) lowers non-inline, mirroring
-  /// [`Self::handle_is_inline`] with the variant a wrapper or
-  /// inline clause actually runs at (`Gen`/`AsyncGen`).
+  /// [`Self::handle_is_inline`] with the variant a wrapper runs at
+  /// (`Gen`/`AsyncGen`).
   fn nested_handle_is_noninline(
     &self,
     body: &Body,
@@ -1300,7 +1300,6 @@ impl<'a> Emitter<'a> {
         &out_var,
         false,
         loop_async,
-        handle_async,
         &gen_var,
         &step_var,
         &label,
@@ -1434,7 +1433,6 @@ impl<'a> Emitter<'a> {
         &out_var,
         true,
         loop_async,
-        handle_async,
         &gen_var,
         &step_var,
         &label,
@@ -1551,8 +1549,16 @@ impl<'a> Emitter<'a> {
   }
 
   /// Lowers a clause body inside the inline loop: pushes the
-  /// loop context and the exit barrier, replays the driver
-  /// clause's generator-mode flags, then lowers the body.
+  /// loop context and the exit barrier, then lowers the body in
+  /// place, in the enclosing function's own generator/variant
+  /// context. The clause code physically stays in that function
+  /// (no new generator function is created), so upgrading
+  /// `in_gen`/`in_async_gen`/`variant` to the driver's clause
+  /// modes would emit `yield`/`yield*` in a plain function: a
+  /// clause that performs a `ctl` effect in a non-generator
+  /// context is already forced to the driver form by
+  /// `handle_is_inline`, whose clauses are physical generator
+  /// arrows there.
   #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -1567,7 +1573,6 @@ impl<'a> Emitter<'a> {
     out_var: &str,
     with_resume: bool,
     loop_async: bool,
-    handle_async: bool,
     gen_var: &str,
     step_var: &str,
     label: &str,
@@ -1580,18 +1585,6 @@ impl<'a> Emitter<'a> {
     map: &BodySourceMap,
     sink: &mut Vec<Statement<'a>>,
   ) {
-    let saved_gen = self.in_gen;
-    let saved_async_gen = self.in_async_gen;
-    let saved_variant = self.variant;
-    let mode = if handle_async {
-      togi_types::ConcreteMode::AsyncGen
-    } else {
-      togi_types::ConcreteMode::Gen
-    };
-    self.variant = mode;
-    self.in_gen = mode.is_ctl();
-    self.in_async_gen = mode == togi_types::ConcreteMode::AsyncGen;
-    let _ = loop_async;
     self.inline_ctl.push(InlineCtlCtx {
       gen_var: gen_var.to_owned(),
       step_var: step_var.to_owned(),
@@ -1619,8 +1612,5 @@ impl<'a> Emitter<'a> {
     );
     self.exit_loops.pop();
     self.inline_ctl.pop();
-    self.in_gen = saved_gen;
-    self.in_async_gen = saved_async_gen;
-    self.variant = saved_variant;
   }
 }
