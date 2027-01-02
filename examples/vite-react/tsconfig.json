@@ -1,8 +1,4 @@
 {
   "extends": "@moeru/tsconfig",
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "lib": ["ESNext", "DOM", "DOM.Iterable"]
-  },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+  "include": ["vite.config.ts"]
 }

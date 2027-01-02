@@ -1,0 +1,73 @@
+import * as stylex from '@stylexjs/stylex'
+import { Filter } from '../store.tg'
+
+let styles = stylex.create({
+  clear: {
+    background: 'transparent',
+    border: 0,
+    color: '#777',
+    cursor: 'pointer',
+  },
+  filter: {
+    background: 'transparent',
+    border: '1px solid transparent',
+    borderRadius: '3px',
+    cursor: 'pointer',
+    padding: '4px 7px',
+  },
+  filters: {
+    display: 'flex',
+    gap: '8px',
+  },
+  footer: {
+    alignItems: 'center',
+    borderTop: '1px solid #ededed',
+    display: 'flex',
+    fontSize: '14px',
+    justifyContent: 'space-between',
+    padding: '12px 14px',
+  },
+  selected: {
+    borderColor: '#efd5d5',
+  },
+})
+
+fn filterLabel(filter: Filter) -> String = match filter {
+  All => 'All'
+  Active => 'Active'
+  Completed => 'Completed'
+}
+
+export fn TodoFooter(props: {
+  activeCount: Int,
+  hasCompleted: Bool,
+  filter: Filter,
+  onSelectFilter: fn(Filter) -> () with Js,
+  onClearCompleted: fn() -> () with Js,
+}) -> Jsx with Js {
+  let filters = [Filter::All, Filter::Active, Filter::Completed]
+  let itemWord = if props.activeCount == 1 { 'item' } else { 'items' }
+
+  <footer {...stylex.props(styles.footer)}>
+    <span>{`${props.activeCount} ${itemWord} left`}</span>
+    <nav {...stylex.props(styles.filters)}>
+      {filters.map(option => <button
+        key={filterLabel(option)}
+        {...stylex.props(
+          styles.filter,
+          if props.filter == option { styles.selected } else { styles.filter },
+        )}
+        onClick={_ => props.onSelectFilter(option)}
+      >
+        {filterLabel(option)}
+      </button>)}
+    </nav>
+    <button
+      {...stylex.props(styles.clear)}
+      disabled={!props.hasCompleted}
+      onClick={_ => props.onClearCompleted()}
+    >
+      Clear completed
+    </button>
+  </footer>
+}

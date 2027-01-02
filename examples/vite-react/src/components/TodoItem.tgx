@@ -1,0 +1,106 @@
+import { useState } from 'react'
+import * as stylex from '@stylexjs/stylex'
+import { Todo } from '../store.tg'
+
+let styles = stylex.create({
+  check: {
+    accentColor: '#5dc2af',
+    height: '22px',
+    marginRight: '14px',
+    width: '22px',
+  },
+  done: {
+    color: '#c9c9c9',
+    textDecoration: 'line-through',
+  },
+  edit: {
+    border: '1px solid #999',
+    flex: 1,
+    fontSize: '22px',
+    padding: '8px',
+  },
+  remove: {
+    background: 'transparent',
+    border: 0,
+    color: '#cc9a9a',
+    cursor: 'pointer',
+    fontSize: '26px',
+  },
+  row: {
+    alignItems: 'center',
+    borderTop: '1px solid #ededed',
+    display: 'flex',
+    minHeight: '58px',
+    padding: '0 14px',
+  },
+  text: {
+    flex: 1,
+    fontSize: '22px',
+    overflowWrap: 'anywhere',
+  },
+})
+
+export fn TodoItem(props: {
+  todo: Todo,
+  onToggle: fn(String) -> () with Js,
+  onRename: fn(String, String) -> () with Js,
+  onRemove: fn(String) -> () with Js,
+}) -> Jsx with Js {
+  let (editing, setEditing) = useState(false)
+  let (draft, setDraft) = useState('')
+
+  let commit = () => {
+    setEditing(false)
+    props.onRename(props.todo.id, draft)
+  }
+
+  let cancel = () => {
+    setDraft(props.todo.title)
+    setEditing(false)
+  }
+
+  <div {...stylex.props(styles.row)}>
+    <input
+      {...stylex.props(styles.check)}
+      type="checkbox"
+      checked={props.todo.completed}
+      onChange={_ => props.onToggle(props.todo.id)}
+    />
+    {if editing {
+      <input
+        {...stylex.props(styles.edit)}
+        autoFocus
+        value={draft}
+        onChange={event => setDraft(event.target.value)}
+        onKeyDown={event => if event.key == 'Enter' {
+          commit()
+        } else if event.key == 'Escape' {
+          cancel()
+        } else {
+          ()
+        }}
+        onBlur={_ => commit()}
+      />
+    } else {
+      <span
+        {...stylex.props(
+          styles.text,
+          if props.todo.completed { styles.done } else { styles.text },
+        )}
+        onDoubleClick={_ => {
+          setDraft(props.todo.title)
+          setEditing(true)
+        }}
+      >
+        {props.todo.title}
+      </span>
+    }}
+    <button
+      {...stylex.props(styles.remove)}
+      aria-label="Delete todo"
+      onClick={_ => props.onRemove(props.todo.id)}
+    >
+      ×
+    </button>
+  </div>
+}

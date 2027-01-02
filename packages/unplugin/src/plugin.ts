@@ -25,7 +25,7 @@ const cleanId = (id: string): string => {
 
 const resolveTogiSpecifier = (cleanSource: string, importer?: string): null | string => {
   if (path.isAbsolute(cleanSource)) {
-    return cleanSource
+    return existsSync(cleanSource) ? cleanSource : null
   }
   if (importer === undefined || importer === '') {
     return null

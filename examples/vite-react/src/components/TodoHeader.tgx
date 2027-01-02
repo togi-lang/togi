@@ -1,0 +1,66 @@
+import { useState } from 'react'
+import * as stylex from '@stylexjs/stylex'
+
+let styles = stylex.create({
+  entry: {
+    border: '0',
+    boxSizing: 'border-box',
+    fontSize: '24px',
+    outline: 'none',
+    padding: '16px 16px 16px 58px',
+    width: '100%',
+  },
+  title: {
+    color: '#b83f45',
+    fontSize: '80px',
+    fontWeight: 200,
+    margin: '0 0 24px',
+    textAlign: 'center',
+  },
+  toggleRow: {
+    alignItems: 'center',
+    borderTop: '1px solid #ededed',
+    display: 'flex',
+    gap: '10px',
+    minHeight: '48px',
+    padding: '0 14px',
+  },
+})
+
+export fn TodoHeader(props: {
+  allCompleted: Bool,
+  hasTodos: Bool,
+  onAdd: fn(String) -> () with Js,
+  onToggleAll: fn() -> () with Js,
+}) -> Jsx with Js {
+  let (draft, setDraft) = useState('')
+  let submit = () => {
+    if draft.trim().length > 0 {
+      props.onAdd(draft)
+      setDraft('')
+    }
+  }
+
+  <header>
+    <h1 {...stylex.props(styles.title)}>todos</h1>
+    <input
+      {...stylex.props(styles.entry)}
+      placeholder="What needs to be done?"
+      value={draft}
+      onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => if event.key == 'Enter' { submit() }}
+    />
+    {if props.hasTodos {
+      <label {...stylex.props(styles.toggleRow)}>
+        <input
+          type="checkbox"
+          checked={props.allCompleted}
+          onChange={_ => props.onToggleAll()}
+        />
+        Mark all as complete
+      </label>
+    } else {
+      <></>
+    }}
+  </header>
+}
