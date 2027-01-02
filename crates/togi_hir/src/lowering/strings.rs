@@ -6,7 +6,7 @@ impl BodyBuilder {
     template: &togi_syntax::TogiTemplateExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| this.lower_template_inner(template, range, None))
+    self.lower_template_inner(template, range, None)
   }
 
   pub(super) fn lower_tagged_template(
@@ -14,21 +14,19 @@ impl BodyBuilder {
     tagged: &togi_syntax::TogiTaggedTemplateExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| {
-      let tag = this.lower_required_expr(tagged.tag().ok(), range);
-      match tagged.template().ok() {
-        Some(template) => this.lower_template_inner(&template, range, Some(tag)),
-        None => this.push_expr(
-          Expr::Template {
-            quasis: vec![String::new()],
-            raw_quasis: vec![String::new()],
-            exprs: Vec::new(),
-            tag: Some(tag),
-          },
-          range,
-        ),
-      }
-    })
+    let tag = self.lower_required_expr(tagged.tag().ok(), range);
+    match tagged.template().ok() {
+      Some(template) => self.lower_template_inner(&template, range, Some(tag)),
+      None => self.push_expr(
+        Expr::Template {
+          quasis: vec![String::new()],
+          raw_quasis: vec![String::new()],
+          exprs: Vec::new(),
+          tag: Some(tag),
+        },
+        range,
+      ),
+    }
   }
 
   fn lower_template_inner(

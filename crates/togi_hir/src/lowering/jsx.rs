@@ -27,25 +27,23 @@ impl BodyBuilder {
     children: &togi_syntax::TogiJsxChildList,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| {
-      let Some(opening) = opening else {
-        return this.unsupported_expr("bogus expressions".to_owned(), range, true);
-      };
-      let tag = opening.name().ok().map_or_else(
-        || JsxTag::Intrinsic(String::new()),
-        |name| this.lower_jsx_tag(&name),
-      );
-      let attributes = this.lower_jsx_attributes(&opening.attributes(), range);
-      let children = this.lower_jsx_children(children);
-      this.push_expr(
-        Expr::Jsx {
-          tag,
-          attributes,
-          children,
-        },
-        range,
-      )
-    })
+    let Some(opening) = opening else {
+      return self.unsupported_expr("bogus expressions".to_owned(), range, true);
+    };
+    let tag = opening.name().ok().map_or_else(
+      || JsxTag::Intrinsic(String::new()),
+      |name| self.lower_jsx_tag(&name),
+    );
+    let attributes = self.lower_jsx_attributes(&opening.attributes(), range);
+    let children = self.lower_jsx_children(children);
+    self.push_expr(
+      Expr::Jsx {
+        tag,
+        attributes,
+        children,
+      },
+      range,
+    )
   }
 
   pub(super) fn lower_jsx_self_closing(
@@ -53,23 +51,21 @@ impl BodyBuilder {
     element: &togi_syntax::TogiJsxSelfClosingElementExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| {
-      let tag = element.name().ok().map_or_else(
-        || JsxTag::Intrinsic(String::new()),
-        |name| this.lower_jsx_tag(&name),
-      );
-      let attributes = this.lower_jsx_attributes(&element.attributes(), range);
-      // The attribute list slot can be missing on a bogus node; the
-      // generated accessor already tolerates that.
-      this.push_expr(
-        Expr::Jsx {
-          tag,
-          attributes,
-          children: Vec::new(),
-        },
-        range,
-      )
-    })
+    let tag = element.name().ok().map_or_else(
+      || JsxTag::Intrinsic(String::new()),
+      |name| self.lower_jsx_tag(&name),
+    );
+    let attributes = self.lower_jsx_attributes(&element.attributes(), range);
+    // The attribute list slot can be missing on a bogus node; the
+    // generated accessor already tolerates that.
+    self.push_expr(
+      Expr::Jsx {
+        tag,
+        attributes,
+        children: Vec::new(),
+      },
+      range,
+    )
   }
 
   /// A JSX tag: a member chain or a `PascalCase` name is a component

@@ -1465,8 +1465,7 @@ impl Checker<'_> {
           } else if let Some(expected) = params.get(index) {
             let expected = expected.clone();
             let before = self.issues.len();
-            let found = self.infer(arg.expr, Some(&expected));
-            self.capture_argument_mismatch(arg.expr, &expected, &found);
+            let _ = self.infer(arg.expr, Some(&expected));
             // Label a mismatch at this argument with the parameter
             // it was checked against, when the callee's signature
             // names it: "expected String, found Int (parameter
@@ -1680,43 +1679,6 @@ impl Checker<'_> {
           positional_index += 1;
         }
       }
-    }
-  }
-
-  /// Reports a synthetic `_` capture (`$capture => …`) passed where a
-  /// non-function is expected: the capture lifted the innermost call
-  /// argument, so it can never satisfy this parameter — and a
-  /// closure's expected-type check is otherwise skipped, leaving
-  /// only a confusing downstream mismatch. Names the trap and the
-  /// spelling that means what the writer most likely meant.
-  pub(super) fn capture_argument_mismatch(&mut self, arg: ExprId, expected: &Type, found: &Type) {
-    let is_capture = matches!(
-      self.body.exprs.get(arg.index()),
-      Some(Expr::Closure { params, .. })
-        if params.len() == 1 && params[0].name == "$capture" && params[0].ty.is_none()
-    );
-    if !is_capture {
-      return;
-    }
-    let expected_pruned = self.resolve(expected);
-    let found_pruned = self.resolve(found);
-    let expected_is_function = matches!(
-      expected_pruned.data(),
-      TypeData::Function { .. } | TypeData::Var(_) | TypeData::Extern | TypeData::Unknown
-    );
-    if !expected_is_function && matches!(found_pruned.data(), TypeData::Function { .. }) {
-      self.issues.push(TypeIssue::new(
-        TYPE_MISMATCH_CODE,
-        format!(
-          "expected {}, found {} from a `_` capture; a `_` lifts \
-           only the innermost call argument, so this capture is \
-           the argument to the inner call, not the outer one — \
-           write an explicit arrow `x => f(..., x.field)`",
-          expected_pruned.print_abbreviated(),
-          found_pruned.print_abbreviated(),
-        ),
-        IssueAt::Expr(arg),
-      ));
     }
   }
 }

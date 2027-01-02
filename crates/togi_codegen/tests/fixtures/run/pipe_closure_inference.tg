@@ -1,4 +1,4 @@
-// A pipe segment that is a closure (or a lifted `_` placeholder)
+// A pipe segment that is a closure
 // applied to the piped value: the closure's parameter takes the
 // piped value's type, so `.map` resolves on the array, not on
 // `Option`.
@@ -6,7 +6,7 @@ enum ContentPart { Text(String), Summary { text: String, kind: String } }
 fn summaries(parts: Array<ContentPart>) -> Array<String> {
   parts
     .filter(part => match part { Summary { text, kind } => true, Text(_) => false })
-    |> _.map(part => match part { Summary { text, kind } => text, Text(_) => '' })
+    |> x => x.map(part => match part { Summary { text, kind } => text, Text(_) => '' })
 }
 fn summed(parts: Array<ContentPart>) -> Array<String> {
   parts

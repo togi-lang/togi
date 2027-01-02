@@ -13,7 +13,7 @@ console.log(bx.app(load).await)
 console.log(handle bx.app(incAsk) { ask() => resume(1) })
 console.log(Bx::app(bx, load).await)
 console.log(handle Bx::app(bx, incAsk) { ask() => resume(1) })
-console.log(handle bx |> _.app(incAsk) { ask() => resume(1) })
+console.log(handle bx |> (x => x.app(incAsk)) { ask() => resume(1) })
 let boundAsync = bx.app
 console.log(boundAsync(load).await)
 let boundCtl = bx.app

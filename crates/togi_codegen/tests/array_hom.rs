@@ -248,7 +248,7 @@ fn async_composition() {
   run(
     "async-pipe",
     &format!(
-      "{DELAYED}let xs = [1, 2, 3]\nconsole.log(JSON.stringify((xs |> _.map(i => delayed(i * 20).await).await).await))\n"
+      "{DELAYED}let xs = [1, 2, 3]\nconsole.log(JSON.stringify((xs |> v => v.map(i => delayed(i * 20).await).await).await))\n"
     ),
     "[20,40,60]\n",
   );

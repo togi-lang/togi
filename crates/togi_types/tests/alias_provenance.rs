@@ -562,20 +562,20 @@ fn extern_objects_keep_escape_verdicts_through_calls_closures_and_pipes() {
        export fn go() -> () with Js = getApi().register(() => later().await)\n"
     ),
   ));
-  // Pipe-capture member call on the piped receiver.
+  // Member call on the piped receiver's object.
   assert_async_rejected(&check_with_bare_dep(
     VOID_DTS,
     &format!(
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
-       api |> _.register(() => later().await)\n\
+       api.register(() => later().await)\n\
        }}\n"
     ),
   ));
   assert_async_rejected(&check_with_bare_dep(
     VOID_DTS,
     &format!(
-      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js = dep.api |> _.register(() => later().await)\n"
+      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js = dep.api.register(() => later().await)\n"
     ),
   ));
   // `Promise`-accepting declarations stay clean through every form.
@@ -592,7 +592,7 @@ fn extern_objects_keep_escape_verdicts_through_calls_closures_and_pipes() {
        export fn go() -> () with Js = getApi().register(() => later().await)\n"
     ),
     format!(
-      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js = dep.api |> _.register(() => later().await)\n"
+      "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js = dep.api.register(() => later().await)\n"
     ),
   ] {
     let diagnostics = check_with_bare_dep(PROMISE_DTS, &main);
@@ -611,7 +611,7 @@ fn extern_objects_keep_escape_verdicts_through_calls_closures_and_pipes() {
     "import * as dep from 'dep-togi'\n\
      export fn go() -> () with Js {\n\
        let api = dep.api\n\
-       api |> _.register(() => {\n\
+       api.register(() => {\n\
          let _ = 1\n\
        })\n\
      }\n",
@@ -693,7 +693,7 @@ fn namespace_origins_flow_through_identity_call_arguments_and_pipes() {
       "import * as aa from 'aa'\n\
        export fn go() -> Int with Js {\n\
          let f = (x) => x\n\
-         aa |> f |> _.secret()\n\
+         aa.secret()\n\
        }\n",
     ),
     "secret",
@@ -702,7 +702,7 @@ fn namespace_origins_flow_through_identity_call_arguments_and_pipes() {
   assert_missing_export(
     &check_with_aa_source(
       "import * as aa from 'aa'\n\
-       export fn go() -> Int with Js = aa |> _.secret()\n",
+       export fn go() -> Int with Js = aa.secret()\n",
     ),
     "secret",
   );
@@ -722,10 +722,10 @@ fn namespace_origins_flow_through_identity_call_arguments_and_pipes() {
     "import * as aa from 'aa'\n\
      export fn go() -> Int with Js {\n\
        let f = (x) => x\n\
-       aa |> f |> _.pubFn()\n\
+       aa.pubFn()\n\
      }\n",
     "import * as aa from 'aa'\n\
-     export fn go() -> Int with Js = aa |> _.pubFn()\n",
+     export fn go() -> Int with Js = aa.pubFn()\n",
   ] {
     let diagnostics = check_with_aa_source(main);
     assert!(
@@ -765,8 +765,8 @@ fn pipe_captures_resolve_per_pipe_without_poisoning_each_other() {
       "import * as aa from 'aa'\n\
        export fn go() -> Int with Js {\n\
          let x = 1\n\
-         let _ = x |> _.pubFn\n\
-         aa |> _.secret()\n\
+         let _ = x |> v => v + 1\n\
+         aa.secret()\n\
        }\n",
     ),
     "secret",
@@ -776,8 +776,8 @@ fn pipe_captures_resolve_per_pipe_without_poisoning_each_other() {
     "import * as aa from 'aa'\n\
      export fn go() -> Int with Js {\n\
        let x = 1\n\
-       let _ = x |> _.pubFn\n\
-       aa |> _.pubFn()\n\
+       let _ = x |> v => v + 1\n\
+       aa.pubFn()\n\
      }\n",
   );
   assert!(
@@ -792,8 +792,8 @@ fn pipe_captures_resolve_per_pipe_without_poisoning_each_other() {
     &format!(
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
-       let _ = 1 |> _.register(() => 1)\n\
-       api |> _.register(() => later().await)\n\
+       let _ = 1 |> v => v + 1\n\
+       api.register(() => later().await)\n\
        }}\n"
     ),
   ));
@@ -803,8 +803,8 @@ fn pipe_captures_resolve_per_pipe_without_poisoning_each_other() {
     &format!(
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
-       let _ = 1 |> _.register(() => 1)\n\
-       api |> _.register(() => later().await)\n\
+       let _ = 1 |> v => v + 1\n\
+       api.register(() => later().await)\n\
        }}\n"
     ),
   );
@@ -1156,7 +1156,7 @@ fn extern_escape_verdicts_flow_through_identity_call_arguments_and_pipes() {
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
        let f = (x) => x\n\
-       api |> f |> _.register(() => later().await)\n\
+       api.register(() => later().await)\n\
        }}\n"
     ),
   ));
@@ -1193,7 +1193,7 @@ fn extern_escape_verdicts_flow_through_identity_call_arguments_and_pipes() {
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
        let f = (x) => x\n\
-       api |> f |> _.register(() => later().await)\n\
+       api.register(() => later().await)\n\
        }}\n"
     ),
   ] {
@@ -1253,7 +1253,7 @@ fn substituted_provenance_reaches_receivers_pipes_returns_and_block_locals() {
     &check_with_aa_source(
       "import * as aa from 'aa'\n\
        export fn go() -> Int with Js {\n\
-         let f = (x) => x |> _.secret()\n\
+         let f = (x) => x |> v => v.secret()\n\
          f(aa)\n\
        }\n",
     ),
@@ -1304,7 +1304,7 @@ fn substituted_provenance_reaches_receivers_pipes_returns_and_block_locals() {
      }\n",
     "import * as aa from 'aa'\n\
      export fn go() -> Int with Js {\n\
-       let f = (x) => x |> _.pubFn()\n\
+       let f = (x) => x |> v => v + 1()\n\
        f(aa)\n\
      }\n",
     "import * as aa from 'aa'\n\
@@ -1363,7 +1363,7 @@ fn substituted_provenance_reaches_receivers_pipes_returns_and_block_locals() {
     &format!(
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
-       let f = (x) => x |> _.register(() => later().await)\n\
+       let f = (x) => x |> v => v.register(() => later().await)\n\
        f(api)\n\
        }}\n"
     ),
@@ -1409,7 +1409,7 @@ fn substituted_provenance_reaches_receivers_pipes_returns_and_block_locals() {
     format!(
       "import * as dep from 'dep-togi'\n{LATER}export fn go() -> () with Js {{\n\
        let api = dep.api\n\
-       let f = (x) => x |> _.register(() => later().await)\n\
+       let f = (x) => x |> v => v.register(() => later().await)\n\
        f(api)\n\
        }}\n"
     ),

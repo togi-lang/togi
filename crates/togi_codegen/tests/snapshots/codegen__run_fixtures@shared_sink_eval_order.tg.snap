@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// Shared-sink evaluation order (audit #17/#19/#20/#21/#22): a\n// subexpression's statements must run in source order, only when\n// their branch is taken, and loop conditions must re-evaluate.\n\nfn side(label: String, value: Number) -> Number {\n  console.log('side', label)\n  value\n}\nfn pick(c: Bool) -> Option<Int> = if c { Int::from(side('from', 1)) } else { None }\nfn pipe1(c: Bool) -> Number = if c { side('pipe', 2) |> _ * 2 } else { 0 }\nfn pipe2(c: Bool) -> Option<Int> = if c { side('pipefrom', 3) |> Int::from } else { None }\nconsole.log(pick(false))\nconsole.log(pipe1(false))\nconsole.log(pipe2(false))\nlet t = false\nlet u = t && (side('and', 1) |> _ > 0)\nconsole.log(u)\n\nfn store(r: Ref<Int>, c: Bool) {\n  if c { r.set(1) } else { r.set(2) }\n}\nfn storeIf(r: Ref<Int>, c: Bool) {\n  if c { r.set(99) }\n}\nlet cell = Ref::new(0)\nstore(cell, true)\nconsole.log('expect 1:', cell.get())\nlet cell2 = Ref::new(0)\nstoreIf(cell2, false)\nconsole.log('expect 0:', cell2.get())\n\n#[invariant(self.n > 0)]\nstruct Pos { n: Int }\nfn mk2(n: Int) -> Pos = if n > 0 { Pos { n } } else { Pos { n: 1 } }\nfn ok(n: Int) -> Bool = n > 0 && Pos { n }.n == n\nconsole.log(mk2(-5).n)\nconsole.log(ok(-5))\n\nfn find(xs: Array<Int>, target: Int) -> Int {\n  let mut i = 0\n  while xs[i] != target && i < 10 {\n    i += 1\n  }\n  i\n}\nconsole.log('expect 2:', find([5, 6, 7], 7))\n\nfn drain() -> Int {\n  let mut stack = [3, 0, 5]\n  let mut count = 0\n  while let Some(x) = stack.pop() {\n    count += 1\n  }\n  count\n}\nconsole.log('expect 3:', drain())\nfn firsts() -> Int {\n  let mut q = ['a', '', 'b']\n  let mut n = 0\n  while let Some(s) = q.shift() {\n    n += 1\n  }\n  n\n}\nconsole.log('expect 3:', firsts())\nfn flags() -> Int {\n  let mut q = [true, false, true]\n  let mut n = 0\n  while let Some(b) = q.pop() {\n    n += 1\n  }\n  n\n}\nconsole.log('expect 3:', flags())\n\nfn t1() {\n  let mut xs = [0, 0, 0]\n  let mut i = 0\n  xs[i] = match Some(7) {\n    Some(v) => {\n      i += 1\n      v\n    }\n    None => 0\n  }\n  console.log('expect [7,0,0] i=1:', xs, i)\n}\nt1()\nfn t2() {\n  let mut xs = [1, 2, 3]\n  let mut i = 0\n  xs[i] += if i == 0 {\n    i = 2\n    10\n  } else {\n    20\n  }\n  console.log('expect [11,2,3]:', xs)\n}\nt2()\nfn t3() {\n  let mut n = 1\n  n += match n {\n    1 => {\n      n = 100\n      5\n    }\n    _ => 0\n  }\n  console.log('expect 6:', n)\n}\nt3()\nfn t4() {\n  let mut a = 1\n  let b = a + match 1 {\n    _ => {\n      a = 50\n      1\n    }\n  }\n  console.log('expect 2:', b)\n}\nt4()\n"
+description: "// Shared-sink evaluation order (audit #17/#19/#20/#21/#22): a\n// subexpression's statements must run in source order, only when\n// their branch is taken, and loop conditions must re-evaluate.\n\nfn side(label: String, value: Number) -> Number {\n  console.log('side', label)\n  value\n}\nfn pick(c: Bool) -> Option<Int> = if c { Int::from(side('from', 1)) } else { None }\nfn pipe1(c: Bool) -> Number = if c { side('pipe', 2) |> x => x * 2 } else { 0 }\nfn pipe2(c: Bool) -> Option<Int> = if c { side('pipefrom', 3) |> Int::from } else { None }\nconsole.log(pick(false))\nconsole.log(pipe1(false))\nconsole.log(pipe2(false))\nlet t = false\nlet u = t && (side('and', 1) |> x => x > 0)\nconsole.log(u)\n\nfn store(r: Ref<Int>, c: Bool) {\n  if c { r.set(1) } else { r.set(2) }\n}\nfn storeIf(r: Ref<Int>, c: Bool) {\n  if c { r.set(99) }\n}\nlet cell = Ref::new(0)\nstore(cell, true)\nconsole.log('expect 1:', cell.get())\nlet cell2 = Ref::new(0)\nstoreIf(cell2, false)\nconsole.log('expect 0:', cell2.get())\n\n#[invariant(self.n > 0)]\nstruct Pos { n: Int }\nfn mk2(n: Int) -> Pos = if n > 0 { Pos { n } } else { Pos { n: 1 } }\nfn ok(n: Int) -> Bool = n > 0 && Pos { n }.n == n\nconsole.log(mk2(-5).n)\nconsole.log(ok(-5))\n\nfn find(xs: Array<Int>, target: Int) -> Int {\n  let mut i = 0\n  while xs[i] != target && i < 10 {\n    i += 1\n  }\n  i\n}\nconsole.log('expect 2:', find([5, 6, 7], 7))\n\nfn drain() -> Int {\n  let mut stack = [3, 0, 5]\n  let mut count = 0\n  while let Some(x) = stack.pop() {\n    count += 1\n  }\n  count\n}\nconsole.log('expect 3:', drain())\nfn firsts() -> Int {\n  let mut q = ['a', '', 'b']\n  let mut n = 0\n  while let Some(s) = q.shift() {\n    n += 1\n  }\n  n\n}\nconsole.log('expect 3:', firsts())\nfn flags() -> Int {\n  let mut q = [true, false, true]\n  let mut n = 0\n  while let Some(b) = q.pop() {\n    n += 1\n  }\n  n\n}\nconsole.log('expect 3:', flags())\n\nfn t1() {\n  let mut xs = [0, 0, 0]\n  let mut i = 0\n  xs[i] = match Some(7) {\n    Some(v) => {\n      i += 1\n      v\n    }\n    None => 0\n  }\n  console.log('expect [7,0,0] i=1:', xs, i)\n}\nt1()\nfn t2() {\n  let mut xs = [1, 2, 3]\n  let mut i = 0\n  xs[i] += if i == 0 {\n    i = 2\n    10\n  } else {\n    20\n  }\n  console.log('expect [11,2,3]:', xs)\n}\nt2()\nfn t3() {\n  let mut n = 1\n  n += match n {\n    1 => {\n      n = 100\n      5\n    }\n    _ => 0\n  }\n  console.log('expect 6:', n)\n}\nt3()\nfn t4() {\n  let mut a = 1\n  let b = a + match 1 {\n    _ => {\n      a = 50\n      1\n    }\n  }\n  console.log('expect 2:', b)\n}\nt4()\n"
 input_file: crates/togi_codegen/tests/fixtures/run/shared_sink_eval_order.tg
 ---
 ## JavaScript
@@ -20,38 +20,23 @@ function pick(c) {
   return _t1;
 }
 function pipe1(c) {
-  let _t3;
-  if (c) {
-    const _t2 = side('pipe', 2);
-    _t3 = _t2 * 2;
-  } else {
-    _t3 = 0;
-  }
-  return _t3;
+  return c ? ((x) => x * 2)(side('pipe', 2)) : 0;
 }
 function pipe2(c) {
-  let _t5;
+  let _t3;
   if (c) {
-    const _t4 = side('pipefrom', 3);
-    _t5 = Number.isSafeInteger(_t4) ? _t4 : undefined;
+    const _t2 = side('pipefrom', 3);
+    _t3 = Number.isSafeInteger(_t2) ? _t2 : undefined;
   } else {
-    _t5 = undefined;
+    _t3 = undefined;
   }
-  return _t5;
+  return _t3;
 }
 console.log(pick(false));
 console.log(pipe1(false));
 console.log(pipe2(false));
 const t = false;
-const _t7 = t;
-let _t8;
-if (_t7) {
-  const _t6 = side('and', 1);
-  _t8 = _t6 > 0;
-} else {
-  _t8 = _t7;
-}
-const u = _t8;
+const u = t && ((x) => x > 0)(side('and', 1));
 console.log(u);
 function store(r, c) {
   if (c) {
@@ -77,51 +62,51 @@ const cell2 = { value: 0 };
 storeIf(cell2, false);
 console.log('expect 0:', cell2.value);
 function mk2(n) {
-  let _t11;
+  let _t6;
   if (n > 0) {
-    const _t9 = { n };
-    if (!(_t9.n > 0)) {
+    const _t4 = { n };
+    if (!(_t4.n > 0)) {
       throw new Error('contract violation: invariant in Pos (self.n > 0)');
     }
-    _t11 = _t9;
+    _t6 = _t4;
   } else {
-    const _t10 = { n: 1 };
-    if (!(_t10.n > 0)) {
+    const _t5 = { n: 1 };
+    if (!(_t5.n > 0)) {
       throw new Error('contract violation: invariant in Pos (self.n > 0)');
     }
-    _t11 = _t10;
+    _t6 = _t5;
   }
-  return _t11;
+  return _t6;
 }
 function ok(n) {
-  const _t14 = n > 0;
-  let _t15;
-  if (_t14) {
-    let _t12;
-    const _t13 = { n };
-    if (!(_t13.n > 0)) {
+  const _t9 = n > 0;
+  let _t10;
+  if (_t9) {
+    let _t7;
+    const _t8 = { n };
+    if (!(_t8.n > 0)) {
       throw new Error('contract violation: invariant in Pos (self.n > 0)');
     }
-    _t12 = _t13.n;
-    _t15 = _t12 === n;
+    _t7 = _t8.n;
+    _t10 = _t7 === n;
   } else {
-    _t15 = _t14;
+    _t10 = _t9;
   }
-  return _t15;
+  return _t10;
 }
 console.log(mk2(-5).n);
 console.log(ok(-5));
 function find(xs, target) {
   let i = 0;
   for (;;) {
-    let _t16;
-    const _t17 = xs;
-    const _t18 = i;
-    if (_t18 < 0 || _t18 >= _t17.length) {
-      throw new Error('index out of bounds: ' + _t18 + (' (length ' + _t17.length));
+    let _t11;
+    const _t12 = xs;
+    const _t13 = i;
+    if (_t13 < 0 || _t13 >= _t12.length) {
+      throw new Error('index out of bounds: ' + _t13 + (' (length ' + _t12.length));
     }
-    _t16 = _t17[_t18];
-    if (!(_t16 !== target && i < 10)) {
+    _t11 = _t12[_t13];
+    if (!(_t11 !== target && i < 10)) {
       break;
     }
     i += 1;
@@ -140,13 +125,13 @@ function drain() {
     5
   ];
   let count = 0;
-  let _t19;
+  let _t14;
   for (;;) {
-    _t19 = stack.pop();
-    if (!(_t19 !== undefined)) {
+    _t14 = stack.pop();
+    if (!(_t14 !== undefined)) {
       break;
     }
-    const x = _t19;
+    const x = _t14;
     count += 1;
   }
   return count;
@@ -159,14 +144,14 @@ function firsts() {
     'b'
   ];
   let n = 0;
-  let _t20;
+  let _t15;
   for (;;) {
-    _t20 = q.shift();
-    if (!(_t20 != null)) {
+    _t15 = q.shift();
+    if (!(_t15 != null)) {
       break;
     }
-    const _t21 = typeof _t20 === 'symbol' && Symbol.keyFor(_t20) !== undefined && Symbol.keyFor(_t20).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t20).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t20).slice(10), 10) - 1)) : _t20;
-    const s = _t21;
+    const _t16 = typeof _t15 === 'symbol' && Symbol.keyFor(_t15) !== undefined && Symbol.keyFor(_t15).startsWith('togi.none:') ? parseInt(Symbol.keyFor(_t15).slice(10), 10) === 1 ? undefined : Symbol.for('togi.none:' + (parseInt(Symbol.keyFor(_t15).slice(10), 10) - 1)) : _t15;
+    const s = _t16;
     n += 1;
   }
   return n;
@@ -179,13 +164,13 @@ function flags() {
     true
   ];
   let n = 0;
-  let _t22;
+  let _t17;
   for (;;) {
-    _t22 = q.pop();
-    if (!(_t22 !== undefined)) {
+    _t17 = q.pop();
+    if (!(_t17 !== undefined)) {
       break;
     }
-    const b = _t22;
+    const b = _t17;
     n += 1;
   }
   return n;
@@ -198,21 +183,21 @@ function t1() {
     0
   ];
   let i = 0;
-  const _t25 = xs;
-  const _t26 = i;
-  if (_t26 < 0 || _t26 >= _t25.length) {
-    throw new Error('index out of bounds: ' + _t26 + (' (length ' + _t25.length));
+  const _t20 = xs;
+  const _t21 = i;
+  if (_t21 < 0 || _t21 >= _t20.length) {
+    throw new Error('index out of bounds: ' + _t21 + (' (length ' + _t20.length));
   }
-  let _t23;
-  const _t24 = 7;
-  if (_t24 !== undefined) {
-    const v = _t24;
+  let _t18;
+  const _t19 = 7;
+  if (_t19 !== undefined) {
+    const v = _t19;
     i += 1;
-    _t23 = v;
+    _t18 = v;
   } else {
-    _t23 = 0;
+    _t18 = 0;
   }
-  _t25[_t26] = _t23;
+  _t20[_t21] = _t18;
   return console.log('expect [7,0,0] i=1:', xs, i);
 }
 t1();
@@ -223,49 +208,49 @@ function t2() {
     3
   ];
   let i = 0;
-  const _t28 = xs;
-  const _t29 = i;
-  if (_t29 < 0 || _t29 >= _t28.length) {
-    throw new Error('index out of bounds: ' + _t29 + (' (length ' + _t28.length));
+  const _t23 = xs;
+  const _t24 = i;
+  if (_t24 < 0 || _t24 >= _t23.length) {
+    throw new Error('index out of bounds: ' + _t24 + (' (length ' + _t23.length));
   }
-  const _t30 = _t28[_t29];
-  let _t27;
+  const _t25 = _t23[_t24];
+  let _t22;
   if (i === 0) {
     i = 2;
-    _t27 = 10;
+    _t22 = 10;
   } else {
-    _t27 = 20;
+    _t22 = 20;
   }
-  _t28[_t29] = _t30 + _t27;
+  _t23[_t24] = _t25 + _t22;
   return console.log('expect [11,2,3]:', xs);
 }
 t2();
 function t3() {
   let n = 1;
-  const _t32 = n;
-  let _t31;
+  const _t27 = n;
+  let _t26;
   if (n === 1) {
     n = 100;
-    _t31 = 5;
+    _t26 = 5;
   } else {
-    _t31 = 0;
+    _t26 = 0;
   }
-  n = _t32 + _t31;
+  n = _t27 + _t26;
   return console.log('expect 6:', n);
 }
 t3();
 function t4() {
   let a = 1;
-  let _t33;
-  const _t36 = a;
-  let _t34;
-  const _t35 = 1;
+  let _t28;
+  const _t31 = a;
+  let _t29;
+  const _t30 = 1;
   {
     a = 50;
-    _t34 = 1;
+    _t29 = 1;
   }
-  _t33 = _t36 + _t34;
-  const b = _t33;
+  _t28 = _t31 + _t29;
+  const b = _t28;
   return console.log('expect 2:', b);
 }
 t4();

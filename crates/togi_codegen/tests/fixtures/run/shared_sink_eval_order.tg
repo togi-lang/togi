@@ -7,13 +7,13 @@ fn side(label: String, value: Number) -> Number {
   value
 }
 fn pick(c: Bool) -> Option<Int> = if c { Int::from(side('from', 1)) } else { None }
-fn pipe1(c: Bool) -> Number = if c { side('pipe', 2) |> _ * 2 } else { 0 }
+fn pipe1(c: Bool) -> Number = if c { side('pipe', 2) |> x => x * 2 } else { 0 }
 fn pipe2(c: Bool) -> Option<Int> = if c { side('pipefrom', 3) |> Int::from } else { None }
 console.log(pick(false))
 console.log(pipe1(false))
 console.log(pipe2(false))
 let t = false
-let u = t && (side('and', 1) |> _ > 0)
+let u = t && (side('and', 1) |> x => x > 0)
 console.log(u)
 
 fn store(r: Ref<Int>, c: Bool) {

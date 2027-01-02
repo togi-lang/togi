@@ -266,27 +266,21 @@ let inc = add(1, _)
 console.log(inc(41))
 ```
 
-A `_` inside an argument expression captures that argument instead,
-as in Scala: `users.map(_.name)` is `users.map(x => x.name)`, and
-`items.filter(_.kind == 'summary')` filters with
-`x => x.kind == 'summary'`. The `_` may be the root of a member,
-method call, index or binary expression (`_.trim()`, `_[0]`,
-`_ * 2`, `10 - _`); it lifts the innermost
-argument (or pipe segment, below), never the outer call — contrast
-`add(1, _)`, where the whole argument lifts the call itself. At most
-one `_` per lifted closure (`_ + _` is `togi/multiple-captures`),
-and capture does not cross a block, closure or `match` boundary, nor
-nest inside a record, array or template, where `_` stays an ordinary
-unresolved name.
+A `_` inside a larger expression is not a capture hole: it stays
+an ordinary (unresolved) name, so write the arrow out —
+`users.map(x => x.name)` rather than a placeholder expression.
+Likewise a `_` in a pipe segment or nested in an inner call does
+not capture an outer parameter; `items.map(item =>
+addTax(0.2, item.price))` feeds `item.price` to `addTax`.
 
 ```togi build
 let items = [
   { name: 'pen', kind: 'summary' },
   { name: 'book', kind: 'other' },
 ]
-console.log(items.map(_.name))
-console.log(items.filter(_.kind == 'summary').map(_.name))
-console.log([1, 2, 3].map(_ * 2))
+console.log(items.map(x => x.name))
+console.log(items.filter(x => x.kind == 'summary').map(x => x.name))
+console.log([1, 2, 3].map(x => x * 2))
 ```
 
 One-argument functions chain with an explicit arrow or with
@@ -300,27 +294,11 @@ console.log([1, 2].map(x => double(inc(x))))
 console.log(10 |> inc |> double)
 ```
 
-Because a capture lifts only the innermost argument, a `_` inside
-an inner call does not capture the outer call's parameter:
-`items.map(addTax(0.2, _.price))` lifts `_.price` at `addTax`, so
-`addTax` receives the closure `x => x.price` where it expects a
-`Number`. The compiler reports that mismatch at the capture and
-names this boundary. To feed a field of the outer callback's
-parameter into an inner call, write the arrow out:
-`items.map(item => addTax(0.2, item.price))`.
-
 ```togi build
 struct Item { name: String, price: Number }
 fn addTax(rate: Number, price: Number) -> Number = price + price * rate
 let items = [Item { name: 'pen', price: 10 }]
 console.log(items.map(item => addTax(0.2, item.price)))
-```
-
-```togi error
-struct Item { name: String, price: Number }
-fn addTax(rate: Number, price: Number) -> Number = price + price * rate
-let items = [Item { name: 'pen', price: 10 }]
-console.log(items.map(addTax(0.2, _.price)))
 ```
 
 Generic parameters use `<T>`: the letter `T` stands for a type that
@@ -1158,19 +1136,16 @@ fn sub(a: Int, b: Int) = a - b
 console.log(10 |> sub(_, 3))
 ```
 
-A pipe segment may also be a `_` placeholder expression: `xs |>
-_.length` applies `x => x.length`, and the placeholder lifts only
-that segment (see Functions and closures). A closure or lifted
-segment applied to the piped value takes the piped value's type as
-its parameter type, so both `|> _.map(…)` and `|> xs => xs.map(…)`
-resolve their methods on the type of the value on the left.
+A closure segment applied to the piped value takes the piped
+value's type as its parameter type, so `|> xs => xs.map(…)` resolves
+its methods on the type of the value on the left.
 
 ```togi build
 enum ContentPart { Text(String), Summary { text: String, kind: String } }
 fn texts(parts: Array<ContentPart>) -> Array<String> {
   parts
     .filter(part => match part { Summary { text, kind } => true, Text(_) => false })
-    |> _.map(part => match part { Summary { text, kind } => text, Text(_) => '' })
+    |> segments => segments.map(part => match part { Summary { text, kind } => text, Text(_) => '' })
 }
 console.log(texts([Summary { text: 'hi', kind: 'summary' }]))
 console.log([1, 2] |> xs => xs.map(n => n + 1))
@@ -1188,7 +1163,7 @@ let label = 3
     _ => 'other'
   }
 console.log(label)
-console.log(' summary ' |> _.trim())
+console.log(' summary ' |> s => s.trim())
 ```
 
 An arrow closure body extends as far as possible, pipes included:
@@ -2411,7 +2386,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Indexing `xs[i]` on `Array<T>`/`JsArray<T>` (panics out of range; the check is elided in `for i in 0..xs.length` when the array is not written in the loop), `xs.at(i)` returning `Option<T>` | Compiles |
 | Pipes (`x \|> f(a)` is `f(x, a)`; an arrow closure body extends as far as possible, pipes included), member access, indexing, calls, `new` for extern classes (`new` on a togi constructor is an error) | Compiles |
 | Pipe into `match` (`expr \|> match { ... }` passes the left value as the subject); a subjectless `match` anywhere else is an error | Compiles |
-| `_` capture: a whole-argument hole lifts the call (`add(1, _)`; a pipe fills it directly, `x \|> add(1, _)`), and a `_` inside an argument or pipe segment lifts that segment (`_.name`, `_.trim()`, `_ * 2`); at most one per lifted closure (`togi/multiple-captures`); no capture across a block, closure or `match` boundary, under a spread, or in `new` | Compiles |
+| `_` capture: a whole-argument hole lifts the call (`add(1, _)`; a pipe fills it directly, `x \|> add(1, _)`); at most one `_` per call (`togi/multiple-captures`); no hole under a spread or in `new`; a `_` inside a larger expression is an ordinary unresolved name | Compiles |
 | `struct`, `enum`, `type` declarations; construction (braces for named fields (multi-field and single named), punning a bare field-named argument, parentheses positional for a single unnamed field, a leading spread updating a multi-field struct, an unnamed single variant field stored under `value`, constructor as a value, qualified `Shape::Circle { ... }`; a bare variant named like a JS global is the global with parentheses, but the variant with braces) | Compiles |
 | `panic(message)` / `unreachable()` (inline `throw new Error(…)`; `return`/`break`/`continue` as `Never` expressions in arm and `= expr` bodies) | Compiles |
 | `Option` / `Result` construction and matching (`Some`, `None`, `Ok`, `Err`) | Compiles |

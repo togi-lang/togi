@@ -10,7 +10,6 @@ use super::{
   ForIterable,
   IfCondition,
   LoopInvariant,
-  MULTIPLE_CAPTURES_CODE,
   Param,
   Pattern,
   PatternId,
@@ -42,82 +41,6 @@ impl BodyBuilder {
     self.patterns.push(pattern);
     self.pattern_ranges.push(range);
     id
-  }
-
-  /// Runs `parse` with a fresh `_` placeholder frame (see
-  /// `capture_frames`), returning its result and the holes recorded at
-  /// this level (holes an inner lift site consumed are not recorded).
-  pub(super) fn with_capture_frame<T>(
-    &mut self,
-    parse: impl FnOnce(&mut Self) -> T,
-  ) -> (T, Vec<TextRange>) {
-    self.capture_frames.push(Vec::new());
-    let result = parse(self);
-    let holes = self.capture_frames.pop().unwrap_or_default();
-    (result, holes)
-  }
-
-  /// Runs `parse` with no capture frame open: a `_` inside becomes an
-  /// ordinary (unresolved) name unless an inner lift site captures it.
-  pub(super) fn with_capture_boundary<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
-    let saved = std::mem::take(&mut self.capture_frames);
-    let result = parse(self);
-    self.capture_frames = saved;
-    result
-  }
-
-  /// Reports `togi/multiple-captures` when a lifted expression recorded
-  /// more than one `_` (ADR-0008: at most one per lifted closure).
-  pub(super) fn check_capture_holes(&mut self, holes: &[TextRange]) {
-    if holes.len() > 1 {
-      self.diagnostics.push(Diagnostic::new(
-        MULTIPLE_CAPTURES_CODE,
-        "multiple `_` placeholders in one capture: at most one `_` is \
-         allowed per lifted closure",
-        holes[1],
-      ));
-    }
-  }
-
-  /// Wraps `body` in the synthetic one-parameter `$capture` closure every
-  /// placeholder lift produces, its parameter pointing at the hole.
-  pub(super) fn wrap_capture(
-    &mut self,
-    body: ExprId,
-    range: TextRange,
-    hole_range: TextRange,
-  ) -> ExprId {
-    let id = self.push_expr(
-      Expr::Closure {
-        params: vec![Param {
-          name: "$capture".to_owned(),
-          mutable: false,
-          ty: None,
-          pattern: None,
-          pattern_text: None,
-        }],
-        return_type: None,
-        effects: None,
-        body,
-      },
-      range,
-    );
-    self.closure_param_ranges[id.index()] = vec![hole_range];
-    id
-  }
-
-  /// Lowers an expression at a lift site (a call argument): when it
-  /// recorded exactly one `_` placeholder, the result becomes
-  /// `$capture => <expr>` (ADR-0008's restricted Scala-style capture);
-  /// with none it is the expression itself.
-  pub(super) fn lower_captured(&mut self, expr: &AnyTogiExpression) -> ExprId {
-    let (value, holes) = self.with_capture_frame(|this| this.lower_expr(expr));
-    if holes.is_empty() {
-      return value;
-    }
-    let hole_range = holes[0];
-    self.check_capture_holes(&holes);
-    self.wrap_capture(value, expr.range(), hole_range)
   }
 
   /// An unsupported expression, with a diagnostic unless `quiet` (the syntax
@@ -155,9 +78,7 @@ impl BodyBuilder {
     &mut self,
     block: &TogiBlockExpression,
   ) -> (Vec<Statement>, Option<ExprId>) {
-    // A block is a capture boundary (ADR-0008): a `_` inside one never
-    // lifts an expression outside it.
-    self.with_capture_boundary(|this| this.lower_block_inner(block))
+    self.lower_block_inner(block)
   }
 
   pub(super) fn lower_block_inner(
@@ -460,8 +381,7 @@ impl BodyBuilder {
     self.fn_depth += 1;
     let outer_loop_depth = self.loop_depth;
     self.loop_depth = 0;
-    let (mut statements, tail, is_block) =
-      self.with_capture_boundary(|this| lower_fn_body(this, decl));
+    let (mut statements, tail, is_block) = lower_fn_body(self, decl);
     self.loop_depth = outer_loop_depth;
     self.fn_depth -= 1;
     statements.splice(0 .. 0, param_lets);

@@ -50,8 +50,8 @@ let mut fresh: Map<Int, String> = Map::new()
 fresh.set(1, 'one')
 console.log(fresh.get(1).unwrapOr('?'))
 
-console.log((0..5).map(_ * 2))
-console.log((1..=4).filter(_ % 2 == 0))
+console.log((0..5).map(x => x * 2))
+console.log((1..=4).filter(x => x % 2 == 0))
 console.log((0..5).reduce((sum, x) => sum + x, 0))
 let fromVar = 2..5
 console.log(fromVar)
@@ -83,7 +83,7 @@ console.log(setIt.entries().next().value)
 // `find`/`findLast`/`at` over a possibly-empty element type keep a
 // found `None` distinct from no match (`Some(None)`, not `None`).
 let opts: Array<Option<Int>> = [Some(1), None]
-console.log(opts.find(_.isNone()).isSome())
-console.log(opts.findLast(_.isNone()).unwrapOr(Some(0)).isNone())
-console.log(opts.findLast(_.isSome()).unwrapOr(None).unwrapOr(0))
+console.log(opts.find(x => x.isNone()).isSome())
+console.log(opts.findLast(x => x.isNone()).unwrapOr(Some(0)).isNone())
+console.log(opts.findLast(x => x.isSome()).unwrapOr(None).unwrapOr(0))
 console.log(opts.at(1).isSome())

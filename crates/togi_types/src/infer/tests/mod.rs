@@ -887,23 +887,6 @@ fn annotated_let_mismatch_is_a_type_error() {
 }
 
 #[test]
-fn pipe_placeholder_segment_infers_the_left_type() {
-  // `parts.filter(…) |> _.map(…)`: the lifted segment's parameter
-  // must be the filtered array's type before its body is checked,
-  // or `.map` on the unconstrained parameter defaults to
-  // `Option::map`.
-  let diagnostics = check(
-    "enum ContentPart { Text(String), Summary { text: String, kind: String } }\n\
-     fn extractSummary(parts: Array<ContentPart>) -> Array<String> {\n\
-       parts\n\
-         .filter(part => match part { Summary { text, kind } => true, Text(_) => false })\n\
-         |> _.map(part => match part { Summary { text, kind } => text, Text(_) => '' })\n\
-     }\n",
-  );
-  assert!(diagnostics.is_empty(), "{diagnostics:?}");
-}
-
-#[test]
 fn pipe_arrow_segment_infers_the_left_type() {
   let diagnostics = check(
     "enum ContentPart { Text(String), Summary { text: String, kind: String } }\n\
@@ -1177,9 +1160,9 @@ fn open_record_param_cannot_widen_to_wider_record() {
 }
 
 #[test]
-fn nested_capture_in_an_inner_call_names_the_trap_and_the_fix() {
-  // `_.price` lifts at `addTax`, not at the outer `map`: the error
-  // must say so and point at the arrow spelling.
+fn inner_placeholder_is_an_ordinary_unresolved_name() {
+  // Only a whole-argument `_` captures: `_.price` inside an argument
+  // is an ordinary unresolved name, not a lifted closure.
   let diagnostics = check(
     "struct Item { name: String, price: Number }\n\
      fn addTax(rate: Number, price: Number) -> Number = price + price * rate\n\
@@ -1187,13 +1170,12 @@ fn nested_capture_in_an_inner_call_names_the_trap_and_the_fix() {
      let taxes = items.map(addTax(0.2, _.price))\n",
   );
   assert!(
-    diagnostics.iter().any(|d| d.contains(
-      "lifts only the \
-         innermost call argument"
-    ) && d.contains("x => f(..., x.field)")),
+    diagnostics
+      .iter()
+      .any(|d| d.contains("togi/unresolved-name")),
     "{diagnostics:?}"
   );
-  // The spelling the hint names does type-check.
+  // The explicit arrow spelling does type-check.
   let diagnostics = check(
     "struct Item { name: String, price: Number }\n\
      fn addTax(rate: Number, price: Number) -> Number = price + price * rate\n\

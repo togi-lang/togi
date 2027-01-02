@@ -48,7 +48,7 @@ const score = format(clamp(parse(raw), 0, 100))
 export fn add(a: Int, b: Int) -> Int = a + b
 
 let items = [3, -1, 2]
-let out = items.filter(_ > 0).map(add(1, _))      // `_` capture
+let out = items.filter(x => x > 0).map(add(1, _))      // `_` capture
 
 // Free functions read left-to-right with `|>`:
 fn parse(s: String) -> Int = Int::parse(s).unwrapOr(0)

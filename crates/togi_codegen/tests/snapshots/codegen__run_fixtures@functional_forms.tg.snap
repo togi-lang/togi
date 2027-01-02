@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// Pipe-into-`match` and `_` placeholder expressions (ADR-0008),\n// alongside the older whole-argument capture.\neffect Log {\n  fn log(message: String) -> ()\n}\n\nfn inc(n: Int) -> Int = n + 1\n\nfn double(n: Int) -> Int = n * 2\n\nfn lower(text: String) -> String = text.toLowerCase()\n\nfn shout(text: String) -> String = text + '!'\n\nstruct Item { name: String, kind: String, price: Int }\n\nlet items = [\n  Item { name: 'pen', kind: 'summary', price: 3 },\n  Item { name: 'book', kind: 'other', price: 7 },\n]\n\nconsole.log(items.map(_.name))\nconsole.log(items.filter(_.kind == 'summary').map(_.name))\nconsole.log(items.map(_.price * 2))\nconsole.log([1, 2, 3].map(_ * 2))\nconsole.log([1, 2, 3].map(10 - _))\nconsole.log([[1, 2], [3, 4]].map(_[0]))\nconsole.log(['  Ada  ', ' Bo '].map(x => lower(x.trim())))\nconsole.log(' x ' |> _.trim())\nconsole.log([1, 2].map(x => double(inc(x))))\nconsole.log((x => double(inc(x)))(10))\nconsole.log(10 |> inc |> double)\nlet shoutLower = x => lower(shout(x))\nconsole.log(shoutLower('AB'))\nconsole.log(41 |> inc)\nfn add(a: Int, b: Int) -> Int = a + b\nconsole.log(5 |> add(1, _))\nlet plusOne = add(1, _)\nconsole.log(plusOne(41))\nlet label = 3\n  |> match {\n    1 => 'one'\n    3 => 'three'\n    _ => 'other'\n  }\nconsole.log(label)\nconsole.log(21 |> match { 21 => 'exact', _ => 'no' })\nlet nested: Option<Option<Int>> = Some(Some(3))\nconsole.log(nested == Some(Some(3)))\nlet deep: Array<Result<Int, String>> = [Ok(1)]\nconsole.log(deep.length)\n\nstruct Box(Int)\n\nconsole.log([1, 2].map(x => Box(double(x))))\n\nenum Shape {\n  Circle { radius: Number },\n  Empty,\n}\n\nfn Shape::area(self) -> Number = match self {\n  Circle { radius } => radius * radius\n  Empty => 0\n}\n\nfn widen(n: Number) -> Number = n + 1\n\nconsole.log([Circle { radius: 2 }, Empty].map(x => widen(Shape::area(x))))\nconsole.log((x => inc(double(inc(x))))(10))\n\nfn announce(text: String) -> String with Log {\n  log(text)\n  text\n}\n\nfn quoted(text: String) -> String = '[' + text + ']'\n\nconsole.log(handle (x => quoted(announce(x)))('hi') {\n  log(message) => {\n    console.log(`LOG ${message}`)\n  }\n})\n"
+description: "// Pipe-into-`match` (ADR-0008):\n// alongside the older whole-argument capture.\neffect Log {\n  fn log(message: String) -> ()\n}\n\nfn inc(n: Int) -> Int = n + 1\n\nfn double(n: Int) -> Int = n * 2\n\nfn lower(text: String) -> String = text.toLowerCase()\n\nfn shout(text: String) -> String = text + '!'\n\nstruct Item { name: String, kind: String, price: Int }\n\nlet items = [\n  Item { name: 'pen', kind: 'summary', price: 3 },\n  Item { name: 'book', kind: 'other', price: 7 },\n]\n\nconsole.log(items.map(x => x.name))\nconsole.log(items.filter(x => x.kind == 'summary').map(x => x.name))\nconsole.log(items.map(x => x.price * 2))\nconsole.log([1, 2, 3].map(x => x * 2))\nconsole.log([1, 2, 3].map(x => 10 - x))\nconsole.log([[1, 2], [3, 4]].map(x => x[0]))\nconsole.log(['  Ada  ', ' Bo '].map(x => lower(x.trim())))\nconsole.log(' x ' |> x => x.trim())\nconsole.log([1, 2].map(x => double(inc(x))))\nconsole.log((x => double(inc(x)))(10))\nconsole.log(10 |> inc |> double)\nlet shoutLower = x => lower(shout(x))\nconsole.log(shoutLower('AB'))\nconsole.log(41 |> inc)\nfn add(a: Int, b: Int) -> Int = a + b\nconsole.log(5 |> add(1, _))\nlet plusOne = add(1, _)\nconsole.log(plusOne(41))\nlet label = 3\n  |> match {\n    1 => 'one'\n    3 => 'three'\n    _ => 'other'\n  }\nconsole.log(label)\nconsole.log(21 |> match { 21 => 'exact', _ => 'no' })\nlet nested: Option<Option<Int>> = Some(Some(3))\nconsole.log(nested == Some(Some(3)))\nlet deep: Array<Result<Int, String>> = [Ok(1)]\nconsole.log(deep.length)\n\nstruct Box(Int)\n\nconsole.log([1, 2].map(x => Box(double(x))))\n\nenum Shape {\n  Circle { radius: Number },\n  Empty,\n}\n\nfn Shape::area(self) -> Number = match self {\n  Circle { radius } => radius * radius\n  Empty => 0\n}\n\nfn widen(n: Number) -> Number = n + 1\n\nconsole.log([Circle { radius: 2 }, Empty].map(x => widen(Shape::area(x))))\nconsole.log((x => inc(double(inc(x))))(10))\n\nfn announce(text: String) -> String with Log {\n  log(text)\n  text\n}\n\nfn quoted(text: String) -> String = '[' + text + ']'\n\nconsole.log(handle (x => quoted(announce(x)))('hi') {\n  log(message) => {\n    console.log(`LOG ${message}`)\n  }\n})\n"
 input_file: crates/togi_codegen/tests/fixtures/run/functional_forms.tg
 ---
 ## JavaScript
@@ -27,21 +27,21 @@ const items = [{
   kind: 'other',
   price: 7
 }];
-console.log(items.map(($capture) => $capture.name));
-console.log(items.filter(($capture) => $capture.kind === 'summary').map(($capture) => $capture.name));
-console.log(items.map(($capture) => $capture.price * 2));
+console.log(items.map((x) => x.name));
+console.log(items.filter((x) => x.kind === 'summary').map((x) => x.name));
+console.log(items.map((x) => x.price * 2));
 console.log([
   1,
   2,
   3
-].map(($capture) => $capture * 2));
+].map((x) => x * 2));
 console.log([
   1,
   2,
   3
-].map(($capture) => 10 - $capture));
-console.log([[1, 2], [3, 4]].map(($capture) => {
-  const _t0 = $capture;
+].map((x) => 10 - x));
+console.log([[1, 2], [3, 4]].map((x) => {
+  const _t0 = x;
   const _t1 = 0;
   if (_t1 < 0 || _t1 >= _t0.length) {
     throw new Error('index out of bounds: ' + _t1 + (' (length ' + _t0.length));
@@ -49,8 +49,7 @@ console.log([[1, 2], [3, 4]].map(($capture) => {
   return _t0[_t1];
 }));
 console.log(['  Ada  ', ' Bo '].map((x) => lower(x.trim())));
-const _t2 = ' x ';
-console.log(_t2.trim());
+console.log(((x) => x.trim())(' x '));
 console.log([1, 2].map((x) => double(inc(x))));
 console.log(((x) => double(inc(x)))(10));
 console.log(double(inc(10)));
@@ -64,29 +63,29 @@ console.log(add(1, 5));
 const plusOne = ($capture) => add(1, $capture);
 console.log(plusOne(41));
 let label;
-const _t3 = 3;
-if (_t3 === 1) {
+const _t2 = 3;
+if (_t2 === 1) {
   label = 'one';
-} else if (_t3 === 3) {
+} else if (_t2 === 3) {
   label = 'three';
 } else {
   label = 'other';
 }
 console.log(label);
-let _t4;
-const _t5 = 21;
-if (_t5 === 21) {
-  _t4 = 'exact';
+let _t3;
+const _t4 = 21;
+if (_t4 === 21) {
+  _t3 = 'exact';
 } else {
-  _t4 = 'no';
+  _t3 = 'no';
 }
-console.log(_t4);
+console.log(_t3);
+let _t5;
+_t5 = 3 === undefined ? _togi_none_1 : 3;
+const nested = _t5;
 let _t6;
 _t6 = 3 === undefined ? _togi_none_1 : 3;
-const nested = _t6;
-let _t7;
-_t7 = 3 === undefined ? _togi_none_1 : 3;
-console.log(nested === undefined && _t7 === undefined || nested !== undefined && _t7 !== undefined && ((_t8, _t9) => _t8 === undefined && _t9 === undefined || _t8 !== undefined && _t9 !== undefined && _t8 === _t9)(nested === _togi_none_1 ? undefined : nested, _t7 === _togi_none_1 ? undefined : _t7));
+console.log(nested === undefined && _t6 === undefined || nested !== undefined && _t6 !== undefined && ((_t7, _t8) => _t7 === undefined && _t8 === undefined || _t7 !== undefined && _t8 !== undefined && _t7 === _t8)(nested === _togi_none_1 ? undefined : nested, _t6 === _togi_none_1 ? undefined : _t6));
 const deep = [{
   ok: true,
   value: 1
@@ -116,15 +115,15 @@ function announce(text, $h) {
 function quoted(text) {
   return '[' + text + ']';
 }
-let _t10;
+let _t9;
 {
   const $h = { Log: { log: (message) => {
     console.log(`LOG ${message}`);
     return;
   } } };
-  _t10 = ((x, $h1) => quoted(announce(x, $h1)))('hi', $h);
+  _t9 = ((x, $h1) => quoted(announce(x, $h1)))('hi', $h);
 }
-console.log(_t10);
+console.log(_t9);
 //# sourceMappingURL=functional_forms.js.map
 
 ## Node

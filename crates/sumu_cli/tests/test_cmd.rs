@@ -74,7 +74,7 @@ fn userIdRoundTrips() {
 fn userEncodeDecodeRoundTrips() {
   let user = User { id: 7, name: 'Ada' }
   let decoded = User::decode(User::encode(user))
-  inspect(decoded.map(_.name.length).unwrapOr(0), '3')
+  inspect(decoded.map(u => u.name.length).unwrapOr(0), '3')
 }
 ";
 

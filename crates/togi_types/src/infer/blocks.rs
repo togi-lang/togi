@@ -155,8 +155,7 @@ impl Checker<'_> {
         // closure inside `${…}` gets its contextual parameter types.
         for (param, expr) in params.iter().skip(1).zip(exprs.iter()) {
           let expected = param.clone();
-          let found = self.infer(*expr, Some(&expected));
-          self.capture_argument_mismatch(*expr, &expected, &found);
+          let _ = self.infer(*expr, Some(&expected));
         }
         for expr in exprs.iter().skip(params.len().saturating_sub(1)) {
           let _ = self.infer(*expr, None);
@@ -178,8 +177,7 @@ impl Checker<'_> {
         let _ = self.bind_var(var_id, &fn_ty);
         for (param, expr) in params.iter().skip(1).zip(exprs.iter()) {
           let expected = param.clone();
-          let found = self.infer(*expr, Some(&expected));
-          self.capture_argument_mismatch(*expr, &expected, &found);
+          let _ = self.infer(*expr, Some(&expected));
         }
         self.add_row(&row, id);
         self.call_rows.insert(id, row);

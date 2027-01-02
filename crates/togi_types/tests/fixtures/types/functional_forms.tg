@@ -1,4 +1,4 @@
-// Pipe-into-match and `_` placeholder expressions (ADR-0008):
+// Pipe-into-match (ADR-0008):
 // types flow through the closures.
 fn inc(n: Int) -> Int = n + 1
 
@@ -17,11 +17,11 @@ let composed = x => double(inc(x))
 
 let pipedCompose = 10 |> inc |> double
 
-let names = items.map(_.name)
+let names = items.map(x => x.name)
 
-let summaries = items.filter(_.kind == 'summary')
+let summaries = items.filter(x => x.kind == 'summary')
 
-let priced = items.map(_.price * 2)
+let priced = items.map(x => x.price * 2)
 
 let nested: Option<Option<Int>> = Some(Some(3))
 

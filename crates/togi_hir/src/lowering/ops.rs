@@ -2,7 +2,6 @@ use super::{
   AnyTogiArmBody,
   AnyTogiClosureParameters,
   AnyTogiExpression,
-  AstNode,
   BinaryOp,
   BodyBuilder,
   Expr,
@@ -22,8 +21,7 @@ impl BodyBuilder {
   /// Lowers a pipe. `x |> f(a, _)`: the piped value takes the hole
   /// (ticket 03), emitted as the plain call `f(a, x)` with no closure.
   /// `x |> match { … }`: the left side becomes the match subject
-  /// (ADR-0008). `x |> _.field`: a `_` in the right side lifts that pipe
-  /// segment to `$capture => …`, applied to the left side as any pipe.
+  /// (ADR-0008).
   pub(super) fn lower_pipe(
     &mut self,
     pipe: &togi_syntax::TogiPipeExpression,
@@ -37,14 +35,7 @@ impl BodyBuilder {
       Some(AnyTogiExpression::TogiCallExpression(call)) if call_hole_count(&call) > 0 =>
         self.lower_call(&call, range, Some(left)),
       Some(right) => {
-        let (value, holes) = self.with_capture_frame(|this| this.lower_expr(&right));
-        let right_id = if holes.is_empty() {
-          value
-        } else {
-          let hole_range = holes[0];
-          self.check_capture_holes(&holes);
-          self.wrap_capture(value, right.range(), hole_range)
-        };
+        let right_id = self.lower_expr(&right);
         self.push_expr(
           Expr::Pipe {
             left,
@@ -137,7 +128,7 @@ impl BodyBuilder {
     array: &togi_syntax::TogiArrayExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| this.lower_array_inner(array, range))
+    self.lower_array_inner(array, range)
   }
 
   pub(super) fn lower_array_inner(
@@ -161,7 +152,7 @@ impl BodyBuilder {
     tuple: &togi_syntax::TogiTupleExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| this.lower_tuple_inner(tuple, range))
+    self.lower_tuple_inner(tuple, range)
   }
 
   pub(super) fn lower_tuple_inner(
@@ -208,12 +199,11 @@ impl BodyBuilder {
     self.fn_depth += 1;
     let outer_loop_depth = self.loop_depth;
     self.loop_depth = 0;
-    // A closure body is a capture boundary (ADR-0008).
-    let body = self.with_capture_boundary(|this| match closure.body().ok() {
-      Some(AnyTogiArmBody::TogiBlockExpression(block)) => this.lower_block_expr(&block),
-      Some(AnyTogiArmBody::AnyTogiExpression(expr)) => this.lower_expr(&expr),
-      None => this.unsupported_expr("bogus expressions".to_owned(), range, true),
-    });
+    let body = match closure.body().ok() {
+      Some(AnyTogiArmBody::TogiBlockExpression(block)) => self.lower_block_expr(&block),
+      Some(AnyTogiArmBody::AnyTogiExpression(expr)) => self.lower_expr(&expr),
+      None => self.unsupported_expr("bogus expressions".to_owned(), range, true),
+    };
     // Destructure pattern parameters at the top of the body: prepend to
     // a block body, or wrap an expression body in a one-statement block.
     let body = if param_lets.is_empty() {
@@ -271,19 +261,6 @@ impl BodyBuilder {
     let Some(segments) = path_segment_names(&path.segments()) else {
       return self.unsupported_expr("bogus expressions".to_owned(), range, true);
     };
-    // A lone `_` with a capture frame open (a call argument or a pipe
-    // segment) is the placeholder: it becomes
-    // `$capture` and the innermost lift site wraps it in a closure.
-    // With no frame open it stays the ordinary name `_`, unresolved as
-    // before. A whole-argument `_` never reaches here (the call lowering
-    // intercepts it), and a turbofished `_` is no placeholder.
-    if segments.as_slice() == ["_"]
-      && path.type_arguments().is_none()
-      && let Some(frame) = self.capture_frames.last_mut()
-    {
-      frame.push(range);
-      return self.push_expr(Expr::Name("$capture".to_owned()), range);
-    }
     // Neutral: a single name stays a name and a `::` path stays a path;
     // resolution classifies constructors and numeric constants.
     match segments.as_slice() {

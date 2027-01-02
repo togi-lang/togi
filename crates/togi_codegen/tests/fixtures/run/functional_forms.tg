@@ -1,4 +1,4 @@
-// Pipe-into-`match` and `_` placeholder expressions (ADR-0008),
+// Pipe-into-`match` (ADR-0008):
 // alongside the older whole-argument capture.
 effect Log {
   fn log(message: String) -> ()
@@ -19,14 +19,14 @@ let items = [
   Item { name: 'book', kind: 'other', price: 7 },
 ]
 
-console.log(items.map(_.name))
-console.log(items.filter(_.kind == 'summary').map(_.name))
-console.log(items.map(_.price * 2))
-console.log([1, 2, 3].map(_ * 2))
-console.log([1, 2, 3].map(10 - _))
-console.log([[1, 2], [3, 4]].map(_[0]))
+console.log(items.map(x => x.name))
+console.log(items.filter(x => x.kind == 'summary').map(x => x.name))
+console.log(items.map(x => x.price * 2))
+console.log([1, 2, 3].map(x => x * 2))
+console.log([1, 2, 3].map(x => 10 - x))
+console.log([[1, 2], [3, 4]].map(x => x[0]))
 console.log(['  Ada  ', ' Bo '].map(x => lower(x.trim())))
-console.log(' x ' |> _.trim())
+console.log(' x ' |> x => x.trim())
 console.log([1, 2].map(x => double(inc(x))))
 console.log((x => double(inc(x)))(10))
 console.log(10 |> inc |> double)

@@ -26,9 +26,8 @@ impl BodyBuilder {
     arguments: &TogiCallArguments,
     range: TextRange,
   ) -> Vec<ExprId> {
-    // Only `new` uses these plain arguments: capture never applies
-    // there, not even from an enclosing lift site.
-    self.with_capture_boundary(|this| this.lower_arguments_inner(arguments, range))
+    // Only `new` uses these plain arguments: capture never applies there.
+    self.lower_arguments_inner(arguments, range)
   }
 
   pub(super) fn lower_arguments_inner(
@@ -75,10 +74,9 @@ impl BodyBuilder {
     for argument in &list {
       match argument {
         Ok(AnyTogiArgument::AnyTogiExpression(AnyTogiExpression::TogiSpreadExpression(spread))) => {
-          // A spread is no lift site (ADR-0008): a `_` under it keeps its
+          // A spread is no capture hole: a `_` under it keeps its
           // ordinary unresolved-name error.
-          let value = self
-            .with_capture_boundary(|this| this.lower_required_expr(spread.argument().ok(), range));
+          let value = self.lower_required_expr(spread.argument().ok(), range);
           args.push(CallArg::Spread(value));
         },
         Ok(AnyTogiArgument::AnyTogiExpression(arg)) => {
@@ -87,10 +85,9 @@ impl BodyBuilder {
             let value = self.push_expr(Expr::Name("$capture".to_owned()), hole_range);
             args.push(CallArg::Positional(value));
           } else {
-            // Restricted Scala-style capture (ADR-0008): a `_` inside the
-            // argument lifts the argument, never this call; the
-            // whole-argument hole above is the one that lifts the call.
-            args.push(CallArg::Positional(self.lower_captured(arg)));
+            // Only a whole-argument `_` captures (Gleam-style): a `_`
+            // nested inside the argument is an ordinary name here.
+            args.push(CallArg::Positional(self.lower_expr(arg)));
           }
         },
         Ok(AnyTogiArgument::TogiNamedArgument(named)) => {
@@ -108,7 +105,7 @@ impl BodyBuilder {
               self.push_expr(Expr::Name("$capture".to_owned()), hole_range)
             },
             None => match value_node {
-              Some(node) => self.lower_captured(&node),
+              Some(node) => self.lower_expr(&node),
               None => self.lower_required_expr(None, range),
             },
           };
@@ -129,9 +126,7 @@ impl BodyBuilder {
     record: &togi_syntax::TogiRecordExpression,
     range: TextRange,
   ) -> ExprId {
-    // A `_` nested in a record field is not captured by an outer lift
-    // site (ADR-0008); it keeps its ordinary unresolved-name error.
-    self.with_capture_boundary(|this| this.lower_record_inner(record, range))
+    self.lower_record_inner(record, range)
   }
 
   pub(super) fn lower_record_inner(

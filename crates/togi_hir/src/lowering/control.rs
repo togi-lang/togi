@@ -27,17 +27,13 @@ impl BodyBuilder {
     match_expr: &togi_syntax::TogiMatchExpression,
     range: TextRange,
   ) -> ExprId {
-    // A `match` is a capture boundary (ADR-0008): a `_` in its subject,
-    // guards or arms never lifts an expression outside it. A subjectless
-    // match reaches here only outside a pipe (the parser already
-    // diagnosed it), so its subject stays quietly unsupported.
-    self.with_capture_boundary(|this| {
-      let subject = match match_expr.subject() {
-        Some(subject) => this.lower_expr(&subject),
-        None => this.unsupported_expr("bogus expressions".to_owned(), range, true),
-      };
-      this.lower_match_arms(match_expr, subject, range)
-    })
+    // A subjectless match reaches here only outside a pipe (the parser
+    // already diagnosed it), so its subject stays quietly unsupported.
+    let subject = match match_expr.subject() {
+      Some(subject) => self.lower_expr(&subject),
+      None => self.unsupported_expr("bogus expressions".to_owned(), range, true),
+    };
+    self.lower_match_arms(match_expr, subject, range)
   }
 
   /// Lowers a `match` whose subject is already lowered (its own, or the
@@ -87,7 +83,7 @@ impl BodyBuilder {
     handle: &togi_syntax::TogiHandleExpression,
     range: TextRange,
   ) -> ExprId {
-    self.with_capture_boundary(|this| this.lower_handle_inner(handle, range))
+    self.lower_handle_inner(handle, range)
   }
 
   pub(super) fn lower_handle_inner(
@@ -255,16 +251,16 @@ impl BodyBuilder {
       AnyTogiExpression::TogiRangeExpression(_)
       | AnyTogiExpression::TogiSpreadExpression(_)
       | AnyTogiExpression::TogiCastExpression(_) => self.lower_special_expr(expr, range),
-      AnyTogiExpression::TogiNewExpression(new_expr) => self.with_capture_boundary(|this| {
-        let callee = this.lower_required_expr(new_expr.callee().ok(), range);
+      AnyTogiExpression::TogiNewExpression(new_expr) => {
+        let callee = self.lower_required_expr(new_expr.callee().ok(), range);
         let args = new_expr
           .arguments()
           .ok()
           .map_or_else(Vec::new, |arguments| {
-            this.lower_arguments(&arguments, range)
+            self.lower_arguments(&arguments, range)
           });
-        this.push_expr(Expr::New { callee, args }, range)
-      }),
+        self.push_expr(Expr::New { callee, args }, range)
+      },
       AnyTogiExpression::TogiIndexExpression(index) => {
         let object = self.lower_required_expr(index.object().ok(), range);
         let idx = self.lower_required_expr(index.index().ok(), range);
@@ -279,18 +275,17 @@ impl BodyBuilder {
       },
       AnyTogiExpression::TogiJsxElementExpression(element) =>
         self.lower_jsx_element(element.opening_tag().ok(), &element.children(), range),
-      AnyTogiExpression::TogiJsxFragmentExpression(fragment) =>
-        self.with_capture_boundary(|this| {
-          let children = this.lower_jsx_children(&fragment.children());
-          this.push_expr(
-            Expr::Jsx {
-              tag: JsxTag::Fragment,
-              attributes: Vec::new(),
-              children,
-            },
-            range,
-          )
-        }),
+      AnyTogiExpression::TogiJsxFragmentExpression(fragment) => {
+        let children = self.lower_jsx_children(&fragment.children());
+        self.push_expr(
+          Expr::Jsx {
+            tag: JsxTag::Fragment,
+            attributes: Vec::new(),
+            children,
+          },
+          range,
+        )
+      },
       AnyTogiExpression::TogiJsxSelfClosingElementExpression(element) =>
         self.lower_jsx_self_closing(element, range),
       AnyTogiExpression::TogiCallExpression(call) => self.lower_call(call, range, None),
@@ -350,8 +345,7 @@ impl BodyBuilder {
         )
       },
       AnyTogiExpression::TogiSpreadExpression(spread) => {
-        let argument = self
-          .with_capture_boundary(|this| this.lower_required_expr(spread.argument().ok(), range));
+        let argument = self.lower_required_expr(spread.argument().ok(), range);
         self.push_expr(Expr::Spread(argument), range)
       },
       AnyTogiExpression::TogiCastExpression(cast) => match cast.argument().ok() {

@@ -1,21 +1,12 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "// A pipe segment that is a closure (or a lifted `_` placeholder)\n// applied to the piped value: the closure's parameter takes the\n// piped value's type, so `.map` resolves on the array, not on\n// `Option`.\nenum ContentPart { Text(String), Summary { text: String, kind: String } }\nfn summaries(parts: Array<ContentPart>) -> Array<String> {\n  parts\n    .filter(part => match part { Summary { text, kind } => true, Text(_) => false })\n    |> _.map(part => match part { Summary { text, kind } => text, Text(_) => '' })\n}\nfn summed(parts: Array<ContentPart>) -> Array<String> {\n  parts\n    |> x => x.map(part => match part { Summary { text, kind } => text, Text(_) => '' })\n}\nlet parts = [\n  Summary { text: 'hi', kind: 'summary' },\n  Text('other'),\n  Summary { text: 'bye', kind: 'summary' },\n]\nconsole.log(JSON.stringify(summaries(parts)))\nconsole.log(JSON.stringify(summed(parts)))\nconsole.log(JSON.stringify((xs => xs.map(n => n + 1))([1, 2])))\n\n// A `_` lifts only the innermost call argument: to feed a field of\n// the outer callback's parameter into an inner call, write the arrow out.\nstruct Item { name: String, price: Number }\nfn addTax(rate: Number, price: Number) -> Number = price + price * rate\nlet items = [Item { name: 'pen', price: 10 }, Item { name: 'book', price: 20 }]\nconsole.log(JSON.stringify(items.map(item => addTax(0.2, item.price))))\n"
+description: "// A pipe segment that is a closure\n// applied to the piped value: the closure's parameter takes the\n// piped value's type, so `.map` resolves on the array, not on\n// `Option`.\nenum ContentPart { Text(String), Summary { text: String, kind: String } }\nfn summaries(parts: Array<ContentPart>) -> Array<String> {\n  parts\n    .filter(part => match part { Summary { text, kind } => true, Text(_) => false })\n    |> x => x.map(part => match part { Summary { text, kind } => text, Text(_) => '' })\n}\nfn summed(parts: Array<ContentPart>) -> Array<String> {\n  parts\n    |> x => x.map(part => match part { Summary { text, kind } => text, Text(_) => '' })\n}\nlet parts = [\n  Summary { text: 'hi', kind: 'summary' },\n  Text('other'),\n  Summary { text: 'bye', kind: 'summary' },\n]\nconsole.log(JSON.stringify(summaries(parts)))\nconsole.log(JSON.stringify(summed(parts)))\nconsole.log(JSON.stringify((xs => xs.map(n => n + 1))([1, 2])))\n\n// A `_` lifts only the innermost call argument: to feed a field of\n// the outer callback's parameter into an inner call, write the arrow out.\nstruct Item { name: String, price: Number }\nfn addTax(rate: Number, price: Number) -> Number = price + price * rate\nlet items = [Item { name: 'pen', price: 10 }, Item { name: 'book', price: 20 }]\nconsole.log(JSON.stringify(items.map(item => addTax(0.2, item.price))))\n"
 input_file: crates/togi_codegen/tests/fixtures/run/pipe_closure_inference.tg
 ---
 ## JavaScript
 
 function summaries(parts) {
-  const _t0 = parts.filter((part) => {
-    if (part.type === 'Summary') {
-      const text = part.text;
-      const kind = part.kind;
-      return true;
-    } else {
-      return false;
-    }
-  });
-  return _t0.map((part) => {
+  return ((x) => x.map((part) => {
     if (part.type === 'Summary') {
       const text = part.text;
       const kind = part.kind;
@@ -23,7 +14,15 @@ function summaries(parts) {
     } else {
       return '';
     }
-  });
+  }))(parts.filter((part) => {
+    if (part.type === 'Summary') {
+      const text = part.text;
+      const kind = part.kind;
+      return true;
+    } else {
+      return false;
+    }
+  }));
 }
 function summed(parts) {
   return ((x) => x.map((part) => {

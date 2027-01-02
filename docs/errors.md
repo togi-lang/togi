@@ -719,7 +719,9 @@ A pattern parameter can fail to match; bind first, then match in the body.
 
 ### `togi/multiple-captures`
 
-A closure captures the same variable through several patterns.
+A call or constructor uses more than one `_` whole-argument placeholder (`add(_, _)`):
+a call can capture at most one argument. Write an explicit arrow closure when more than
+one parameter is needed (`(a, b) => add(a, b)`).
 
 Example message: multiple `_` captures in one call: a call can capture at most one argument
 

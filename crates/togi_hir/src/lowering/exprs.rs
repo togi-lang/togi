@@ -188,14 +188,6 @@ pub(super) struct BodyBuilder {
   pub(super) pattern_ranges: Vec<TextRange>,
   pub(super) types: TypeBuilder,
   pub(super) diagnostics: Vec<Diagnostic>,
-  /// Stack of in-progress `_` placeholder captures (ADR-0008): one frame
-  /// per lift site (a call argument, a pipe segment),
-  /// innermost last. Lowering a `_` path while a frame is open substitutes
-  /// `$capture` and records the hole in the innermost frame; the lift
-  /// site then wraps the result in a one-parameter closure. Boundaries
-  /// (blocks, closures, `match`, containers) clear the stack so a
-  /// placeholder never binds across them.
-  pub(super) capture_frames: Vec<Vec<TextRange>>,
   pub(super) requires: Vec<crate::ContractClause>,
   pub(super) requires_ranges: Vec<TextRange>,
   pub(super) ensures: Vec<crate::ContractClause>,

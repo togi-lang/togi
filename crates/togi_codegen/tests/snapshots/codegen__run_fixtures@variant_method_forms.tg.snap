@@ -1,6 +1,6 @@
 ---
 source: crates/togi_codegen/tests/codegen.rs
-description: "effect Ask {\n  ctl ask() -> Int\n}\nfn delayed(v: Int) = new Promise(resolve => {\n  setTimeout(() => resolve(v), 1)\n})\nfn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\nfn incAsk(n: Int) -> Int with Ask = n + ask()\nstruct Bx { v: Int }\nfn Bx::app<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\nlet bx = Bx { v: 4 }\nconsole.log(bx.app(load).await)\nconsole.log(handle bx.app(incAsk) { ask() => resume(1) })\nconsole.log(Bx::app(bx, load).await)\nconsole.log(handle Bx::app(bx, incAsk) { ask() => resume(1) })\nconsole.log(handle bx |> _.app(incAsk) { ask() => resume(1) })\nlet boundAsync = bx.app\nconsole.log(boundAsync(load).await)\nlet boundCtl = bx.app\nconsole.log(handle boundCtl(incAsk) { ask() => resume(1) })\n"
+description: "effect Ask {\n  ctl ask() -> Int\n}\nfn delayed(v: Int) = new Promise(resolve => {\n  setTimeout(() => resolve(v), 1)\n})\nfn load(n: Int) -> Int with Async + Js = delayed(n * 2).await\nfn incAsk(n: Int) -> Int with Ask = n + ask()\nstruct Bx { v: Int }\nfn Bx::app<e>(self, f: fn(Int) -> Int with e) -> Int with e = f(self.v)\nlet bx = Bx { v: 4 }\nconsole.log(bx.app(load).await)\nconsole.log(handle bx.app(incAsk) { ask() => resume(1) })\nconsole.log(Bx::app(bx, load).await)\nconsole.log(handle Bx::app(bx, incAsk) { ask() => resume(1) })\nconsole.log(handle bx |> (x => x.app(incAsk)) { ask() => resume(1) })\nlet boundAsync = bx.app\nconsole.log(boundAsync(load).await)\nlet boundCtl = bx.app\nconsole.log(handle boundCtl(incAsk) { ask() => resume(1) })\n"
 input_file: crates/togi_codegen/tests/fixtures/run/variant_method_forms.tg
 ---
 ## JavaScript
@@ -116,7 +116,9 @@ let _t27;
   const $h = {};
   const _t28 = function* () {
     let _t38;
-    _t38 = yield* Bx$app$gen(bx, incAsk, $h);
+    _t38 = yield* function* (x, $h1) {
+      return yield* Bx$app$gen(x, incAsk, $h1);
+    }(bx, $h);
     return _t38;
   }();
   let _t30;

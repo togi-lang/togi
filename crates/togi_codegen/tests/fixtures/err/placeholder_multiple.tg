@@ -1,3 +1,0 @@
-// At most one `_` per lifted closure (togi/multiple-captures).
-console.log([1, 2].map(_ + _))
-console.log([1, 2].map(_.toString() + _.toString()))
