@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'react'
+import * as stylex from '@stylexjs/stylex'
+import { styles } from './styles.tsx'
+import {
+  activeCount,
+  add,
+  clearCompleted,
+  Filter,
+  load,
+  remove,
+  rename,
+  save,
+  toggle,
+  toggleAll,
+  visibleTodos,
+  Todo,
+} from './store.tg'
+
+export fn App() -> Jsx with Js {
+  let (encodedTodos, setEncodedTodos) = useState(JSON.stringify(load()))
+  let todos = decode::<Array<Todo>>(JSON.parse(encodedTodos)).unwrapOr([])
+  let (filter, setFilter) = useState::<Int>(0)
+  let (draft, setDraft) = useState('')
+  let (editing, setEditing) = useState::<Int>(-1)
+  let (editText, setEditText) = useState('')
+  useEffect(() => { save(todos) }, [todos])
+  let shown = visibleTodos(
+    todos,
+    if filter == 0 { Filter::All } else if filter == 1 { Filter::Active } else { Filter::Completed },
+  )
+  let left = activeCount(todos)
+  let commitEdit = (id, text) => {
+    setEncodedTodos(JSON.stringify(rename(todos, id, text)))
+    setEditing(-1)
+  }
+
+  <main {...stylex.props(styles.page)}>
+    <section {...stylex.props(styles.shell)}>
+      <h1 {...stylex.props(styles.title)}>todos</h1>
+      <div {...stylex.props(styles.panel)}>
+        <input {
+    ...stylex.props(
+      styles.entry,
+    )
+  } placeholder="What needs to be done?" value={draft} onChange={
+    event => setDraft(
+      event.target.value,
+    )
+  } onKeyDown={
+    event => if event.key
+      == 'Enter' {
+        setEncodedTodos(JSON.stringify(add(todos, Int::from(Date.now()).unwrapOr(0), draft)))
+        setDraft('')
+      }
+  }/>
+        <label {
+    ...stylex.props(
+      styles.row,
+    )
+  }><input type="checkbox" checked={todos.length> 0 && left == 0} onChange={
+    _ => setEncodedTodos(
+      JSON.stringify(toggleAll(todos)),
+    )
+  }/> Mark all as complete</label>
+        {
+    shown
+      .map(
+        todo =><div {...stylex.props(styles.row)} key={todo.id}>
+          <input {
+          ...stylex.props(
+            styles.check,
+          )
+        } type="checkbox" checked={todo.completed} onChange={
+          _ => setEncodedTodos(
+            JSON.stringify(toggle(todos, todo.id)),
+          )
+        }/>
+          {
+          if editing == todo
+            .id {
+              <input {
+                ...stylex.props(
+                  styles.edit,
+                )
+              } autoFocus value={editText} onChange={
+                event => setEditText(
+                  event.target.value,
+                )
+              } onKeyDown={event => if event.key == 'Enter' { commitEdit(
+                todo.id,
+                editText,
+              ) } else if event.key == 'Escape' {
+                commitEdit(todo.id, todo.title)
+              } else { () }} onBlur={_ => commitEdit(todo.id, editText)}/>
+            } else {
+              <span {
+                ...stylex.props(
+                  styles.text,
+                  if todo.completed { styles.done } else { styles.text },
+                )
+              } onDoubleClick={
+                _ => {
+                  setEditing(todo.id)
+                  setEditText(todo.title)
+                }
+              }>{todo.title}</span>
+            }
+        }
+          <button {
+          ...stylex.props(
+            styles.remove,
+          )
+        } aria-label="Delete todo" onClick={
+          _ => setEncodedTodos(
+            JSON.stringify(remove(todos, todo.id)),
+          )
+        }>×</button>
+        </div>,
+      )
+  }
+        <footer {...stylex.props(styles.footer)}>
+          <span>{left} items left</span>
+          <nav {...stylex.props(styles.filters)}>
+            <button {
+    ...stylex.props(
+      styles.filter,
+      if filter == 0 { styles.selected } else { styles.filter },
+    )
+  } onClick={_ => setFilter(0)}>All</button>
+            <button {
+    ...stylex.props(
+      styles.filter,
+      if filter == 1 { styles.selected } else { styles.filter },
+    )
+  } onClick={_ => setFilter(1)}>Active</button>
+            <button {
+    ...stylex.props(
+      styles.filter,
+      if filter == 2 { styles.selected } else { styles.filter },
+    )
+  } onClick={_ => setFilter(2)}>Completed</button>
+          </nav>
+          <button {
+    ...stylex.props(
+      styles.clear,
+    )
+  } disabled={todos.length == left} onClick={
+    _ => setEncodedTodos(
+      JSON.stringify(clearCompleted(todos)),
+    )
+  }>Clear completed</button>
+        </footer>
+      </div>
+    </section>
+  </main>
+}

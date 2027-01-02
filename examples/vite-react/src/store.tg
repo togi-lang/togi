@@ -1,0 +1,68 @@
+#[derive(Eq, Decode, Encode, Inspect)]
+export enum Filter { All, Active, Completed }
+
+#[derive(Eq, Decode, Encode, Inspect)]
+export struct Todo { id: Int, title: String, completed: Bool }
+
+export fn add(todos: Array<Todo>, id: Int, title: String) -> Array<Todo> =
+  if title.trim().length
+  == 0 { todos } else { [...todos, Todo { id, title: title.trim(), completed: false }] }
+
+export fn toggle(todos: Array<Todo>, id: Int) -> Array<Todo> =
+  todos.map(todo => if todo.id == id { Todo { ...todo, completed: !todo.completed } } else { todo })
+
+export fn toggleAll(todos: Array<Todo>) -> Array<Todo> {
+  let complete = todos.some(todo => !todo.completed)
+  todos.map(todo => Todo { ...todo, completed: complete })
+}
+
+export fn rename(todos: Array<Todo>, id: Int, title: String) -> Array<Todo> =
+  if title.trim().length
+  == 0 { remove(todos, id) } else {
+    todos.map(todo => if todo.id == id { Todo { ...todo, title: title.trim() } } else { todo })
+  }
+
+export fn remove(todos: Array<Todo>, id: Int) -> Array<Todo> = todos.filter(todo => todo.id != id)
+export fn clearCompleted(todos: Array<Todo>) -> Array<Todo> = todos.filter(todo => !todo.completed)
+export fn visibleTodos(todos: Array<Todo>, filter: Filter) -> Array<Todo> = todos
+  .filter(
+    todo => match filter { All => true, Active => !todo.completed, Completed => todo.completed },
+  )
+export fn activeCount(todos: Array<Todo>) -> Int = todos.filter(todo => !todo.completed).length
+
+export fn load() -> Array<Todo> with Js {
+  let saved = localStorage.getItem('togi-todos')
+  match saved {
+    Some(text) => match JSON.parse(text).try {
+      Ok(raw) => match decode::<Array<Todo>>(raw) {
+        Ok(todos) => todos
+        Err(error) => {
+          console.warn(error)
+          []
+        }
+      }
+      Err(error) => {
+        console.warn(error)
+        []
+      }
+    }
+    None => []
+  }
+}
+
+export fn save(todos: Array<Todo>) -> () with Js = localStorage
+  .setItem('togi-todos', JSON.stringify(todos))
+
+#[test]
+fn addToggleAndFilter() {
+  let todos = add([], 1, 'Read')
+  let updated = toggle(todos, 1)
+  inspect(visibleTodos(updated, Filter::Completed).length == 1 && activeCount(updated) == 0, 'true')
+}
+
+#[test]
+fn renameAndClearCompleted() {
+  let todos = toggle(add([], 2, 'Draft'), 2)
+  let renamed = rename(todos, 2, 'Final')
+  inspect(renamed[0].title == 'Final' && clearCompleted(renamed).length == 0, 'true')
+}
