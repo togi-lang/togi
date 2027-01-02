@@ -3945,3 +3945,181 @@ fn closure_returns_do_not_leak_enclosing_return_type() {
     diagnostics[0].message()
   );
 }
+
+/// Round 8 parity: a direct closure child of an untyped `Extern`
+/// JSX component is a render-prop extern callback slot even when
+/// its parameter is body-pinned (`n => n + 1` pins `n: Int`, so
+/// the parameter type is not `Extern`): no TS7006. With real
+/// `.d.ts` types installed the same child is still contextually
+/// checked (a bad member access reports).
+#[test]
+fn extern_jsx_child_closure_param_without_types_is_silent() {
+  let diagnostics = check_tgx_plain(
+    "import { For } from 'solid-js'\n\
+     export fn List(xs: Array<Int>) -> Jsx = <For each={xs}>{n => n + 1}</For>\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "untyped <For> render-prop child must pass, got {diagnostics:?}"
+  );
+
+  let diagnostics = check_tgx(
+    "import { For } from './external.js'\n\
+     export fn List(xs: Array<String>) -> Jsx = <For each={xs}>{s => <span>{s.missing}</span>}</For>\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.message().contains("TS2339")),
+    "typed <For> child must still be contextually checked, got {diagnostics:?}"
+  );
+}
+
+/// Runs the shadow check in a temp root carrying a fake
+/// `@types/bun` declaring `Bun.file(path: string)`.
+fn check_with_bun_types(source: &str) -> Vec<togi_db::Diagnostic> {
+  static COUNTER: AtomicU32 = AtomicU32::new(0);
+  let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+  let root = std::env::temp_dir().join(format!(
+    "togi-dts-extern-bun-test-{}-{unique}",
+    std::process::id()
+  ));
+  let _ = std::fs::remove_dir_all(&root);
+  let types_dir = root.join("node_modules/@types/bun");
+  std::fs::create_dir_all(&types_dir).expect("create @types/bun dir");
+  std::fs::write(
+    types_dir.join("index.d.ts"),
+    "declare global {\n\
+       const Bun: { file(path: string): { readonly size: number } };\n\
+     }\n\
+     export {};\n",
+  )
+  .expect("write @types/bun");
+  let db = Database::default();
+  let file = SourceFile::new(&db, "main.tg".to_owned(), source.to_owned(), FileKind::Tg);
+  let package = Package::new(&db, String::new(), vec![file]);
+  let diagnostics = check_module_externs(&db, package, file, &root);
+  let _ = std::fs::remove_dir_all(&root);
+  diagnostics
+}
+
+/// Bare `Bun`/`Deno` globals (accepted via `JS_GLOBALS`) must not
+/// fail shadow TS with TS2868/TS2304 when `@types/bun` is absent;
+/// when it is installed the real types are checked instead of the
+/// fallback `any`.
+#[test]
+fn bare_bun_and_deno_without_types_are_silent() {
+  for source in [
+    "export fn f() -> () with Js {\n\
+     \x20 Bun.file('a.txt')\n\
+     }\n",
+    "export fn f() -> () with Js {\n\
+     \x20 Bun.serve({ fetch: req => new Response('ok') })\n\
+     }\n",
+    "export fn f() -> () with Js {\n\
+     \x20 Deno.serve(req => new Response('ok'))\n\
+     }\n",
+  ] {
+    let diagnostics = check(source);
+    assert!(
+      diagnostics.is_empty(),
+      "bare runtime global without @types must pass: {source} got {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn bare_bun_with_types_installed_uses_real_types() {
+  let diagnostics = check_with_bun_types(
+    "export fn f() -> () with Js {\n\
+     \x20 Bun.file('a.txt')\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "well-typed `Bun.file` must pass, got {diagnostics:?}"
+  );
+
+  let diagnostics = check_with_bun_types(
+    "export fn f() -> () with Js {\n\
+     \x20 Bun.file(123)\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.message().contains("TS2345")),
+    "real `@types/bun` must check the argument, got {diagnostics:?}"
+  );
+
+  let diagnostics = check_with_bun_types(
+    "export fn f() -> () with Js {\n\
+     \x20 Bun.missing()\n\
+     }\n",
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.message().contains("TS2339")),
+    "real `@types/bun` must reject unknown members, got {diagnostics:?}"
+  );
+}
+
+#[test]
+fn bare_bun_with_custom_type_roots_uses_real_types() {
+  let bun_dts = "declare namespace Bun {\n  function file(path: string): { size: number };\n}\n";
+  for tsconfig in [
+    r#"{"compilerOptions":{"typeRoots":["./types"],"types":["bun"]}}"#,
+    r#"{"compilerOptions":{"typeRoots":["./types"]}}"#,
+  ] {
+    let diagnostics = check_in_root("export fn f() -> () with Js {\n  Bun.file(123)\n}\n", &[
+      ("tsconfig.json", tsconfig),
+      ("types/bun/index.d.ts", bun_dts),
+    ]);
+    assert!(
+      diagnostics.iter().any(|d| d.message().contains("TS2345")),
+      "custom typeRoots must load real Bun types for {tsconfig}, got {diagnostics:?}"
+    );
+  }
+}
+
+#[test]
+fn bare_bun_with_mismatched_types_or_empty_types_falls_back_cleanly() {
+  let bun_dts = "declare namespace Bun {\n  function file(path: string): { size: number };\n}\n";
+  // Only `node_modules/bun-types` installed, but tsconfig names `"bun"` (does not resolve).
+  let diagnostics = check_in_root(
+    "export fn f() -> () with Js {\n  Bun.file('a.txt')\n}\n",
+    &[
+      ("tsconfig.json", r#"{"compilerOptions":{"types":["bun"]}}"#),
+      ("node_modules/bun-types/index.d.ts", bun_dts),
+    ],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "unresolvable `types: [\"bun\"]` with only `bun-types` must fall back cleanly, got {diagnostics:?}"
+  );
+
+  // Explicit `types: []` disables `@types/bun` loading, so fallback must apply.
+  let diagnostics = check_in_root(
+    "export fn f() -> () with Js {\n  Bun.file('a.txt')\n}\n",
+    &[
+      ("tsconfig.json", r#"{"compilerOptions":{"types":[]}}"#),
+      ("node_modules/@types/bun/index.d.ts", bun_dts),
+    ],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "`types: []` must fall back cleanly, got {diagnostics:?}"
+  );
+
+  // Custom `typeRoots` prevents `node_modules/bun-types` from resolving
+  // `types: ["bun-types"]`, so fallback must apply instead of TS2868.
+  let diagnostics = check_in_root(
+    "export fn f() -> () with Js {\n  Bun.file('a.txt')\n}\n",
+    &[
+      (
+        "tsconfig.json",
+        r#"{"compilerOptions":{"typeRoots":["./types"],"types":["bun-types"]}}"#,
+      ),
+      ("node_modules/bun-types/index.d.ts", bun_dts),
+    ],
+  );
+  assert!(
+    diagnostics.is_empty(),
+    "custom `typeRoots` with only `node_modules/bun-types` must fall back cleanly, got {diagnostics:?}"
+  );
+}

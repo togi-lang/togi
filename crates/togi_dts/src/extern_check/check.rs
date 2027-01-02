@@ -311,6 +311,21 @@ impl<'a> ModuleChecker<'a> {
       let shadow_name = togi_hir::js_binding_base(name);
       let _ = writeln!(shadow, "declare const {shadow_name}: any;");
     }
+    // Runtime globals with no bundled TS lib (`Bun`, `Deno`): when
+    // `@types/bun`/`@types/deno` is not installed (or not loaded by
+    // the effective tsconfig), shadow TS would fail a bare
+    // `Bun.file(...)` with TS2868/TS2304 even though togi accepts
+    // it via `JS_GLOBALS`. Declare a fallback `any` — only when
+    // the real types will not load, so an installed `@types/bun`
+    // is never shadowed and still checked.
+    for (global, type_name) in [("Bun", "bun"), ("Deno", "deno")] {
+      if self.references_free_global(global)
+        && !self.any_locals.iter().any(|name| name == global)
+        && !crate::shadow::ambient_types_will_load(&self.effective_root, type_name)
+      {
+        let _ = writeln!(shadow, "declare const {global}: any;");
+      }
+    }
     for line in &local_decls {
       shadow.push_str(line);
       shadow.push('\n');
@@ -344,6 +359,22 @@ impl<'a> ModuleChecker<'a> {
     }
     shadow.push_str("export {};\n");
     (shadow, blocks, probe_names, probe_origins, spans)
+  }
+
+  /// Whether any body references `name` as a bare (undeclared,
+  /// unimported) JS global value.
+  fn references_free_global(&self, name: &str) -> bool {
+    if self.imported_locals.contains(name) || self.module_value_names.contains(name) {
+      return false;
+    }
+    self.contexts.iter().any(|ctx| {
+      !ctx.declared_names.contains(name)
+        && ctx.body.exprs.iter().any(|expr| match expr {
+          togi_hir::Expr::Name(value) => value == name,
+          togi_hir::Expr::Path(segments) => segments.len() == 1 && segments[0] == name,
+          _ => false,
+        })
+    })
   }
 
   /// The local names of imports whose line in the shadow file has an
@@ -436,9 +467,11 @@ impl<'a> ModuleChecker<'a> {
   }
 
   /// The closures in `ctx` sitting in a direct `Extern` callback
-  /// slot: arguments of `Extern`-typed calls/`new`s, and attribute
+  /// slot: arguments of `Extern`-typed calls/`new`s, attribute
   /// values on intrinsic/`Extern` JSX tags (`key` excluded, as in
-  /// inference; children are never callback slots).
+  /// inference), and direct closure children of an `Extern` JSX
+  /// component tag (a render prop, mirroring inference's
+  /// `infer_extern_arg` on such children).
   fn extern_slot_closures(ctx: &BodyCtx) -> FxHashSet<togi_hir::ExprId> {
     let mut slot_closures: FxHashSet<togi_hir::ExprId> = FxHashSet::default();
     for expr in &ctx.body.exprs {
@@ -460,8 +493,11 @@ impl<'a> ModuleChecker<'a> {
             Self::collect_extern_slot(ctx, *arg, &mut slot_closures, 0);
           },
         togi_hir::Expr::Jsx {
-          tag, attributes, ..
+          tag,
+          attributes,
+          children,
         } => {
+          let is_component = matches!(tag, togi_hir::JsxTag::Component(_));
           let extern_tag = match tag {
             togi_hir::JsxTag::Intrinsic(_) => true,
             togi_hir::JsxTag::Component(tag_expr) =>
@@ -469,6 +505,20 @@ impl<'a> ModuleChecker<'a> {
             togi_hir::JsxTag::Fragment => false,
           };
           if extern_tag {
+            // A direct closure child of an `Extern` component is a
+            // render-prop callback slot (`<For each={xs}>{n => …}</For>`);
+            // intrinsic/fragment children and togi components keep
+            // normal inference (see `togi_types`).
+            if is_component {
+              for child in children {
+                if matches!(
+                  ctx.body.exprs.get(child.index()),
+                  Some(togi_hir::Expr::Closure { .. })
+                ) {
+                  Self::collect_extern_slot(ctx, *child, &mut slot_closures, 0);
+                }
+              }
+            }
             for attribute in attributes {
               match attribute {
                 togi_hir::JsxAttribute::Spread(value) => {
@@ -491,8 +541,9 @@ impl<'a> ModuleChecker<'a> {
   /// Togi ranges of unannotated closure parameters that sit in a
   /// direct `Extern` callback slot (Round 4): a direct argument of
   /// an `Extern`-typed call/`new`, a direct field/element of a
-  /// record/array literal passed as one, or an attribute value on
-  /// an intrinsic/`Extern` JSX tag — or whose inferred (pruned)
+  /// record/array literal passed as one, an attribute value on
+  /// an intrinsic/`Extern` JSX tag, or a direct closure child of
+  /// an `Extern` JSX component — or whose inferred (pruned)
   /// type is exactly `Extern` (the still-unsolved parameter Round 4
   /// binds to `Extern`; a body-pinned one like zustand's `set` has a
   /// function type instead, which the slot check covers). A TS7006

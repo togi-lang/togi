@@ -357,10 +357,9 @@ fn build_shadow_program(
   // `node_modules` boundary) overrides the hardcoded defaults for
   // `lib`, `types`, `typeRoots`, `baseUrl`, and `paths`; anything it
   // does not set keeps the bundled default libraries (see
-  // `default_shadow_lib`) and the `@types/node` auto-discovery below.
+  // `default_shadow_lib`) and the ambient `@types/*` auto-discovery below.
   let tsconfig = load_tsconfig(Path::new(root));
-  let node_root = node_types_root(Path::new(root));
-  let (types, type_roots) = shadow_types(tsconfig.as_ref(), node_root.as_deref());
+  let (types, type_roots) = shadow_types(tsconfig.as_ref(), Path::new(root));
   let lib = tsconfig
     .as_ref()
     .and_then(|config| config.lib.clone())
@@ -470,13 +469,41 @@ fn shadow_jsx(config: Option<&TsconfigOptions>) -> (JsxEmit, String) {
   }
 }
 
-/// The `@types` directory holding an installed `@types/node` at or
-/// above `root` (forward slashes), if any.
-fn node_types_root(root: &Path) -> Option<String> {
+/// Ambient `@types` packages the shadow program loads explicitly
+/// (when no tsconfig `types` says otherwise) so their globals
+/// resolve from the real package instead of failing as uninstalled:
+/// `node` (`process`, `Buffer`, …), `bun` (the `Bun` global), and
+/// `deno` (the `Deno` global, when `@types/deno` is installed).
+const AMBIENT_TYPE_NAMES: &[&str] = &["node", "bun", "deno"];
+
+/// Candidate `@types` entry names for an ambient global group.
+fn ambient_candidate_entries(name: &str) -> &'static [&'static str] {
+  match name {
+    "bun" => &["bun", "bun-types"],
+    "node" => &["node"],
+    "deno" => &["deno"],
+    _ => &[],
+  }
+}
+
+/// Finds a single `@types`-style `entry` directory either in
+/// `explicit_roots` (when tsconfig sets `typeRoots`) or by walking
+/// `node_modules/@types` from `root` upward.
+fn find_entry_in_roots(
+  root: &Path,
+  explicit_roots: Option<&[String]>,
+  entry: &str,
+) -> Option<String> {
+  if let Some(roots) = explicit_roots {
+    return roots
+      .iter()
+      .find(|dir| Path::new(dir).join(entry).is_dir())
+      .cloned();
+  }
   let mut current: Option<&Path> = Some(root);
   while let Some(dir) = current {
     let types_dir = dir.join("node_modules").join("@types");
-    if types_dir.join("node").is_dir() {
+    if types_dir.join(entry).is_dir() {
       return Some(types_dir.to_string_lossy().replace('\\', "/"));
     }
     current = dir.parent();
@@ -484,30 +511,102 @@ fn node_types_root(root: &Path) -> Option<String> {
   None
 }
 
+/// The type root holding an installed entry for `name` (respecting
+/// `explicit_roots` when set, otherwise `node_modules/@types`), as
+/// `(root, types entry)`.
+fn find_types_entry(
+  root: &Path,
+  explicit_roots: Option<&[String]>,
+  name: &str,
+) -> Option<(String, String)> {
+  for entry in ambient_candidate_entries(name) {
+    if let Some(dir) = find_entry_in_roots(root, explicit_roots, entry) {
+      return Some((dir, (*entry).to_owned()));
+    }
+  }
+  None
+}
+
+/// Whether the unscoped `bun-types` package is installed at or above
+/// `root` (its types load only when a tsconfig `types` entry names
+/// `"bun-types"`).
+fn bun_types_package_installed(root: &Path) -> bool {
+  let mut current: Option<&Path> = Some(root);
+  while let Some(dir) = current {
+    if dir.join("node_modules/bun-types").is_dir() {
+      return true;
+    }
+    current = dir.parent();
+  }
+  false
+}
+
+/// Whether an explicit `tsconfig.types` entry actually resolves
+/// under `root` and `explicit_roots`.
+fn explicit_type_entry_resolves(
+  root: &Path,
+  explicit_roots: Option<&[String]>,
+  entry: &str,
+) -> bool {
+  find_entry_in_roots(root, explicit_roots, entry).is_some()
+    || (entry == "bun-types" && explicit_roots.is_none() && bun_types_package_installed(root))
+}
+
+/// Whether the shadow program will load real ambient types for
+/// `name` (`"bun"`/`"deno"`/…) from `root`: an installed entry
+/// reachable from the effective `typeRoots` (or `node_modules/bun-types`
+/// when `types` explicitly names `"bun-types"`) and — when tsconfig
+/// sets `types` explicitly — named there with a resolving entry.
+/// Callers emitting a fallback `declare const …: any` use this to
+/// never shadow real types.
+pub(crate) fn ambient_types_will_load(root: &Path, name: &str) -> bool {
+  let tsconfig = load_tsconfig(root);
+  let explicit_roots = tsconfig
+    .as_ref()
+    .and_then(|config| config.type_roots.as_deref());
+  let candidates = ambient_candidate_entries(name);
+  tsconfig
+    .as_ref()
+    .and_then(|config| config.types.as_deref())
+    .map_or_else(
+      || find_types_entry(root, explicit_roots, name).is_some(),
+      |types| {
+        types.iter().any(|entry| {
+          candidates.contains(&entry.as_str())
+            && explicit_type_entry_resolves(root, explicit_roots, entry)
+        })
+      },
+    )
+}
+
 /// The `types`/`typeRoots` pair for the shadow program: explicit
-/// tsconfig values win; otherwise, when `@types/node` is installed
-/// (and reachable from any explicit `typeRoots`), include it
-/// explicitly so the ambient `node:*` declarations and globals
-/// (`process`, `Buffer`, …) resolve from the real package instead of
-/// failing as uninstalled. `typeRoots` points at the `@types`
-/// directory that holds it.
+/// tsconfig values win; otherwise, when an ambient `@types` package
+/// (`node`/`bun`/`deno`, see [`AMBIENT_TYPE_NAMES`]) is installed
+/// in the effective type roots, include it explicitly so its
+/// ambient declarations and globals resolve from the real package
+/// instead of failing as uninstalled.
 fn shadow_types(
   tsconfig: Option<&TsconfigOptions>,
-  node_root: Option<&str>,
+  root: &Path,
 ) -> (Option<Vec<String>>, Option<Vec<String>>) {
   let explicit_roots = tsconfig.and_then(|config| config.type_roots.clone());
-  let type_roots = explicit_roots
-    .clone()
-    .or_else(|| node_root.map(|dir| vec![dir.to_owned()]));
+  let found: Vec<(String, String)> = AMBIENT_TYPE_NAMES
+    .iter()
+    .filter_map(|&name| find_types_entry(root, explicit_roots.as_deref(), name))
+    .collect();
+  let type_roots = explicit_roots.or_else(|| {
+    let mut roots: Vec<String> = Vec::new();
+    for (dir, _) in &found {
+      if !roots.contains(dir) {
+        roots.push(dir.clone());
+      }
+    }
+    (!roots.is_empty()).then_some(roots)
+  });
   let explicit_types = tsconfig.and_then(|config| config.types.clone());
   let types = explicit_types.or_else(|| {
-    let node_reachable = node_root.is_some()
-      && explicit_roots.as_ref().is_none_or(|roots| {
-        roots
-          .iter()
-          .any(|root| Path::new(root).join("node").is_dir())
-      });
-    node_reachable.then(|| vec!["node".to_owned()])
+    let entries: Vec<String> = found.into_iter().map(|(_, entry)| entry).collect();
+    (!entries.is_empty()).then_some(entries)
   });
   (types, type_roots)
 }
