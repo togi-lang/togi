@@ -400,7 +400,12 @@ pub fn invariant_temp_name(invariants: &[String]) -> String {
   clippy::too_many_lines,
   reason = "the lightweight emitter construction plus lowering and printing in one place"
 )]
-pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> Option<String> {
+pub fn lower_invariant_test(
+  inv_text: &str,
+  temp: &str,
+  ctx: &InvariantCtx,
+  self_is_newtype: bool,
+) -> Option<String> {
   let with = togi_hir::lower_expr_snippet(inv_text)?;
   let tail = with.body.tail?;
   let allocator = Allocator::default();
@@ -481,6 +486,11 @@ pub fn lower_invariant_test(inv_text: &str, temp: &str, ctx: &InvariantCtx) -> O
     bound_param_names: BTreeMap::new(),
     body_param_types: Vec::new(),
     plain_object_nominals: BTreeSet::new(),
+    newtype_nominals: BTreeSet::new(),
+    // The snippet's `self` has no expression type; when the struct
+    // whose clause lowers is a one-field newtype, `self.0` is the
+    // payload itself, not `_t[0]`.
+    invariant_newtype_self: self_is_newtype,
     copy_shapes: BTreeMap::new(),
     copies: crate::copies::CopiesState::default(),
     pattern_use_ctx: None,
@@ -594,10 +604,11 @@ pub fn decode_invariant_guards(
   target: &str,
   ctx: &InvariantCtx,
   indent: &str,
+  self_is_newtype: bool,
 ) -> String {
   let mut out = String::new();
   for inv_text in invariants {
-    let Some(test) = lower_invariant_test(inv_text, target, ctx) else {
+    let Some(test) = lower_invariant_test(inv_text, target, ctx, self_is_newtype) else {
       continue;
     };
     let error = js_sq(&format!("invariant violated on {name}: {inv_text}"));

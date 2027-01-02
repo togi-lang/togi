@@ -219,6 +219,24 @@ fn while_let_loop_invariant_throws() {
 }
 
 #[test]
+fn newtype_struct_invariant_on_zero_field() {
+  // `self.0` in an invariant on a one-field newtype is the payload
+  // itself, never `_t[0]`.
+  let source = "#[invariant(self.0 > 0)]\nstruct Pos(Int)\nlet p = Pos(5)\nconsole.log(p.0)\n";
+  let code = emit(source);
+  let out = run(&code, "");
+  assert_eq!(out, "5\n");
+  let source = "#[invariant(self.0 > 0)]\nstruct Pos(Int)\nfn makePos(n: Int) -> Pos = Pos(n)\n";
+  let code = emit(source);
+  let out = run(
+    &code,
+    "try { makePos(0); console.log('no-throw') } catch (e) { console.log(e.message) }",
+  );
+  assert!(out.contains("contract violation: invariant"), "{out}");
+  assert!(out.contains("self.0 > 0"), "{out}");
+}
+
+#[test]
 fn no_contracts_no_check_code() {
   let code = emit("export fn plain(x: Int) -> Int = x + 1\n");
   assert!(!code.contains("contract violation"), "{code}");

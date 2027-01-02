@@ -944,6 +944,29 @@ fn unit_returning_tail_self_call_keeps_tco() {
 }
 
 #[test]
+fn newtype_zero_projection_copies_like_the_payload() {
+  // `.0` on a one-field newtype wrapping a struct is a transparent
+  // (zero-step) projection: writes through it copy like writes
+  // through the payload, so the alias `b` keeps its own value.
+  let stdout = compile_and_run(
+    "newtype-zero-copy",
+    "struct Point { x: Int, items: Array<Int> }\nstruct W(Point)\nlet mut a = W(Point { x: 1, items: [1] })\nlet b = a\na.0.x = 2\na.0.items.push(2)\nconsole.log(b.0.x)\nconsole.log(b.0.items.length)\nconsole.log(a.0.items.length)\n",
+  );
+  assert_eq!(stdout, "1\n1\n2\n");
+}
+
+#[test]
+fn newtype_zero_assignment_with_match_rhs() {
+  // A statement-producing right-hand side must not assign to the
+  // captured `const` temp of the newtype object.
+  let stdout = compile_and_run(
+    "newtype-zero-match-assign",
+    "struct UserId(Int)\nstruct Holder { id: UserId }\nlet mut mid = UserId(3)\nmid.0 = match 1 { 1 => 7, _ => 9 }\nconsole.log(mid.0)\nlet mut s = Holder { id: UserId(3) }\ns.id.0 = match 1 { 1 => 7, _ => 9 }\nconsole.log(s.id.0)\n",
+  );
+  assert_eq!(stdout, "7\n7\n");
+}
+
+#[test]
 fn mutating_method_on_a_path_needs_a_mut_root() {
   // ADR-0006: `a[0].push(3)` writes along a path from `a`.
   assert_immutable("let a = [[1, 2]]\nlet _ = a[0].push(3)\n");

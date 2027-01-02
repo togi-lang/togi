@@ -96,6 +96,10 @@ pub const TYPE_MISMATCH_CODE: &str = "togi/type-mismatch";
 /// index, or a `.N` access on a non-tuple value.
 pub const TUPLE_INDEX_CODE: &str = "togi/tuple-index";
 
+/// An array pattern (`[a, b]`) destructuring a tuple value instead of
+/// a tuple pattern (`(a, b)`).
+pub const ARRAY_PATTERN_ON_TUPLE_CODE: &str = "togi/array-pattern-on-tuple";
+
 /// A tagged-template tag (or other callee position) whose type is
 /// not callable: not a function, not `Extern`, and not an unbound
 /// variable that can still be pinned to a function type.

@@ -624,6 +624,16 @@ impl Builder<'_> {
       self.text.push(')');
       return true;
     }
+    // `.0` on a one-field newtype struct is the payload itself
+    // (ADR-0021): the shadow emits the object with no `[0]`.
+    if togi_hir::parse_tuple_index(name) == Some(0)
+      && self
+        .ctx
+        .expr_type(object)
+        .is_some_and(|ty| self.is_newtype_ty(&ty))
+    {
+      return self.emit_expr(object);
+    }
     if !self.emit_expr(object) {
       return false;
     }
@@ -661,6 +671,25 @@ impl Builder<'_> {
     }
     self.text.push_str(if is_map { ")" } else { ")]" });
     true
+  }
+
+  /// Whether `ty` is a one-field unnamed newtype struct of this
+  /// package (`struct UserId(String)`), whose runtime value is its
+  /// payload.
+  fn is_newtype_ty(&self, ty: &Type) -> bool {
+    let togi_types::TypeData::Nominal { decl, .. } = ty.data() else {
+      return false;
+    };
+    let Some(file) =
+      togi_db::package_file(self.checker.db, self.checker.package, decl.module.clone())
+    else {
+      return false;
+    };
+    let tree = togi_hir::module_item_tree(self.checker.db, file);
+    tree.items.iter().any(|item| {
+      matches!(item, togi_hir::Item::Struct(s) if s.name == decl.name
+        && s.fields.len() == 1 && s.fields[0].name.is_none())
+    })
   }
 
   /// Emits an `Int.div` call (ADR-0017) as truncating division

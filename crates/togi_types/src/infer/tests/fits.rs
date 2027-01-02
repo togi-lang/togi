@@ -206,21 +206,20 @@ fn int_type_test_binds_int_under_number_and_unknown_subjects() {
 
 #[test]
 fn map_iteration_binds_key_and_value_types() {
-  // Both the tuple and the 2-element array pattern bind `K` and `V`
-  // when iterating a `Map<K, V>` (entries are `[k, v]` at runtime).
-  for pattern in ["[k, v]", "(k, v)"] {
-    let source = format!(
-      "fn f(m: Map<String, Number>) -> Number {{\n  let mut total = 0\n  for {pattern} in m {{\n    let key: String = k\n    let value: Number = v\n    total = total + value\n    console.log(key)\n  }}\n  total\n}}\n"
-    );
-    accepts(&source);
-    let swapped = format!(
-      "fn f(m: Map<String, Number>) -> Int {{\n  for {pattern} in m {{\n    let key: String = v\n  }}\n  0\n}}\n"
-    );
-    rejects(&swapped, &["expected String, found Number"]);
-  }
+  // The tuple pattern binds `K` and `V` when iterating a
+  // `Map<K, V>` (entries are `(K, V)` tuples).
+  let pattern = "(k, v)";
+  let source = format!(
+    "fn f(m: Map<String, Number>) -> Number {{\n  let mut total = 0\n  for {pattern} in m {{\n    let key: String = k\n    let value: Number = v\n    total = total + value\n    console.log(key)\n  }}\n  total\n}}\n"
+  );
+  accepts(&source);
+  let swapped = format!(
+    "fn f(m: Map<String, Number>) -> Int {{\n  for {pattern} in m {{\n    let key: String = v\n  }}\n  0\n}}\n"
+  );
+  rejects(&swapped, &["expected String, found Number"]);
   // The same holds for a plain tuple/array destructuring of an entry.
   accepts(
-    "fn f(m: Map<String, Number>) -> Number {\n  for entry in m {\n    let [k, v] = entry\n    let key: String = k\n    v\n  }\n  0\n}\n",
+    "fn f(m: Map<String, Number>) -> Number {\n  for entry in m {\n    let (k, v) = entry\n    let key: String = k\n    v\n  }\n  0\n}\n",
   );
 }
 
@@ -331,7 +330,7 @@ fn a_destructuring_pattern_fits_its_value() {
   );
   rejects(
     "fn f(t: (Int, Int)) -> String {\n  let [a, b, c] = t\n  c\n}\n",
-    &["array pattern with 3 elements; the value has 2"],
+    &["array pattern cannot destructure a tuple `(Int, Int)`"],
   );
   rejects("fn f(n: Int) -> String {\n  let (a, b) = n\n  b\n}\n", &[
     "expected Int, found a tuple pattern",
@@ -348,7 +347,7 @@ fn a_destructuring_pattern_fits_its_value() {
     "expected T, found a record pattern",
   ]);
   accepts(
-    "struct P { x: Int }\nfn f(t: (Int, String), p: P, r: { a: Int, b: Int }, xs: Array<Int>) -> Int {\n  let (n, s) = t\n  let [m, _] = t\n  let { x } = p\n  let { a: z } = r\n  let { length } = xs\n  let [first, ..rest] = xs else { return 0 }\n  n + x + z + length + first + s.length\n}\n",
+    "struct P { x: Int }\nfn f(t: (Int, String), p: P, r: { a: Int, b: Int }, xs: Array<Int>) -> Int {\n  let (n, s) = t\n  let [m, _] = xs else { return 0 }\n  let { x } = p\n  let { a: z } = r\n  let { length } = xs\n  let [first, ..rest] = xs else { return 0 }\n  n + x + z + length + first + s.length\n}\n",
   );
 }
 

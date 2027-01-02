@@ -103,6 +103,18 @@ fn unwrap(db: &dyn Db, package: Package, ty: &Type, decls: &mut Vec<DeclKey>) ->
   out
 }
 
+/// Whether `ty` is a one-field unnamed newtype struct: its runtime
+/// value is its payload, so `.0` on it is a transparent (zero-step)
+/// projection, never an element step.
+pub(super) fn is_newtype_struct(db: &dyn Db, package: Package, ty: &Type) -> bool {
+  match ty.data() {
+    TypeData::Nominal { decl, args, .. } if decl.module != "core" =>
+      declaration(db, package, decl, args)
+        .is_some_and(|decl| !decl.is_enum && decl.newtype.is_some()),
+    _ => false,
+  }
+}
+
 /// Whether a value of this type is an immutable JavaScript primitive,
 /// which nobody can write through and which therefore is never shared.
 pub(super) fn is_primitive(db: &dyn Db, package: Package, ty: &Type) -> bool {

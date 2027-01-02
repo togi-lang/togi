@@ -39,7 +39,7 @@ use super::{
   builtins::{BuiltinCallback, BuiltinMethod, BuiltinResult, builtin_method},
   fn_retention,
   path::{PathStep, ShareSource, Shares, ValuePath},
-  shape::{cut_recursion, field_names, is_primitive, is_reference},
+  shape::{cut_recursion, field_names, is_newtype_struct, is_primitive, is_reference},
 };
 use crate::{
   infer::{BodyTypes, IntrinsicCallKind, PropagateKind, infer_body, module_let_bindings},
@@ -341,6 +341,16 @@ impl Walk<'_> {
       .is_none_or(|ty| is_reference(self.db, self.package, ty))
   }
 
+  /// Whether `object.name` is `.0` on a one-field newtype struct: a
+  /// transparent (zero-step) projection, since the newtype is its
+  /// payload at runtime (ADR-0021).
+  fn is_newtype_zero(&self, object: ExprId, name: &str) -> bool {
+    togi_hir::parse_tuple_index(name) == Some(0)
+      && self
+        .ty(object)
+        .is_some_and(|ty| is_newtype_struct(self.db, self.package, ty))
+  }
+
   /// The value one step into `value`; `reference` says whether others
   /// may write the object it is read from.
   fn read(&self, value: &Shares, step: &PathStep, reference: bool) -> Shares {
@@ -630,6 +640,13 @@ impl Walk<'_> {
           let binding = self.lookup(name)?;
           steps.reverse();
           return Some((binding.key, steps, reference));
+        },
+        Expr::Member { object, name } if self.is_newtype_zero(*object, name) => {
+          // `.0` on a newtype adds no step: the place below it is
+          // the place of the object itself.
+          reference |= self.is_reference(*object);
+          here = *object;
+          continue;
         },
         Expr::Member { object, name } => (
           *object,
@@ -960,6 +977,10 @@ impl Walk<'_> {
           return Shares::default();
         }
         let value = self.expr(*object);
+        if self.is_newtype_zero(*object, name) {
+          // Zero-step projection: the read is the object itself.
+          return value;
+        }
         let is_method = self.types.method_values.iter().any(|(expr, _)| *expr == id);
         let is_builtin = self
           .ty(*object)

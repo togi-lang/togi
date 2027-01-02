@@ -410,7 +410,7 @@ impl Derived<'_> {
         let temp = invariant_temp_name(invariants);
         let _ = writeln!(out, "  const {temp} = _d0.value;");
         out.push_str(&decode_invariant_guards(
-          name, invariants, &temp, inv_ctx, "  ",
+          name, invariants, &temp, inv_ctx, "  ", is_newtype,
         ));
         let _ = writeln!(out, "  return {{ ok: true, value: {temp} }};");
       }
@@ -421,7 +421,7 @@ impl Derived<'_> {
         let temp = invariant_temp_name(invariants);
         let _ = writeln!(out, "  const {temp} = raw;");
         out.push_str(&decode_invariant_guards(
-          name, invariants, &temp, inv_ctx, "  ",
+          name, invariants, &temp, inv_ctx, "  ", is_newtype,
         ));
         let _ = writeln!(out, "  return {{ ok: true, value: {temp} }};");
       }
@@ -454,7 +454,7 @@ impl Derived<'_> {
         let temp = invariant_temp_name(invariants);
         let _ = writeln!(out, "  const {temp} = {{ {} }};", values.join(", "));
         out.push_str(&decode_invariant_guards(
-          name, invariants, &temp, inv_ctx, "  ",
+          name, invariants, &temp, inv_ctx, "  ", is_newtype,
         ));
         let _ = writeln!(out, "  return {{ ok: true, value: {temp} }};");
       }

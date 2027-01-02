@@ -97,61 +97,19 @@ impl Checker<'_> {
     self.depth -= 1;
   }
 
-  /// Binds an array pattern against `subject`. A tuple subject (a
-  /// `Map<K, V>` entry is the `(K, V)` tuple `for [k, v] in map`
-  /// takes apart) binds each element at its own tuple position, not
-  /// at the joined element type: joining `K` and `V` would collapse
-  /// both bindings to `Unknown`. A rest element binds the joined
-  /// type of the tuple's middle.
+  /// Binds an array pattern against `subject`: every fixed element
+  /// at the subject's element type, a rest element at an `Array` of
+  /// it. A tuple subject is rejected by [`Self::pattern_fits`]
+  /// (`for (k, v) in map`, not `for [k, v] in map`).
   fn bind_array_pattern(&mut self, elems: &[togi_hir::ArrayPatternElement], subject: &Type) {
-    let tuple_elems = match self.resolve(subject).data() {
-      TypeData::Tuple(elems) => Some(elems.clone()),
-      _ => None,
-    };
     let elem_ty = self.iter_elem_type(subject);
-    let rest_at = elems
-      .iter()
-      .position(|elem| matches!(elem, togi_hir::ArrayPatternElement::Rest(_)));
-    let pre = rest_at.unwrap_or(elems.len());
-    let post = elems.len() - pre - usize::from(rest_at.is_some());
-    for (index, elem) in elems.iter().enumerate() {
+    for elem in elems {
       match elem {
         togi_hir::ArrayPatternElement::Pattern(sub) => {
-          let bound = tuple_elems.as_ref().map_or_else(
-            || elem_ty.clone(),
-            |tuple_elems| {
-              let at = if rest_at.is_some() && index > pre {
-                tuple_elems.len().checked_sub(post + pre + 1 - index)
-              } else {
-                Some(index)
-              };
-              at.and_then(|at| tuple_elems.get(at))
-                .cloned()
-                .unwrap_or_else(|| {
-                  // Past the end of the tuple: fall back to the
-                  // joined element type.
-                  elem_ty.clone()
-                })
-            },
-          );
-          self.bind_pattern(*sub, &bound);
+          self.bind_pattern(*sub, &elem_ty);
         },
         togi_hir::ArrayPatternElement::Rest(Some(sub)) => {
-          let array_ty = tuple_elems.as_ref().map_or_else(
-            || Type::array(elem_ty.clone()),
-            |tuple_elems| {
-              let end = tuple_elems.len().saturating_sub(post);
-              let middle: &[Type] = if pre <= end {
-                &tuple_elems[pre .. end]
-              } else {
-                &[]
-              };
-              let joined = middle.iter().fold(None::<Type>, |acc, elem| {
-                Some(acc.map_or_else(|| elem.clone(), |current| self.join_types(&current, elem)))
-              });
-              Type::array(joined.unwrap_or_else(|| elem_ty.clone()))
-            },
-          );
+          let array_ty = Type::array(elem_ty.clone());
           self.bind_pattern(*sub, &array_ty);
         },
         togi_hir::ArrayPatternElement::Rest(None) => {},

@@ -609,7 +609,9 @@ Member access uses `.` (`user.name`). Indexing uses `[ ]`
 (`scores[0]`). Tuples use Rust-style numeric members (`pair.1`,
 `pairs[0].0`, `nested.0.1`); `pair[1]` on a tuple is an error whose
 fix rewrites it to `pair.1`, and an out-of-range index (`pair.2` on a
-2-tuple) is a type error. Types and values are in separate namespaces, so the
+2-tuple) is a type error. `.0` on a one-field newtype struct
+(`struct UserId(String)`) is its payload — the value itself — and
+`.1` or higher is out of range. Types and values are in separate namespaces, so the
 type `String` and the JS global `String` never clash.
 
 Indexing an `Array<T>` (or `JsArray<T>`) with `xs[i]` is checked:
@@ -1027,7 +1029,7 @@ let mut total = 0
 for i in 1..=3 {
   total = total + i
 }
-for [key, value] in [('a', 1), ('b', 2)] {
+for (key, value) in [('a', 1), ('b', 2)] {
   console.log(`${key}=${value}`)
 }
 let mut n = 0
@@ -1042,20 +1044,17 @@ console.log(n)
 ```
 
 Iterating a typed `Map<K, V>` binds each entry as a `(K, V)` pair,
-typed — never `Unknown` — whether the entry is written as an array
-pattern or a tuple pattern:
+typed — never `Unknown` (an array pattern `[k, v]` on a tuple entry
+is an error whose fix rewrites it to `(k, v)`):
 
 ```togi build
 let mut counts: Map<String, Int> = Map::new()
 counts.set('ada', 3)
 counts.set('ben', 4)
 let mut total = 0
-for [name, count] in counts {
+for (name, count) in counts {
   console.log(name)
   total = total + count
-}
-for (name, count) in counts {
-  console.log(count)
 }
 console.log(total)
 ```
@@ -1110,7 +1109,7 @@ file (ADR-0010, ADR-0001), so TypeScript users see them on hover.
  * greet('Ada')
  * ```
  */
-fn greet(name: String) = 'hi {name}'
+fn greet(name: String) = `hi ${name}`
 console.log(greet('Ada'))
 ```
 
@@ -1184,7 +1183,8 @@ return value. Types and values are separate namespaces.
 
 `struct` declares a nominal record type: a record with a name of
 its own. It compiles to a plain JS object with no tag. A one-field
-struct is a newtype: the value itself at runtime. A branded type
+struct is a newtype: the value itself at runtime, read back with
+`.0`. A branded type
 keeps that value distinct, in types only, from the plain underlying
 type: `struct UserId(String)` is `string & { readonly __togi_brand:
 'UserId' }` in the emitted `.d.ts` (ADR-0021).
@@ -2382,7 +2382,7 @@ the form (usually with a diagnostic that shows the togi form).
 | Braces: record after `=`; block as a body or after `=>`; `({ ... })` for a record body | Compiles |
 | `if` expressions (a value `if` needs `else`; a tail `if` without `else` in an inferred-return function or closure types as `()`), `if let`, `let ... else`, `while let` | Compiles |
 | `match` arms on one line (commas) or many lines, a body starting on the line after `=>`, `return`/`break`/`continue` as arm bodies; patterns: literals, bindings, punning, `field: name`, single-field positional, `..` rest, record, tuple, array with `..rest`, or-patterns, ranges `a..b` / `a..=b`, guards, type tests (`String(s)`, `Int(n)` with `Number.isSafeInteger` semantics), `Number::NaN` | Compiles |
-| Loops: `for x in xs`, `for i in 0..n`, `for i in 1..=n`, `while`, `while let`, `break`, `continue` (also as arm bodies inside a loop); typed `Map<K, V>` iteration (`for [k, v] in map`, `for (k, v) in map` bind `(K, V)`) | Compiles |
+| Loops: `for x in xs`, `for i in 0..n`, `for i in 1..=n`, `while`, `while let`, `break`, `continue` (also as arm bodies inside a loop); typed `Map<K, V>` iteration (`for (k, v) in map` binds `(K, V)`) | Compiles |
 | Indexing `xs[i]` on `Array<T>`/`JsArray<T>` (panics out of range; the check is elided in `for i in 0..xs.length` when the array is not written in the loop), `xs.at(i)` returning `Option<T>` | Compiles |
 | Pipes (`x \|> f(a)` is `f(x, a)`; an arrow closure body extends as far as possible, pipes included), member access, indexing, calls, `new` for extern classes (`new` on a togi constructor is an error) | Compiles |
 | Pipe into `match` (`expr \|> match { ... }` passes the left value as the subject); a subjectless `match` anywhere else is an error | Compiles |

@@ -403,8 +403,8 @@ impl Checker<'_> {
     // one would bind garbage (`for Some(x) in [Some(1), None]`
     // prints `NaN` for the `None` element; `for [a, b]` over an
     // `Array` subject and literal/type-test patterns likewise).
-    // `[k, v]`/`(k, v)` over a 2-tuple element (e.g. `Map`
-    // iteration) stays irrefutable.
+    // `(k, v)` over a 2-tuple element (e.g. `Map` iteration)
+    // stays irrefutable.
     self.check_refutable_for(pattern, &elem);
     self.apply_pattern_facts(
       pattern,

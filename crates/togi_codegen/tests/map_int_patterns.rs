@@ -56,7 +56,7 @@ fn run_node(name: &str, code: &str, script: &str) -> String {
   stdout
 }
 
-const SOURCE: &str = "export fn classify(v: Unknown) -> String = match v {\nInt(n) => `int ${n}`\n_ => 'other'\n}\nexport fn classifyNumber(n: Number) -> String = match n {\nInt(i) => `int ${i}`\n_ => 'number'\n}\nexport fn sumEntries() -> Number with Js {\nlet mut totals: Map<String, Number> = Map::new()\ntotals.set('ada', 1.5)\ntotals.set('ben', 2.5)\nlet mut total = 0\nfor [user, amount] in totals {\nconsole.log(`entry ${user}`)\ntotal = total + amount\n}\ntotal\n}\nexport fn sumTuples() -> Int with Js {\nlet mut counts: Map<String, Int> = Map::new()\ncounts.set('ada', 3)\ncounts.set('ben', 4)\nlet mut total = 0\nfor (user, count) in counts {\nconsole.log(`count ${user}`)\ntotal = total + count\n}\ntotal\n}\n";
+const SOURCE: &str = "export fn classify(v: Unknown) -> String = match v {\nInt(n) => `int ${n}`\n_ => 'other'\n}\nexport fn classifyNumber(n: Number) -> String = match n {\nInt(i) => `int ${i}`\n_ => 'number'\n}\nexport fn sumEntries() -> Number with Js {\nlet mut totals: Map<String, Number> = Map::new()\ntotals.set('ada', 1.5)\ntotals.set('ben', 2.5)\nlet mut total = 0\nfor (user, amount) in totals {\nconsole.log(`entry ${user}`)\ntotal = total + amount\n}\ntotal\n}\nexport fn sumTuples() -> Int with Js {\nlet mut counts: Map<String, Int> = Map::new()\ncounts.set('ada', 3)\ncounts.set('ben', 4)\nlet mut total = 0\nfor (user, count) in counts {\nconsole.log(`count ${user}`)\ntotal = total + count\n}\ntotal\n}\n";
 
 #[test]
 fn map_iteration_and_int_pattern_lower_and_run() {

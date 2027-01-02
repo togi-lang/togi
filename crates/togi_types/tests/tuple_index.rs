@@ -96,6 +96,102 @@ fn deep_tuple_chain_type_checks() {
   );
 }
 
+fn array_pattern_diagnostics(source: &str) -> Vec<Diagnostic> {
+  diagnostics(source)
+    .into_iter()
+    .filter(|diagnostic| diagnostic.code() == "togi/array-pattern-on-tuple")
+    .collect()
+}
+
+#[test]
+fn array_pattern_on_tuple_is_rejected_with_tuple_fix() {
+  for source in [
+    "export fn f(pair: (Int, String)) -> Int {\n  let [a, b] = pair\n  a\n}\n",
+    "export fn f(m: Map<String, Int>) -> Int {\n  let mut total = 0\n  for [k, v] in m { total = total + v }\n  total\n}\n",
+  ] {
+    let found = array_pattern_diagnostics(source);
+    assert_eq!(
+      found.len(),
+      1,
+      "`[a, b]` on a tuple must be reported once: {source}: {found:?}"
+    );
+    assert!(
+      found[0].message().contains("tuple pattern"),
+      "the diagnostic must guide to `(a, b)`: {source}: {:?}",
+      found[0].message()
+    );
+    let fixes = found[0].fixes();
+    assert_eq!(
+      fixes.len(),
+      1,
+      "the diagnostic must carry a fix: {source}: {found:?}"
+    );
+    assert_eq!(
+      fixes[0].safety,
+      togi_syntax::FixSafety::Exact,
+      "{source}: {fixes:?}"
+    );
+    assert_eq!(
+      fixes[0].edits.len(),
+      2,
+      "the fix rewrites `[` and `]`: {source}: {fixes:?}"
+    );
+    assert_eq!(fixes[0].edits[0].replacement, "(");
+    assert_eq!(fixes[0].edits[1].replacement, ")");
+  }
+  // The tuple pattern itself is fine, in `for` and in `let`.
+  for source in [
+    "export fn f(m: Map<String, Int>) -> Int {\n  let mut total = 0\n  for (k, v) in m { total = total + v }\n  total\n}\n",
+    "export fn f(pair: (Int, String)) -> Int {\n  let (a, b) = pair\n  a\n}\n",
+  ] {
+    let found = diagnostics(source);
+    assert!(
+      found.is_empty(),
+      "`(k, v)` on a tuple must pass: {source}: {found:?}"
+    );
+  }
+}
+
+#[test]
+fn array_pattern_with_rest_on_tuple_has_no_fix() {
+  let source = "export fn f(pair: (Int, String)) -> Int = match pair { [a, ..rest] => a }\n";
+  let found = array_pattern_diagnostics(source);
+  assert_eq!(
+    found.len(),
+    1,
+    "`[a, ..rest]` on a tuple must be reported: {found:?}"
+  );
+  assert!(
+    found[0].fixes().is_empty(),
+    "a rest pattern gets no bracket-swap fix: {:?}",
+    found[0].fixes()
+  );
+}
+
+#[test]
+fn dot_zero_on_newtype_is_its_payload() {
+  let source = "struct UserId(String)\n\
+                struct Inner(String)\n\
+                struct Outer(Inner)\n\
+                export fn f(id: UserId) -> String = id.0\n\
+                export fn g(outer: Outer) -> String = outer.0.0\n";
+  let found = diagnostics(source);
+  assert!(found.is_empty(), "`.0` on a newtype must pass: {found:?}");
+}
+
+#[test]
+fn dot_one_on_newtype_is_out_of_range() {
+  let source = "struct UserId(String)\n\
+                export fn f(id: UserId) -> String = id.1\n";
+  let found = tuple_index_diagnostics(source);
+  assert_eq!(found.len(), 1, "`id.1` must be reported once: {found:?}");
+  assert!(
+    found[0].message().contains("has 1 field"),
+    "the diagnostic must name the field count: {:?}",
+    found[0].message()
+  );
+}
+
 #[test]
 fn out_of_range_and_non_tuple_indexes_are_errors() {
   let source = "export fn f(pair: (Int, String)) -> Int = pair.2\n\

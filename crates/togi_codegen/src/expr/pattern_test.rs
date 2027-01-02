@@ -288,6 +288,17 @@ impl<'a> Emitter<'a> {
         ))
       },
       togi_hir::Expr::Member { object, name } => {
+        // `.0` on a newtype writes the binding itself (ADR-0021);
+        // only a place can take the write.
+        if self.is_newtype_zero(object, &name)
+          && matches!(
+            body.expr(object),
+            togi_hir::Expr::Name(_) | togi_hir::Expr::Member { .. } | togi_hir::Expr::Index { .. }
+          )
+        {
+          let object_expr = self.lower_expr(body, map, object, sink);
+          return self.assignment_target(span, object_expr);
+        }
         let object_expr = self.lower_expr(body, map, object, sink);
         self.assignment_target(span, self.member_expr(span, object_expr, &name))
       },

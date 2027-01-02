@@ -350,7 +350,12 @@ pub fn emit_struct_default(
     let temp = invariant_temp_name(invariants);
     let _ = writeln!(out, "  const {temp} = {built};");
     for inv_text in invariants {
-      let Some(test) = lower_invariant_test(inv_text, &temp, inv_ctx) else {
+      let Some(test) = lower_invariant_test(
+        inv_text,
+        &temp,
+        inv_ctx,
+        fields.len() == 1 && fields[0].name.is_none(),
+      ) else {
         continue;
       };
       let message = js_sq(&format!(

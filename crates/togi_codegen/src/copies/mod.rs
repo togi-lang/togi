@@ -221,7 +221,11 @@ pub struct ModuleCopies {
 /// Collects [`ModuleCopies`]. Only module-level `mut` names count: a local
 /// of a function must not inherit writes to a same-named local elsewhere.
 #[must_use]
-pub fn module_copies(db: &dyn togi_db::Db, file: togi_db::SourceFile) -> ModuleCopies {
+pub fn module_copies(
+  db: &dyn togi_db::Db,
+  package: togi_db::Package,
+  file: togi_db::SourceFile,
+) -> ModuleCopies {
   let tree = togi_hir::module_item_tree(db, file);
   let mut mut_names = BTreeSet::new();
   for item in &tree.items {
@@ -254,7 +258,45 @@ pub fn module_copies(db: &dyn togi_db::Db, file: togi_db::SourceFile) -> ModuleC
       continue;
     }
     let body = togi_hir::function_body(db, file, item.id());
-    let plan = compute_plan(body, &BTreeSet::new(), &BTreeSet::new());
+    // `.0` on a one-field newtype is transparent here too: the
+    // module union is what a later top-level body's copies read.
+    let types = togi_types::infer_body(db, package, file, item.id());
+    let type_of: BTreeMap<u32, togi_types::Type> = types
+      .expr_types
+      .iter()
+      .map(|(id, ty)| (id.0, ty.clone()))
+      .collect();
+    let mut newtype_cache: BTreeMap<(String, String), bool> = BTreeMap::new();
+    let transparent: BTreeSet<u32> = body
+      .exprs
+      .iter()
+      .enumerate()
+      .filter_map(|(index, expr)| {
+        let Expr::Member { object, name } = expr else {
+          return None;
+        };
+        if togi_hir::parse_tuple_index(name) != Some(0) {
+          return None;
+        }
+        let togi_types::TypeData::Nominal { decl, .. } = type_of.get(&object.0)?.data() else {
+          return None;
+        };
+        let key = (decl.module.clone(), decl.name.clone());
+        let is_newtype = *newtype_cache.entry(key).or_insert_with(|| {
+          togi_db::package_file(db, package, decl.module.clone()).is_some_and(|decl_file| {
+            togi_hir::module_item_tree(db, decl_file)
+              .items
+              .iter()
+              .any(|decl_item| {
+                matches!(decl_item, togi_hir::Item::Struct(s) if s.name == decl.name
+                  && s.fields.len() == 1 && s.fields[0].name.is_none())
+              })
+          })
+        });
+        is_newtype.then(|| u32::try_from(index).ok()).flatten()
+      })
+      .collect();
+    let plan = compute_plan(body, &BTreeSet::new(), &BTreeSet::new(), &transparent);
     for (name, shape) in plan.shapes {
       if mut_names.contains(&name) {
         module.shapes.entry(name).or_default().union(&shape);
@@ -307,9 +349,18 @@ pub enum PatternSubject {
 
 /// The access path of `id` from a binding root: `x.a[i]` is
 /// `("x", [Field("a"), Elem])`. `None` when the path does not start at
-/// a bare name.
+/// a bare name. `is_transparent` reports a member expression (by its
+/// own id, its object's id, and
+/// its name) that adds no step — `.0` on a one-field newtype, whose
+/// runtime value is its payload (ADR-0021). Such a value written
+/// through (`a.0.x = …`) records the path below the newtype against
+/// the root binding, never an element step.
 #[must_use]
-pub fn access_path(body: &Body, id: ExprId) -> Option<(String, Vec<Step>)> {
+pub fn access_path_filtered(
+  body: &Body,
+  id: ExprId,
+  is_transparent: &dyn Fn(ExprId, ExprId, &str) -> bool,
+) -> Option<(String, Vec<Step>)> {
   let mut steps = Vec::new();
   let mut cur = id;
   loop {
@@ -319,11 +370,13 @@ pub fn access_path(body: &Body, id: ExprId) -> Option<(String, Vec<Step>)> {
         return Some((name.clone(), steps));
       },
       Expr::Member { object, name } => {
-        steps.push(if togi_hir::is_tuple_index_name(name) {
-          Step::Elem
-        } else {
-          Step::Field(name.clone())
-        });
+        if !is_transparent(cur, *object, name) {
+          steps.push(if togi_hir::is_tuple_index_name(name) {
+            Step::Elem
+          } else {
+            Step::Field(name.clone())
+          });
+        }
         cur = *object;
       },
       Expr::Index { object, .. } => {
@@ -455,6 +508,9 @@ struct Walker<'a> {
   body: &'a Body,
   mut_self_calls: &'a BTreeSet<u32>,
   js_receivers: &'a BTreeSet<u32>,
+  /// Member expression ids that are `.0` on a one-field newtype: a
+  /// transparent (zero-step) access, recording no `Step::Elem`.
+  transparent: &'a BTreeSet<u32>,
   shapes: BTreeMap<String, WrittenShape>,
   writes: Vec<WriteRec>,
   order: BTreeMap<u32, usize>,
@@ -465,7 +521,9 @@ struct Walker<'a> {
 
 impl Walker<'_> {
   fn record_slot_write(&mut self, target: ExprId) {
-    let Some((root, path)) = access_path(self.body, target) else {
+    let Some((root, path)) = access_path_filtered(self.body, target, &|member, _, _| {
+      self.transparent.contains(&member.0)
+    }) else {
       return;
     };
     if path.is_empty() {
@@ -492,7 +550,9 @@ impl Walker<'_> {
     };
     let pos = self.order.get(&id.0).copied().unwrap_or(usize::MAX);
     if self.mut_self_calls.contains(&id.0) {
-      if let Some((root, path)) = access_path(self.body, object) {
+      if let Some((root, path)) = access_path_filtered(self.body, object, &|member, _, _| {
+        self.transparent.contains(&member.0)
+      }) {
         self
           .shapes
           .entry(root.clone())
@@ -512,7 +572,9 @@ impl Walker<'_> {
     {
       return;
     }
-    let Some((root, path)) = access_path(self.body, object) else {
+    let Some((root, path)) = access_path_filtered(self.body, object, &|member, _, _| {
+      self.transparent.contains(&member.0)
+    }) else {
       return;
     };
     self
@@ -607,9 +669,12 @@ impl Walker<'_> {
 }
 
 /// Computes the written shapes of one body (its own writes only).
+/// `transparent` holds member expression ids that are `.0` on a
+/// one-field newtype (zero-step accesses; see
+/// [`access_path_filtered`]).
 #[must_use]
-pub fn body_shapes(body: &Body) -> BTreeMap<String, WrittenShape> {
-  compute_plan(body, &BTreeSet::new(), &BTreeSet::new()).shapes
+pub fn body_shapes(body: &Body, transparent: &BTreeSet<u32>) -> BTreeMap<String, WrittenShape> {
+  compute_plan(body, &BTreeSet::new(), &BTreeSet::new(), transparent).shapes
 }
 
 /// Computes the plan of one body: its own written shapes, and the writes
@@ -624,11 +689,13 @@ pub fn compute_plan(
   body: &Body,
   mut_self_calls: &BTreeSet<u32>,
   js_receivers: &BTreeSet<u32>,
+  transparent: &BTreeSet<u32>,
 ) -> BodyPlan {
   let mut walker = Walker {
     body,
     mut_self_calls,
     js_receivers,
+    transparent,
     shapes: BTreeMap::new(),
     writes: Vec::new(),
     order: BTreeMap::new(),

@@ -112,7 +112,7 @@ fn refutable_for_constructor_patterns_are_rejected() {
     "fn f(o: Option<Int>) -> Int {\n  let Some(x) = o else { return 0 }\n  x\n}\n",
     "let (a, b) = (1, 'x')\nconsole.log(a, b)\n",
     "for x in [1, 2] {\n  console.log(x)\n}\n",
-    "let m: Map<String, Int> = Map::new()\nfor [key, value] in m {\n  console.log(key, value)\n}\n",
+    "let m: Map<String, Int> = Map::new()\nfor (key, value) in m {\n  console.log(key, value)\n}\n",
   ] {
     let diagnostics = check(source);
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
@@ -521,12 +521,12 @@ fn refutable_for_array_literal_and_type_test_patterns_are_rejected() {
       "{source}: {diagnostics:?}"
     );
   }
-  // `[k, v]`/`(k, v)` over a 2-tuple element (`Map` iteration)
-  // stays irrefutable.
+  // `(k, v)` over a 2-tuple element (`Map` iteration) stays
+  // irrefutable; `[k, v]` on a tuple is rejected instead (see
+  // `array_pattern_on_tuple_is_rejected_with_tuple_fix`).
   for source in [
-    "let m: Map<String, Int> = Map::new()\nfor [k, v] in m {\n  console.log(k, v)\n}\n",
     "let m: Map<String, Int> = Map::new()\nfor (k, v) in m {\n  console.log(k, v)\n}\n",
-    "let pairs: Array<(String, Int)> = []\nfor [k, v] in pairs {\n  console.log(k, v)\n}\n",
+    "let pairs: Array<(String, Int)> = []\nfor (k, v) in pairs {\n  console.log(k, v)\n}\n",
   ] {
     let diagnostics = check(source);
     assert!(

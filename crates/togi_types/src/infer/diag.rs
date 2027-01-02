@@ -7,6 +7,7 @@ use togi_db::{
 
 use super::{
   AMBIGUOUS_VARIANT_CODE,
+  ARRAY_PATTERN_ON_TUPLE_CODE,
   BTreeMap,
   BodyTypes,
   ConstructorTarget,
@@ -384,6 +385,37 @@ pub fn infer_body_diagnostics(
               ],
             });
           }
+        }
+      }
+      if issue.code == ARRAY_PATTERN_ON_TUPLE_CODE
+        && let IssueAt::Pattern(pattern_id) = issue.at
+        && let Some(togi_hir::Pattern::Array(elems)) =
+          with.body.patterns.get(pattern_id.index()).cloned()
+        && !elems
+          .iter()
+          .any(|elem| matches!(elem, togi_hir::ArrayPatternElement::Rest(_)))
+      {
+        // `[a, b]` -> `(a, b)`: swap the brackets (a rest element
+        // has no tuple-pattern spelling to offer, so it gets none).
+        let text = file.text(db).to_owned();
+        let bytes = text.as_bytes();
+        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+        if bytes.get(start) == Some(&b'[') && bytes.get(end.saturating_sub(1)) == Some(&b']') {
+          let size = |at: usize| TextSize::from(u32::try_from(at).unwrap_or(u32::MAX));
+          diagnostic = diagnostic.with_fix(Fix {
+            safety: FixSafety::Exact,
+            message: "rewrite the array pattern as a tuple pattern".to_owned(),
+            edits: vec![
+              TextEdit {
+                range: TextRange::new(size(start), size(start + 1)),
+                replacement: "(".to_owned(),
+              },
+              TextEdit {
+                range: TextRange::new(size(end - 1), size(end)),
+                replacement: ")".to_owned(),
+              },
+            ],
+          });
         }
       }
       if issue.code == HABIT_NEW_COLLECTION_CODE

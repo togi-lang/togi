@@ -23,7 +23,7 @@ use oxc_span::Span;
 use togi_hir::{Body, CallArg, Expr, ExprId};
 use togi_types::{Type, TypeData};
 
-use super::{Hint, Step, WrittenShape, access_path, expr_children};
+use super::{Hint, Step, WrittenShape, access_path_filtered, expr_children};
 use crate::{emitter::Emitter, stmt::CopyShape};
 
 /// The shallow copy kinds of the explicit JavaScript conversions
@@ -38,6 +38,16 @@ pub enum CopyKind {
 }
 
 impl Emitter<'_> {
+  /// The access path of `id` from a binding root, with `.0` on a
+  /// one-field newtype skipped as a transparent (zero-step) access:
+  /// the newtype is its payload at runtime (ADR-0021), so a path
+  /// through it records the steps below it against the root.
+  pub fn access_path_for(&self, body: &Body, id: ExprId) -> Option<(String, Vec<Step>)> {
+    access_path_filtered(body, id, &|_, object, name| {
+      self.is_newtype_zero(object, name)
+    })
+  }
+
   /// Whether a value of type `ty` carries mutable nested containers
   /// a path copy must not share with its source: a native collection,
   /// a record, a tuple (a JavaScript array at runtime), a plain
@@ -178,7 +188,7 @@ impl Emitter<'_> {
     if depth > 512 || !seen.insert(id.0) {
       return;
     }
-    if let Some((root, _)) = access_path(body, id) {
+    if let Some((root, _)) = self.access_path_for(body, id) {
       out.insert(root);
       return;
     }
@@ -1245,7 +1255,7 @@ impl<'a> Emitter<'a> {
   /// The pattern subject `id` reads: its access path when it is
   /// one, else its leaving shape (a call result such as `ys.at(0)`).
   pub fn pattern_subject_of(&self, body: &Body, id: ExprId) -> crate::copies::PatternSubject {
-    match access_path(body, id) {
+    match self.access_path_for(body, id) {
       Some((root, steps)) => crate::copies::PatternSubject::Root(root, steps),
       None => crate::copies::PatternSubject::Shape(self.leaving_shape(body, id, 0)),
     }
@@ -1254,7 +1264,7 @@ impl<'a> Emitter<'a> {
   /// [`Self::pattern_subject_of`] for one element of `id` (a `for`
   /// loop variable).
   pub fn pattern_subject_of_elem(&self, body: &Body, id: ExprId) -> crate::copies::PatternSubject {
-    match access_path(body, id) {
+    match self.access_path_for(body, id) {
       Some((root, mut steps)) => {
         steps.push(Step::Elem);
         crate::copies::PatternSubject::Root(root, steps)
@@ -1307,7 +1317,7 @@ impl<'a> Emitter<'a> {
     if !matches!(name.as_str(), "fill" | "copyWithin") {
       return call;
     }
-    let Some((root, path)) = access_path(body, object) else {
+    let Some((root, path)) = self.access_path_for(body, object) else {
       return call;
     };
     let mut elem_path = path;
@@ -1354,7 +1364,7 @@ impl<'a> Emitter<'a> {
     if indices.is_empty() {
       return None;
     }
-    let (root, mut elem_path) = access_path(body, *object)?;
+    let (root, mut elem_path) = self.access_path_for(body, *object)?;
     let receiver_ty = self.expr_types.get(&object.0)?;
     if receiver_ty.is_js_array() || receiver_ty.is_js_map() {
       return None;

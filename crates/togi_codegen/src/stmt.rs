@@ -193,7 +193,7 @@ impl<'a> Emitter<'a> {
         // collection read from an existing binding/member copies.
         let rhs = if operator.is_none() {
           let rhs = self.transfer_copy(body, span, value, rhs);
-          match crate::copies::access_path(body, target) {
+          match self.access_path_for(body, target) {
             Some((root, path)) => self.entry_copy(body, span, value, rhs, &root, &path),
             None => rhs,
           }
@@ -244,6 +244,20 @@ impl<'a> Emitter<'a> {
             ),
           ));
         };
+        // `.0` on a one-field newtype is the binding/access itself
+        // (ADR-0021): unwrap any chain of them before dispatching,
+        // so `mid.0 = …` lowers as `mid = …` and `s.id.0 = …` as
+        // `s.id = …` — capturing the object into a `const` temp and
+        // assigning to it would throw for a statement-producing
+        // right-hand side.
+        let mut target = target;
+        while let Some(Expr::Member { object, name }) = body.exprs.get(target.index()).cloned() {
+          if self.is_newtype_zero(object, &name) {
+            target = object;
+          } else {
+            break;
+          }
+        }
         // A store through `r.get().field` / `r.get()[i]` is not a
         // pure read: suppress the `Ref.get()` peephole while the
         // target lowers, keeping the cloning `get()` lowering.
@@ -288,14 +302,23 @@ impl<'a> Emitter<'a> {
           Expr::Member { object, name } if !value_sink.is_empty() => {
             let object_temp = force_temp(self, object, sink);
             let object_name = temp_name(&object_temp);
-            let target_expr = self.assignment_target(
-              span,
-              self.member_expr(span, self.ident_expr(span, &object_name), &name),
-            );
-            let old = operator.map(|_| {
-              let current = self.member_expr(span, self.ident_expr(span, &object_name), &name);
-              self.capture_expr_temp(span, current, sink)
-            });
+            // `.0` on a newtype writes the captured object itself.
+            let (target_expr, old) = if self.is_newtype_zero(object, &name) {
+              let target_expr = self.assignment_target(span, self.ident_expr(span, &object_name));
+              let old = operator
+                .map(|_| self.capture_expr_temp(span, self.ident_expr(span, &object_name), sink));
+              (target_expr, old)
+            } else {
+              let target_expr = self.assignment_target(
+                span,
+                self.member_expr(span, self.ident_expr(span, &object_name), &name),
+              );
+              let old = operator.map(|_| {
+                let current = self.member_expr(span, self.ident_expr(span, &object_name), &name);
+                self.capture_expr_temp(span, current, sink)
+              });
+              (target_expr, old)
+            };
             sink.append(&mut value_sink);
             finish(self, sink, target_expr, old, rhs);
           },
@@ -479,6 +502,7 @@ impl<'a> Emitter<'a> {
     use std::collections::{BTreeMap, BTreeSet};
 
     self.plain_object_nominals = BTreeSet::new();
+    self.newtype_nominals = BTreeSet::new();
     self.copy_shapes = BTreeMap::new();
 
     let mut queue: Vec<togi_types::DeclKey> = Vec::new();
@@ -525,6 +549,10 @@ impl<'a> Emitter<'a> {
       if is_plain_struct {
         self
           .plain_object_nominals
+          .insert((decl.module.clone(), decl.name.clone()));
+      } else {
+        self
+          .newtype_nominals
           .insert((decl.module.clone(), decl.name.clone()));
       }
       // Deep value-semantics copies (issue #1) read nested field

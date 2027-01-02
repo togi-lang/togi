@@ -166,15 +166,25 @@ impl<'a> Emitter<'a> {
     // leaving/newness analyses.
     {
       let tree = togi_hir::module_item_tree(db, file);
-      let module = std::rc::Rc::clone(
-        self
-          .copies
-          .module
-          .get_or_insert_with(|| std::rc::Rc::new(crate::copies::module_copies(db, file))),
-      );
+      let module = std::rc::Rc::clone(self.copies.module.get_or_insert_with(|| {
+        std::rc::Rc::new(crate::copies::module_copies(db, self.package, file))
+      }));
       let body = togi_hir::function_body(db, file, item);
       let (mut_self_calls, js_receivers) = self.mut_self_and_js_calls(db, body);
-      let mut plan = crate::copies::compute_plan(body, &mut_self_calls, &js_receivers);
+      // `.0` on a one-field newtype is a transparent (zero-step)
+      // access: the copy plan must not record an element step for it.
+      let transparent: BTreeSet<u32> = body
+        .exprs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, expr)| match expr {
+          Expr::Member { object, name } if self.is_newtype_zero(*object, name) =>
+            u32::try_from(index).ok(),
+          _ => None,
+        })
+        .collect();
+      let mut plan =
+        crate::copies::compute_plan(body, &mut_self_calls, &js_receivers, &transparent);
       plan.results = crate::copies::result_leaves(
         body,
         matches!(item.get(tree), Some(togi_hir::Item::Function(_))),
@@ -187,7 +197,7 @@ impl<'a> Emitter<'a> {
         _ => None,
       };
       plan.shapes.clone_from(&module.shapes);
-      for (name, shape) in crate::copies::body_shapes(body) {
+      for (name, shape) in crate::copies::body_shapes(body, &transparent) {
         plan.shapes.entry(name).or_default().union(&shape);
       }
       plan.module = module;

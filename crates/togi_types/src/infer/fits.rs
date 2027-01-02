@@ -2,6 +2,7 @@
 //! has the member a program reads.
 
 use super::{
+  ARRAY_PATTERN_ON_TUPLE_CODE,
   Checker,
   ConstructorKind,
   ConstructorTarget,
@@ -135,6 +136,19 @@ impl Checker<'_> {
         }
       },
       Pattern::Array(elems) => {
+        // An array pattern never destructures a tuple: a `Map`
+        // entry is a `(K, V)` tuple, taken apart with `(k, v)`.
+        if matches!(subject.data(), TypeData::Tuple(_)) {
+          self.issues.push(TypeIssue::new(
+            ARRAY_PATTERN_ON_TUPLE_CODE,
+            format!(
+              "array pattern cannot destructure a tuple `{shown}`: write a tuple pattern `(a, b)` \
+               instead of an array pattern `[a, b]` (for example `for (k, v) in map`)"
+            ),
+            IssueAt::Pattern(id),
+          ));
+          return false;
+        }
         let fixed = elems
           .iter()
           .filter(|elem| matches!(elem, togi_hir::ArrayPatternElement::Pattern(_)))

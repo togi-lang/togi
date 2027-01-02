@@ -917,7 +917,8 @@ impl Checker<'_> {
   }
 
   /// The element type of `value.N` (Rust-style tuple indexing): bounds
-  /// checked against `TypeData::Tuple`; a concrete non-tuple is an error.
+  /// checked against `TypeData::Tuple`; `.0` on a one-field newtype
+  /// struct is its payload type; any other concrete non-tuple errors.
   pub(super) fn tuple_index_result(&mut self, id: ExprId, object_ty: &Type, index: usize) -> Type {
     let pruned = self.resolve(object_ty);
     match pruned.data().clone() {
@@ -941,6 +942,42 @@ impl Checker<'_> {
       },
       TypeData::Unknown | TypeData::Extern | TypeData::Never | TypeData::Union(_) =>
         Type::extern_(),
+      TypeData::Nominal { decl, args, .. } => {
+        // A one-field unnamed newtype struct (`struct UserId(String)`)
+        // is its payload at runtime (ADR-0021), so `.0` reads the
+        // payload and any higher index is out of range.
+        let payload = self
+          .nominal_decl_origin(&decl, crate::signatures::DeclKind::Struct)
+          .and_then(|origin| {
+            let (fields, _) = self.constructor_fields(origin, None, &args);
+            (fields.len() == 1 && fields[0].name.is_none()).then(|| fields[0].ty.clone())
+          });
+        match payload {
+          Some(payload) if index == 0 => payload,
+          Some(_) => {
+            self.issues.push(TypeIssue::new(
+              super::TUPLE_INDEX_CODE,
+              format!(
+                "tuple index `.{index}` is out of range: `{}` has 1 field, index out of range",
+                decl.name
+              ),
+              IssueAt::Expr(id),
+            ));
+            Type::extern_()
+          },
+          None => {
+            let shown = self.prune(&pruned).print_abbreviated();
+            self.issues.push(TypeIssue::new(
+              super::TUPLE_INDEX_CODE,
+              format!(
+                "cannot use tuple index `.{index}` on a value of type `{shown}`: `.N` is only for tuples"
+              ),
+              IssueAt::Expr(id),
+            ));
+            Type::extern_()
+          },
+        }
+      },
       TypeData::Param { name, .. } => {
         self.issues.push(TypeIssue::new(
           super::TUPLE_INDEX_CODE,

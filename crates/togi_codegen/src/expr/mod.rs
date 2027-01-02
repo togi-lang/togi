@@ -397,11 +397,12 @@ impl<'a> Emitter<'a> {
           &self.builder,
         )
       },
-      Expr::Path(_) if self.poly_targets.contains_key(&id.0) =>
+      Expr::Path(_) if self.poly_targets.contains_key(&id.0) => {
         match self.named_value_expr(span, id) {
           Some(value) => value,
           None => Expression::new_null_literal(span, &self.builder),
-        },
+        }
+      },
       Expr::Path(_) => match self.expr_resolved.get(&id.0).cloned() {
         Some(ResolvedExpr::Constructor(target)) => self.ctor_value(span, &target, Some(id)),
         Some(ResolvedExpr::Number(name)) => self.ident_expr(span, &name),
@@ -460,6 +461,10 @@ impl<'a> Emitter<'a> {
         }
         if let Some(value) = self.method_values.get(&id.0).cloned() {
           return self.bound_method_value(span, id, &value, body, map, sink);
+        }
+        // `.0` on a newtype struct is the value itself (ADR-0021).
+        if self.is_newtype_zero(object, &name) {
+          return self.lower_expr(body, map, object, sink);
         }
         // Pure-read peephole: `r.get().length` / `.size` / scalar
         // field reads lower directly on `r.value`, skipping the

@@ -188,10 +188,11 @@ Plain `let` needs an irrefutable pattern (one matching every value): a refutable
 ```togi build
 let mut counts: Map<String, Int> = Map::new()
 counts.set('ada', 3)
-for [name, count] in counts { console.log(name) }   // typed (String, Int) entries
-for (name, count) in counts { console.log(count) }  // tuple pattern works too
+for (name, count) in counts { console.log(name, count) }  // typed (String, Int) entries
 let pair = ('a', 1)
 console.log(pair.0, pair.1)                            // Rust-style tuple indexing (not pair[0])
+struct UserId(String)
+console.log(UserId('u-1').0)                           // .0 on a newtype is its payload
 
 fn classify(value: Unknown) -> String = match value {
   Int(n) => `int ${n}`,   // Number.isSafeInteger semantics

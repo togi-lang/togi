@@ -280,6 +280,8 @@ fn emit_js_inner(db: &dyn Db, package: Package, file: SourceFile, test_mode: boo
     bound_values: BTreeMap::new(),
     bound_param_names: BTreeMap::new(),
     plain_object_nominals: BTreeSet::new(),
+    newtype_nominals: BTreeSet::new(),
+    invariant_newtype_self: false,
     copy_shapes: BTreeMap::new(),
     copies: crate::copies::CopiesState::default(),
     pattern_use_ctx: None,

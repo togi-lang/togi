@@ -19,7 +19,7 @@ use togi_types::{
   },
 };
 
-use super::{Step, WrittenShape, access_path, call_arg_value};
+use super::{Step, WrittenShape, call_arg_value};
 use crate::emitter::Emitter;
 
 fn steps_of(path: &ValuePath) -> Vec<Step> {
@@ -138,7 +138,7 @@ impl Emitter<'_> {
     if matches!(
       body.exprs.get(id.index()),
       Some(Expr::Name(_) | Expr::Member { .. } | Expr::Index { .. })
-    ) && let Some((root, path)) = access_path(body, id)
+    ) && let Some((root, path)) = self.access_path_for(body, id)
     {
       return self.shape_below_name(&root, &path);
     }
@@ -160,7 +160,7 @@ impl Emitter<'_> {
         for elem in elems {
           if let Some(Expr::Spread(inner)) = body.exprs.get(elem.index()) {
             let inner = *inner;
-            let contrib = match access_path(body, inner) {
+            let contrib = match self.access_path_for(body, inner) {
               Some((root, mut path)) => {
                 path.push(Step::Elem);
                 self.shape_below_name(&root, &path)
@@ -400,7 +400,7 @@ impl Emitter<'_> {
     pp: &[Step],
     depth: usize,
   ) -> WrittenShape {
-    if let Some((root, mut path)) = access_path(body, arg) {
+    if let Some((root, mut path)) = self.access_path_for(body, arg) {
       path.extend(pp.iter().cloned());
       return self.shape_below_name(&root, &path);
     }

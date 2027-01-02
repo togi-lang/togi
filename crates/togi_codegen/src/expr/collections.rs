@@ -718,6 +718,11 @@ impl<'a> Emitter<'a> {
     let saved_ord_shapes = std::mem::take(&mut self.ord_shapes);
     let saved_inspect_nominals = std::mem::take(&mut self.inspect_nominals);
     let saved_hash_nominals = std::mem::take(&mut self.hash_nominals);
+    // The snippet's `self` has no expression type here; when the
+    // struct under construction is a one-field newtype, `self.0` in
+    // a clause is the payload itself, not `_t[0]`.
+    let saved_invariant_newtype_self = self.invariant_newtype_self;
+    self.invariant_newtype_self = target.fields.len() == 1 && target.fields[0].is_none();
     for inv_text in &target.invariants {
       if let Some(with) = togi_hir::lower_expr_snippet(inv_text)
         && let Some(tail) = with.body.tail
@@ -743,6 +748,7 @@ impl<'a> Emitter<'a> {
     self.ord_shapes = saved_ord_shapes;
     self.inspect_nominals = saved_inspect_nominals;
     self.hash_nominals = saved_hash_nominals;
+    self.invariant_newtype_self = saved_invariant_newtype_self;
     self.pop_scope();
     self.contract_fn_name = saved_fn_name;
     self.ident_expr(span, &temp)

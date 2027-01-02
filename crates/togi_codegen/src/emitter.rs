@@ -348,6 +348,14 @@ pub struct Emitter<'a> {
   /// the nominal types in the current body: binding or assigning one
   /// shallow-copies it like a record (ADR-0006).
   pub plain_object_nominals: BTreeSet<(String, String)>,
+  /// One-field unnamed newtype struct declarations among the nominal
+  /// types in the current body: `id.0` on one is the value itself
+  /// (ADR-0021), so it emits no member access.
+  pub newtype_nominals: BTreeSet<(String, String)>,
+  /// While an `#[invariant(...)]` clause of a one-field newtype struct
+  /// lowers, `self` has no expression type in the snippet body, so
+  /// `self.0` is known transparent from this flag instead (ADR-0029).
+  pub invariant_newtype_self: bool,
   /// Struct declarations' field shapes for type-directed deep
   /// value-semantics copies (issue #1), keyed by `(module, name)`:
   /// a plain struct's named fields, or a one-field newtype's single
@@ -1040,6 +1048,27 @@ impl<'a> Emitter<'a> {
     }
     let property = IdentifierName::new(span, self.ident(name), &self.builder);
     Expression::new_static_member_expression(span, base, property, false, &self.builder)
+  }
+
+  /// Whether `object.name` is `.0` on a one-field newtype struct:
+  /// the newtype is its payload at runtime (ADR-0021), so the access
+  /// emits the object itself, never `object[0]`.
+  pub fn is_newtype_zero(&self, object: ExprId, name: &str) -> bool {
+    if togi_hir::parse_tuple_index(name) != Some(0) {
+      return false;
+    }
+    self
+      .expr_types
+      .get(&object.0)
+      .map_or(self.invariant_newtype_self, |ty| match ty.data() {
+        togi_types::TypeData::Nominal { decl, .. } => self
+          .newtype_nominals
+          .contains(&(decl.module.clone(), decl.name.clone())),
+        // An invariant snippet's `self` carries no type; the flag set
+        // by its lowering site is the only evidence (see the field).
+        togi_types::TypeData::Unknown => self.invariant_newtype_self,
+        _ => false,
+      })
   }
 
   /// A call expression from already-lowered parts.

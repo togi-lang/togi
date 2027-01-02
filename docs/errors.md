@@ -626,7 +626,18 @@ destructure with `let (a, b) = …`. Tuples are not arrays, so `pair[0]` is reje
 favor of `pair.0` — unlike an `Array`, a tuple has a fixed length and known element
 types, and a bracket index could be any runtime value. The same error covers a `.N`
 index that is out of range for the tuple (or too large to represent), and a `.N` index
-applied to a value that is not a tuple (for example `n.0` on an `Int`).
+applied to a value that is not a tuple (for example `n.0` on an `Int`). The one
+exception is `.0` on a single-field unnamed newtype struct (`struct UserId(String)`):
+a newtype is its payload at runtime, so `id.0` reads (and writes) the payload itself.
+
+<a id="togi-array-pattern-on-tuple"></a>
+
+### `togi/array-pattern-on-tuple`
+
+The `[a, b]` array pattern is applied to a tuple: tuples destructure with the tuple
+pattern instead — write `let (a, b) = pair` (fixed length, known element types), not
+`let [a, b] = pair`. The array pattern is only for `Array` values, whose length is
+known at runtime rather than by type.
 
 <a id="togi-type-mismatch"></a>
 

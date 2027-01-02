@@ -90,6 +90,7 @@ use rustc_hash::FxHashSet;
 use togi_db::{
   AMBIGUOUS_OPERATION_CODE,
   AMBIGUOUS_VARIANT_CODE,
+  ARRAY_PATTERN_ON_TUPLE_CODE,
   DEPTH_EXCEEDED_CODE,
   Db,
   Diagnostic,
